@@ -21,6 +21,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { whenGreetingsSettled } from "@/app/components/use-greeting-typewriter";
 import KnowledgeTerminal from "@/app/components/knowledge-terminal";
 import { registerClapChat } from "@/lib/speech/clap-wake";
@@ -597,6 +598,8 @@ const DOCK_OPEN_MS = 420;
 const DOCK_CLOSE_MS = 240;
 const DOCK_OPEN_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 const DOCK_CLOSE_EASING = "var(--neu-easing)";
+// Longest a click's state commit waits for its glide to report that it started.
+const DOCK_START_WAIT_MS = 300;
 
 // The navbar scrolls away with the page, so its viewport-relative bottom turns
 // negative once the page is scrolled down. Left unclamped that inflates the
@@ -644,11 +647,20 @@ function navOffsetAtTop(): number {
   if (typeof document === "undefined") return 64;
   const nav = document.querySelector("nav");
   if (!nav) return 64;
-  const position = getComputedStyle(nav).position;
-  const pinned = position === "sticky" || position === "fixed";
   // The dashboard navbar stays pinned below the title bar. Adding scrollY to
   // its viewport position would reserve the scrolled distance a second time,
-  // leaving the terminal only partly open after a click.
+  // leaving the terminal only partly open after a click. It is pinned by its
+  // container, not by its own style (the nav itself is `position: relative`),
+  // so the whole ancestry decides: checking the nav alone opened a scrolled
+  // home page to a 117px sliver.
+  let pinned = false;
+  for (let node: Element | null = nav; node && node !== document.documentElement; node = node.parentElement) {
+    const position = getComputedStyle(node).position;
+    if (position === "sticky" || position === "fixed") {
+      pinned = true;
+      break;
+    }
+  }
   const bottom = Math.ceil(
     nav.getBoundingClientRect().bottom + (pinned ? 0 : window.scrollY),
   );
@@ -673,6 +685,9 @@ function openHeight(preferred: number | null): number {
     ? max
     : Math.min(Math.max(preferred, MIN_OPEN_HEIGHT), max);
 }
+
+/** Dock geometry a click reads once, on press. See `measureDock`. */
+type DockMeasurements = { collapsed: number; openTarget: number };
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined") return false;
@@ -983,7 +998,10 @@ function RuntimeTerminal({
   onConversationEngaged: () => void;
 }) {
   const resizeStartRef = useRef<{
-    wasOpen: boolean;
+    /** What a click (a press released without dragging) does: open fully or
+     * close. Null for surfaces a click does not toggle. */
+    clickOpens: boolean | null;
+    measured: DockMeasurements;
     drag: TerminalDockDrag;
   } | null>(null);
   const resizePaintRef = useRef<TerminalDockDrag | null>(null);
@@ -9214,7 +9232,72 @@ if (careerOpsAgent) {
   const glassMounted = glassPhase !== "off";
   const glassActive = glassPhase === "active";
 
+  // A click starts the glide on the DOM and commits the matching React state
+  // only after the first moving frame has painted (see toggleDock). Until then
+  // this render's values are stale, so every handler that decides from the
+  // dock's state first lands any pending commit and then reads it from here.
+  const dockLiveRef = useRef({ isOpen, height, glide, glideMoving });
+  dockLiveRef.current = { isOpen, height, glide, glideMoving };
+  const pendingDockCommitRef = useRef<{ run: () => void; frame: number | null; timer: number | null } | null>(null);
+
+  function flushDockCommit() {
+    const pending = pendingDockCommitRef.current;
+    if (!pending) return;
+    pendingDockCommitRef.current = null;
+    if (pending.frame !== null) window.cancelAnimationFrame(pending.frame);
+    if (pending.timer !== null) window.clearTimeout(pending.timer);
+    // Synchronous, so the very next read of dockLiveRef sees it.
+    flushSync(pending.run);
+  }
+
+  // Once the glide has actually started. A transform transition runs on the
+  // compositor, which keeps it moving through any main-thread work, but only
+  // after it has started: the compositor first rasterises the frame holding it
+  // (opening reveals the whole transcript, so that takes a while) and then
+  // tells the main thread, and the transition sits at time 0 until that
+  // message is handled. Committing on a fixed two frames put the terminal's
+  // ~100ms render in front of that message, so the open showed one step and
+  // then froze for 100-250ms (screen capture of the production build).
+  // Waiting for `ready` lets the render run while the slide plays; the cap only
+  // guards against a start that never reports.
+  function commitDockAfterPaint(run: () => void) {
+    flushDockCommit();
+    const pending = { run, frame: null as number | null, timer: null as number | null };
+    pendingDockCommitRef.current = pending;
+    const commit = () => {
+      if (pendingDockCommitRef.current !== pending) return;
+      if (pending.timer !== null) window.clearTimeout(pending.timer);
+      pending.timer = window.setTimeout(() => {
+        pending.timer = null;
+        if (pendingDockCommitRef.current !== pending) return;
+        pendingDockCommitRef.current = null;
+        // Synchronously as well: outside an event React would render this
+        // later, and a press in between would read the state from before it.
+        flushSync(pending.run);
+      }, 0);
+    };
+    pending.frame = window.requestAnimationFrame(() => {
+      pending.frame = window.requestAnimationFrame(() => {
+        pending.frame = null;
+        if (pendingDockCommitRef.current !== pending) return;
+        const starting = dockRef.current?.getAnimations().filter((animation) => animation.pending) ?? [];
+        if (starting.length === 0) return commit();
+        pending.timer = window.setTimeout(commit, DOCK_START_WAIT_MS);
+        Promise.all(starting.map((animation) => animation.ready)).then(commit, commit);
+      });
+    });
+  }
+
+  useEffect(() => () => {
+    const pending = pendingDockCommitRef.current;
+    if (!pending) return;
+    if (pending.frame !== null) window.cancelAnimationFrame(pending.frame);
+    if (pending.timer !== null) window.clearTimeout(pending.timer);
+    pendingDockCommitRef.current = null;
+  }, []);
+
   function cancelGlide() {
+    flushDockCommit();
     if (glideTimer.current !== null) {
       window.clearTimeout(glideTimer.current);
       glideTimer.current = null;
@@ -9237,23 +9320,41 @@ if (careerOpsAgent) {
   // release only has to flip the offset. Without this the release paid for the
   // mount of the most expensive box on the page before it could move at all,
   // and that wait is the lag between the click and the dock answering it.
-  function prewarmOpen() {
-    if (isOpen || glide || prefersReducedMotion()) return;
+  function prewarmOpen(measured: DockMeasurements) {
+    const live = dockLiveRef.current;
+    if (live.isOpen || live.glide || prefersReducedMotion()) return;
     // Clicking the collapsed bar is an explicit request for the full terminal,
     // not for the last height left behind by a drag.
-    const box = Math.max(openHeight(null), terminalDockCollapsedHeight());
+    const box = Math.max(measured.openTarget, measured.collapsed);
     prewarmRef.current = true;
     setGlide("opening");
     setGlideBox(box);
-    setGlideShift(box - terminalDockCollapsedHeight());
+    setGlideShift(box - measured.collapsed);
     setGlideMoving(false);
+  }
+
+  // Fully open is the height a click opens to; a dock dragged part of the way
+  // is open but not fully, and a grip click finishes the job instead of
+  // closing it.
+  function dockFullyOpen(openTarget = openHeight(null)): boolean {
+    const live = dockLiveRef.current;
+    return live.isOpen && live.height >= openTarget - 2;
+  }
+
+  // The geometry a click needs, read on press while the page is still laid
+  // out. On release the prewarmed terminal has invalidated layout, and any
+  // style or geometry read there (the navbar for the open height, the CSS
+  // variables for the collapsed one) forced a full synchronous layout of it,
+  // 25-45ms that the dock sat still for after every click.
+  function measureDock(): DockMeasurements {
+    return { collapsed: terminalDockCollapsedHeight(), openTarget: openHeight(null) };
   }
 
   // Where the dock's top edge actually is: neither the height in state nor the
   // box's own height, once a glide has the box sitting below the viewport.
   function visualHeight(): number {
     const dock = dockRef.current;
-    if (!dock) return height;
+    if (!dock) return dockLiveRef.current.height;
     return Math.max(
       terminalDockCollapsedHeight(),
       Math.round(window.innerHeight - dock.getBoundingClientRect().top),
@@ -9263,10 +9364,22 @@ if (careerOpsAgent) {
   // The one place the dock is opened or closed outright; everything else moves
   // it by dragging. The timer only outlives the animation to put the box back
   // on its own height, so the next drag starts unencumbered.
-  function toggleDock(open: boolean) {
+  function toggleDock(open: boolean, measured: DockMeasurements = measureDock()) {
+    const { collapsed, openTarget } = measured;
+    // Land a click that is still waiting to commit, then decide from the state
+    // it produced rather than from this render's (possibly older) values.
+    flushDockCommit();
+    const { isOpen, height, glide, glideMoving } = dockLiveRef.current;
     // Read the edge before cancelling: a glide caught mid-flight is reversed
     // from wherever it had got to, not from where it was headed.
-    const from = visualHeight();
+    // A dock at rest is exactly as tall as its state says. Measuring it anyway
+    // forced a synchronous layout of the whole (just prewarmed) terminal inside
+    // the click handler, before the glide's styles were even written, so the
+    // browser laid the page out twice before the dock could move. Only a dock
+    // caught mid-glide has to be measured.
+    const from = glide !== null && !prewarmRef.current
+      ? visualHeight()
+      : isOpen ? height : collapsed;
     // Whether the dock is mid-travel decides how it may be restarted, and it
     // has to be read before the state below is rewritten. A prewarm is not
     // travel: it holds a start frame and moves nothing.
@@ -9275,7 +9388,13 @@ if (careerOpsAgent) {
     // from is the one already on screen, and cancelling would throw away the
     // mount this release was waiting for.
     const warm = open && prewarmRef.current;
-    if (!warm) cancelGlide();
+    // Only cancel a glide that exists. Its setters are no-ops on a dock at
+    // rest, but React cannot see that once the release has queued its own
+    // transition here, and it re-rendered the whole terminal synchronously to
+    // find out, in the click that is meant to start the close.
+    const glideInFlight = glide !== null || glideTimer.current !== null
+      || glideRaf.current !== null || prewarmRef.current;
+    if (!warm && glideInFlight) cancelGlide();
     prewarmRef.current = false;
     const reduced = prefersReducedMotion();
     if (open) {
@@ -9285,14 +9404,22 @@ if (careerOpsAgent) {
       // top of the dashboard rather than whichever row of gardens happened to
       // be under the cursor. The height it opens to already reserves the navbar
       // this brings back, so the two movements arrive together.
-      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+      //
+      // Even reading the scroll position forces a synchronous layout of the
+      // whole (just prewarmed) terminal, which held the click 20-35ms before
+      // the glide could start. Next frame that layout has to happen anyway, so
+      // the check waits for it, and a page already at the top is not scrolled.
+      const behavior = reduced ? "auto" : "smooth";
+      window.requestAnimationFrame(() => {
+        if (window.scrollY > 0) window.scrollTo({ top: 0, behavior });
+      });
     }
     // Header clicks and keyboard activation always open the dock fully. The
     // remembered drag height is still useful for renderer/session restores,
     // but must not turn a deliberate open into a partial-height terminal.
-    const target = open ? openHeight(null) : terminalDockCollapsedHeight();
-    setHeight(target);
+    const target = open ? openTarget : collapsed;
     if (reduced) {
+      setHeight(target);
       cancelGlide();
       return;
     }
@@ -9300,11 +9427,13 @@ if (careerOpsAgent) {
     // it had. Either way the height above has already settled what counts as
     // open, so the header retracts and the body learns it is on its way out
     // while the box it lives in stays exactly as big as it was.
-    const box = Math.max(open ? target : from, terminalDockCollapsedHeight());
+    const box = Math.max(open ? target : from, collapsed);
     const settle = () => {
       glideTimer.current = window.setTimeout(
         () => {
           glideTimer.current = null;
+          // The move itself must have landed before the glide is put away.
+          flushDockCommit();
           setGlide(null);
           setGlideBox(null);
           setGlideShift(0);
@@ -9313,21 +9442,46 @@ if (careerOpsAgent) {
         open ? DOCK_OPEN_MS : DOCK_CLOSE_MS,
       );
     };
-    setGlide(open ? "opening" : "closing");
-    setGlideBox(box);
 
     // A dock standing still is already painting the frame its glide starts
     // from: a prewarmed open has been holding its offset since the press, and a
-    // close starts from the dock's own resting position, which this commit
-    // leaves where it is because glideBox holds the height the box already had.
-    // Neither has anything to wait for, so the move goes in this commit and the
-    // dock is travelling on the very next frame.
-    if (!moving && (warm || !open)) {
-      setGlideMoving(true);
-      setGlideShift(open ? 0 : box - terminalDockCollapsedHeight());
+    // close starts from the dock's own resting position. Neither has anything
+    // to wait for, so the slide starts now, on the DOM, before React renders.
+    //
+    // Rendering this component is the expensive part (the whole terminal sees
+    // the open flip), and when it ran first the compositor had nothing to
+    // animate until it finished: 60-300ms between the click and the dock
+    // moving. The styles written here are exactly the ones the deferred commit
+    // below renders, so React confirms them rather than restarting anything.
+    const dock = dockRef.current;
+    if (!moving && (warm || !open) && dock) {
+      const shift = open ? 0 : box - collapsed;
+      const transition = open
+        ? `transform ${DOCK_OPEN_MS}ms ${DOCK_OPEN_EASING}`
+        : `transform ${DOCK_CLOSE_MS}ms ${DOCK_CLOSE_EASING}`;
+      for (const element of [dock, handlePositionRef.current]) {
+        if (!element) continue;
+        element.style.willChange = "transform";
+        element.style.transition = transition;
+        element.style.transform = `translate3d(0, ${shift}px, 0)`;
+      }
+      // The prewarmed body is kept invisible until the dock counts as open;
+      // it has to ride up with the dock, not appear once React catches up.
+      if (open) dock.dataset.terminalPrewarming = "false";
+      commitDockAfterPaint(() => {
+        setHeight(target);
+        setGlide(open ? "opening" : "closing");
+        setGlideBox(box);
+        setGlideMoving(true);
+        setGlideShift(shift);
+      });
       settle();
       return;
     }
+
+    setHeight(target);
+    setGlide(open ? "opening" : "closing");
+    setGlideBox(box);
 
     // Everything else owes two frames of stillness first. A cold open —
     // keyboard, or a press that never got to prewarm — mounts the entire
@@ -9341,7 +9495,7 @@ if (careerOpsAgent) {
       glideRaf.current = window.requestAnimationFrame(() => {
         glideRaf.current = null;
         setGlideMoving(true);
-        setGlideShift(open ? 0 : box - terminalDockCollapsedHeight());
+        setGlideShift(open ? 0 : box - collapsed);
         settle();
       });
     });
@@ -9350,9 +9504,23 @@ if (careerOpsAgent) {
   function handleResizeStart(event: ReactPointerEvent<HTMLElement>) {
     if (event.button !== 0 || !dockRef.current) return;
     event.preventDefault();
+    // A press landing while the previous click's state is still on its way
+    // must see that state: it decides whether this click opens or closes.
+    flushDockCommit();
+    const isOpen = dockLiveRef.current.isOpen;
     const isHeader = event.currentTarget.tagName === "HEADER";
+    const isGrip = event.currentTarget.hasAttribute("data-terminal-grip");
     if (isHeader) headerClickGuard.beginPointerSequence();
     const startHeight = visualHeight();
+    const measured = measureDock();
+    // The bar toggles open/shut. The grip toggles open-fully/shut: a click on
+    // it lifts a partially dragged dock the rest of the way, and closes one
+    // that is already fully open.
+    const clickOpens = isHeader
+      ? !isOpen
+      : isGrip
+        ? !dockFullyOpen(measured.openTarget)
+        : null;
     const maximum = maxHeight();
     const minimum = Math.min(MIN_OPEN_HEIGHT, maximum);
     resizePaintRef.current?.dispose();
@@ -9362,23 +9530,30 @@ if (careerOpsAgent) {
       startX: event.clientX,
       startY: event.clientY,
       startHeight,
-      collapsedHeight: terminalDockCollapsedHeight(),
+      collapsedHeight: measured.collapsed,
       minOpenHeight: minimum,
       maxHeight: maximum,
       onDragStart: () => {
         cancelGlide();
+        // Only a real drag takes over the page's cursor and text selection.
+        // Both are inherited, so writing them on <body> restyles every element
+        // on the page (~6,000 here, ~65ms); doing it on every press and
+        // release put that recalculation in front of a click's first frame.
+        document.body.style.cursor = "var(--bb-cursor-row-resize, row-resize)";
+        document.body.style.userSelect = "none";
         // Mount the transcript once. Its live height is a DOM-only override
         // until release, so pointer samples never re-render the chat tree.
         setHeight(Math.max(minimum, startHeight));
       },
     });
-    resizeStartRef.current = { wasOpen: isOpen, drag };
+    resizeStartRef.current = { clickOpens, measured, drag };
     resizePaintRef.current = drag;
     event.currentTarget.setPointerCapture(event.pointerId);
     setIsResizing(true);
-    document.body.style.cursor = "var(--bb-cursor-row-resize, row-resize)";
-    document.body.style.userSelect = "none";
-    if (isHeader && !isOpen) prewarmOpen();
+    // Build the open's first frame while the button is still held, so the
+    // release only has to start the slide. The grip gets this too: without it
+    // a click on the grip paid for the whole terminal's mount after release.
+    if (clickOpens && !isOpen) prewarmOpen(measured);
   }
 
   function handleResizeMove(event: ReactPointerEvent<HTMLElement>) {
@@ -9392,16 +9567,33 @@ if (careerOpsAgent) {
     const cancelled = event.type === "pointercancel" || event.type === "lostpointercapture";
     const result = cancelled ? start.drag.finish() : start.drag.finish(event.clientX, event.clientY);
     const clickedHeader = event.currentTarget.tagName === "HEADER";
+    const clickTarget = start.clickOpens;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    const clicked = !result.dragged && !cancelled && clickTarget !== null;
     if (result.dragged) setHeight(result.height);
-    setIsResizing(false);
-    document.body.style.cursor = "";
-    document.body.style.userSelect = "";
+    // A click's release must not re-render the terminal before the glide
+    // starts (see toggleDock), so the end of the "resize" waits with the rest.
+    if (!clicked) setIsResizing(false);
+    if (result.dragged) {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    }
     if (clickedHeader) headerClickGuard.endPointerSequence();
-    if (!result.dragged && !cancelled && clickedHeader) {
-      toggleDock(!start.wasOpen);
+    if (clicked) {
+      toggleDock(clickTarget, start.measured);
+      // Ends with the click's own state commit, once the glide is under way,
+      // so nothing renders in front of the slide's start.
+      const pending = pendingDockCommitRef.current;
+      const endResize = () => {
+        // A new press may already own the dock again.
+        if (!resizeStartRef.current) setIsResizing(false);
+      };
+      if (pending) {
+        const run = pending.run;
+        pending.run = () => { run(); endResize(); };
+      } else endResize();
     } else if (prewarmRef.current) {
       cancelGlide();
     }
@@ -10456,7 +10648,8 @@ onClearCareerOps={() => {
         dockStyle={terminalStyle}
         positionRef={handlePositionRef}
         resizing={isResizing}
-        onOpen={() => toggleDock(true)}
+        open={isOpen && height >= openHeight(null) - 2}
+        onToggle={() => toggleDock(!dockFullyOpen())}
         onResizeStart={handleResizeStart}
         onResizeMove={handleResizeMove}
         onResizeEnd={handleResizeEnd}

@@ -7770,9 +7770,24 @@ html[data-breadboard-desktop="true"] body > .bb-calendar-shell {
 }
 
 /* Holding the resting bar prepares the transcript below it before the glide.
-   The taller resting surface must keep that preparation covered. */
-.bb-terminal-dock[data-terminal-prewarming="true"] > [data-terminal-body] {
-  visibility: hidden;
+   The resting bar is taller than the open header, so the top of the prepared
+   transcript would show in the gap; a bar-coloured strip covers just that gap.
+   This used to hide the whole transcript with `visibility`, which is inherited:
+   flipping it on release restyled every element in the chat (~110ms) and left
+   the transcript unpainted until then, all in front of the first moving frame.
+   Covering the gap instead lets the transcript style and paint while the
+   button is held (it is offscreen below the bar), and the release only drops
+   this one strip. It runs to the dock's bottom rather than being sized from
+   --terminal-collapsed-height, which did not resolve on the pseudo-element. */
+.bb-terminal-dock[data-terminal-prewarming="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 42px;
+  bottom: 0;
+  background: var(--terminal-bar);
+  z-index: 2;
+  pointer-events: none;
 }
 
 .bb-terminal-dock-outline {

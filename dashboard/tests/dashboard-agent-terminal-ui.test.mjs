@@ -59,7 +59,7 @@ test("Hermes terminal uses the original Breadboard terminal shell", () => {
   assert.match(terminal, /breadboard:knowledge-terminal-height/);
   assert.match(
     terminal,
-    /background: glassActive[\s\S]{0,180}?bodyMounted[\s\S]{0,120}?"var\(--paper-surface\)"[\s\S]{0,80}?"var\(--terminal-bar\)"/,
+    /background: glassActive[\s\S]{0,180}?bodyMounted[\s\S]{0,120}?"var\(--terminal-body-surface, var\(--paper-surface\)\)"[\s\S]{0,80}?"var\(--terminal-bar\)"/,
   );
   assert.match(
     terminal,
@@ -156,15 +156,28 @@ test("the brown terminal header toggles fully open and fully closed", () => {
     terminal,
     /const clickedHeader = event\.currentTarget\.tagName === "HEADER"/,
   );
-  assert.match(
-    terminal,
-    /if \(!result\.dragged && !cancelled && clickedHeader\)/,
-  );
-  assert.match(
-    terminal,
-    /const target = open \? openHeight\(null\) : terminalDockCollapsedHeight\(\)/,
-  );
-  assert.match(terminal, /const box = Math\.max\(openHeight\(null\), terminalDockCollapsedHeight\(\)\)/);
+  // The header and the grip both toggle: the header opens or closes, the
+  // grip opens fully (from shut or a partial drag) or closes a fully open dock.
+  assert.match(terminal, /const clickOpens = isHeader\s*\? !isOpen\s*: isGrip\s*\? !dockFullyOpen\(measured\.openTarget\)\s*: null/);
+  assert.match(terminal, /const clicked = !result\.dragged && !cancelled && clickTarget !== null/);
+  assert.match(terminal, /if \(clickOpens && !isOpen\) prewarmOpen\(measured\)/);
+  assert.match(terminal, /onToggle=\{\(\) => toggleDock\(!dockFullyOpen\(\)\)\}/);
+  // The navbar is pinned by its container, not its own style, so a scrolled
+  // page must not reserve the scrolled distance again (it opened to 117px).
+  assert.match(terminal, /for \(let node: Element \| null = nav; node && node !== document\.documentElement; node = node\.parentElement\)/);
+  // A press flushes the previous click's pending commit before deciding.
+  assert.match(terminal, /function handleResizeStart[\s\S]{0,400}?flushDockCommit\(\);\s*const isOpen = dockLiveRef\.current\.isOpen;/);
+  // A click's state commit must not run before its glide has started on the
+  // compositor, or the ~100ms render freezes the open at its first step.
+  assert.match(terminal, /function commitDockAfterPaint[\s\S]{0,2400}?getAnimations\(\)\.filter\(\(animation\) => animation\.pending\)[\s\S]{0,200}?Promise\.all\(starting\.map\(\(animation\) => animation\.ready\)\)\.then\(commit, commit\)/);
+  // ...and neither may ending the click's "resize": it rides that same commit.
+  assert.match(terminal, /toggleDock\(clickTarget, start\.measured\);[\s\S]{0,500}?pending\.run = \(\) => \{ run\(\); endResize\(\); \};/);
+  assert.doesNotMatch(terminal, /if \(clicked\) \{\s*window\.requestAnimationFrame\(\(\) => window\.setTimeout/);
+  // Clicks always open to the full height (never a remembered drag height),
+  // measured on press while layout is clean.
+  assert.match(terminal, /return \{ collapsed: terminalDockCollapsedHeight\(\), openTarget: openHeight\(null\) \}/);
+  assert.match(terminal, /const target = open \? openTarget : collapsed/);
+  assert.match(terminal, /const box = Math\.max\(measured\.openTarget, measured\.collapsed\)/);
   assert.doesNotMatch(
     terminal,
     /const target = open\s*\? openHeight\(preferredOpenHeightRef\.current\)/,
@@ -174,10 +187,12 @@ test("the brown terminal header toggles fully open and fully closed", () => {
   assert.match(terminal, /toggleDock\(true\)/);
 
   // The legacy fallback follows the same contract for pointer, hydration-click,
-  // and keyboard paths instead of reviving the last dragged height.
+  // and keyboard paths instead of reviving the last dragged height, and so does
+  // the clap-to-open wake, which opens it fully as well.
+  assert.match(legacyTerminal, /registerClapChat\(\(\) => setHeight\(maxHeight\(\)\)\)/);
   assert.equal(
     legacyTerminal.match(/setHeight\(maxHeight\(\)\)/g)?.length,
-    3,
+    4,
   );
   assert.doesNotMatch(
     legacyTerminal,
@@ -242,7 +257,7 @@ test("the selected Terminal chat survives a renderer reload without changing fre
   assert.match(terminal, /restoreLastConversation: false/);
   assert.match(
     terminal,
-    /readActiveTerminalChatId\(restoreOwnerKey\)[\s\S]*?openTerminalSession\([\s\S]*?savedSessionId,[\s\S]*?readActiveTerminalChatSnapshot\(restoreOwnerKey, savedSessionId\)/,
+    /readActiveTerminalChatId\(activeChatOwnerKey\)[\s\S]*?openTerminalSession\([\s\S]*?savedSessionId,[\s\S]*?readActiveTerminalChatSnapshot\(activeChatOwnerKey, savedSessionId\)/,
   );
   assert.match(
     terminal,
@@ -250,11 +265,11 @@ test("the selected Terminal chat survives a renderer reload without changing fre
   );
   assert.match(
     terminal,
-    /JSON\.stringify\(\{ ownerKey: restoreOwnerKey, sessionId: session\.sessionId \}\)/,
+    /JSON\.stringify\(\{ ownerKey: activeChatOwnerKey, sessionId: session\.sessionId \}\)/,
   );
   assert.match(
     terminal,
-    /if \(temporaryChat \|\| !session\.sessionId\) \{\s*window\.sessionStorage\.removeItem\(ACTIVE_CHAT_KEY\)/,
+    /if \(temporaryChat \|\| !session\.sessionId\) \{\s*window\.sessionStorage\.removeItem\(activeChatStorageKeys\(activeChatOwnerKey\)\.chat\)/,
   );
   assert.match(
     terminal,
@@ -495,7 +510,7 @@ test("a message queues while its chat is still loading", () => {
   // queue, however, holds the typed follow-up until this lock clears.
   assert.match(
     runtime,
-    /const conversationLoading =\s*loadingTranscript \|\| \(!visibleConversationJustCreated && !artifactsReady\);/,
+    /const conversationLoading =\s*loadingTranscript \|\| \(!visibleConversationJustCreated && !openingStarredMessage && !artifactsReady\);/,
   );
   assert.match(runtime, /const conversationLocked = Boolean\(disabled\) \|\| conversationLoading;/);
   assert.match(runtime, /disabled=\{conversationLocked\}/);
@@ -507,23 +522,23 @@ test("a message queues while its chat is still loading", () => {
   // answer in flight changes the ordinary invitation into follow-up copy.
   assert.match(
     runtime,
-    /runInFlight \? "Follow up\." : \(placeholder \?\? "Ask the agent…"\)/,
+    /runInFlight && !respondingToInlineSelection\s*\? "Follow up\."\s*: \(placeholder \?\? "Ask the agent…"\)/,
   );
   assert.doesNotMatch(runtime, /conversationLoading \? "Follow up\."/);
   assert.doesNotMatch(runtime, /loadingTranscript \? "Loading this chat…"/);
   assert.match(runtime, /loading=\{conversationLoading\}/);
   assert.match(composer, /\(isSending \|\| loading\) && !canQueueFollowUp/);
   assert.match(composer, /const queueHeld = loading \|\| runInFlight/);
-  assert.match(composer, /if \(queueHeld\) \{\s*queueSteer\(\)/);
+  assert.match(composer, /else if \(queueHeld\) \{\s*if \(canSubmitDuringRun\) onSubmitDuringRun\?\.\(\);\s*else queueSteer\(\);/);
   assert.match(composer, /canQueueFollowUp\s*\? 'Queue message'/);
-  assert.match(composer, /runInFlight && onStop && !canQueueFollowUp/);
+  assert.match(composer, /\(activeRun \|\| externalRunActive \|\| isSending\) && onStop && !canQueueFollowUp/);
   // Loading keeps the accent colour when empty; typing restores the arrow.
   assert.match(composer, /\$\{loading \? 'disabled:cursor-wait/);
   assert.doesNotMatch(composer, /if \(loading\) return;/);
   // Voice mode submits without touching the send button.
   assert.match(
     runtime,
-    /function submitComposer\(\) \{[\s\S]{0,220}if \(conversationLoading\) return;/,
+    /function submitComposer\([\s\S]{0,160}?\) \{[\s\S]{0,220}if \(conversationLoading\) return;/,
   );
 
   // Both surfaces stop at the top of their dispatch cascade, so a runtime
@@ -539,7 +554,7 @@ test("a message queues while its chat is still loading", () => {
   assert.doesNotMatch(terminal, /const fillComposerWithPrompt = useCallback\([\s\S]{0,400}session\.send\(/);
   assert.match(
     gardenChat,
-    /const submit = useCallback\(\(\) => \{[\s\S]{0,300}if \(session\.loadingSession\) return;/,
+    /const submit = useCallback\(\([\s\S]{0,160}?\) => \{[\s\S]{0,400}?if \(session\.loadingSession\) return;/,
   );
   assert.match(gardenChat, /if \(busy \|\| session\.loadingSession\) return;/);
 });

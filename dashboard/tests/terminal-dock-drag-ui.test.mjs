@@ -19,7 +19,7 @@ const between = (start,end) => terminal.slice(terminal.indexOf(start),terminal.i
 
 test('Terminal drag follows the pointer without rerendering the chat; its grip and outline stay aligned', {timeout:60000}, async()=>{
  const fixture = `
- import {useState,useRef,useEffect,useLayoutEffect} from 'react';
+ import {useState,useRef,useEffect,useLayoutEffect,startTransition} from 'react';
  import {createRoot} from 'react-dom/client';
  import Handle from '@/app/components/hermes/terminal-dock-handle';
  import Outline from '@/app/components/terminal-dock-outline';
@@ -39,6 +39,9 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   ${between('  function visualHeight()', '  function toggleDock(')}
   const cancelGlide=()=>{setGlide(null);setGlideBox(null);setGlideShift(0);prewarmRef.current=false};
   const prewarmOpen=()=>{};
+  const dockFullyOpen=(t=736)=>isOpen&&height>=t-2;
+  const measureDock=()=>({collapsed:42,openTarget:736});
+  const flushDockCommit=()=>{};const pendingDockCommitRef={current:null};const dockLiveRef={current:{isOpen,height,glide,glideMoving}};
   const toggleDock=open=>{cancelGlide();setHeight(open?736:42)};
   ${between('  function handleResizeStart(', '  async function stopHistorySession(')}
   ${between('  const dockHeight =', '  const headerItemAnim =')}
@@ -57,7 +60,7 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
       onPointerUp={handleResizeEnd} onPointerCancel={handleResizeEnd} onLostPointerCapture={handleResizeEnd}>Terminal</header>
     {isOpen&&<div data-terminal-body><aside>Chats</aside><main>{Array.from({length:1500},(_,i)=><p key={i}>Message {i}</p>)}</main></div>}
    </section><Handle positionRef={handlePositionRef} dockStyle={terminalStyle} resizing={isResizing}
-    onOpen={()=>toggleDock(true)} onResizeStart={handleResizeStart} onResizeMove={handleResizeMove} onResizeEnd={handleResizeEnd}/></>;
+    open={dockFullyOpen()} onToggle={()=>toggleDock(!dockFullyOpen())} onResizeStart={handleResizeStart} onResizeMove={handleResizeMove} onResizeEnd={handleResizeEnd}/></>;
  }
  const app=createRoot(document.getElementById('root'));app.render(<Demo/>);window.unmountDock=()=>app.unmount();
  `;
@@ -89,7 +92,7 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
    html[data-artifact-dock=open] [data-terminal-dock],html[data-artifact-dock=open] [data-terminal-handle-position]{right:300px!important}
   `});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
-  const dock=page.locator('[data-terminal-dock]'),handle=page.getByRole('button',{name:'Fully open terminal'});
+  const dock=page.locator('[data-terminal-dock]'),handle=page.locator('[data-terminal-grip]');
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const geometry=()=>page.evaluate(()=>{
    const d=document.querySelector('[data-terminal-dock]'),s=d.querySelector('svg'),h=document.querySelector('[data-terminal-handle-position] span');
@@ -106,7 +109,7 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   const baseline=g;
   // Many pointer samples before one paint must coalesce without React commits.
   await page.evaluate(({x,y})=>{
-   const el=document.querySelector('[aria-label="Fully open terminal"]');
+   const el=document.querySelector('[data-terminal-grip]');
    for(let i=301;i<=500;i++)el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:1,clientX:x,clientY:y-i}));
   },p);
   g=await aligned();assert.equal(g.height,542);assert.equal(g.commits,baseline.commits);assert.equal(g.saves,0);
@@ -117,6 +120,8 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   assert.equal(g.height,542);assert.equal(g.saves,1);assert.equal(await dock.getAttribute('data-terminal-resizing'),null);
   assert.equal(await dock.evaluate(e=>e.style.getPropertyValue('--terminal-drag-height')),'');
   await handle.click();await expect(dock).toHaveCSS('height','736px');await aligned();
+  await handle.click();await expect(dock).toHaveCSS('height','42px');await aligned();
+  await handle.click();await expect(dock).toHaveCSS('height','736px');
   await page.evaluate(()=>window.resetDock());await expect(dock).toHaveCSS('height','42px');
   p=await start();await page.mouse.move(p.x,p.y-80);await aligned();await page.mouse.up();await expect(dock).toHaveCSS('height','42px');
   p=await start();await page.mouse.move(p.x,p.y-150);await aligned();await page.mouse.up();await expect(dock).toHaveCSS('height','260px');
