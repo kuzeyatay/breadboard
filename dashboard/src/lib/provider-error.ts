@@ -34,16 +34,21 @@ const INTERNAL_ROUTE_IDS: ReadonlyArray<[string, string]> = [
   ["breadboard", "the model gateway"],
 ];
 
-/** Wrappers each layer adds, stripped from the front until none are left. */
+/**
+ * Wrappers each layer adds, stripped from the front until none are left. The
+ * agent runtime separates with an em dash ("HTTP 500 — 500 Internal Server
+ * Error"), so en and em dashes count as separators too; left in place, the
+ * prose filter turned that one into "HTTP 500 to 500".
+ */
 const WRAPPER_PREFIXES: RegExp[] = [
   /^[⚙⚠❌❗ℹ️\u{1F534}\u{1F6D1}\u{1F6A8}]+\s*/u,
-  /^(?:non-retryable\s+)?(?:client\s+)?error(?:\s*\(HTTP\s*\d{3}\))?\s*[:\-]\s*/i,
-  /^API call failed(?:\s+after\s+\d+\s+retries?)?\s*[:\-]\s*/i,
-  /^(?:Streaming|Request)\s+failed(?:\s+before\s+delivery)?\s*[:\-]\s*/i,
-  /^Error code:\s*\d{3}\s*-\s*/i,
-  /^HTTP\s*\d{3}\s*[:\-]\s*/i,
+  /^(?:non-retryable\s+)?(?:client\s+)?error(?:\s*\(HTTP\s*\d{3}\))?\s*[:\-–—]\s*/i,
+  /^API call failed(?:\s+after\s+\d+\s+retries?)?\s*[:\-–—]\s*/i,
+  /^(?:Streaming|Request)\s+failed(?:\s+before\s+delivery)?\s*[:\-–—]\s*/i,
+  /^Error code:\s*\d{3}\s*[-–—]\s*/i,
+  /^HTTP\s*\d{3}\s*[:\-–—]\s*/i,
   // "<provider> returned HTTP 400: ", including the internal ids above.
-  /^[A-Za-z][\w .-]{0,40}\s+returned\s+HTTP\s*\d{3}\s*[:\-]\s*/i,
+  /^[A-Za-z][\w .-]{0,40}\s+returned\s+HTTP\s*\d{3}\s*[:\-–—]\s*/i,
 ];
 
 /** A bare JSON error envelope, which some layers stringify verbatim. */
@@ -138,15 +143,29 @@ export function isProviderErrorText(raw: unknown): boolean {
  */
 export function providerErrorResponse(
   raw: unknown,
-  fallback = "The model provider could not complete this request.",
+  fallback = DEFAULT_PROVIDER_FAILURE,
 ): string {
   const message = humanizeProviderError(raw);
   // A status code is not an explanation, but it is the only fact left when the
   // upstream sent no message — keep it as a detail on a sentence that reads.
-  if (!message || /^HTTP\s*\d{3}\.?$/i.test(message)) {
-    const status =
-      typeof raw === "string" ? /\bHTTP\s*([45]\d{2})\b/i.exec(raw)?.[1] : undefined;
-    return status ? `${fallback} (HTTP ${status})` : fallback;
+  // "500 Internal Server Error" is the same non-message: a status and its
+  // reason phrase, all a crashed server's default error page says.
+  if (!message || /^HTTP\s*\d{3}\.?$/i.test(message) || BARE_STATUS_LINE.test(message)) {
+    const status = typeof raw === "string"
+      ? (/\bHTTP\s*([45]\d{2})\b/i.exec(raw) ?? /^([45]\d{2})\b/.exec(message))?.[1]
+      : undefined;
+    const sentence = status?.startsWith("5") && fallback === DEFAULT_PROVIDER_FAILURE
+      ? SERVER_SIDE_FAILURE
+      : fallback;
+    return status ? `${sentence} (HTTP ${status})` : sentence;
   }
   return message;
 }
+
+const DEFAULT_PROVIDER_FAILURE = "The model provider could not complete this request.";
+/** A 5xx with no message: the service broke on its side; trying again is the fix. */
+const SERVER_SIDE_FAILURE =
+  "The model service failed on its side and the automatic retries didn't get through. Your progress is saved; send “continue” or regenerate to pick up from here.";
+/** A status code and its standard reason phrase, with nothing else. */
+const BARE_STATUS_LINE =
+  /^(?:\d{3}\s+)?(?:internal server error|bad gateway|service unavailable|gateway timeout)\s*[.!]?$/i;

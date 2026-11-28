@@ -87,7 +87,7 @@ test("a failure with nothing readable still gets a sentence, not an empty bubble
   );
   assert.equal(
     providerErrorResponse("HTTP 502:"),
-    "The model provider could not complete this request. (HTTP 502)",
+    "The model service failed on its side and the automatic retries didn't get through. Your progress is saved; send “continue” or regenerate to pick up from here. (HTTP 502)",
   );
   assert.equal(
     providerErrorResponse("cliproxy returned HTTP 400"),
@@ -209,4 +209,31 @@ test("bare transport errors are failures but an explanation of HTTP errors is an
   for (const text of ["A 502 means Bad Gateway.", "Service unavailable means the upstream is temporarily unable to respond."]) {
     assert.equal(isProviderErrorText(text), false, text);
   }
+});
+
+test("a crashed gateway's em-dash status line reads as a sentence, not 'HTTP 500 to 500'", () => {
+  const raw = "HTTP 500 — 500 Internal Server Error";
+  const shown = providerErrorResponse(raw);
+  assert.doesNotMatch(shown, /\bto 500\b|Internal Server Error/);
+  assert.match(shown, /failed on its side/);
+  assert.match(shown, /continue/);
+  assert.match(shown, /\(HTTP 500\)$/);
+  assert.equal(humanizeProviderError("API call failed after 3 retries — HTTP 503 — Service Unavailable"), "Service Unavailable");
+
+  const events = normalizeHermesEvent(
+    { type: "message.complete", session_id: "s", payload: { status: "failed", text: raw } },
+    "s",
+    "public-s",
+    createHermesEventNormalizationState(),
+  );
+  const error = events.find((event) => event.type === "error");
+  assert.ok(error);
+  assert.doesNotMatch(error.payload.message, /to 500/);
+  assert.match(error.payload.message, /failed on its side/);
+});
+
+test("a gateway's own sentence still wins over the generic server-side text", () => {
+  const raw = 'HTTP 503 — {"error":{"message":"The computer ran out of memory, so Breadboard\'s model gateway couldn\'t handle this request."}}';
+  assert.match(providerErrorResponse(raw), /ran out of memory/);
+  assert.equal(providerErrorResponse("HTTP 500", "Custom fallback."), "Custom fallback. (HTTP 500)");
 });

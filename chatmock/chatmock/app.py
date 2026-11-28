@@ -53,6 +53,19 @@ def create_app(
             resp.headers.setdefault(k, v)
         return resp
 
+    # Windows refuses allocations once its commit limit (RAM + page file) is
+    # reached, and Python raises MemoryError even for a modest request body.
+    # Flask's default answer is an HTML "500 Internal Server Error" page, which
+    # tells the agent and the user nothing. 503 with a sentence says what
+    # happened and that it is temporary.
+    @app.errorhandler(MemoryError)
+    def _out_of_memory(_error: MemoryError):
+        return jsonify({"error": {
+            "message": "The computer ran out of memory, so Breadboard's model gateway couldn't handle this request. Close some heavy apps, then send “continue”.",
+            "type": "server_error",
+            "code": "out_of_memory",
+        }}), 503
+
     app.register_blueprint(openai_bp)
     app.register_blueprint(embeddings_bp)
     app.register_blueprint(ollama_bp)
