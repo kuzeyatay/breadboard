@@ -11,7 +11,11 @@ import { isBareProviderError } from "../provider-error.ts";
 import { leastPrivilegeDecision } from "./dispatch-core.ts";
 import { productSearchTurnEvent } from "../product-search/turn.ts";
 import db from "../db.ts";
-import { persistAssistantProgress } from "../conversations/live-progress.ts";
+import {
+  persistAssistantProgress,
+  readSavedAssistantProgress,
+  type SavedAssistantProgress,
+} from "../conversations/live-progress.ts";
 import { intermediateResponsesEnabled } from "./intermediate-responses.ts";
 import { isQuestionResolved, recordQuestionNotification, resolveQuestionNotification } from "../chat-notifications/questions.ts";
 import { recordApprovalNotification } from "../chat-notifications/approvals.ts";
@@ -36,6 +40,15 @@ import {
   STREAM_SUPERVISOR_POLL_MS,
 } from "./stream-supervisor.ts";
 import { RUN_HEARTBEAT_INTERVAL_MS } from "./run-liveness.ts";
+import { compactVerificationForTranscript } from "./transcript-evidence.ts";
+import {
+  isConnectionAbort,
+  STREAM_CONNECTION_LOST_MESSAGE,
+  streamReattachDecision,
+} from "./stream-reattach.ts";
+
+/** Most often a running turn rewrites its saved inline tool rows. */
+const TOOL_CHECKPOINT_INTERVAL_MS = 3_000;
 import {
   assessVerification,
   reportWebGrounding,
@@ -295,6 +308,47 @@ function driveSessionEventPump(
       submittedAt: dispatch.submittedAt,
     };
   };
+  // A pump can take over a run that another pump started: Breadboard was
+  // restarted, or the dashboard was stopped under memory pressure, while the
+  // agent kept working. Everything the turn already showed was saved on its
+  // pending answer as it happened. Start from that, or the first new event
+  // overwrites the saved notes and the final write empties the tool list —
+  // the inline messages vanished exactly when someone came back to check.
+  const adoptSavedProgress = () => {
+    if (savedProgressAdopted || !streamRun || session.row.conversation_id === null) return;
+    savedProgressAdopted = true;
+    const clientMessageId = parseRuntimeRunDispatch(streamRun).clientMessageId;
+    if (!clientMessageId) return;
+    let saved: SavedAssistantProgress | null = null;
+    try {
+      saved = readSavedAssistantProgress({ conversationId: session.row.conversation_id, clientMessageId });
+    } catch {
+      return;
+    }
+    if (!saved) return;
+    if (!reasoning.trim() && saved.reasoning) reasoning = saved.reasoning;
+    if (narrationSegments.length === 0) narrationSegments.push(...saved.progressNotes);
+    const known = new Set(toolCalls.map((call) => String(call.toolCallId)));
+    const carried = saved.toolCalls.filter((call) => !known.has(String(call.toolCallId)));
+    if (carried.length) toolCalls.unshift(...carried);
+    if (saved.toolCalls.length || saved.progressNotes.length) sawTurnOutput = true;
+  };
+  const checkpointToolCalls = (now = Date.now()) => {
+    if (!toolCheckpointDirty || persisted || !streamRun || session.row.conversation_id === null) return;
+    toolCheckpointDirty = false;
+    lastToolCheckpointAt = now;
+    try {
+      if (getRuntimeRun(streamRun.id)?.status !== "active") return;
+      persistAssistantProgress({
+        conversationId: session.row.conversation_id,
+        clientMessageId: parseRuntimeRunDispatch(streamRun).clientMessageId ?? "",
+        toolCalls,
+      });
+    } catch {
+      // A busy database gets another chance on the next supervisor tick.
+      toolCheckpointDirty = true;
+    }
+  };
   let assistantMessageId = activeRunReference().messageId;
   let sawTurnOutput = false;
   let lastArtifactEventId = 0;
@@ -315,6 +369,15 @@ function driveSessionEventPump(
   // The clarify question this stream last showed, until it is answered or expires.
   let openClarifyRequestId: string | null = null;
   let lastHeartbeatWrittenAt = 0;
+  // Progress the turn showed before this pump took it over (see
+  // adoptSavedProgress), and the throttle for saving tool rows as they land.
+  let savedProgressAdopted = false;
+  let toolCheckpointDirty = false;
+  let lastToolCheckpointAt = 0;
+  // When the connection to the agent first broke during this turn, while the
+  // pump is trying to attach again (see subscribeAcrossRebinds).
+  let reattachingSince: number | undefined;
+  let reattachNoticeShown = false;
   // Breadboard's pre-dispatch decision that this turn needs verified map data.
   // Read off the durable run rather than recomputed here, so the obligation is
   // fixed before the model has written a word of the answer being judged.
@@ -489,7 +552,11 @@ function driveSessionEventPump(
         const payload = event.payload as { code?: string; message?: string; recoverable?: boolean } | undefined;
         if (payload?.message) failure = { code: payload.code ?? "runtime_error", message: payload.message, recoverable: payload.recoverable };
       }
-      sink.emit(encoder.encode(encodeSseEvent(event.type === "done" && goalContinues ? { ...event, goalContinues: true } : event)));
+      // Viewers get command output as an excerpt; the saved answer keeps it all.
+      const viewed = event.type === "verification.updated"
+        ? { ...event, payload: compactVerificationForTranscript(event.payload) }
+        : event;
+      sink.emit(encoder.encode(encodeSseEvent(viewed.type === "done" && goalContinues ? { ...viewed, goalContinues: true } : viewed)));
       // The turn is complete even while the upstream iterator is unwinding.
       // Retire its replay buffer now so a quick spoken follow-up cannot attach
       // to the previous answer. The pump still owns its asynchronous cleanup.
@@ -567,6 +634,9 @@ function driveSessionEventPump(
         lastHeartbeatWrittenAt = now;
         touchRuntimeRunHeartbeat(streamRun.id);
       }
+      // Tool rows are saved at most every few seconds: a long turn runs
+      // hundreds of tools, and rewriting the whole list per tool is waste.
+      if (now - lastToolCheckpointAt >= TOOL_CHECKPOINT_INTERVAL_MS) checkpointToolCalls(now);
       const decision = streamSupervisorDecision({
         boundIdentity,
         currentIdentity: refreshed ? runtimeIdentityKey(refreshed) : null,
@@ -679,6 +749,9 @@ function driveSessionEventPump(
         event: CompletedToolEvent,
         audit = true,
       ) => {
+        // A reattached stream reports the turn's finished tools again, and a
+        // pump that took the run over already carries the saved ones.
+        if (toolCalls.some((call) => call.toolCallId === event.payload.toolCallId)) return;
         if (streamRun) {
           associateArtifactToolCall(
             streamRun.id,
@@ -686,6 +759,7 @@ function driveSessionEventPump(
             event.payload.toolCallId,
           );
         }
+        toolCheckpointDirty = true;
         toolCalls.push({
           toolCallId: event.payload.toolCallId,
           toolName: event.payload.toolName,
@@ -820,6 +894,9 @@ function driveSessionEventPump(
           lostRunOwnership = true;
           return;
         }
+        // A pump that ends a run it took over without hearing a single event
+        // still owes the answer everything the turn already showed.
+        adoptSavedProgress();
         persisted = true;
         finalStatus = status;
         setRuntimeStatus(session.row.id, status);
@@ -1046,7 +1123,9 @@ function driveSessionEventPump(
     // below stay unaware of the switch; accumulated answer text and tool
     // evidence carry across because the abandoned session contributed none.
     async function* subscribeAcrossRebinds() {
+      let reattachAttempts = 0;
       while (true) {
+        const attachedAt = Date.now();
         try {
           yield* runtime.streamSession(
             {
@@ -1062,8 +1141,73 @@ function driveSessionEventPump(
           );
         } catch (error) {
           // An abort raised to hand over to the replacement is control flow,
-          // not failure. Anything else is a real stream error.
-          if (!pendingRebind) throw error;
+          // not failure.
+          if (!pendingRebind) {
+            // The agent answering since the last attempt ends that outage.
+            if (lastRuntimeEventAt > attachedAt) {
+              reattachingSince = undefined;
+              reattachAttempts = 0;
+            }
+            const decision = streamReattachDecision({
+              ownAbort: runtimeSubscription.signal.aborted,
+              supervisorTimedOut: silentStreamTimedOut,
+              persisted,
+              runActive: Boolean(streamRun && getRuntimeRun(streamRun.id)?.status === "active"),
+              submitted: activeRunReference().submitted === true,
+              resourceFailure: Boolean(runtimeStartupResourceFailure(error)),
+              outageStartedAt: reattachingSince,
+              attempts: reattachAttempts,
+              now: Date.now(),
+            });
+            // Anything else is a real stream error.
+            if (!decision.reattach) throw error;
+            if (reattachingSince === undefined) {
+              recordAuditEvent({
+                eventType: "session.stream_reattaching",
+                runtimeSessionId: session.row.id,
+                userId: session.row.user_id,
+                gardenId: session.row.garden_id,
+                payload: {
+                  runId: streamRun?.id,
+                  reason: error instanceof Error ? error.name : typeof error,
+                },
+              });
+            }
+            reattachingSince = decision.outageStartedAt;
+            reattachAttempts += 1;
+            // Shown straight to viewers, never yielded as a runtime event:
+            // the inactivity limit must keep counting while nothing arrives.
+            if (!reattachNoticeShown) {
+              reattachNoticeShown = true;
+              emit({
+                type: "reasoning.status",
+                sessionId: session.hermesSessionId,
+                timestamp: new Date().toISOString(),
+                // Label only: a detail would replace the Thinking text the
+                // viewer already has.
+                payload: { label: "Reconnecting to the agent" },
+              });
+            }
+            const waitSignal = runtimeSubscription.signal;
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, decision.delayMs);
+              timer.unref?.();
+              waitSignal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+            });
+            // Stop, a supervisor timeout or a rebind landed during the wait.
+            if (silentStreamTimedOut || persisted) return;
+            if (!pendingRebind) {
+              // Its in-memory identity may not have survived a restart.
+              const refreshed = currentRuntimeIdentity(session.row.id);
+              if (refreshed) {
+                session = refreshed;
+                boundIdentity = runtimeIdentityKey(session);
+                runtime = getAgentRuntimeByKind(session.runtimeKind);
+              }
+              runtimeSubscription = new AbortController();
+              continue;
+            }
+          }
         }
         if (!pendingRebind) return;
         session = pendingRebind;
@@ -1147,6 +1291,7 @@ function driveSessionEventPump(
           // to the previous turn. Dropping them prevents an edit/new send from
           // completing empty while its real generation continues orphaned.
           if (!streamRun) continue;
+          adoptSavedProgress();
 
           // Save live metadata for headless turns and viewers opening mid-run.
           // Never update a terminal row or allow a late event to revive a stop.
@@ -1536,14 +1681,19 @@ function driveSessionEventPump(
         finalStatus = "failed";
         emitStableAnswer();
         const resourceFailure = runtimeStartupResourceFailure(error);
-        emit({
+        // The supervisor already told the viewer why it stopped the turn; the
+        // abort it raised to do so must not replace that with its own text.
+        if (!silentStreamTimedOut) emit({
           type: "error",
           sessionId: session.hermesSessionId,
           timestamp: new Date().toISOString(),
           payload: {
-            code: resourceFailure?.code ?? "stream_error",
+            code: resourceFailure?.code ?? (reattachingSince !== undefined || isConnectionAbort(error)
+              ? "runtime_connection_lost" : "stream_error"),
             message:
-              resourceFailure?.message ?? explainFailure(error, "The answer stream failed."),
+              resourceFailure?.message ?? (isConnectionAbort(error)
+                ? STREAM_CONNECTION_LOST_MESSAGE
+                : explainFailure(error, "The answer stream failed.")),
             recoverable: !resourceFailure,
           },
         });

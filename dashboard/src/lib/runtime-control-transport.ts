@@ -49,7 +49,7 @@ function boundedFetch(
         dispatcher,
       });
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
       let candidate: unknown = error;
       let code: string | null = null;
       let bytesWritten: number | null = null;

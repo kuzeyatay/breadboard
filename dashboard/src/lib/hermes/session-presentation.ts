@@ -27,6 +27,8 @@ import {
 } from "../humanizer/review.ts";
 import { normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
 import { modelVerification } from "./evidence.ts";
+import { compactVerificationForTranscript } from "./transcript-evidence.ts";
+import { explainFailure } from "../failure-explanations.ts";
 import { memoryUpdatedClientMessageIdsForSession } from "./memory-evidence.ts";
 import { getRuntimeSessionByConversation } from "./runtime-store.ts";
 import {
@@ -412,7 +414,8 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
       // rewritten afterwards is a different set of sentences, and letting it
       // inherit "verified" would be a claim nobody checked — so a derived
       // version carries none, and switching back to the original restores it.
-      verification,
+      // Command output is cut to an excerpt for the view; the row keeps it all.
+      verification: compactVerificationForTranscript(verification),
       ...(contentVersions.versions.length > 1
         ? { contentVersions: presentMessageVersions(contentVersions) }
         : {}),
@@ -430,7 +433,7 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
       failed: presented.status === "failed",
       ...(presented.role === "assistant" && presented.status === "failed" &&
         (typeof metadata.error === "string" || typeof metadata.runtimeError === "string")
-        ? { runtimeError: typeof metadata.error === "string" ? metadata.error : metadata.runtimeError as string }
+        ? { runtimeError: explainFailure(typeof metadata.error === "string" ? metadata.error : metadata.runtimeError as string) }
         : {}),
       interrupted: presented.status === "aborted" && !recoveringPreDispatch,
       ...(presented.role === "assistant" && recoveringPreDispatch

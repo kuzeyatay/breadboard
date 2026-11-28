@@ -240,7 +240,9 @@ test("the browser watchdog reports first so the server bound is looser", async (
 
 test("resource admission failures cross the SSE boundary as terminal structured errors", () => {
   assert.match(eventStream, /runtimeStartupResourceFailure\(error\)/);
-  assert.match(eventStream, /code: resourceFailure\?\.code \?\? "stream_error"/);
+  // A resource failure keeps its own code; a dropped agent connection is named
+  // as one, so recovery can tell it from a real stream error.
+  assert.match(eventStream, /code: resourceFailure\?\.code \?\? \(reattachingSince !== undefined \|\| isConnectionAbort\(error\)\s*\? "runtime_connection_lost" : "stream_error"\)/);
   assert.match(eventStream, /recoverable: !resourceFailure/);
 });
 

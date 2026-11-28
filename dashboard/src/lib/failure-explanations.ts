@@ -71,7 +71,7 @@ const RAW_PATTERNS: ReadonlyArray<[RegExp, FailureKind]> = [
   [/interrupted before it (?:finished|could finish)|runtime stopped before returning a result|runtime_run_abandoned/i, "turn_interrupted"],
   [/agent runtime is unavailable|Breadboard tool service is unavailable|hermes.*(?:unavailable|not running)|Runtime job control is unavailable/i, "runtime_unreachable"],
   [/\b(?:timed? ?out|ETIMEDOUT|TimeoutError|operation was aborted due to timeout|deadline exceeded)\b/i, "timeout"],
-  [/^(?:terminated|network error|ERR_INCOMPLETE_CHUNKED_ENCODING|BodyStreamBuffer was aborted|The network connection was lost\.?|socket hang up|ECONNRESET|premature close)$/i, "stream_cut"],
+  [/^(?:terminated|network error|ERR_INCOMPLETE_CHUNKED_ENCODING|BodyStreamBuffer was aborted|(?:This|The) operation was aborted\.?|The network connection was lost\.?|socket hang up|ECONNRESET|premature close)$/i, "stream_cut"],
   [/^(?:Failed to fetch|fetch failed|Load failed|NetworkError when attempting to fetch resource\.?|ECONNREFUSED.*|connect ECONNREFUSED.*|net::ERR_CONNECTION_REFUSED)$/i, "server_unreachable"],
   [/Unexpected token '?<'?|is not valid JSON|Unexpected end of JSON input|<!DOCTYPE/i, "html_instead_of_json"],
   [/^(?:Internal server error|Bad gateway)\.?$/i, "server_error"],

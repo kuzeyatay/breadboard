@@ -212,6 +212,7 @@ test("the session event pump saves progress and emits positions for replay over 
     getRuntimeRun: () => ({ status: "active" }),
     parseRuntimeRunDispatch: () => ({ clientMessageId: turn.clientMessageId }),
     hydrateGardenGrounding: () => {}, hydrateProductSearch: () => {}, clearDispatchDeadline: () => {},
+    adoptSavedProgress: () => {},
     emit: event => emitted.push(structuredClone(event)),
     emitArtifactEvents: () => {}, emitAgentLaunchRequests: () => {},
   }, `let sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop;

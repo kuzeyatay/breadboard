@@ -98,7 +98,7 @@ test('terminal API frames retire the viewer immediately while normal speech stay
   const compiled=ts.transpileModule('const emit='+initializer+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   for(const type of ['assistant.voice.delta','done','cancelled']){
     const calls=[];
-    const invoke=new Function('sink','encoder','encodeSseEvent',`let failure;${compiled};return emit;`)({emit:()=>calls.push('emit'),close:()=>calls.push('close')},new TextEncoder(),JSON.stringify);
+    const invoke=new Function('sink','encoder','encodeSseEvent',`let failure, goalContinues=false;${compiled};return emit;`)({emit:()=>calls.push('emit'),close:()=>calls.push('close')},new TextEncoder(),JSON.stringify);
     invoke({type});
     assert.deepEqual(calls,type==='assistant.voice.delta'?['emit']:['emit','close']);
   }

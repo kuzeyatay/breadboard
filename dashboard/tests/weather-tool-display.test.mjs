@@ -66,10 +66,10 @@ test('the successful event-pump branch emits and persists the same materialized 
   }
   visit(tree);assert.ok(body);
   const context={assistantText:answer,evidence:[evidence()],appendWeatherToolDisplays,sawTurnOutput:true,streamRun:null,
-    event:{type:'session.status',payload:{status:'idle'}},session:{hermesSessionId:'test'},
+    event:{type:'session.status',payload:{status:'idle'}},session:{hermesSessionId:'test',row:{surface:'dashboard_terminal',conversation_id:null}},
     emitArtifactEvents(){},emitAgentLaunchRequests(){},emit(){},
     assessVerification(){return {};},geographicGroundingRequired(){return false;},webGroundingAppliesToCompletion(){return false;},
-    externalAgentsForTurn(){return [];},researchExhaustionForTurn(){},researchCoverageForTurn(){},capabilitiesForTurn(){}};
+    externalAgentsForTurn(){return [];},answerModel:undefined,usedFallback:false,readerClarityTurn(){},reviseForReader(){},db:null,getRuntimeRun(){return null;},publishProducedFilesForTurn(){},parseRuntimeRunDispatch(){return {};},researchExhaustionForTurn(){},researchCoverageForTurn(){},capabilitiesForTurn(){}};
   const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
   const run=new AsyncFunction(...Object.keys(context),`const captured={};function emitStableAnswer(){captured.emitted=assistantText;}function finalize(status){captured.saved=assistantText;captured.status=status;}for(let once=0;once<1;once++)${ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText}return captured;`);
   const captured=await run(...Object.values(context));

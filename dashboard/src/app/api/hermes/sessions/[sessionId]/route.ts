@@ -19,6 +19,7 @@ import {
 } from "@/lib/conversations/store.ts";
 import { HERMES_SURFACES, type HermesSurface } from "@/lib/hermes/config.ts";
 import { presentHermesSessionDetail } from "@/lib/hermes/session-presentation.ts";
+import { reconcileOrphanedPendingReplies } from "@/lib/conversations/orphaned-replies.ts";
 import { isChatHighlight } from "@/lib/conversations/highlights.ts";
 import { authorizeGardenAccess } from "@/lib/hermes/session-service.ts";
 import {
@@ -65,6 +66,13 @@ export async function GET(
     await reconcileMaxResearchConversation(userId, conversation.id);
     await reconcileVibeTradingConversation(userId, conversation.id);
     await settleDelegatedWork(userId, conversation.id, true);
+    // A reply reserved just before a restart has no owner left. Settle it
+    // before presenting, or the chat shows "Thinking" for good.
+    try {
+      reconcileOrphanedPendingReplies({ conversationId: conversation.id });
+    } catch (error) {
+      console.error("[conversations] orphaned reply reconcile failed", error);
+    }
     return NextResponse.json({ session: presentHermesSessionDetail(conversation) });
   } catch (error) {
     return apiErrorResponse(error);

@@ -1396,7 +1396,7 @@ async function runtimeJobRequest(
     });
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), timeoutMs);
   try {
     const response = await runtimeControlTransports().job(`${target.origin}${path}`, {
       method,
@@ -1452,7 +1452,7 @@ async function runtimeLearnRecoveryRequest(
   const target = endpoint(env);
   if (!target) throw runtimeUnavailableError();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CONTROL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), CONTROL_TIMEOUT_MS);
   try {
     const response = await runtimeControlTransports().job(
       `${target.origin}/v1/internal/jobs/learn-recovery`,
@@ -1671,7 +1671,7 @@ export async function uploadRuntimeJobInput(
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), JOB_INPUT_UPLOAD_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), JOB_INPUT_UPLOAD_TIMEOUT_MS);
   try {
     const response = await runtimeControlTransports().job(
       `${target.origin}/v1/job-inputs/${reservation.uploadId}`,
@@ -1737,7 +1737,7 @@ export async function abandonRuntimeJobInput(
   const target = endpoint(env);
   if (!target) throw runtimeUnavailableError();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CONTROL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), CONTROL_TIMEOUT_MS);
   try {
     const response = await runtimeControlTransports().job(
       `${target.origin}/v1/job-inputs/${uploadId}/abandon`,
@@ -2158,7 +2158,7 @@ async function control<T>(
   // supported workflow; services launched by `npm run dev` remain external.
   if (!target) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), timeoutMs);
   try {
     const response = await runtimeControlTransports().service(`${target.origin}${path}`, {
       method: "POST",
@@ -2197,7 +2197,7 @@ async function serviceLeaseControlTimeoutMs(
   const target = endpoint(env);
   if (!target) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), STATUS_CONTROL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), STATUS_CONTROL_TIMEOUT_MS);
   try {
     const response = await runtimeControlTransports().service(
       `${target.origin}/v1/services/${serviceId}/lease-contract`,
@@ -2258,7 +2258,7 @@ export async function readSupervisedServiceSnapshots(
   if (!target) return null;
   const controller = new AbortController();
   const timer = setTimeout(
-    () => controller.abort(),
+    () => controller.abort(runtimeControlTimeout()),
     Math.min(CONTROL_TIMEOUT_MS, 5_000),
   );
   try {
@@ -2335,6 +2335,16 @@ export interface AcquireServiceLeaseOptions {
    * on its own; the lease it may eventually grant expires unused.
    */
   readonly timeoutMs?: number;
+}
+
+/**
+ * A control request that outlives its deadline is a timeout, not a cancel.
+ * A bare `abort()` surfaced as "This operation was aborted", which callers
+ * (the chat event pump among them) could not tell apart from a deliberate
+ * stop, and which reached people verbatim as a failed answer.
+ */
+function runtimeControlTimeout(): DOMException {
+  return new DOMException("Breadboard's Runtime control request timed out.", "TimeoutError");
 }
 
 export async function acquireServiceLease(

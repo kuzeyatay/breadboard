@@ -12,6 +12,7 @@
 // in neither an answer nor a failure is the bug this module exists to remove.
 
 import { failAssistantMessage } from "../conversations/store.ts";
+import { reconcileOrphanedPendingReplies } from "../conversations/orphaned-replies.ts";
 import { startSessionEventPump } from "./event-stream.ts";
 import { isRuntimeRunAbandoned } from "./run-liveness.ts";
 import {
@@ -116,5 +117,13 @@ export function resumeAbandonedRuntimeRuns(now = Date.now()): number {
       reclaimAbandonedRun(run);
     }
   }
-  return resumed + resumePendingTaskRecoveries();
+  // Reservations whose dispatcher died before creating a run have no run row
+  // for the loop above to find.
+  let settled = 0;
+  try {
+    settled = reconcileOrphanedPendingReplies();
+  } catch {
+    // A busy database gets the next recovery pass.
+  }
+  return resumed + settled + resumePendingTaskRecoveries();
 }
