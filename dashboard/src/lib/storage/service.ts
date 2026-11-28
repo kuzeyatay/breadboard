@@ -18,6 +18,8 @@ import { readStorageCompaction, requestStorageCompaction } from "./compaction-st
 import { WorkspaceStorageWorker, enqueueWorkspaceCandidate, workspaceStorageStatus, collectWorkspaceStorage } from "./workspace-storage.ts";
 import { ColdFileScan, ColdFileWorker, coldFileStatus, enqueueColdFile } from "./cold-files.ts";
 
+/** Per idle tick; the desktop gives each tick request 10 s. */
+const VECTOR_FILL_BUDGET_MS = 6_000;
 const state = globalThis as typeof globalThis & { breadboardStorageScanner?: StorageScanner; breadboardImmutableWorker?: ImmutableFileWorker; breadboardColdWorker?: ColdPayloadWorker; breadboardWorkspaceWorker?: WorkspaceStorageWorker; breadboardColdFileWorker?: ColdFileWorker; breadboardColdFileScan?: ColdFileScan; breadboardStoragePhase?: number; breadboardStorageGarden?: number };
 const workspaceScanState = globalThis as typeof globalThis & { breadboardWorkspaceScanner?: StorageScanner };
 
@@ -213,6 +215,13 @@ export async function runStorageMaintenance(input: { action: "tick" | "clean" | 
       db.prepare("UPDATE storage_settings SET inventory=? WHERE id=1").run(JSON.stringify(inventory));
       result.continueSoon ||= !inventory.complete;
       if (inventory.complete) saveChatUsage(db, chats);
+    }
+    // Garden search vectors are filled only in idle ticks: a few seconds of
+    // CPU each, aborted as soon as the user returns (retrieval-vector-fill.ts).
+    if (input.action === "tick" && result.housekeepingAllowed && !input.signal?.aborted) {
+      const { fillRetrievalVectorsSlice } = await import("../retrieval-vector-fill.ts");
+      const vectors = await fillRetrievalVectorsSlice({ budgetMs: VECTOR_FILL_BUDGET_MS, signal: input.signal });
+      if (vectors && vectors.remaining > 0 && vectors.embedded > 0) result.continueSoon = true;
     }
     return result;
   } catch (error) {

@@ -101,3 +101,49 @@ test("an earlier question like this one brings the page its answer cited", async
   const links = pastQuestionLinks({ query: "What's the definition of a hyperplane", gardenSlug: "math", topology, database });
   assert.deepEqual(links.map((link) => [link.relPath, link.typed]), [["notes/normals.md", true]]);
 });
+
+test("another Garden's passage also earns a place by meaning, and only by a close one", async () => {
+  const { fillMissingEmbeddings, indexRetrievalGarden, storedVector } = await import("../src/lib/semantic-retrieval.ts");
+  page("signals", "fourier", "Fourier series", "A periodic signal is a sum of sinusoids.");
+  page("circuits", "rolloff", "Single-pole roll-off", "Above the pole the response decreases twenty decibels per decade.");
+  page("circuits", "mirror", "Current mirrors", "Matched transistors copy a reference current.");
+  const database = createEphemeralRetrievalDatabase();
+  const [signals, circuits] = await Promise.all(["signals", "circuits"].map((slug) => lazyRetrievalGarden(content, { slug, name: slug })));
+  await indexRetrievalGarden({ garden: circuits, database, embeddingProvider: null });
+  // A stand-in model: the roll-off passage and the question share a direction.
+  const provider = {
+    model: "fake-local",
+    embed: async (texts) => texts.map((text) => (/decibels|weaken/u.test(text) ? [1, 0.1] : [0.1, 1])),
+  };
+  const filled = await fillMissingEmbeddings({ provider, budgetMs: 5_000, database });
+  assert.ok(filled.embedded >= 2);
+  assert.equal(filled.remaining, 0);
+  const question = "why does the output weaken past the corner";
+  const others = [otherGarden("circuits")];
+
+  const keywordOnly = await retrieveAcrossGardens({ query: question, primary: [signals], others, database, embeddingProvider: null });
+  assert.deepEqual(keywordOnly.chunks.slice(keywordOnly.primaryCount), [], "no shared word, so keyword search adds nothing");
+
+  const byMeaning = await retrieveAcrossGardens({ query: question, primary: [signals], others, database, embeddingProvider: provider });
+  assert.deepEqual(byMeaning.chunks.slice(byMeaning.primaryCount).map((chunk) => chunk.pageTitle), ["Single-pole roll-off"],
+    "the close passage is added; the unrelated one (cosine 0.2) is not");
+  const added = byMeaning.chunks[byMeaning.primaryCount];
+  assert.ok(storedVector(added.contentHash, "fake-local", database) instanceof Float32Array, "vectors are stored as raw float32");
+});
+
+test("old JSON vectors stay readable and are rewritten as float32 in the background", async () => {
+  const { decodeVector, ensureSemanticRetrievalSchema, fillMissingEmbeddings, storedVector } = await import("../src/lib/semantic-retrieval.ts");
+  const database = createEphemeralRetrievalDatabase();
+  // The table as written before vectors had a float32 column.
+  database.exec("CREATE TABLE semantic_embedding_cache (content_hash TEXT NOT NULL, model TEXT NOT NULL, vector_json TEXT NOT NULL, dimensions INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(content_hash, model))");
+  database.prepare("INSERT INTO semantic_embedding_cache (content_hash, model, vector_json, dimensions, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run("legacy", "fake-local", JSON.stringify([0.25, -0.5, 1]), 3, new Date().toISOString());
+  ensureSemanticRetrievalSchema(database);
+  assert.deepEqual([...storedVector("legacy", "fake-local", database)], [0.25, -0.5, 1]);
+  const result = await fillMissingEmbeddings({ provider: { model: "fake-local", embed: async () => [] }, budgetMs: 1_000, database });
+  assert.equal(result.converted, 1);
+  const row = database.prepare("SELECT vector_json, vector_blob FROM semantic_embedding_cache WHERE content_hash = 'legacy'").get();
+  assert.equal(row.vector_json, "");
+  assert.equal(row.vector_blob.byteLength, 12, "three float32 values");
+  assert.deepEqual([...decodeVector(row)], [0.25, -0.5, 1]);
+});

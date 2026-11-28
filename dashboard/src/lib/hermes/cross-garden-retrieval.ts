@@ -1,5 +1,7 @@
 import db from "../db.ts";
 import {
+  cosineSimilarity,
+  embeddingProviderFromEnv,
   formatRetrievedEvidence,
   indexedFingerprint,
   indexedPageChunks,
@@ -7,7 +9,9 @@ import {
   queryTermWeights,
   queryTokens,
   retrieveGraphRag,
+  storedVector,
   tokenOverlap,
+  type EmbeddingProvider,
   type RankedRetrievalChunk,
   type RetrievalGarden,
 } from "../semantic-retrieval.ts";
@@ -29,6 +33,40 @@ const FOCUSED_MIN_COVERAGE = 0.5;
 // weight. Measured on 24 questions over 8 Gardens (2026-11-17): searching every
 // Garden as one pool let Telecom's "Work" and "Internet Architecture" pages
 // push the right in-Garden answers out.
+
+/**
+ * Another Garden's passage also earns a place when it means what was asked,
+ * without sharing the rarest word: "why does the gain fall off at 20 dB per
+ * decade" finds "Single-Pole Roll-Off". Measured on 18 questions over 5
+ * Gardens (2026-11-28): 0.8 found the most answers (15 vs 13 keyword-only,
+ * cross-Garden 6/8 vs 4/8) without adding off-topic passages; 0.7 lost one.
+ */
+const OTHER_GARDEN_MIN_COSINE = 0.8;
+
+/** The question is embedded once per turn; past this the turn goes keyword-only. */
+const QUERY_EMBED_TIMEOUT_MS = 4_000;
+
+/**
+ * The question's embedder for one turn, or null when no Garden has vectors
+ * yet (a new install, before idle maintenance has filled any): then there is
+ * nothing to compare against and no reason to wait on the model.
+ */
+function turnEmbedder(database: Database): EmbeddingProvider | null {
+  const base = embeddingProviderFromEnv(QUERY_EMBED_TIMEOUT_MS);
+  if (!base) return null;
+  const any = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'semantic_embedding_cache'").get()
+    && database.prepare("SELECT 1 FROM semantic_embedding_cache WHERE model = ? LIMIT 1").get(base.model);
+  if (!any) return null;
+  const seen = new Map<string, Promise<number[][]>>();
+  return {
+    model: base.model,
+    embed(texts) {
+      const key = texts.join("\u0000");
+      if (!seen.has(key)) seen.set(key, base.embed(texts));
+      return seen.get(key)!;
+    },
+  };
+}
 
 let refreshQueue: Promise<unknown> = Promise.resolve();
 const lastChecked = new Map<string, number>();
@@ -176,8 +214,11 @@ export async function retrieveAcrossGardens(input: {
   database?: Database;
   maxChunks?: number;
   contextBudget?: number;
+  /** The question's embedder. Defaults to the local model once any vectors exist; null is keyword-only. */
+  embeddingProvider?: EmbeddingProvider | null;
 }): Promise<CrossGardenRetrieval> {
   const database = input.database ?? db;
+  const embedder = input.embeddingProvider === undefined ? turnEmbedder(database) : input.embeddingProvider;
   const ready: RetrievalGarden[] = input.others.flatMap((garden) => {
     refreshLater(garden, database);
     const stored = indexedFingerprint(database, garden.slug);
@@ -185,7 +226,7 @@ export async function retrieveAcrossGardens(input: {
     return stored === undefined ? [] : [{ slug: garden.slug, name: garden.name, rootPath: garden.rootPath, fingerprint: stored }];
   });
   const search = (gardens: RetrievalGarden[], maxChunks: number, contextBudget: number) => gardens.length
-    ? retrieveGraphRag({ query: input.query, gardens, database, embeddingProvider: null, indexEmbeddings: false, maxChunks, contextBudget })
+    ? retrieveGraphRag({ query: input.query, gardens, database, embeddingProvider: embedder, indexEmbeddings: false, maxChunks, contextBudget })
     : Promise.resolve(null);
   const primary = await search(input.primary, input.maxChunks ?? 8, input.contextBudget ?? 14_000);
   const other = await search(ready, 6, 8_000);
@@ -196,8 +237,18 @@ export async function retrieveAcrossGardens(input: {
   const mentions = (chunk: RankedRetrievalChunk, term: string | undefined) =>
     term !== undefined && tokenOverlap(new Map([[term, 1]]), text(chunk)) > 0;
   const primaryChunks = (primary?.chunks ?? []) as RankedRetrievalChunk[];
+  // The question's vector, when this turn searched by meaning at all. It is
+  // already computed (the embedder caches it), so this costs no model call.
+  const queryVector = embedder && other?.semanticUsed
+    ? await embedder.embed([input.query]).then(([vector]) => vector, () => undefined)
+    : undefined;
+  const means = (chunk: RankedRetrievalChunk) => {
+    if (!queryVector || !embedder) return false;
+    const vector = storedVector(chunk.contentHash, embedder.model, database);
+    return vector !== null && cosineSimilarity(queryVector, vector) >= OTHER_GARDEN_MIN_COSINE;
+  };
   const otherChunks = ((other?.chunks ?? []) as RankedRetrievalChunk[])
-    .filter((chunk) => mentions(chunk, rarest) && tokenOverlap(weights, text(chunk)) >= FOCUSED_MIN_COVERAGE)
+    .filter((chunk) => (mentions(chunk, rarest) && tokenOverlap(weights, text(chunk)) >= FOCUSED_MIN_COVERAGE) || means(chunk))
     .slice(0, OTHER_GARDEN_CHUNKS);
   const chunks = [...primaryChunks, ...otherChunks];
   return {

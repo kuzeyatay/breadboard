@@ -221,6 +221,41 @@ export function ensureSemanticRetrievalSchema(database: SqliteDatabase = db): vo
       tokenize='unicode61 remove_diacritics 2'
     );
   `);
+  // Vectors are stored as raw float32 (1.5 KB for 384 dimensions) instead of
+  // JSON text (~7.5 KB). Rows written before this column keep their JSON until
+  // the background fill converts them; readers accept either.
+  const columns = database.prepare('PRAGMA table_info(semantic_embedding_cache)').all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === 'vector_blob')) {
+    database.exec('ALTER TABLE semantic_embedding_cache ADD COLUMN vector_blob BLOB');
+  }
+}
+
+/** A vector as the raw little-endian float32 bytes stored in `vector_blob`. */
+export function encodeVector(vector: readonly number[]): Buffer {
+  const floats = Float32Array.from(vector);
+  return Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength);
+}
+
+/** A stored vector, from whichever column holds it. */
+export function decodeVector(row: { vector_blob?: Uint8Array | null; vector_json?: string | null }): ArrayLike<number> {
+  const blob = row.vector_blob;
+  if (blob && blob.byteLength >= 4) {
+    // Copy: a Buffer from SQLite may share a pool and need not be 4-byte aligned.
+    const bytes = new Uint8Array(blob.byteLength - (blob.byteLength % 4));
+    bytes.set(blob.subarray(0, bytes.byteLength));
+    return new Float32Array(bytes.buffer);
+  }
+  return row.vector_json ? JSON.parse(row.vector_json) as number[] : [];
+}
+
+/** The cached vector for one passage, or null when it has none in this model. */
+export function storedVector(contentHash: string, model: string, database: SqliteDatabase = db): ArrayLike<number> | null {
+  const row = database.prepare(
+    'SELECT vector_json, vector_blob FROM semantic_embedding_cache WHERE content_hash = ? AND model = ?',
+  ).get(contentHash, model) as { vector_json: string; vector_blob: Uint8Array | null } | undefined;
+  if (!row) return null;
+  const vector = decodeVector(row);
+  return vector.length ? vector : null;
 }
 
 /**
@@ -554,11 +589,7 @@ async function cacheMissingEmbeddings(
   const missing = chunks
     .filter((chunk) => !existing.get(chunk.contentHash, provider.model))
     .slice(0, EMBED_CHUNKS_PER_PASS);
-  const insert = database.prepare(`
-    INSERT OR REPLACE INTO semantic_embedding_cache
-      (content_hash, model, vector_json, dimensions, created_at)
-    VALUES (?, ?, ?, ?, ?)
-  `);
+  const insert = insertVectorStatement(database);
   const deadline = Date.now() + EMBED_BUDGET_MS;
   for (let index = 0; index < missing.length; index += 32) {
     if (Date.now() > deadline) break;
@@ -571,7 +602,7 @@ async function cacheMissingEmbeddings(
         insert.run(
           batch[vectorIndex].contentHash,
           provider.model,
-          JSON.stringify(vector),
+          encodeVector(vector),
           vector.length,
           new Date().toISOString(),
         );
@@ -579,6 +610,89 @@ async function cacheMissingEmbeddings(
     });
     transaction();
   }
+}
+
+function insertVectorStatement(database: SqliteDatabase) {
+  return database.prepare(`
+    INSERT OR REPLACE INTO semantic_embedding_cache
+      (content_hash, model, vector_json, vector_blob, dimensions, created_at)
+    VALUES (?, ?, '', ?, ?, ?)
+  `);
+}
+
+/** Passages embedded per batch by the background fill: about a second of CPU. */
+const FILL_BATCH = 16;
+/** JSON vectors rewritten as float32 per background slice. */
+const CONVERT_BATCH = 500;
+
+export interface VectorFillResult {
+  embedded: number;
+  converted: number;
+  /** Passages still without a vector in this model, after this slice. */
+  remaining: number;
+}
+
+/**
+ * Give every indexed passage of every Garden a vector, a little at a time and
+ * never on a chat turn. Runs in idle maintenance slices: each call converts a
+ * batch of old JSON vectors to float32, then embeds missing passages until
+ * `budgetMs` is spent or `signal` aborts (the user came back). Embedding
+ * failures end the slice quietly; the next idle slice retries.
+ */
+export async function fillMissingEmbeddings(input: {
+  provider: EmbeddingProvider;
+  budgetMs: number;
+  signal?: AbortSignal;
+  database?: SqliteDatabase;
+}): Promise<VectorFillResult> {
+  const database = input.database ?? db;
+  ensureSemanticRetrievalSchema(database);
+  const deadline = Date.now() + input.budgetMs;
+  const legacy = database.prepare(`
+    SELECT rowid, vector_json FROM semantic_embedding_cache
+    WHERE vector_blob IS NULL AND vector_json <> '' LIMIT ?
+  `).all(CONVERT_BATCH) as Array<{ rowid: number; vector_json: string }>;
+  const convert = database.prepare("UPDATE semantic_embedding_cache SET vector_blob = ?, vector_json = '' WHERE rowid = ?");
+  database.transaction(() => {
+    for (const row of legacy) {
+      const vector = JSON.parse(row.vector_json) as number[];
+      if (Array.isArray(vector) && vector.length) convert.run(encodeVector(vector), row.rowid);
+    }
+  })();
+  const missingCount = () => (database.prepare(`
+    SELECT count(DISTINCT c.content_hash) AS n FROM semantic_chunks c
+    LEFT JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
+    WHERE e.content_hash IS NULL
+  `).get(input.provider.model) as { n: number }).n;
+  const nextMissing = database.prepare(`
+    SELECT c.content_hash, min(c.content) AS content FROM semantic_chunks c
+    LEFT JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
+    WHERE e.content_hash IS NULL
+    GROUP BY c.content_hash
+    LIMIT ?
+  `);
+  const insert = insertVectorStatement(database);
+  let embedded = 0;
+  while (Date.now() < deadline && !input.signal?.aborted) {
+    const batch = nextMissing.all(input.provider.model, FILL_BATCH) as Array<{ content_hash: string; content: string }>;
+    if (!batch.length) break;
+    let vectors: number[][];
+    try {
+      vectors = await input.provider.embed(batch.map((row) => row.content));
+    } catch {
+      break;
+    }
+    if (input.signal?.aborted) break;
+    const now = new Date().toISOString();
+    database.transaction(() => {
+      batch.forEach((row, index) => {
+        const vector = vectors[index];
+        if (Array.isArray(vector) && vector.length) insert.run(row.content_hash, input.provider.model, encodeVector(vector), vector.length, now);
+      });
+    })();
+    embedded += batch.length;
+  }
+  return { embedded, converted: legacy.length, remaining: missingCount() };
 }
 
 export async function indexRetrievalGarden(input: {
@@ -732,7 +846,7 @@ function queryWordWeights(database: SqliteDatabase, query: string, gardenSlugs: 
   return weights;
 }
 
-function cosineSimilarity(left: number[], right: number[]): number {
+export function cosineSimilarity(left: ArrayLike<number>, right: ArrayLike<number>): number {
   if (left.length === 0 || left.length !== right.length) return 0;
   let dot = 0;
   let leftNorm = 0;
@@ -870,15 +984,16 @@ export async function retrieveGraphRag(input: {
       // Stream only available vectors, then fetch the winning passages.
       const placeholders = gardenSlugs.map(() => '?').join(', ');
       const candidates = database.prepare(`
-        SELECT c.id, e.vector_json
+        SELECT c.id, e.vector_json, e.vector_blob
         FROM semantic_chunks c
         JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
         WHERE c.garden_slug IN (${placeholders})
-      `).iterate(provider.model, ...gardenSlugs) as Iterable<{ id: string; vector_json: string }>;
+      `).iterate(provider.model, ...gardenSlugs) as Iterable<{ id: string; vector_json: string; vector_blob: Uint8Array | null }>;
       const best: Array<{ id: string; score: number }> = [];
       for (const row of candidates) {
-        const score = cosineSimilarity(queryVector ?? [], JSON.parse(row.vector_json) as number[]);
+        const score = cosineSimilarity(queryVector ?? [], decodeVector(row));
         if (!(score > 0)) continue;
+        if (best.length >= 60 && score <= best[best.length - 1].score) continue;
         best.push({ id: row.id, score });
         best.sort((left, right) => right.score - left.score);
         if (best.length > 60) best.pop();
