@@ -365,7 +365,100 @@ async function exerciseInteractiveVisualizer({
   return evidence;
 }
 
+/** CPU seconds used so far by the app's GPU process(es). */
+function gpuProcessCpuSeconds() {
+  const installDir = path.dirname(exePath).replace(/'/g, "''");
+  const output = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-Command",
+      `$s = 0; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${installDir}') -and $_.CommandLine -match '--type=gpu-process' } | ` +
+        `ForEach-Object { $s += ($_.KernelModeTime + $_.UserModeTime) / 1e7 }; Write-Output $s`,
+    ],
+    { encoding: "utf8" },
+  );
+  const seconds = Number.parseFloat((output.stdout ?? "").trim());
+  return Number.isFinite(seconds) ? seconds : null;
+}
+
+/**
+ * Launch once more as a PC whose GPU keeps crashing: three crashes on the
+ * hardware backend and two on the alternate one put the app on software
+ * rendering. 0.1.17 showed a blank window there while its GPU process kept
+ * every core busy compositing on SwiftShader; this must start and stay light.
+ */
+async function checkSoftwareGpuFallback() {
+  const stateFile = path.join(userData, "gpu-state.json");
+  const now = Date.now();
+  const minute = 60_000;
+  fs.mkdirSync(userData, { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({
+    version: 3,
+    crashes: [
+      { at: now - 50 * minute, backend: "hardware" },
+      { at: now - 40 * minute, backend: "hardware" },
+      { at: now - 30 * minute, backend: "hardware" },
+      { at: now - 20 * minute, backend: "alternate" },
+      { at: now - 10 * minute, backend: "alternate" },
+    ],
+  }));
+  const logStart = fs.existsSync(desktopLog) ? fs.statSync(desktopLog).size : 0;
+  const launchedAt = Date.now();
+  launchApp();
+  const urls = await waitForReady(10 * 60 * 1000, launchedAt);
+  record("software-rendering launch becomes ready", urls !== null);
+
+  const newLog = fs.existsSync(desktopLog)
+    ? fs.readFileSync(desktopLog, "utf8").slice(logStart)
+    : "";
+  const switches = newLog.split(/\r?\n/).find((line) => line.includes("[desktop] gpu switches:")) ?? "";
+  record(
+    "software rendering uses the software compositor",
+    switches.includes("--use-angle=swiftshader") && switches.includes("--disable-gpu-compositing"),
+    switches.slice(switches.indexOf("gpu switches:"), switches.indexOf("gpu switches:") + 160),
+  );
+
+  const windowInfo = mainWindowInfo();
+  record(
+    "software-rendering main window is visible and responding",
+    Boolean(windowInfo?.MainWindowHandle) && windowInfo?.Responding === true,
+    JSON.stringify(windowInfo),
+  );
+
+  // Settle, then measure. The 0.1.17 failure used several cores the whole
+  // time; a healthy software launch is near idle once the page has painted.
+  await delay(20_000);
+  const before = gpuProcessCpuSeconds();
+  const measureMs = 30_000;
+  await delay(measureMs);
+  const after = gpuProcessCpuSeconds();
+  const cores = before !== null && after !== null ? (after - before) / (measureMs / 1000) : null;
+  record(
+    "software-rendering GPU process stays under one core",
+    cores !== null && cores < 1,
+    cores === null ? "GPU process not found" : `${cores.toFixed(2)} cores over ${measureMs / 1000} s`,
+  );
+
+  closeApp();
+  await delay(30000);
+  let leftovers = breadboardProcesses();
+  if (leftovers.length > 0) {
+    await delay(30000);
+    leftovers = breadboardProcesses();
+    if (leftovers.length > 0) forceCloseApp();
+  }
+  record("software-rendering quit leaves no managed processes", leftovers.length === 0);
+  fs.rmSync(stateFile, { force: true });
+}
+
 async function main() {
+  if (process.env.BREADBOARD_SMOKE_ONLY === "gpu-fallback") {
+    await checkSoftwareGpuFallback();
+    console.log(`\n[smoke] ${results.length - failures}/${results.length} checks passed`);
+    writeResults(failures === 0 ? 0 : 1);
+    process.exit(failures === 0 ? 0 : 1);
+  }
   const launchedAt = Date.now();
 
   console.log(`[smoke] launching ${exePath}`);
@@ -664,6 +757,8 @@ async function main() {
     if (finalLeftovers.length > 0) forceCloseApp();
   }
   record("final quit leaves no managed processes", finalLeftovers.length === 0);
+
+  await checkSoftwareGpuFallback();
 
   let fatalLogLines = [];
   if (fs.existsSync(desktopLog)) {
