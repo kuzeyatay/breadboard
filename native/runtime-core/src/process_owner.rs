@@ -3650,6 +3650,13 @@ fn parse_system_commit_guard_evidence(
             .min(expected_launch_free.saturating_sub(
                 expected_launch_reserve.saturating_add(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES),
             ));
+    // The launch cap a `--core-service` supervisor applies: it may borrow the
+    // reserve down to the guard band instead of being denied.
+    let core_launch_hard = launch_effective_hard.max(
+        evidence.configured_hard_limit_bytes.min(
+            expected_launch_free.saturating_sub(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES),
+        ),
+    );
     let pre_resume = match (
         evidence.pre_resume_system_commit_bytes,
         evidence.pre_resume_system_commit_limit_bytes,
@@ -3669,12 +3676,33 @@ fn parse_system_commit_guard_evidence(
             let candidate_limit = launch_effective_hard.min(free.saturating_sub(
                 effective_reserve.saturating_add(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES),
             ));
+            let ordinary_applied = |applied: u64| {
+                free > effective_reserve.saturating_add(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES)
+                    && candidate_limit > evidence.expected_commit_bytes
+                    && applied == candidate_limit
+            };
+            // A `--core-service` tree (dashboard, Hermes) borrows the reserve
+            // under low commit instead of being killed: the supervisor raises
+            // its cap to the guard-band-only floor at launch and again before
+            // resume. Without this branch, exactly that low-commit receipt was
+            // rejected as a protocol fault, which poisoned the supervisor
+            // authority and took the whole runtime down instead of keeping
+            // the core service alive. The receipt carries no core flag, so the
+            // core result is accepted here alongside the ordinary one.
+            let core_floor = evidence
+                .configured_hard_limit_bytes
+                .min(free.saturating_sub(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES));
+            let core_candidate = core_launch_hard
+                .min(free.saturating_sub(
+                    effective_reserve.saturating_add(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES),
+                ))
+                .max(core_floor.min(core_launch_hard));
+            let core_applied = |applied: u64| {
+                core_candidate > evidence.expected_commit_bytes && applied == core_candidate
+            };
             if free != limit.saturating_sub(commit)
-                || applied_limit.is_some_and(|applied| {
-                    free <= effective_reserve.saturating_add(SYSTEM_COMMIT_RESERVE_GUARD_BAND_BYTES)
-                        || candidate_limit <= evidence.expected_commit_bytes
-                        || applied != candidate_limit
-                })
+                || applied_limit
+                    .is_some_and(|applied| !ordinary_applied(applied) && !core_applied(applied))
             {
                 return Err(ProcessOwnerError::Protocol(
                     "system commit guard receipt had inconsistent pre-resume evidence",
@@ -3723,6 +3751,7 @@ fn parse_system_commit_guard_evidence(
                     > dynamic_commit_burst_ceiling(evidence.configured_hard_limit_bytes)
         } else {
             evidence.effective_hard_limit_bytes != initial_effective_hard
+                && evidence.effective_hard_limit_bytes != core_launch_hard
         }
         || evidence.minimum_observed_free_commit_bytes > minimum_sampled_free
         || evidence.maximum_observed_derived_reserve_bytes < minimum_sampled_derived
@@ -5039,6 +5068,36 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn core_service_reserve_borrow_before_resume_is_a_valid_receipt() {
+        // Regression: 2026-11-28 the dashboard (a `--core-service` tree)
+        // restarted while Windows commit was nearly exhausted. The supervisor
+        // borrowed the reserve (cap = free - guard band), the runtime rejected
+        // that receipt as "inconsistent pre-resume evidence", poisoned the
+        // supervisor authority and exited the whole runtime with code 70.
+        // Pre-resume free 5000 MiB: the ordinary candidate (648 MiB) is below
+        // expected use, so only the core floor (5000 - 256) can apply.
+        let receipt_with = |applied_mb: u64| {
+            let mut evidence =
+                system_commit_guard_evidence_with_pre_resume(13_000, Some(5_000), 5_000, None);
+            evidence["preResumeEffectiveHardLimitBytes"] =
+                serde_json::json!(applied_mb * MEBIBYTE_BYTES);
+            evidence["effectiveHardLimitBytes"] = serde_json::json!(applied_mb * MEBIBYTE_BYTES);
+            ProcessOwnerTerminal::parse(
+                &terminal(serde_json::json!({ "systemCommitGuard": evidence })),
+                Some(42),
+            )
+        };
+        let borrowed = receipt_with(4_744).unwrap();
+        assert_eq!(
+            borrowed.system_commit_guard.unwrap().effective_hard_limit_bytes,
+            4_744 * MEBIBYTE_BYTES
+        );
+        for wrong in [648, 4_743, 4_745, 8_192] {
+            assert!(receipt_with(wrong).is_err(), "{wrong} MiB must stay rejected");
+        }
     }
 
     #[test]
