@@ -22,6 +22,8 @@ pub mod recall_storage;
 pub use storage_compaction::{compact_storage, recover_storage_swaps, CompactionReport};
 pub use storage_maintenance::StorageMaintenanceReport;
 mod system_commit;
+#[cfg(test)]
+mod test_manifests;
 mod worker_launch;
 
 pub use admission::{

@@ -2475,14 +2475,8 @@ mod tests {
 
     #[test]
     fn gbrain_sync_always_holds_its_manifest_declared_service_dependency() {
-        let workers = breadboard_runtime_protocol::parse_worker_manifest(include_bytes!(
-            "../../../desktop/runtime-v2/manifests/workers.json"
-        ))
-        .unwrap();
-        let services = breadboard_runtime_protocol::parse_service_manifest(include_bytes!(
-            "../../../desktop/runtime-v2/manifests/services.json"
-        ))
-        .unwrap();
+        let workers = crate::test_manifests::workers_with_gbrain();
+        let services = crate::test_manifests::services_with_gbrain();
         let registry = Registry::new(workers, services, RuntimeMode::Lean).unwrap();
         let directory = tempdir().unwrap();
         let store = JobStore::open(directory.path().join("runtime.sqlite3")).unwrap();

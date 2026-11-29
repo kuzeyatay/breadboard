@@ -3290,14 +3290,8 @@ mod tests {
         directory: &tempfile::TempDir,
         store: &JobStore,
     ) -> GbrainDependencyFixture {
-        let workers = breadboard_runtime_protocol::parse_worker_manifest(include_bytes!(
-            "../../../desktop/runtime-v2/manifests/workers.json"
-        ))
-        .unwrap();
-        let services = breadboard_runtime_protocol::parse_service_manifest(include_bytes!(
-            "../../../desktop/runtime-v2/manifests/services.json"
-        ))
-        .unwrap();
+        let workers = crate::test_manifests::workers_with_gbrain();
+        let services = crate::test_manifests::services_with_gbrain();
         let registry = Registry::new(workers, services, RuntimeMode::Hot).unwrap();
         fs::create_dir_all(directory.path().join("app")).unwrap();
         fs::create_dir_all(directory.path().join("runtime-root")).unwrap();

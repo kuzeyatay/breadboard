@@ -1,0 +1,160 @@
+{
+  "_note": "Test-only: GBrain was removed from the shipped manifests on 2026-11-28 (d8ced17e7a). These entries keep the worker-service dependency tests exercising a real dependency shape.",
+  "workers": [
+    {
+      "kind": "gbrain-sync-node",
+      "jobTypes": [
+        "gbrain-sync"
+      ],
+      "capabilityIds": [
+        "workflow:gbrain-indexing"
+      ],
+      "submissionAuthority": "user",
+      "environmentSource": "gbrain-sync",
+      "serviceDependencies": [
+        {
+          "serviceId": "gbrain",
+          "condition": "gbrain-sync-always"
+        }
+      ],
+      "allowedExecutable": "runtimes/node/node.exe",
+      "allowedEntrypoint": "dashboard/scripts/runtime-v2-gbrain-sync-worker.mjs",
+      "protocolVersion": 1,
+      "resourceClass": "document-processing",
+      "estimatedColdStartCommitMb": 1024,
+      "softCommitLimitMb": 2048,
+      "hardCommitLimitMb": 3072,
+      "maximumConcurrency": 1,
+      "minimumInputBlobs": 0,
+      "maximumInputBlobs": 0,
+      "workspacePolicy": "private-per-job",
+      "readyTimeoutMs": 30000,
+      "heartbeatTimeoutMs": 30000,
+      "gracefulCancellationMs": 30000,
+      "maximumRuntimeMs": 1800000,
+      "exitAfterJob": true
+    }
+  ],
+  "services": [
+    {
+      "id": "gbrain",
+      "displayName": "Knowledge retrieval (GBrain)",
+      "capabilityIds": [
+        "tool-family:gbrain",
+        "surface:garden-chat"
+      ],
+      "requirement": "required",
+      "launchProfiles": [
+        {
+          "modes": [
+            "lean",
+            "hot",
+            "packaged"
+          ],
+          "executableAuthority": "runtime-root",
+          "allowedExecutable": "runtimes/node/node.exe",
+          "arguments": [
+            {
+              "kind": "literal",
+              "value": "--no-warnings"
+            },
+            {
+              "kind": "literal",
+              "value": "--experimental-transform-types"
+            },
+            {
+              "kind": "app-path",
+              "path": "gbrain-adapter/src/node-entrypoint.mjs"
+            }
+          ],
+          "environmentSource": "gbrain",
+          "workingDirectory": {
+            "kind": "app-subdirectory",
+            "path": "gbrain-adapter"
+          },
+          "installProbe": {
+            "kind": "files-present",
+            "files": [
+              {
+                "authority": "runtime-root",
+                "path": "runtimes/node/node.exe"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain-adapter/src/node-entrypoint.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain-adapter/src/node-loader.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain-adapter/src/node-server.ts"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain-adapter/src/request-handler.ts"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/src/core/engine-factory.ts"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain-adapter/node_modules/@electric-sql/pglite/package.json"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/node_modules/@electric-sql/pglite/package.json"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/node_modules/js-yaml/package.json"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/node_modules/@dqbd/tiktoken/package.json"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/node_modules/web-tree-sitter/package.json"
+              },
+              {
+                "authority": "app-root",
+                "path": "gbrain/runtime-artifact.json"
+              }
+            ]
+          },
+          "resourceLimits": {
+            "estimatedColdStartCommitMb": 2048,
+            "softCommitLimitMb": 2560,
+            "hardCommitLimitMb": 3072
+          }
+        }
+      ],
+      "readiness": {
+        "path": "/ready",
+        "expectedBodyContains": "\"backend\":\"gbrain\"",
+        "requestTimeoutMs": 2500,
+        "pollIntervalMs": 750,
+        "startupTimeoutMs": 90000
+      },
+      "startupPolicy": "on-demand",
+      "resourceClass": "document-model",
+      "dependencies": [
+        "chatmock"
+      ],
+      "maximumConcurrentLeases": 32,
+      "maximumLeaseMs": 1800000,
+      "idleTtlMs": 600000,
+      "gracefulShutdownMs": 5000,
+      "restartPolicy": "on_failure",
+      "restartBounds": {
+        "maximumRestarts": 2,
+        "windowMs": 300000,
+        "initialBackoffMs": 1000,
+        "maximumBackoffMs": 30000
+      }
+    }
+  ]
+}
