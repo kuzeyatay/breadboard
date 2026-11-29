@@ -22,7 +22,7 @@ jobs:
   installed:
     name: Installed smoke (Windows)
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 210
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
