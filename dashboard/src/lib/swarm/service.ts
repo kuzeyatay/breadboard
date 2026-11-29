@@ -1,4 +1,5 @@
 import db from "../db.ts";
+import { hydratePdfViewCaptureAttachments } from "../conversations/pdf-view-captures.ts";
 import { swarmToolGuidance } from "../system-prompts/coordination.ts";
 import { SwarmStore } from "./store.ts";
 import { DEFAULT_SWARM_LIMITS, type ExecutorAdmission } from "./policy.ts";
@@ -22,7 +23,7 @@ export function sealSwarmAuthority(session: RuntimeSessionRow, run: RuntimeRunRo
   const conversation = session.conversation_id ? getConversationById(session.conversation_id) : null;
   if (!conversation || conversation.user_id !== session.user_id || !dispatch.clientMessageId || session.surface === "quartz_ai") throw new SwarmError("swarm_scope", "A team needs an owned private conversation and originating turn.", 403);
   const origin = getConversationMessageByClientId(conversation.id, dispatch.clientMessageId, "user");
-  const attachments = normalizeChatMessageAttachments(origin ? presentConversationMessage(origin).metadata.attachments : []);
+  const attachments = normalizeChatMessageAttachments(origin ? hydratePdfViewCaptureAttachments(db, presentConversationMessage(origin).metadata.attachments) : []);
   const goal = readGoalModeState(conversation.public_id);
   return { userId: conversation.user_id, conversationId: conversation.id, conversationPublicId: conversation.public_id,
     runtimeSessionId: session.id, sourceRunId: run.id, originClientMessageId: dispatch.clientMessageId,

@@ -1,4 +1,5 @@
 import db from "../db.ts";
+import { hydratePdfViewCaptureAttachments } from "../conversations/pdf-view-captures.ts";
 import { swarmWorkerPrompt } from "../system-prompts/coordination.ts";
 import { createConversation, getConversationById, getConversationMessageByClientId, presentConversationMessage, updateConversation } from "../conversations/store.ts";
 import { getRuntimeSessionByConversation } from "../hermes/runtime-store.ts";
@@ -45,7 +46,7 @@ export const workerSwarmAdapter: SwarmExecutorAdapter = {
     const child = getConversationById(reservation.child.conversation_id)!;
     const origin = getConversationMessageByClientId(authority.conversationId, authority.originClientMessageId, "user");
     const ids = new Set(context.task.inputs.filter(item => item.kind === "attachment").map(item => item.id));
-    const attachments = normalizeChatMessageAttachments(origin ? presentConversationMessage(origin).metadata.attachments : [])
+    const attachments = normalizeChatMessageAttachments(origin ? hydratePdfViewCaptureAttachments(db, presentConversationMessage(origin).metadata.attachments) : [])
       .filter((_, index) => ids.has(`attachment:${index}`));
     const { startConversationTurn } = await import("../conversations/turn-service.ts");
     try {

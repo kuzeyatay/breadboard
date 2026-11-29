@@ -510,7 +510,8 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
 function transcriptAttachments(attachments: unknown[]): unknown[] {
   return attachments.filter((attachment) => {
     if (!attachment || typeof attachment !== "object") return true;
-    const item = attachment as { type?: unknown; context?: unknown; dataUrl?: unknown };
-    return !(item.type === "image" && item.context === "pdf" && typeof item.dataUrl === "string");
+    const item = attachment as { type?: unknown; context?: unknown; dataUrl?: unknown; pdfViewCapture?: unknown };
+    return !(item.type === "image" && item.context === "pdf" &&
+      (typeof item.dataUrl === "string" || typeof item.pdfViewCapture === "string"));
   });
 }

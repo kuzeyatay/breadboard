@@ -178,7 +178,13 @@ function createPdfWorkerSrc(workerUrl: string): string {
     new Blob(
       [
         PROMISE_WITH_RESOLVERS_POLYFILL,
-        `\nawait import(${JSON.stringify(workerUrl)});\n`,
+        // Re-export the handler: when the real worker cannot start, pdf.js
+        // falls back to importing this same URL on the main thread and reads
+        // `WorkerMessageHandler` from it. Without the export that fallback
+        // always failed with "Cannot read properties of undefined (reading
+        // 'setup')".
+        `\nconst pdfWorkerModule = await import(${JSON.stringify(workerUrl)});\n` +
+          "export const WorkerMessageHandler = pdfWorkerModule.WorkerMessageHandler;\n",
       ],
       { type: "text/javascript" },
     ),
@@ -845,8 +851,12 @@ export default function PdfViewerClient({
         ensurePdfJsRuntime();
         // Desktop chunks use breadboard-assets://. Native imports resolve
         // against that chunk URL, so anchor API modules to the page origin.
+        // pdf.js caches a failed worker setup for the life of its module, so a
+        // retry imports a fresh copy; otherwise Retry replayed the cached error.
+        const moduleUrl = new URL(PDFJS_MODULE_URL, window.location.origin);
+        if (loadAttempt > 0) moduleUrl.searchParams.set("attempt", String(loadAttempt));
         const pdfjs = (await import(
-          /* webpackIgnore: true */ new URL(PDFJS_MODULE_URL, window.location.origin).href
+          /* webpackIgnore: true */ moduleUrl.href
         )) as PdfJsModule;
         (globalThis as typeof globalThis & { pdfjsLib?: PdfJsModule }).pdfjsLib =
           pdfjs;

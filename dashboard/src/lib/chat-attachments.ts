@@ -198,7 +198,15 @@ export type ChatMessageAttachment = Pick<ChatAttachmentScope, 'context' | 'pdfPa
       blobId?: string;
       format?: StoredFileAttachmentFormat;
     }
-  | { type: 'image'; dataUrl: string; name: string; sizeBytes?: number }
+  | {
+      type: 'image';
+      /** Empty when the pixels live in `pdfViewCapture` (server-hydrated). */
+      dataUrl: string;
+      name: string;
+      sizeBytes?: number;
+      /** A PDF reader screenshot stored outside the message row; see pdf-view-captures.ts. */
+      pdfViewCapture?: string;
+    }
   | { type: 'product'; name: string; product: ProductSearchItem }
   | {
       type: 'video';
@@ -799,6 +807,17 @@ export function normalizeChatMessageAttachments(
       parseImageDataUrl(record.dataUrl)
     ) {
       return [{ type: 'image' as const, name, dataUrl: record.dataUrl, ...size }];
+    }
+    // A PDF screenshot whose pixels were moved out of the row. Kept (with an
+    // empty dataUrl) so later attachments keep their upload index.
+    if (
+      record.type === 'image' &&
+      record.context === 'pdf' &&
+      !record.dataUrl &&
+      typeof record.pdfViewCapture === 'string' &&
+      /^[0-9a-f]{64}$/.test(record.pdfViewCapture)
+    ) {
+      return [{ type: 'image' as const, name, dataUrl: '', pdfViewCapture: record.pdfViewCapture, ...size }];
     }
     if (
       record.type === 'video' &&

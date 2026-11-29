@@ -1,4 +1,5 @@
 import db from "../db.ts";
+import { hydratePdfViewCaptureAttachments } from "../conversations/pdf-view-captures.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { randomUUID } from "node:crypto";
 import { getConversationById, failAssistantMessage } from "../conversations/store.ts";
@@ -146,7 +147,7 @@ export function prepareTaskRecovery(conversationId: number, sourceRunId: string)
     surfaceContext: { ...state.context, authorizedContext: [state.context?.authorizedContext,
       systemPromptText("task-recovery-instructions", conversation.user_id), JSON.stringify({ error: state.checkpoint, previousRunId: sourceRunId }),
       deliveredAnswerNote(conversationId, dispatch.clientMessageId), interruptedTurnNote(run, dispatch.clientMessageId, conversationId)].filter(Boolean).join("\n\n") },
-    attachments: reusableChatAttachments(normalizeChatMessageAttachments(metadata.attachments)),
+    attachments: reusableChatAttachments(normalizeChatMessageAttachments(hydratePdfViewCaptureAttachments(db, metadata.attachments))),
     model: dispatch.modelIdentity?.modelID ?? dispatch.model?.modelID,
     reasoningEffort: dispatch.variant, superAgent: state.superAgent, personalize: state.personalize,
     adhdMode: state.adhdMode, yoloMode: state.yoloMode,

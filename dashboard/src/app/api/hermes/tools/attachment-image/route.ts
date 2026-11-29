@@ -1,4 +1,5 @@
 import db from "@/lib/db";
+import { hydratePdfViewCaptureMetadata } from "@/lib/conversations/pdf-view-captures.ts";
 import { capabilityForInternalToolRequest } from "@/lib/hermes/tool-service-auth.ts";
 import { verifyCapabilityToken, tokenAllows } from "@/lib/hermes/capability-token.ts";
 import { getRuntimeSessionById, getActiveCapabilityDecision, runtimeExternalSessionId } from "@/lib/hermes/runtime-store.ts";
@@ -34,10 +35,12 @@ export async function POST(request: Request) {
       ORDER BY m.order_index DESC LIMIT 40`).all(
       session.conversation_id, session.user_id, session.conversation_id, dispatch.clientMessageId ?? "",
     ) as ImageMessage[];
+    // PDF screenshots are stored outside the row; inspection needs their pixels.
+    const hydrated = messages.map((message) => ({ ...message, metadata: hydratePdfViewCaptureMetadata(db, message.metadata) }));
     const body = await readJsonBody(request, 4096);
     const args = body.args && typeof body.args === "object" && !Array.isArray(body.args)
       ? body.args as Record<string, unknown> : {};
-    const data = await inspectAttachedImage(messages, args, { userId: session.user_id });
+    const data = await inspectAttachedImage(hydrated, args, { userId: session.user_id });
     if (request.signal.aborted || getActiveRuntimeRun(session.id)?.id !== run.id) {
       throw new ApiError(409, "image_stopped", "The image request was stopped.");
     }

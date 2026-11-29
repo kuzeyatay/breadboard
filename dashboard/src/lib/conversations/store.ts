@@ -1,4 +1,5 @@
 import { isBareProviderError } from "../provider-error.ts";
+import { externalizePdfViewCaptures } from "./pdf-view-captures.ts";
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import { isChatHighlight } from "./highlights.ts";
@@ -819,7 +820,11 @@ export function reserveConversationTurn(input: {
     if (!current) throw new ConversationStoreError(404, "conversation_not_found", "Conversation not found.");
     const userOrder = current.next_order_index;
     const assistantOrder = userOrder + 1;
-    const serializedMetadata = input.metadata ? JSON.stringify(input.metadata) : null;
+    // PDF screenshots are stored once, outside the row (pdf-view-captures.ts):
+    // this metadata is written to both the question and its pending reply.
+    const serializedMetadata = input.metadata
+      ? JSON.stringify(externalizePdfViewCaptures(database, input.metadata))
+      : null;
     const userResult = database.prepare(`
       INSERT INTO conversation_messages
         (conversation_id, client_message_id, role, surface, content, status,
@@ -1342,7 +1347,7 @@ export function appendConversationSteerMessage(input: {
       "The course-correction response offset is invalid.",
     );
   }
-  const metadata = JSON.stringify({
+  const metadata = JSON.stringify(externalizePdfViewCaptures(database, {
     courseCorrection: true,
     ...(input.textSelection ? { textSelection: input.textSelection } : {}),
     ...(input.clarificationAnswer ? { clarificationAnswer: true } : {}),
@@ -1362,7 +1367,7 @@ export function appendConversationSteerMessage(input: {
       Number.isSafeInteger(input.progressNoteIndex) && input.progressNoteIndex >= 0
       ? { courseCorrectionNoteIndex: input.progressNoteIndex }
       : {}),
-  });
+  }));
   const append = database.transaction(() => {
     const existing = getMessageByClientRole(input.conversationId, clientMessageId, "user", database);
     if (existing) {

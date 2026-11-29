@@ -1,4 +1,5 @@
 import db from "../db.ts";
+import { hydratePdfViewCaptureAttachments } from "../conversations/pdf-view-captures.ts";
 import { musicLaunchIdentity } from "../music-producer/launch-identity.ts";
 import { getConversationById, getConversationMessageByClientId, presentConversationMessage } from "../conversations/store.ts";
 import { normalizeChatMessageAttachments } from "../chat-attachments.ts";
@@ -87,7 +88,7 @@ export function runtimeSwarmAdapter(kind: OuterAgentKind): SwarmExecutorAdapter 
       const inputIds = new Set(context.task.inputs.filter(item => item.kind === "attachment").map(item => item.id));
       if (inputIds.size) {
         const origin = getConversationMessageByClientId(conversation.id, authority.originClientMessageId, "user");
-        const attachments = normalizeChatMessageAttachments(origin ? presentConversationMessage(origin).metadata.attachments : []);
+        const attachments = normalizeChatMessageAttachments(origin ? hydratePdfViewCaptureAttachments(db, presentConversationMessage(origin).metadata.attachments) : []);
         body.attachments = attachments.filter((item, index) => inputIds.has(`attachment:${index}`));
         if ((body.attachments as unknown[]).length !== inputIds.size) throw new SwarmStartRejected("An assigned attachment is no longer available.");
       }

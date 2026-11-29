@@ -29,7 +29,7 @@ export type FailureKind =
 
 export const FAILURE_EXPLANATIONS: Readonly<Record<FailureKind, string>> = {
   server_unreachable:
-    "Breadboard's local server didn't answer. It is most likely restarting, which happens when the computer runs low on memory. Your work is saved; wait a few seconds and try again.",
+    "Breadboard's local server didn't answer. It is most likely busy or restarting. Your work is saved; wait a few seconds and try again.",
   offline:
     "You appear to be offline, so this couldn't reach the internet. Check your connection and try again.",
   timeout:

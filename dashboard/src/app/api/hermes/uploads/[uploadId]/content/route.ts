@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hydratePdfViewCaptureMetadata } from "@/lib/conversations/pdf-view-captures.ts";
 import { readFile } from "node:fs/promises";
 import db from "@/lib/db";
 import { requireUserId } from "@/lib/server-auth";
@@ -50,7 +51,7 @@ export async function GET(
       .get(parsed.messageId, userId) as { metadata: string | null } | undefined;
     if (!row) throw new ApiError(404, "upload_not_found", "Upload not found.");
 
-    const attachment = messageAttachments(row.metadata)[parsed.index];
+    const attachment = messageAttachments(hydratePdfViewCaptureMetadata(db, row.metadata))[parsed.index];
     if (!attachment) {
       throw new ApiError(404, "upload_content_unavailable", "This upload's contents were not kept.");
     }

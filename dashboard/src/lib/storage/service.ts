@@ -12,6 +12,7 @@ import { DAY_MS, STORAGE_POLICY, type StorageMaintenanceResult } from "./policy.
 import { enqueueImmutableCandidate, ensureImmutableFileSchema, ImmutableFileWorker, collectImmutableFiles, shareFreshImmutableUpload } from "./immutable-files.ts";
 import { deduplicatePdfRevision, ensurePdfObjectSchema } from "./pdf-revisions.ts";
 import { cleanScratch } from "./scratch.ts";
+import { migratePdfViewCaptures } from "../conversations/pdf-view-captures.ts";
 import { indexAttachmentReferences, attachmentIndexComplete } from "./attachment-references.ts";
 import { learnWorkspaceGardenSlugs, pruneSupersededLearnBuildWorkspaces } from "../learn-build-workspace.ts";
 import { readStorageCompaction, requestStorageCompaction } from "./compaction-state.ts";
@@ -115,6 +116,13 @@ export async function runStorageMaintenance(input: { action: "tick" | "clean" | 
       deadline = Date.now() + STORAGE_POLICY.sliceMs;
       indexAttachmentReferences(db, () => shouldYield() || Date.now() >= deadline - 200);
       if(!attachmentIndexComplete(db)) result.skipped.push("Attachment ownership indexing continues; unverified files remain protected.");
+      // Inline PDF reader screenshots move out of message rows, a few rows a
+      // slice: copied, verified, then swapped. They made busy PDF chats a
+      // 100+ MB read on every transcript poll (pdf-view-captures.ts).
+      if (!shouldYield()) {
+        const captures = migratePdfViewCaptures(db, shouldYield);
+        if (!captures.complete) result.continueSoon = true;
+      }
       const cleaned = await cleanDisposableFiles(db, root, now, shouldYield);
       result.filesRemoved += cleaned.filesRemoved; result.bytesReleased += cleaned.bytesReleased; result.skipped.push(...cleaned.skipped);
       if (!shouldYield()) {
