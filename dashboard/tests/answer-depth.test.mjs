@@ -166,6 +166,6 @@ test("a scoped question composes the same prompt without it", () => {
 
 test("agent mode off uses the same writing guidance", () => {
   const direct = source("src/lib/conversations/direct-turn-service.ts");
-  assert.match(direct, /chatCorePrompt\(\)/);
+  assert.match(direct, /chatCorePrompt\(userId\)/);
   assert.doesNotMatch(direct, /answerDepthSection|prepareTeachingAnswer|reviewTeachingAnswer/);
 });
