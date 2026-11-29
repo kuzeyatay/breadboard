@@ -216,15 +216,16 @@ test("an already-installed pinned binary completes without launching npm", async
   );
 });
 
-test("a quarantined database is repaired by the engine itself, and a failed repair leaves no working copy", async (t) => {
+test("a damaged history is repaired by the engine, or set aside intact so recording resumes", async (t) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-recall-repair-"));
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
   const plan = installPinnedFixture(dataRoot);
   const dataDir = path.join(plan.home, "data");
   const marker = path.join(dataDir, "db.sqlite.quarantine.json");
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, "db.sqlite"), "small");
-  fs.writeFileSync(marker, "{}");
+  // Not a database: SQLite's check reports damage rather than failing to run.
+  fs.writeFileSync(path.join(dataDir, "db.sqlite"), "small".repeat(200));
+  fs.writeFileSync(marker, JSON.stringify({ sqlite_code: 11 }));
   const launches = [];
   const engine = (succeed) => (command, args, options) => {
     launches.push({ command, args, dataDir: options.env.SCREENPIPE_DATA_DIR });
@@ -246,13 +247,52 @@ test("a quarantined database is repaired by the engine itself, and a failed repa
   await run(false, 1024 ** 3);
   assert.match(message(), /disk is too full/u);
   assert.equal(launches.length, 0);
-  await run(false);
-  assert.match(message(), /could not be repaired/u);
-  assert.deepEqual(fs.readdirSync(dataDir).sort(), ["db.sqlite", "db.sqlite.quarantine.json"]);
   await run(true);
   assert.match(message(), /was repaired/u);
+  assert.ok(!fs.existsSync(marker));
+
+  fs.writeFileSync(marker, JSON.stringify({ sqlite_code: 11 }));
+  await run(false);
+  assert.match(message(), /set aside/u);
+  const entries = fs.readdirSync(dataDir);
+  const aside = entries.find((name) => name.startsWith("damaged-history-"));
+  assert.ok(aside, "the damaged history is kept, not deleted");
+  assert.deepEqual(entries.filter((name) => name !== aside).sort(), []);
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, aside)).sort(), ["db.sqlite", "db.sqlite.quarantine.json"]);
+  assert.equal(fs.readFileSync(path.join(dataDir, aside, "db.sqlite"), "utf8"), "small".repeat(200));
   assert.deepEqual(launches.map((launch) => [launch.command, launch.args, launch.dataDir]),
     [[plan.binaryPath, ["db", "recover"], dataDir], [plan.binaryPath, ["db", "recover"], dataDir]]);
+});
+
+test("a history that could not be checked is never set aside", async (t) => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-recall-unchecked-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const plan = installPinnedFixture(dataRoot);
+  const dataDir = path.join(plan.home, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, "db.sqlite.quarantine.json"), JSON.stringify({ sqlite_code: 11 }));
+  await executeRecallInstall({ dataRoot, signal: new AbortController().signal, availableBytes: () => 10 * 1024 ** 3,
+    spawnImpl: () => { throw new Error("db recover must not run for an unchecked history"); } });
+  assert.match(JSON.parse(fs.readFileSync(plan.statusPath, "utf8")).message, /could not be checked/u);
+  assert.deepEqual(fs.readdirSync(dataDir), ["db.sqlite.quarantine.json"]);
+});
+
+test("a corruption quarantine over a history that passes integrity_check is released", async (t) => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-recall-corrupt-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const plan = installPinnedFixture(dataRoot);
+  const dataDir = path.join(plan.home, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(dataDir, "db.sqlite"));
+  db.exec("CREATE TABLE frames (id INTEGER PRIMARY KEY, t TEXT); CREATE INDEX ft ON frames(t); INSERT INTO frames VALUES (1, 'kept');");
+  db.close();
+  fs.writeFileSync(path.join(dataDir, "db.sqlite.quarantine.json"), JSON.stringify({ sqlite_code: 11 }));
+  await executeRecallInstall({ dataRoot, signal: new AbortController().signal, availableBytes: () => 10 * 1024 ** 3,
+    spawnImpl: () => { throw new Error("db recover must not run for an intact database"); } });
+  assert.match(JSON.parse(fs.readFileSync(plan.statusPath, "utf8")).message, /intact/u);
+  assert.ok(!fs.existsSync(path.join(dataDir, "db.sqlite.quarantine.json")));
+  assert.ok(fs.existsSync(path.join(dataDir, "db.sqlite")));
 });
 
 test("a full-disk quarantine over an intact database is released without the engine's repair", async (t) => {

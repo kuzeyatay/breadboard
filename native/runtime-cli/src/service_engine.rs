@@ -917,6 +917,7 @@ struct ServiceController {
     pending_recall_reconcile: Option<PendingRecallReconcile>,
     recall_restart_barrier_epoch: Option<u64>,
     next_recall_attempt_ms: u64,
+    recall_recovery: RecallRecovery,
     recall_storage: RecallStorage,
     pending_reconcile_replies: BTreeMap<(String, u64), PendingReconcileReply>,
     startup_gateway_due_ms: BTreeMap<String, u64>,
@@ -993,6 +994,7 @@ impl ServiceController {
             pending_recall_reconcile: None,
             recall_restart_barrier_epoch: None,
             next_recall_attempt_ms: 0,
+            recall_recovery: RecallRecovery::default(),
             recall_storage: RecallStorage::default(),
             pending_reconcile_replies: BTreeMap::new(),
             startup_gateway_due_ms: BTreeMap::new(),
@@ -2606,6 +2608,30 @@ impl ServiceController {
                     }
                     self.next_recall_attempt_ms = 0;
                 }
+                // Recording is durable user intent. A failed generation (most
+                // often a launch refused or killed under Windows commit
+                // pressure) must not leave capture off until someone presses
+                // Start: retry with a doubling backoff, reset once healthy.
+                match snapshot.status.state {
+                    RuntimeServiceState::Ready | RuntimeServiceState::Busy => {
+                        self.recall_recovery = RecallRecovery::default();
+                    }
+                    RuntimeServiceState::Failed => {
+                        if self.recall_recovery.due_ms == 0 {
+                            self.recall_recovery.schedule(now_ms);
+                        } else if now_ms >= self.recall_recovery.due_ms {
+                            match self.store.reset_durable_service_for_explicit_retry("recall", now_ms) {
+                                Ok(_) => self.next_recall_attempt_ms = 0,
+                                Err(error) => {
+                                    eprintln!("[recall] automatic retry deferred: {error}");
+                                }
+                            }
+                            self.recall_recovery.due_ms = 0;
+                            self.recall_recovery.backoff();
+                        }
+                    }
+                    _ => {}
+                }
                 if !advance_recall_restart_barrier(
                     &mut self.recall_restart_barrier_epoch,
                     intent.decision_epoch,
@@ -3576,7 +3602,22 @@ impl ServiceController {
                 ))?;
             ordered.insert(service_id.to_owned(), snapshot);
         }
-        if !snapshots.is_empty() {
+        // A service removed from the manifests (GBrain, 2026-11-28) keeps its
+        // durable row: history is never deleted. A stopped one with no leases
+        // is inert, so it is left out of the engine instead of refusing to
+        // start; one still running or leased remains a real invariant fault.
+        let live_unregistered = snapshots.values().any(|snapshot| {
+            snapshot.active_leases > 0
+                || snapshot.pending_leases > 0
+                || !matches!(
+                    snapshot.status.state,
+                    RuntimeServiceState::AvailableButStopped
+                        | RuntimeServiceState::Failed
+                        | RuntimeServiceState::InstallationUnavailable
+                        | RuntimeServiceState::ResourceBlocked
+                )
+        });
+        if live_unregistered {
             return Err(ServiceEngineError::Invariant(
                 "durable store contained an unregistered service",
             ));
@@ -4121,6 +4162,32 @@ fn recall_service_has_no_resident_tree(state: RuntimeServiceState) -> bool {
             | RuntimeServiceState::InstallationUnavailable
             | RuntimeServiceState::Failed
     )
+}
+
+const RECALL_RECOVERY_MIN_MS: u64 = 60_000;
+const RECALL_RECOVERY_MAX_MS: u64 = 30 * 60_000;
+
+/// Backoff for re-arming a failed Recall generation under a running intent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecallRecovery {
+    due_ms: u64,
+    delay_ms: u64,
+}
+
+impl Default for RecallRecovery {
+    fn default() -> Self {
+        Self { due_ms: 0, delay_ms: RECALL_RECOVERY_MIN_MS }
+    }
+}
+
+impl RecallRecovery {
+    fn schedule(&mut self, now_ms: u64) {
+        self.due_ms = now_ms.saturating_add(self.delay_ms).max(1);
+    }
+
+    fn backoff(&mut self) {
+        self.delay_ms = self.delay_ms.saturating_mul(2).min(RECALL_RECOVERY_MAX_MS);
+    }
 }
 
 fn advance_recall_restart_barrier(
@@ -5310,6 +5377,23 @@ mod tests {
             "dashboard",
             RestartPolicy::OnFailure,
         ));
+    }
+
+    #[test]
+    fn failed_recall_retries_with_a_bounded_doubling_backoff() {
+        let mut recovery = RecallRecovery::default();
+        recovery.schedule(1_000);
+        assert_eq!(recovery.due_ms, 61_000);
+        let mut delays = Vec::new();
+        for _ in 0..8 {
+            delays.push(recovery.delay_ms);
+            recovery.backoff();
+        }
+        assert_eq!(
+            delays,
+            [60_000, 120_000, 240_000, 480_000, 960_000, 1_800_000, 1_800_000, 1_800_000]
+        );
+        assert_eq!(RecallRecovery::default().delay_ms, RECALL_RECOVERY_MIN_MS);
     }
 
     #[test]

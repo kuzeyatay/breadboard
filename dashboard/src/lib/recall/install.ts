@@ -270,6 +270,17 @@ export async function startInstall(
 
   const startedAt = new Date().toISOString();
   const submission = (async () => {
+    // Written before submission: the worker can finish in under a second, and
+    // a status written after the Runtime accepted the job would overwrite the
+    // worker's final result with a "Downloading…" line that then reads as a
+    // stalled install for hours.
+    writeInstallStatus(config, {
+      phase: "installing",
+      message: recallDatabaseQuarantined(config)
+        ? "Checking Recall's history…"
+        : `Downloading the capture engine (${config.cliPackage}@${config.cliVersion})…`,
+      startedAt,
+    });
     try {
       const snapshot = await submitRuntimeJob(
         { userId, gardenId: null, conversationId: null },
@@ -292,11 +303,6 @@ export async function startInstall(
           `Runtime rejected the Recall install in state ${snapshot.state}.`,
         );
       }
-      writeInstallStatus(config, {
-        phase: "installing",
-        message: `Downloading the capture engine (${config.cliPackage}@${config.cliVersion})…`,
-        startedAt,
-      });
     } catch (cause) {
       writeInstallStatus(config, {
         phase: "error",

@@ -16,6 +16,12 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const PROBE_MS: u64 = 5_000;
 const SWEEP_MS: u64 = 10 * 60_000;
 const RECOVERY_RETRY_MS: u64 = 15 * 60_000;
+/// A full integrity check of a multi-GB history takes minutes and reads every
+/// page, so a database that failed one is not re-read every few minutes.
+const INTEGRITY_RETRY_MS: u64 = 6 * 60 * 60_000;
+/// The check runs on its own read-only thread; a 2 GB history needs ~2 min
+/// for quick_check alone, so a one-minute ceiling could never pass.
+const CHECK_DEADLINE: Duration = Duration::from_secs(30 * 60);
 const SCAN_SIZE: i64 = 2_000;
 const BATCH_SIZE: i64 = 64;
 
@@ -145,19 +151,20 @@ impl RecallStorage {
             // A repair across a live DB/WAL generation is unsafe. Let the
             // controller drain the recorder tree first, even during startup.
             self.issue = Some(Issue::HistoryNeedsRepair);
-            if self.worker.is_none()
-                && offline
-                && now_ms >= self.next_recovery_ms
-                && io_fault_marker(&marker)?
-            {
-                self.next_recovery_ms = now_ms.saturating_add(RECOVERY_RETRY_MS);
+            if self.worker.is_none() && offline && now_ms >= self.next_recovery_ms {
+                let retry = if io_fault_marker(&marker)? {
+                    RECOVERY_RETRY_MS
+                } else {
+                    INTEGRITY_RETRY_MS
+                };
+                self.next_recovery_ms = now_ms.saturating_add(retry);
                 self.spawn("recall-history-check", move || {
                     Work::Recover((|| {
                         volume
                             .as_ref()
                             .ok_or("missing Recall directory")?
                             .revalidate()?;
-                        release_io_quarantine(&marker)
+                        release_quarantine_if_intact(&marker)
                     })())
                 })?;
                 self.checking = true;
@@ -269,23 +276,29 @@ fn io_fault_marker(marker: &Path) -> Result<bool> {
     Ok(is_io_fault(&marker_bytes(marker)?))
 }
 
-fn release_io_quarantine(marker: &Path) -> Result<bool> {
+/// Release a quarantine marker when SQLite proves the history intact.
+///
+/// The pinned engine quarantines on any hard fault and then refuses to start
+/// until `screenpipe db recover` runs, which fails on Windows. Its markers are
+/// not proof of damage: a history quarantined with SQLITE_CORRUPT (11) has
+/// been observed to pass a full check, after which recording stayed off for
+/// days. A disk write error (10/13) is rolled back by SQLite, so quick_check
+/// is enough there; any other code needs the full integrity_check, which also
+/// verifies that every index matches its table.
+fn release_quarantine_if_intact(marker: &Path) -> Result<bool> {
     if !regular_file(marker)? {
         return Ok(false);
     }
-    // SQLite checks the database together with its WAL. A known disk write
-    // error can be cleared in place only when the existing history is intact.
+    // SQLite checks the database together with its WAL.
     let before = marker_bytes(marker)?;
-    if !is_io_fault(&before) {
-        return Ok(false);
-    }
+    let check = if is_io_fault(&before) {
+        "PRAGMA quick_check(1)"
+    } else {
+        "PRAGMA integrity_check(1)"
+    };
     let database = marker.with_file_name("db.sqlite");
-    let db = open_database(
-        &database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-        Duration::from_secs(60),
-    )?;
-    let intact = db.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))? == "ok";
+    let db = open_database(&database, OpenFlags::SQLITE_OPEN_READ_ONLY, CHECK_DEADLINE)?;
+    let intact = db.query_row(check, [], |row| row.get::<_, String>(0))? == "ok";
     drop(db);
     if !intact || !regular_file(marker)? || marker_bytes(marker)? != before {
         return Ok(false);
@@ -427,24 +440,28 @@ mod tests {
     }
 
     #[test]
-    fn full_disk_quarantine_clears_only_on_an_intact_database() {
+    fn quarantine_clears_only_on_an_intact_database() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("db.sqlite");
         let marker = directory.path().join(MARKER);
         fs::write(&path, "invalid database").unwrap();
-        fs::write(&marker, r#"{"sqlite_code":13}"#).unwrap();
-        assert!(release_io_quarantine(&marker).is_err());
-        assert!(marker.exists());
+        for code in [13, 11] {
+            fs::write(&marker, format!(r#"{{"sqlite_code":{code}}}"#)).unwrap();
+            assert!(release_quarantine_if_intact(&marker).is_err());
+            assert!(marker.exists());
+        }
 
         fs::remove_file(&path).unwrap();
         let db = Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE history(value TEXT); INSERT INTO history VALUES('kept');")
             .unwrap();
         drop(db);
+        // An intact history is released whatever code the engine recorded.
         fs::write(&marker, r#"{"sqlite_code":11}"#).unwrap();
-        assert!(!release_io_quarantine(&marker).unwrap());
+        assert!(release_quarantine_if_intact(&marker).unwrap());
+        assert!(!marker.exists());
         fs::write(&marker, r#"{"sqlite_code":13}"#).unwrap();
-        assert!(release_io_quarantine(&marker).unwrap());
+        assert!(release_quarantine_if_intact(&marker).unwrap());
         assert!(!marker.exists());
         assert!(directory
             .path()

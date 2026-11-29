@@ -296,19 +296,49 @@ function quarantineCode(marker) {
   }
 }
 
-/** Read-only PRAGMA quick_check; any failure (or a missing driver) is "not proven intact". */
-export async function databaseIntact(file) {
-  let db;
-  try {
-    const { DatabaseSync } = await import("node:sqlite");
-    db = new DatabaseSync(file, { readOnly: true });
-    const rows = db.prepare("PRAGMA quick_check").all();
-    return rows.length === 1 && Object.values(rows[0])[0] === "ok";
-  } catch {
-    return false;
-  } finally {
-    try { db?.close(); } catch { /* already closed */ }
-  }
+// Runs on a worker thread: a check of a multi-GB history takes minutes, and a
+// blocked event loop would starve the job heartbeat (15 s) and the status file.
+const INTEGRITY_THREAD = `
+const { parentPort, workerData } = require("node:worker_threads");
+let db;
+try {
+  const { DatabaseSync } = require("node:sqlite");
+  db = new DatabaseSync(workerData.file, { readOnly: true });
+  const rows = db.prepare(workerData.full ? "PRAGMA integrity_check(1)" : "PRAGMA quick_check(1)").all();
+  parentPort.postMessage(rows.length === 1 && Object.values(rows[0])[0] === "ok" ? "intact" : "damaged");
+} catch (error) {
+  // "malformed"/"not a database" is a verdict; anything else (locked, no
+  // driver) means the history was not checked at all.
+  parentPort.postMessage(/malformed|not a database|corrupt/i.test(String(error?.message)) ? "damaged" : "unchecked");
+} finally {
+  try { db?.close(); } catch {}
+}`;
+
+/**
+ * Read-only SQLite check; any failure (or a missing driver) is "not proven
+ * intact". `full` runs integrity_check, which also proves every index matches
+ * its table; quick_check is enough after a rolled-back disk write error.
+ */
+export async function databaseIntact(file, options) {
+  return (await checkDatabase(file, options)) === "intact";
+}
+
+/** "intact" | "damaged" | "unchecked" — only "damaged" may set a history aside. */
+export async function checkDatabase(file, { full = false, signal } = {}) {
+  if (!fs.existsSync(file)) return "unchecked";
+  const { Worker } = await import("node:worker_threads");
+  return new Promise((resolve) => {
+    const worker = new Worker(INTEGRITY_THREAD, { eval: true, workerData: { file, full } });
+    const abort = () => { worker.terminate(); resolve("unchecked"); };
+    signal?.addEventListener("abort", abort, { once: true });
+    const done = (value) => {
+      signal?.removeEventListener("abort", abort);
+      resolve(["intact", "damaged"].includes(value) ? value : "unchecked");
+    };
+    worker.once("message", done);
+    worker.once("error", () => done("unchecked"));
+    worker.once("exit", () => done("unchecked"));
+  });
 }
 
 export function recallQuarantineMarker(home) {
@@ -332,17 +362,25 @@ async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, av
   if (free < RECOVERY_HEADROOM_BYTES) {
     return "Recall's history needs a repair, and the disk is too full to do it safely.";
   }
-  // A full disk (SQLITE_FULL 13) or failed write (SQLITE_IOERR 10) is not
-  // corruption: SQLite rolled the write back. Upstream stopped quarantining
-  // these (screenpipe #6967); the pinned engine still does, and its
-  // `db recover` fails on Windows (sync of a read-only handle). So a database
-  // that passes quick_check is released by archiving the marker.
-  if (IO_FAULT_CODES.has(quarantineCode(marker)) && (await databaseIntact(path.join(dataDir, "db.sqlite")))) {
+  // The pinned engine quarantines on any hard fault and its `db recover`
+  // fails on Windows (sync of a read-only handle). A full disk (13) or failed
+  // write (10) is rolled back by SQLite, so quick_check proves it; any other
+  // code — SQLITE_CORRUPT (11) has quarantined a history that then passed a
+  // full check — needs integrity_check. Either way the check is read-only and
+  // needs no free space, so it runs before the space-hungry rebuild.
+  const database = path.join(dataDir, "db.sqlite");
+  const full = !IO_FAULT_CODES.has(quarantineCode(marker));
+  const verdict = await checkDatabase(database, { full, signal });
+  if (verdict === "intact") {
     fs.renameSync(marker, path.join(dataDir, `db.sqlite.quarantine.resolved-${Date.now()}.json`));
-    return "Recall's history was checked and is intact.";
+    return "Recall's history was checked and is intact. Recording resumes.";
+  }
+  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  if (verdict === "unchecked") {
+    return "Recall's history could not be checked right now. Breadboard will try again later.";
   }
   if (free < 2 * size + RECOVERY_HEADROOM_BYTES) {
-    return "Recall's history needs a repair, and the disk is too full to do it safely.";
+    return setAsideFaultedDatabase(dataDir, marker);
   }
   const previousAttempts = new Set(fs.readdirSync(dataDir));
   const result = await runNpm(
@@ -376,7 +414,26 @@ async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, av
       fs.rmSync(attempt, { recursive: true, force: true });
     }
   }
-  return "Recall's history could not be repaired. Breadboard will try again later.";
+  if (fs.existsSync(marker)) return setAsideFaultedDatabase(dataDir, marker);
+  return "Recall's history was repaired.";
+}
+
+/**
+ * Last resort when the history is damaged and cannot be rebuilt: move it,
+ * with its WAL and marker, into a dated folder beside the data and let the
+ * engine start a new database. Nothing is deleted — the old history stays
+ * readable by any SQLite tool — but recording no longer stays off forever
+ * waiting for a repair the pinned engine cannot perform on Windows.
+ */
+function setAsideFaultedDatabase(dataDir, marker) {
+  const folder = path.join(dataDir, `damaged-history-${new Date().toISOString().replace(/[:.]/gu, "-")}`);
+  fs.mkdirSync(folder, { recursive: false });
+  for (const name of ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"]) {
+    const from = path.join(dataDir, name);
+    if (fs.existsSync(from)) fs.renameSync(from, path.join(folder, name));
+  }
+  fs.renameSync(marker, path.join(folder, "db.sqlite.quarantine.json"));
+  return `Recall's history was damaged and could not be repaired, so it was set aside in ${path.basename(folder)} and recording starts a new history.`;
 }
 
 export async function executeRecallInstall({
