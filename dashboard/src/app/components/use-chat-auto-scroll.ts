@@ -21,6 +21,9 @@ const useIsomorphicLayoutEffect =
  */
 const AWAY_FROM_BOTTOM_DISTANCE = 96;
 
+/** Pixels from the very foot that still count as resting there (subpixel rounding). */
+const FOOT_TOLERANCE = 4;
+
 /**
  * How long a landing keeps re-aiming itself after a conversation is opened.
  * A transcript settles over several frames rather than one — markdown and code
@@ -241,6 +244,16 @@ export function useChatAutoScroll<T extends HTMLElement>({
    * landing has to survive until there is something to land on.
    */
   const awaitingContentRef = useRef(false);
+  /**
+   * The reader rests at the very foot of the transcript: set by our own pins
+   * and by scrolls that end there, cleared by scrolls that end above it. It
+   * is deliberately not touched by content growing underneath — that is the
+   * change it exists to answer. A turn keeps reshaping after it stops
+   * "responding" (the held answer types in, notes fold into Thought, the
+   * action row and the interactive view arrive), and without this the closing
+   * disclaimer slid out of view until something else scrolled it back.
+   */
+  const restingAtFootRef = useRef(true);
 
   const measureDistance = useCallback(() => {
     const container = containerRef.current;
@@ -272,6 +285,7 @@ export function useChatAutoScroll<T extends HTMLElement>({
     // Written back before the scroll event this caused is delivered, so the
     // hook does not read its own write as the reader scrolling upward.
     lastScrollTopRef.current = container.scrollTop;
+    restingAtFootRef.current = true;
   }, [virtual]);
 
   const cancelLanding = useCallback(() => {
@@ -376,7 +390,7 @@ export function useChatAutoScroll<T extends HTMLElement>({
     }
   }, [cancelLanding, virtual]);
 
-  const scheduleScrollToBottom = useCallback((finishResponse = false) => {
+  const scheduleScrollToBottom = useCallback((finishResponse = false, atFoot = false) => {
     if (typeof window === "undefined") return;
     if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
     frameRef.current = window.requestAnimationFrame(() => {
@@ -385,7 +399,7 @@ export function useChatAutoScroll<T extends HTMLElement>({
       if (
         !container ||
         (!respondingRef.current && !finishResponse) ||
-        !followingRef.current
+        (atFoot ? !restingAtFootRef.current : !followingRef.current)
       ) {
         return;
       }
@@ -502,7 +516,13 @@ export function useChatAutoScroll<T extends HTMLElement>({
         measureDistance();
         return;
       }
-      if (nextScrollTop < lastScrollTopRef.current - 1) {
+      // Content that shrinks (a held draft folding into a note, notes folding
+      // into Thought) makes the browser clamp scrollTop downward. That lands
+      // on the foot again, so it is not the reader reading upward: reading
+      // upward leaves the foot.
+      const stillAtFoot =
+        container.scrollHeight - nextScrollTop - container.clientHeight <= FOOT_TOLERANCE;
+      if (nextScrollTop < lastScrollTopRef.current - 1 && !stillAtFoot) {
         // A landing re-aims itself as the rows it is travelling past are
         // measured, and each correction moves the scroller backwards without
         // anyone having asked for it. While one is in flight, only a gesture —
@@ -517,6 +537,8 @@ export function useChatAutoScroll<T extends HTMLElement>({
         }
       }
       lastScrollTopRef.current = nextScrollTop;
+      restingAtFootRef.current =
+        container.scrollHeight - nextScrollTop - container.clientHeight <= FOOT_TOLERANCE;
       measureDistance();
     };
 
@@ -537,6 +559,9 @@ export function useChatAutoScroll<T extends HTMLElement>({
     const observer = new ResizeObserver(() => {
       if (respondingRef.current && followingRef.current) {
         scheduleScrollToBottom();
+      } else if (restingAtFootRef.current && !landingRef.current && !jumpingRef.current) {
+        // A reader left at the foot stays there while the finished turn settles.
+        scheduleScrollToBottom(true, true);
       }
       measureDistance();
     });

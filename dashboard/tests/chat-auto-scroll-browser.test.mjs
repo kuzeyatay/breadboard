@@ -43,6 +43,15 @@ test("chat answers preserve a reader's scroll position", { timeout: 60_000 }, as
               responding: finish ? false : s.responding, revision: s.revision + 1,
               items: s.items.map((item, index) => index === s.items.length - 1 ? {...item, height: item.height + 160} : item),
             })),
+            // A held draft folding into a note: the newest row gets shorter.
+            shrink: () => setState(s => ({...s, revision: s.revision + 1,
+              items: s.items.map((item, index) => index === s.items.length - 1 ? {...item, height: Math.max(40, item.height - 200)} : item),
+            })),
+            // The finished turn keeps settling: the answer types in, the action
+            // row and the interactive view arrive after "responding" ended.
+            settleGrow: () => setState(s => ({...s, revision: s.revision + 1,
+              items: s.items.map((item, index) => index === s.items.length - 1 ? {...item, height: item.height + 140} : item),
+            })),
             open: () => setState(s => ({...s, responding: false, conversation: 'other-chat'})),
           };
           return <>
@@ -143,6 +152,34 @@ test("chat answers preserve a reader's scroll position", { timeout: 60_000 }, as
       await assertParked(parked);
       await page.evaluate(() => window.chat.begin());
       await grow();
+      await assertParked(parked);
+
+      // Regression: content shrinking mid-answer clamps the scroller; that is
+      // not the reader scrolling up, so following must survive it.
+      await page.getByRole("button", { name: "Jump to newest" }).click();
+      await expect.poll(distance).toBeLessThanOrEqual(2);
+      await page.evaluate(() => window.chat.begin());
+      await grow();
+      const step = async (name) => {
+        const revision = Number(await scroller.getAttribute("data-revision"));
+        await page.evaluate(value => window.chat[value](), name);
+        await expect(scroller).toHaveAttribute("data-revision", String(revision + 1));
+        await settle();
+      };
+      await step("shrink");
+      await grow();
+      await expect.poll(distance, { message: "a shrink mid-answer stopped following" }).toBeLessThanOrEqual(2);
+      // Regression: growth after the answer finished keeps a reader at the
+      // foot there, so the closing disclaimer never slides out of view.
+      await grow(true);
+      await expect.poll(distance).toBeLessThanOrEqual(2);
+      await step("settleGrow");
+      await expect.poll(distance, { message: "the finished turn grew below the fold" }).toBeLessThanOrEqual(2);
+      await step("settleGrow");
+      await expect.poll(distance).toBeLessThanOrEqual(2);
+      // A reader who scrolled away is still left where they are.
+      parked = await readEarlier();
+      await step("settleGrow");
       await assertParked(parked);
 
       await page.evaluate(() => window.chat.open());

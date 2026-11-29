@@ -56,11 +56,15 @@ export async function PATCH(
     const { sessionId, clientMessageId } = await params;
     const body = await readJsonBody(request);
     const content = requireString(body.content, "content", 120_000);
-    const expectedContent = requireString(
-      body.expectedContent,
-      "expectedContent",
-      120_000,
-    );
+    // A regenerated answer is a fresh reply to the question, not an edit of
+    // the current wording, so it carries no expected text to be stale against.
+    const expectedContent = body.regenerate === true
+      ? null
+      : requireString(
+          body.expectedContent,
+          "expectedContent",
+          120_000,
+        );
     const conversation = getConversationForUser(sessionId, userId);
     const assistant = getConversationMessageByClientId(
       conversation.id,

@@ -14,11 +14,16 @@ test("every chat surface offers retry on earlier answers and edit on assistant a
 
   // Earlier answers are rewritten in place (a new version of that one message),
   // never by re-sending with a history truncated at that turn.
-  assert.match(runtime, /regenerateResponseText\(messages\.slice\(0, userMessageIndex \+ 1\), model\)[\s\S]*?onEditAssistantMessage\(message, content, verification\)/);
+  assert.match(runtime, /regenerateResponseText\(messages\.slice\(0, userMessageIndex \+ 1\), model\)[\s\S]*?onEditAssistantMessage\(message, content, verification, \{ regenerate: true \}\)/);
   assert.match(garden, /regenerateResponseText\(messages\.slice\(0, userIndex \+ 1\), model\)[\s\S]*?replaceAssistantContent\(message, content, verification\)/);
   assert.match(garden, /\(\) => void userMessageActionsRef\.current\.regenerateInPlace\(storedIndex\)/);
   assert.match(workspace, /messageIndex !== lastAssistant && !messages\[messageIndex\]\?\.failed[\s\S]*?regenerateInPlace\(messageIndex\)/);
   assert.match(workspace, /onRetry=\{\(\) => onRetryAssistant\(i\)\}/);
+  // The Garden workspace saves it like the Terminal: a server-side version
+  // with arrows on both, applied to the transcript as it is now.
+  assert.match(workspace, /regenerateResponseText\(messages\.slice\(0, userIndex \+ 1\), model\)[\s\S]*?saveRegeneratedAnswer\(\{/);
+  assert.match(workspace, /updateChatMessages\(chat\.id, \(current\) => current\.map/);
+  assert.match(workspace, /onPrevious: \(\) => onSelectAnswerVersion\(i, versions\.activeIndex - 1\)/);
   // The knowledge terminal re-runs its own pipeline but keeps the tail.
   assert.match(knowledge, /tail: messages\.slice\(messageIndex \+ 1\)/);
   assert.match(knowledge, /setMessages\(\[\.\.\.nextMessages, assistantMessage, \.\.\.tail\]\)/);

@@ -86,9 +86,9 @@ import InlineConversationMap, {
 import InlineSpotifyPlayer from "./inline-spotify-player";
 import GenerativeUiRenderer from "./generative-ui-renderer";
 import InteractiveAnswerWatcher, {
+  answerSaved,
   InteractiveAnswerContent,
-  interactiveAnswerActivity,
-  useInteractiveAnswer,
+  useTurnCompanion,
 } from "./interactive-answer-watcher";
 import InlineDeepResearchRun from "./inline-deep-research-run";
 import InlineMaxResearchRun from "./inline-max-research-run";
@@ -350,6 +350,7 @@ interface Props {
     message: AgentMessage,
     content: string,
     verification?: AgentMessage["verification"],
+    options?: { regenerate?: boolean },
   ) => Promise<boolean>;
   onSelectBranch?: (messages: AgentMessage[]) => void;
   /**
@@ -1225,20 +1226,20 @@ export default function AgentRuntimePanel({
   // The fallback model's companion for the newest turn (a gadget or an
   // interactive view). Followed from the moment the question is sent, so its
   // progress continues the thinking row instead of appearing afterwards.
-  const newestAnswerDone = Boolean(newestAssistant) && !runInFlight && !newestAssistant?.pending;
-  const interactiveAnswer = useInteractiveAnswer({
-    conversationPublicId: surface !== "quartz_ai" ? sessionId : null,
-    clientMessageId: newestAssistant?.clientMessageId,
-    disabled: Boolean(newestAssistant?.failed || newestAssistant?.interrupted),
-    completedAt: newestAssistant?.responseCompletedAt,
+  // Shared with the Garden chat (useTurnCompanion), so both surfaces finish a
+  // turn the same way.
+  const {
+    snapshot: interactiveAnswer,
+    activity: interactiveActivity,
     answerDone: newestAnswerDone,
+    building: companionBuilding,
+  } = useTurnCompanion({
+    conversationPublicId: surface !== "quartz_ai" ? sessionId : null,
+    newestAssistant,
+    turnRunning: runInFlight,
+    turnHeld: externalRunActive,
     gardenSlug,
   });
-  const interactiveActivity = interactiveAnswerActivity(
-    interactiveAnswer,
-    newestAnswerDone,
-    newestAssistant?.responseCompletedAt,
-  );
   const newestAssistantVisibleContent = assistantVisibleContent(
     newestAssistant?.content ?? "",
     newestAssistant,
@@ -1849,7 +1850,7 @@ export default function AgentRuntimePanel({
     setRegenerating({ index: assistantMessageIndex });
     try {
       const { content, verification } = await regenerateResponseText(messages.slice(0, userMessageIndex + 1), model);
-      const saved = await onEditAssistantMessage(message, content, verification);
+      const saved = await onEditAssistantMessage(message, content, verification, { regenerate: true });
       setRegenerating(saved ? null : { index: assistantMessageIndex, error: "The regenerated response could not be saved." });
     } catch (error) {
       setRegenerating({
@@ -2708,6 +2709,9 @@ export default function AgentRuntimePanel({
                   index === lastAssistantIndex &&
                   !inlineRunActive &&
                   !delegatedAgentActive &&
+                  // A saved answer ends the live turn even while the run
+                  // state that reported it catches up.
+                  !answerSaved(message) &&
                   (streaming || activeRun);
                 const progressLayout =
                   liveIntermediateTurn
@@ -4123,6 +4127,7 @@ export default function AgentRuntimePanel({
                             clientMessageId={message.clientMessageId}
                             existingResourceIds={message.uiResources?.map((resource) => resource.id) ?? []}
                             onFollowUp={handleGenerativeUiFollowUp}
+                            answerDone={newestAnswerDone}
                           />
                         ) : null}
                         {liveTimeline.length || awaitingSteerReply ? (
@@ -4242,7 +4247,7 @@ export default function AgentRuntimePanel({
                     {message.role === "assistant" &&
                     !isExternalAgentRunMessage(message) &&
                     Boolean(responseContent.trim() || branchNavigationForAssistant(message, index)) &&
-                    !(runInFlight && index === lastAssistantIndex) ? (
+                    !((runInFlight || companionBuilding) && index === lastAssistantIndex) ? (
                       <AssistantMessageActions
                         humanizerReview={messageRewriteReview(message)}
                         naturalRewrite={naturalRewriteFor(message)}

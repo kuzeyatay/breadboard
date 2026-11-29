@@ -215,6 +215,36 @@ test("a rewrite of content the message no longer holds is refused", () => {
   assert.equal(versions.readMessageVersions(reload(assistant.id)).versions.length, 1);
 });
 
+test("line-ending or whitespace drift in the transcript's copy is not a stale rewrite", () => {
+  const { conversation, assistant } = completedTurn("First line.\nSecond line.");
+  const state = versions.addAssistantContentVersion({
+    conversationId: conversation.id,
+    messageId: assistant.id,
+    expectedContent: "First line.\r\nSecond line.\n",
+    content: REWRITE,
+    origin: "manual",
+  });
+  assert.equal(state.versions.length, 2);
+  assert.equal(reload(assistant.id).content, REWRITE);
+});
+
+test("a regenerated answer becomes a new version whatever wording is on screen", () => {
+  const { conversation, assistant } = completedTurn();
+  // The answer was rewritten elsewhere after this transcript loaded.
+  versions.addAssistantContentVersion({
+    conversationId: conversation.id, messageId: assistant.id,
+    expectedContent: ORIGINAL, content: REWRITE, origin: "humanizer",
+  });
+  const regenerated = "A fresh answer to the same question.";
+  const state = versions.addAssistantContentVersion({
+    conversationId: conversation.id, messageId: assistant.id,
+    expectedContent: null, content: regenerated, origin: "manual",
+  });
+  assert.deepEqual(state.versions.map((version) => version.content), [ORIGINAL, REWRITE, regenerated]);
+  assert.equal(state.activeIndex, 2);
+  assert.equal(reload(assistant.id).content, regenerated);
+});
+
 test("a rewrite identical to a stored version is refused rather than duplicated", () => {
   const { conversation, assistant } = completedTurn();
   assert.throws(

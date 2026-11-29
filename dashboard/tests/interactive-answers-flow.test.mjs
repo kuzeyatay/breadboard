@@ -41,6 +41,7 @@ const PROGRAM = 'root = Col([title, slider, total])\ntitle = Title("Loan calcula
 let routeAnswer = "NONE";
 const calls = [];
 const routeInputs = [];
+const viewInputs = [];
 const server = http.createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => (body += chunk));
@@ -50,6 +51,7 @@ const server = http.createServer((request, response) => {
     const kind = system.startsWith("You decide whether") ? "route" : system.includes("Breadboard gadget") ? "gadget" : "view";
     calls.push(kind);
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
+    if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
     const text = kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : PROGRAM;
     if (payload.stream) {
@@ -234,4 +236,31 @@ test("no view is added when the agent already drew the answer with its own visua
   const settled = await until(() => progress(t)?.status === "none" && progress(t), "companion stood down");
   assert.equal(settled.reason, "agent_visual");
   assert.equal(calls.filter((call) => call === "view").length, viewsBefore, "no second view is generated");
+});
+
+test("a view about a linked video is briefed with a frame of it, and told to show pictures", async () => {
+  routeAnswer = "VIEW";
+  viewInputs.length = 0;
+  const t = turn("what is curse of dimensionality here https://youtu.be/BbYV8UfMJSA?si=abc");
+  await until(() => progress(t)?.status === "waiting", "view waiting for the answer");
+  store.completeAssistantMessage({
+    conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+    content: "In [this lecture at 2:02](https://www.youtube.com/watch?v=BbYV8UfMJSA&t=122s), points spread out as dimensions grow. ".repeat(3) +
+      "![Unit cube](https://upload.wikimedia.org/cube.png)",
+    metadata: { toolCalls: [] },
+  });
+  await until(() => progress(t)?.status === "ready", "view ready");
+  const brief = viewInputs.at(-1);
+  assert.match(brief, /PICTURES/);
+  assert.match(brief, /https:\/\/i\.ytimg\.com\/vi\/BbYV8UfMJSA\/hqdefault\.jpg — a frame of the video the user is asking about/);
+  assert.equal(brief.match(/i\.ytimg\.com/g).length, 1, "the same video is listed once");
+  assert.match(brief, /upload\.wikimedia\.org\/cube\.png — Unit cube/);
+});
+
+test("picturesFor never lists a URL the conversation did not contain", () => {
+  assert.deepEqual(answers.picturesFor("explain entropy", "", "Entropy measures disorder.", ["https://example.org/page"]), []);
+  assert.deepEqual(
+    answers.picturesFor("", "", "", ["https://example.org/plot.png"]),
+    ["https://example.org/plot.png — an image source the answer used"],
+  );
 });

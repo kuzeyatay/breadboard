@@ -5388,7 +5388,12 @@ export function useAgentSession(
    * original remains reachable through the response version arrows.
    */
   const editAssistantMessage = useCallback(
-    async (message: AgentMessage, content: string, verification?: VerificationSummary): Promise<boolean> => {
+    async (
+      message: AgentMessage,
+      content: string,
+      verification?: VerificationSummary,
+      options?: { regenerate?: boolean },
+    ): Promise<boolean> => {
       const target = message.clientMessageId?.trim();
       const activeSessionId = sessionRef.current;
       const edited = content.trim();
@@ -5405,7 +5410,9 @@ export function useAgentSession(
               content: edited,
               answerModel: verification?.answerModel,
               usedFallback: verification?.usedFallback,
-              expectedContent: message.content,
+              // A regenerated answer is a new version, never stale against
+              // the wording on screen (see saveRegeneratedAnswer).
+              ...(options?.regenerate ? { regenerate: true } : { expectedContent: message.content }),
             }),
           },
         );

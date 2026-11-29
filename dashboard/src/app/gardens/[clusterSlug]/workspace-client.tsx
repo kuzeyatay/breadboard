@@ -3,7 +3,7 @@
 import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
 import AssistantResponseEditor from "@/app/components/chat/assistant-response-editor";
-import { regenerateResponseText } from "@/app/components/chat/regenerate-response";
+import { regenerateResponseText, saveRegeneratedAnswer, selectAnswerVersion } from "@/app/components/chat/regenerate-response";
 import { normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand } from "@/lib/workflows/unified-command.ts";
 
 import { LearnMarkdownSources } from "@/app/components/learn-markdown-sources";
@@ -53,9 +53,9 @@ import ProductDetailsPanel, {
 } from "@/app/components/hermes/product-details-panel";
 import GenerativeUiRenderer from "@/app/components/hermes/generative-ui-renderer";
 import {
+  answerSaved,
   InteractiveAnswerContent,
-  interactiveAnswerActivity,
-  useInteractiveAnswer,
+  useTurnCompanion,
 } from "@/app/components/hermes/interactive-answer-watcher";
 import InlineProposalCards, { InlineProposalCardsProvider } from "@/app/components/hermes/inline-proposal-cards";
 import { useRailResize } from "@/app/components/hermes/use-rail-resize";
@@ -2050,6 +2050,8 @@ interface ChatTranscriptProps {
   /** An opener was picked: it fills the composer the workspace owns. */
   onSelectSuggestion: (prompt: string) => void;
   onGenerativeUiAction: (action: GenerativeUiAction) => void;
+  /** A button in an interactive view asked something: put it in the composer. */
+  onGenerativeUiFollowUp: (text: string) => void;
   activeProductComparison: {
     resourceId: string;
     productIds: readonly string[];
@@ -2075,6 +2077,8 @@ interface ChatTranscriptProps {
   /** Remove one exchange: this message and the answer it produced. */
   onDeleteMessage: (messageIndex: number) => void;
   onRetryAssistant: (messageIndex: number) => void;
+  /** Show another stored version of one answer (regenerated or rewritten). */
+  onSelectAnswerVersion: (messageIndex: number, index: number) => void;
   /** Index of an earlier answer being regenerated in place. */
   regeneratingIndex: number | null;
   /** Save a corrected answer in place; resolves false when it was not saved. */
@@ -2210,6 +2214,7 @@ const ChatTranscript = memo(function ChatTranscript({
   greetingSuggestionDetails,
   onSelectSuggestion,
   onGenerativeUiAction,
+  onGenerativeUiFollowUp,
   activeProductComparison,
   chatSessionId,
   isStreaming: turnStreaming,
@@ -2226,6 +2231,7 @@ const ChatTranscript = memo(function ChatTranscript({
   onEditMessage,
   onDeleteMessage,
   onRetryAssistant,
+  onSelectAnswerVersion,
   regeneratingIndex,
   onEditAssistant,
   branchGroups,
@@ -2282,20 +2288,21 @@ const ChatTranscript = memo(function ChatTranscript({
   // or a gadget), followed live like the Terminal does: it continues the
   // thinking row and appears under the answer the moment it is ready, rather
   // than only after the chat is reopened.
-  const newestAnswerDone = Boolean(newestAssistant) && !isStreaming && !newestAssistant?.pending;
-  const interactiveAnswer = useInteractiveAnswer({
-    conversationPublicId: chatSessionId ? String(chatSessionId) : null,
-    clientMessageId: newestAssistant?.clientMessageId,
-    disabled: Boolean(newestAssistant?.failed || newestAssistant?.interrupted || temporaryChat),
-    completedAt: newestAssistant?.responseCompletedAt,
+  // Shared with the Terminal (useTurnCompanion): the same rule for when the
+  // turn is over and the same companion flow after the answer.
+  const {
+    snapshot: interactiveAnswer,
+    activity: interactiveActivity,
     answerDone: newestAnswerDone,
+    building: companionBuilding,
+  } = useTurnCompanion({
+    conversationPublicId: chatSessionId ? String(chatSessionId) : null,
+    newestAssistant,
+    turnRunning: isStreaming,
+    turnHeld: delegationInFlight,
+    disabled: temporaryChat,
     gardenSlug: clusterSlug,
   });
-  const interactiveActivity = interactiveAnswerActivity(
-    interactiveAnswer,
-    newestAnswerDone,
-    newestAssistant?.responseCompletedAt,
-  );
   const newestAssistantVisibleContent = assistantVisibleContent(
     newestAssistant?.content ?? "",
     newestAssistant,
@@ -2948,7 +2955,11 @@ const ChatTranscript = memo(function ChatTranscript({
                           ) : null}
                           {!externalRun ? (
                             <IntermediateTurn
-                              live={i === lastAssistantIndex && !delegatedAgentActive && isLiveConnection(connection)}
+                              live={
+                                // A saved answer ends the live turn even while
+                                // the chat poll still reports it active.
+                                i === lastAssistantIndex && !delegatedAgentActive && !answerSaved(msg) && isLiveConnection(connection)
+                              }
                               notes={msg.progressNotes}
                               answer={storedAssistantContent}
                               corrections={turnCorrections(messages, i)}
@@ -3854,6 +3865,7 @@ const ChatTranscript = memo(function ChatTranscript({
                               resources={msg.uiResources}
                               legacyChatSessionId={chatSessionId}
                               onAction={onGenerativeUiAction}
+                              onFollowUp={onGenerativeUiFollowUp}
                               activeProductComparison={activeProductComparison}
                             />
                           ) : null}
@@ -3862,6 +3874,8 @@ const ChatTranscript = memo(function ChatTranscript({
                               snapshot={interactiveAnswer}
                               clientMessageId={msg.clientMessageId}
                               existingResourceIds={(msg.uiResources ?? []).map((resource) => resource.id)}
+                              onFollowUp={onGenerativeUiFollowUp}
+                              answerDone={newestAnswerDone}
                             />
                           ) : null}
                           {chatSessionId ? (
@@ -3880,7 +3894,8 @@ const ChatTranscript = memo(function ChatTranscript({
                           {!externalRun &&
                           !delegatedAgentActive &&
                           Boolean(visibleAssistantContent.trim() || branchForAssistant(msg, i)) &&
-                          !responseStreaming ? (
+                          !responseStreaming &&
+                          !(companionBuilding && i === lastAssistantIndex) ? (
                             <AssistantMessageActions
                               content={visibleAssistantContent}
                               humanizerReview={messageRewriteReview(msg)}
@@ -3888,14 +3903,26 @@ const ChatTranscript = memo(function ChatTranscript({
                               verification={msg.verification}
                               branch={(() => {
                                 const branch = branchForAssistant(msg, i);
-                                return branch
+                                if (branch) {
+                                  return {
+                                    current: branch.activeIndex + 1,
+                                    total: branch.variants.length,
+                                    onPrevious: () =>
+                                      onSwitchBranch(branch.id, -1),
+                                    onNext: () =>
+                                      onSwitchBranch(branch.id, 1),
+                                  };
+                                }
+                                // A regenerated or rewritten answer is versioned
+                                // rather than branched, the same arrows as the
+                                // Terminal's.
+                                const versions = msg.contentVersions;
+                                return versions && versions.total > 1
                                   ? {
-                                      current: branch.activeIndex + 1,
-                                      total: branch.variants.length,
-                                      onPrevious: () =>
-                                        onSwitchBranch(branch.id, -1),
-                                      onNext: () =>
-                                        onSwitchBranch(branch.id, 1),
+                                      current: versions.activeIndex + 1,
+                                      total: versions.total,
+                                      onPrevious: () => onSelectAnswerVersion(i, versions.activeIndex - 1),
+                                      onNext: () => onSelectAnswerVersion(i, versions.activeIndex + 1),
                                     }
                                   : undefined;
                               })()}
@@ -4496,6 +4523,11 @@ export default function WorkspaceClient({
     }
   }, [activeChatId, linkedChatId, loadingChats, temporaryChat]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Same as the Terminal: a view's follow-up lands in the composer to send.
+  const handleGenerativeUiFollowUp = useCallback((text: string) => {
+    setInput(text);
+    window.setTimeout(() => textareaRef.current?.focus(), 0);
+  }, []);
   const handleGenerativeUiAction = useCallback(
     (action: GenerativeUiAction) => {
       const product = productForAction(action);
@@ -5888,6 +5920,17 @@ export default function WorkspaceClient({
     ));
   const isStreaming =
     chatTurnStreaming || hasRunningExternalAgentInActiveChat;
+  // `activeChat.active` comes from a ten-second poll, so it still reports a
+  // turn whose answer is already saved. Regenerating or editing must not be
+  // silently refused in that gap; only a turn really in flight blocks them.
+  const newestTurnAnswer = messages.findLast(
+    (message) => message.role === "assistant" && message.textSelection?.mode !== "inline",
+  );
+  const turnBusy =
+    showingDraft ||
+    (activeChatId !== null && streamingChatIds.has(activeChatId)) ||
+    hasRunningExternalAgentInActiveChat ||
+    (chatTurnStreaming && !answerSaved(newestTurnAnswer));
   const respondingToInlineSelection = false;
   // Inline answers live in their highlight cards. They must not seize the
   // transcript's follow mode or make the main dialogue look like it is the
@@ -8969,7 +9012,7 @@ export default function WorkspaceClient({
    */
   /** Swap one answer's text in place and save; nothing around it moves. */
   async function replaceAssistantContent(messageIndex: number, content: string, verification?: VerificationSummary): Promise<boolean> {
-    if (isStreaming || !activeChat || activeChat.isOwn === false) return false;
+    if (turnBusy || !activeChat || activeChat.isOwn === false) return false;
     if (messages[messageIndex]?.role !== "assistant") return false;
     // Evidence describes the old wording.
     const nextMessages = messages.map((message, index) =>
@@ -8984,11 +9027,28 @@ export default function WorkspaceClient({
    */
   async function regenerateInPlace(messageIndex: number) {
     const userIndex = retryTargetUserMessageIndex(messages, messageIndex);
-    if (messages[userIndex]?.role !== "user") return;
+    if (messages[userIndex]?.role !== "user" || !activeChat) return;
+    const chat = activeChat;
+    const target = messages[messageIndex];
     setRegeneratingIndex(messageIndex);
     try {
       const { content, verification } = await regenerateResponseText(messages.slice(0, userIndex + 1), model);
-      if (!await replaceAssistantContent(messageIndex, content, verification)) {
+      // Same path as the Terminal: a new version of that one answer, kept on
+      // the server with the earlier wordings behind the version arrows.
+      if (chat.conversationId && target?.clientMessageId && !temporaryChat) {
+        const saved = await saveRegeneratedAnswer({
+          conversationPublicId: chat.conversationId,
+          clientMessageId: target.clientMessageId,
+          content,
+          verification,
+        });
+        // Applied to the transcript as it is now, found by id: messages may
+        // have arrived while the answer was being written.
+        updateChatMessages(chat.id, (current) => current.map((message) =>
+          message.role === "assistant" && message.clientMessageId === target.clientMessageId
+            ? { ...message, content: saved.content, contentVersions: saved.versions, verification }
+            : message));
+      } else if (!await replaceAssistantContent(messageIndex, content, verification)) {
         addToast("The regenerated response could not be saved.", "error");
       }
     } catch (error) {
@@ -8998,8 +9058,30 @@ export default function WorkspaceClient({
     }
   }
 
+  /** Move one answer between its stored versions, as the Terminal does. */
+  async function handleSelectAnswerVersion(messageIndex: number, index: number) {
+    const chat = activeChat;
+    const target = messages[messageIndex];
+    if (turnBusy || !chat?.conversationId || !target?.id || target.role !== "assistant") return;
+    const result = await selectAnswerVersion({ conversationPublicId: chat.conversationId, messageId: target.id, index })
+      .catch(() => null);
+    if (!result) {
+      addToast("That version of the response could not be shown.", "error");
+      return;
+    }
+    updateChatMessages(chat.id, (current) => current.map((message) =>
+      message.role === "assistant" && message.id === target.id
+        ? {
+            ...message,
+            content: result.content,
+            contentVersions: result.versions,
+            ...(result.verification ? { verification: result.verification as VerificationSummary } : {}),
+          }
+        : message));
+  }
+
   async function handleRetryAssistant(messageIndex: number) {
-    if (isStreaming || !activeChat || activeChat.isOwn === false || savingResponseBranchRef.current) return;
+    if (turnBusy || !activeChat || activeChat.isOwn === false || savingResponseBranchRef.current) return;
     const lastAssistant = messages.findLastIndex((message) => message.role === "assistant");
     if (messageIndex !== lastAssistant && !messages[messageIndex]?.failed) {
       if (regeneratingIndex === null) void regenerateInPlace(messageIndex);
@@ -15525,6 +15607,7 @@ if (careerOpsAgent) {
   const stableEditUserMessage = useEvent(handleEditUserMessage);
   const stableDeleteUserMessage = useEvent(handleDeleteUserMessage);
   const stableRetryAssistant = useEvent(handleRetryAssistant);
+  const stableSelectAnswerVersion = useEvent(handleSelectAnswerVersion);
   const stableEditAssistant = useEvent(replaceAssistantContent);
   const stableSwitchBranch = useEvent(switchBranch);
   const stableExternalAgentTerminal = useEvent(handleExternalAgentTerminal);
@@ -19468,6 +19551,7 @@ if (careerOpsAgent) {
                 greetingSuggestionDetails={chatGreeting.suggestionDetails}
                 onSelectSuggestion={fillComposerWithPrompt}
                 onGenerativeUiAction={handleGenerativeUiAction}
+                onGenerativeUiFollowUp={handleGenerativeUiFollowUp}
                 activeProductComparison={productPanel?.compareProductIds.length
                   ? {
                       resourceId: productPanel.resource.id,
@@ -19497,6 +19581,7 @@ if (careerOpsAgent) {
                 onEditMessage={stableEditUserMessage}
                 onDeleteMessage={stableDeleteUserMessage}
                 onRetryAssistant={stableRetryAssistant}
+                onSelectAnswerVersion={stableSelectAnswerVersion}
                 regeneratingIndex={regeneratingIndex}
                 onEditAssistant={stableEditAssistant}
                 branchGroups={branchGroups}

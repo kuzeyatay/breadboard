@@ -227,7 +227,8 @@ export function addAssistantContentVersion(
   input: {
     conversationId: number;
     messageId: number;
-    expectedContent: string;
+    /** The wording this change replaces; null for a regenerated answer. */
+    expectedContent: string | null;
     content: string;
     origin: Exclude<MessageVersionOrigin, "original">;
     answerModel?: string;
@@ -238,7 +239,13 @@ export function addAssistantContentVersion(
 ): MessageVersionState {
   const apply = database.transaction((): MessageVersionState => {
     const row = loadAssistantMessage(input.conversationId, input.messageId, database);
-    if (row.content !== input.expectedContent) {
+    // Line endings and surrounding whitespace drift between the stored text
+    // and a transcript's copy of it; only a real change of wording is stale.
+    // A regenerated answer is written from the question, not from the current
+    // wording, so it has nothing to be stale against: it becomes a new version
+    // and every earlier one is kept.
+    const comparable = (text: string) => text.replace(/\r\n?/g, "\n").trim();
+    if (input.expectedContent !== null && comparable(row.content) !== comparable(input.expectedContent)) {
       throw new ConversationStoreError(
         409,
         "message_content_stale",

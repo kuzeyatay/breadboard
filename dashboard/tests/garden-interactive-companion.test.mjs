@@ -15,8 +15,9 @@ const transcript = workspace.slice(
 // this wiring a view or gadget built after the answer only showed up once the
 // chat was reopened, and the thinking row settled on "Thought" meanwhile.
 test("the Garden transcript follows the newest answer's companion live", () => {
-  assert.match(transcript, /useInteractiveAnswer\(\{\s*conversationPublicId: chatSessionId \? String\(chatSessionId\) : null,/);
-  assert.match(transcript, /clientMessageId: newestAssistant\?\.clientMessageId,/);
+  // Through the hook the Terminal uses too, so both surfaces end a turn and
+  // follow its companion by the same rules.
+  assert.match(transcript, /useTurnCompanion\(\{\s*conversationPublicId: chatSessionId \? String\(chatSessionId\) : null,\s*newestAssistant,/);
 });
 
 test("its progress continues the thinking row instead of a separate line", () => {

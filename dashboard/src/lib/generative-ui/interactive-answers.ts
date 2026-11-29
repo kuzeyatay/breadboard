@@ -63,7 +63,7 @@ interface ConversationRow {
   hook_id: string | null;
 }
 
-const ROUTER_TIMEOUT_MS = 20_000;
+const ROUTER_TIMEOUT_MS = 30_000;
 const GENERATION_TIMEOUT_MS = 150_000;
 const MAX_JOBS = 8;
 const PROGRESS_TTL_MS = 10 * 60_000;
@@ -114,6 +114,8 @@ async function complete(input: {
   messages: ChatMessage[];
   timeoutMs: number;
   onDelta?: (text: string) => void;
+  /** Background calls should not inherit the gateway's full thinking budget. */
+  reasoningEffort?: "low" | "medium" | "high";
 }): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), input.timeoutMs);
@@ -123,7 +125,12 @@ async function complete(input: {
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY || "local"}` },
-      body: JSON.stringify({ model: input.model, messages: input.messages, stream: Boolean(input.onDelta) }),
+      body: JSON.stringify({
+        model: input.model,
+        messages: input.messages,
+        stream: Boolean(input.onDelta),
+        ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
+      }),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`http_${response.status}`);
@@ -184,6 +191,11 @@ You are building the interactive companion for an answer Breadboard already gave
 - No Query or Mutation statements and no tool calls: the page must work entirely from its own $variables.
 - Keep it compact and fast: one clear Title, at most about 60 statements.
 - When the answer describes something to picture (a box or region in a space, a number line, points, a curve, a layout, a mechanism), draw it: an Svg whose shapes are sized and placed from the same values the controls change, so the picture moves with them, or a Chart for a curve or trend. Numbers alone do not show the picture the answer talks about.
+- Show the real thing the explanation goes with, beside the controls rather than instead of them:
+  - Every page that explains something gets at least one picture.
+  - When the brief lists PICTURES, use the most fitting one with Image("<that exact url>", "<what it shows>", 1.78, "lg", "contain") and a short caption under it, such as a frame of the video the user is asking about. Never use any other URL.
+  - For a place, dish, product, animal, person, artwork or device, use SearchImage("<the exact thing in 2 to 4 words>").
+  - For a concept from a field (math, physics, biology, engineering, machine learning, …), add one reference figure with SearchImage("<concept> diagram", 1.5, "lg", "contain"). The word diagram finds a drawing rather than a photo. Put the figure next to, not in place of, the Svg you draw yourself.
 - Values computed from a control are plain statements: \`share = $amount / 12\`, never \`$share = …\`. A $variable holds only what a control changes, with a literal default.
 - The page is shown inside the answer, right after the paragraph it illustrates. First write one line \`PLACE AFTER: "<the first eight words of that paragraph, copied exactly>"\`, then the program starting with root = . Output nothing else.`;
 
@@ -298,9 +310,13 @@ function conversationContext(conversationId: number, beforeOrder: number): { que
 }
 
 async function route(model: string, question: string, transcript: string, answer?: string): Promise<"none" | InteractiveKind> {
-  const raw = await complete({
+  // A one-word decision needs no thinking budget: low effort halves the wait.
+  // One retry, because a router that times out while the main agent holds the
+  // model would otherwise drop the companion (recorded as router_failed).
+  const ask = () => complete({
     model,
     timeoutMs: ROUTER_TIMEOUT_MS,
+    reasoningEffort: "low",
     messages: [
       { role: "system", content: ROUTER_PROMPT },
       {
@@ -313,16 +329,52 @@ async function route(model: string, question: string, transcript: string, answer
       },
     ],
   });
-  const word = raw.trim().toUpperCase().match(/\b(NONE|VIEW|GADGET)\b/)?.[1];
+  let raw: string;
+  try {
+    raw = await ask();
+  } catch {
+    raw = await ask();
+  }
+  // The first word decides; a router that answers in prose is not a VIEW
+  // just because the word "view" appears somewhere in it.
+  const word = raw.trim().toUpperCase().match(/^\W*(NONE|VIEW|GADGET)\b/)?.[1]
+    ?? (raw.trim().length <= 12 ? raw.trim().toUpperCase().match(/\b(NONE|VIEW|GADGET)\b/)?.[1] : undefined);
   return word === "VIEW" ? "view" : word === "GADGET" ? "gadget" : "none";
 }
 
+const YOUTUBE_ID = /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s)]*&)?v=|shorts\/|embed\/|live\/))([\w-]{11})/g;
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g;
+const IMAGE_URL = /^https:\/\/\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$/i;
+
+/**
+ * Real pictures the conversation already points at, for the view to show
+ * beside its explanation: a frame of a video the user linked, images in the
+ * answer, image sources. The model may use only these URLs (or searched ones),
+ * so a picture is never invented.
+ */
+export function picturesFor(question: string, transcript: string, answer: string, sources: string[]): string[] {
+  const pictures: string[] = [];
+  const add = (url: string, label: string) => {
+    if (pictures.length < 6 && !pictures.some((line) => line.startsWith(`${url} `))) pictures.push(`${url} — ${label}`);
+  };
+  for (const [text, whose] of [[question, "the video the user is asking about"], [transcript, "a video from earlier in the chat"], [answer, "a video the answer cites"]] as const) {
+    for (const match of text.matchAll(YOUTUBE_ID)) add(`https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`, `a frame of ${whose}`);
+  }
+  for (const text of [answer, transcript]) {
+    for (const match of text.matchAll(MARKDOWN_IMAGE)) add(match[2], match[1].trim() || "an image from the conversation");
+  }
+  for (const source of sources) if (IMAGE_URL.test(source.trim())) add(source.trim(), "an image source the answer used");
+  return pictures;
+}
+
 function briefFor(transcript: string, question: string, answer: string, sources: string[]): string {
+  const pictures = picturesFor(question, transcript, answer, sources);
   return [
     transcript ? `EARLIER CONVERSATION\n${transcript}` : "",
     `USER ASKED\n${question.slice(0, 4000)}`,
     answer ? `ANSWER BREADBOARD GAVE (your companion goes under it)\n${answer.slice(0, 12000)}` : "",
     sources.length ? `SOURCES\n${sources.slice(0, 12).join("\n")}` : "",
+    pictures.length ? `PICTURES (real images you may show with Image)\n${pictures.join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -341,6 +393,9 @@ async function generateView(input: {
     const raw = await complete({
       model: input.model,
       timeoutMs: GENERATION_TIMEOUT_MS,
+      // Medium keeps a view to ~15 s on a fast model; the user's max effort
+      // made the companion arrive long after the answer.
+      reasoningEffort: "medium",
       messages,
       onDelta: (text) => setProgress(input.key, { status: "generating", kind: "view", partial: extractProgram(text) }),
     });
