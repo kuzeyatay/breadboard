@@ -39,6 +39,8 @@ const GADGET = {
 const PROGRAM = 'root = Col([title, slider, total])\ntitle = Title("Loan calculator")\n$amount = 1000\nslider = Slider("Amount", $amount, 100, 5000, 100)\ntotal = Text("Total: " + $amount)';
 
 let routeAnswer = "NONE";
+// What the second look at a finished view replies: OK, a corrected program, or DROP.
+let reviewAnswer = "OK";
 const calls = [];
 const routeInputs = [];
 const viewInputs = [];
@@ -48,12 +50,13 @@ const server = http.createServer((request, response) => {
   request.on("end", () => {
     const payload = JSON.parse(body || "{}");
     const system = payload.messages?.[0]?.content ?? "";
-    const kind = system.startsWith("You decide whether") ? "route" : system.includes("Breadboard gadget") ? "gadget" : "view";
+    const asked = payload.messages?.[1]?.content ?? "";
+    const kind = system.startsWith("You decide whether") ? "route" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
     calls.push(kind);
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
-    const text = kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : PROGRAM;
+    const text = kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? reviewAnswer : PROGRAM;
     if (payload.stream) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       for (const piece of text.match(/[\s\S]{1,40}/g)) {
@@ -71,6 +74,7 @@ process.env.OPENAI_LOCAL_BASE_URL = `http://127.0.0.1:${server.address().port}/v
 
 register(pathToFileURL(path.resolve(import.meta.dirname, "../scripts/learn-worker-import-hook.mjs")));
 const src = (file) => pathToFileURL(path.resolve(import.meta.dirname, "../src/lib", file)).href;
+const source = (file) => fs.readFileSync(path.resolve(import.meta.dirname, "../src/lib", file), "utf8");
 const { default: db } = await import(src("db.ts"));
 const store = await import(src("conversations/store.ts"));
 const answers = await import(src("generative-ui/interactive-answers.ts"));
@@ -238,7 +242,7 @@ test("no view is added when the agent already drew the answer with its own visua
   assert.equal(calls.filter((call) => call === "view").length, viewsBefore, "no second view is generated");
 });
 
-test("a view about a linked video is briefed with a frame of it, and told to show pictures", async () => {
+test("a view about a linked video is briefed with a frame of it", async () => {
   routeAnswer = "VIEW";
   viewInputs.length = 0;
   const t = turn("what is curse of dimensionality here https://youtu.be/BbYV8UfMJSA?si=abc");
@@ -255,6 +259,36 @@ test("a view about a linked video is briefed with a frame of it, and told to sho
   assert.match(brief, /https:\/\/i\.ytimg\.com\/vi\/BbYV8UfMJSA\/hqdefault\.jpg — a frame of the video the user is asking about/);
   assert.equal(brief.match(/i\.ytimg\.com/g).length, 1, "the same video is listed once");
   assert.match(brief, /upload\.wikimedia\.org\/cube\.png — Unit cube/);
+});
+
+test("a view is reviewed before it is shown, and a dropped one leaves the answer alone", async () => {
+  routeAnswer = "VIEW";
+  const before = calls.filter((call) => call === "review").length;
+  const shown = turn("compare a 2000 and a 9000 loan over three years");
+  await until(() => progress(shown)?.status === "waiting", "view waiting for the answer");
+  store.completeAssistantMessage({
+    conversationId: shown.conversation.id, clientMessageId: shown.clientMessageId,
+    content: "A 2000 loan costs less in total than a 9000 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+  });
+  await until(() => progress(shown)?.status === "ready", "reviewed view ready");
+  assert.equal(calls.filter((call) => call === "review").length, before + 1, "one review per view");
+  // The draft is never shown while it is unchecked.
+  assert.doesNotMatch(source("generative-ui/interactive-answers.ts"), /partial: extractProgram\(/);
+
+  reviewAnswer = "DROP: both options show the same case.";
+  try {
+    const dropped = turn("compare a 3000 and a 7000 loan over four years");
+    await until(() => progress(dropped)?.status === "waiting", "view waiting for the answer");
+    store.completeAssistantMessage({
+      conversationId: dropped.conversation.id, clientMessageId: dropped.clientMessageId,
+      content: "A 3000 loan costs less in total than a 7000 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    const done = await until(() => progress(dropped)?.status === "none" && progress(dropped), "dropped view settles");
+    assert.equal(done.reason, "review_dropped");
+    assert.equal((metadata(dropped.assistantId).uiResources ?? []).length, 0, "nothing is attached");
+  } finally {
+    reviewAnswer = "OK";
+  }
 });
 
 test("picturesFor never lists a URL the conversation did not contain", () => {

@@ -4,6 +4,7 @@ import { requireUserId } from "@/lib/server-auth";
 import { DEFAULT_MODEL, normalizeAssistantModelId } from "@/lib/ai-models.ts";
 import { resolveChatmockBaseUrl } from "@/lib/chatmock-server.ts";
 import { apiErrorResponse } from "@/lib/hermes/route-helpers.ts";
+import { REGENERATE_SYSTEM_PROMPT, withoutRuntimeBlocks } from "@/lib/conversations/regenerate-answer-text.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,11 @@ export async function POST(request: Request) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.OPENAI_API_KEY || "local"}`,
       },
-      body: JSON.stringify({ model, messages, stream: false }),
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "system", content: REGENERATE_SYSTEM_PROMPT }, ...messages],
+        stream: false,
+      }),
       signal: request.signal,
     });
     const payload = (await response.json().catch(() => null)) as {
@@ -60,8 +65,9 @@ export async function POST(request: Request) {
       choices?: { message?: { content?: unknown } }[];
       error?: { message?: string } | string;
     } | null;
-    const content = payload?.choices?.[0]?.message?.content;
-    if (!response.ok || typeof content !== "string" || !content.trim()) {
+    const raw = payload?.choices?.[0]?.message?.content;
+    const content = typeof raw === "string" ? withoutRuntimeBlocks(raw) : "";
+    if (!response.ok || !content) {
       const error = typeof payload?.error === "string"
         ? payload.error
         : payload?.error?.message;
@@ -71,7 +77,7 @@ export async function POST(request: Request) {
       );
     }
     const { answerModel, usedFallback } = providerReplyVerification(response.headers, payload?.model);
-    return NextResponse.json({ content: content.trim(), answerModel, usedFallback });
+    return NextResponse.json({ content, answerModel, usedFallback });
   } catch (error) {
     return apiErrorResponse(error);
   }

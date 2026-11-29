@@ -24,6 +24,7 @@ import { localChatmockBaseUrl, normalizeChatmockBaseUrl } from "../chatmock-serv
 import { selectedModelForUser } from "../selected-model.ts";
 import { getHermesUserSettings } from "../hermes/runtime-store.ts";
 import { OPENUI_SYSTEM_PROMPT } from "../openui/generated/system-prompt.ts";
+import { PLOT_PROMPT } from "../openui/plot-schema.ts";
 import { extractJson, extractPlacement, extractProgram, interactiveGate, openUiProgramRenders, paragraphAnchor, programTitle, questionGate, validateOpenUiProgram } from "./openui-program.ts";
 import {
   normalizeGenerativeUiResources,
@@ -65,6 +66,7 @@ interface ConversationRow {
 
 const ROUTER_TIMEOUT_MS = 30_000;
 const GENERATION_TIMEOUT_MS = 150_000;
+const REVIEW_TIMEOUT_MS = 60_000;
 const MAX_JOBS = 8;
 const PROGRESS_TTL_MS = 10 * 60_000;
 
@@ -182,7 +184,7 @@ NONE — conversation, short facts, opinions, prose advice, programming or code 
 
 Choose NONE when the companion would only repeat the text.`;
 
-const VIEW_ADDENDUM = `
+export const VIEW_ADDENDUM = `
 
 ## Breadboard companion views
 You are building the interactive companion for an answer Breadboard already gave as text. The text stays directly above your page, so do not restate it: build what text cannot do — inputs that recompute, charts, side-by-side comparisons, steps to tick, a quiz, a game.
@@ -191,13 +193,20 @@ You are building the interactive companion for an answer Breadboard already gave
 - No Query or Mutation statements and no tool calls: the page must work entirely from its own $variables.
 - Keep it compact and fast: one clear Title, at most about 60 statements.
 - When the answer describes something to picture (a box or region in a space, a number line, points, a curve, a layout, a mechanism), draw it: an Svg whose shapes are sized and placed from the same values the controls change, so the picture moves with them, or a Chart for a curve or trend. Numbers alone do not show the picture the answer talks about.
-- Show the real thing the explanation goes with, beside the controls rather than instead of them:
-  - Every page that explains something gets at least one picture.
-  - When the brief lists PICTURES, use the most fitting one with Image("<that exact url>", "<what it shows>", 1.78, "lg", "contain") and a short caption under it, such as a frame of the video the user is asking about. Never use any other URL.
-  - For a place, dish, product, animal, person, artwork or device, use SearchImage("<the exact thing in 2 to 4 words>").
-  - For a concept from a field (math, physics, biology, engineering, machine learning, …), add one reference figure with SearchImage("<concept> diagram", 1.5, "lg", "contain"). The word diagram finds a drawing rather than a photo. Put the figure next to, not in place of, the Svg you draw yourself.
+- Pictures depend on what the page is about, so decide that first:
+  - Concrete things with a look (places to visit, dishes, products, animals, people, artworks, devices): show each one with SearchImage("<the exact thing in 2 to 4 words>") beside its name, as the kit's examples do. A trip, a recipe or a product comparison needs these photos; a drawing does not replace them.
+  - An idea (math, physics, statistics, a proof, an algorithm, a method, how something abstract works): exactly one picture, and you draw it: the single thing the user is stuck on. No SearchImage at all on such a page, and never the words diagram, figure, chart, graph, plot or illustration in a search: searched figures use other notation and other examples and confuse the reader. No second figure, no gallery, no decoration.
+- Drawing an idea: for anything that lives in a plane (a line or boundary, vectors, points, a distance, a region) use Plot, which does the geometry for you; use a Chart for a curve or trend, and Svg only for what neither can show (a mechanism, a layout, a number line). Never sketch three dimensions in perspective by hand: show the two-dimensional slice that matters on a Plot and name the third coordinate in a label or a line of text. Label the drawing with the answer's own symbols, names and numbers (if the answer calls the vector u = (w₁, w₂, b), the drawing says u = (w₁, w₂, b)) and draw nothing the answer does not talk about.
+- A drawing is computed, never schematic. On a Plot, state the mathematics and let it draw: PlotLine($w1, $w2, $b) is the line w₁x₁ + w₂x₂ + b = 0 for every value of the controls, with no slope or endpoint arithmetic to get wrong. In an Svg, every shape that stands for something gets its position from the values as plain statements, checked against one case by hand. Every control must visibly change the drawing or a number on the page; leave out a control that changes nothing, and leave out a shape you cannot compute.
+- When the brief lists PICTURES and one of them is exactly what the user asks about (a frame of the video they linked, an image already in the answer), show that one with Image("<that exact url>", "<what it shows>", 1.78, "lg", "contain"). Never use any other URL in Image.
+- Title, Text, labels and SvgText show their text as written: no LaTeX there (no \\( \\), $…$, \\frac, \\cdot, \\mathbb, x_1), write u = (w₁, w₂, b), ‖u‖ = 1, w · u, ℝ³ in plain Unicode. For a formula on its own line use Math("w_1 x_1 + w_2 x_2 + b = 0").
 - Values computed from a control are plain statements: \`share = $amount / 12\`, never \`$share = …\`. A $variable holds only what a control changes, with a literal default.
 - The page is shown inside the answer, right after the paragraph it illustrates. First write one line \`PLACE AFTER: "<the first eight words of that paragraph, copied exactly>"\`, then the program starting with root = . Output nothing else.`;
+
+/** Everything a view is told: the kit's own prompt, Breadboard's Plot family, and the view rules. */
+export function viewSystemPrompt(): string {
+  return `${OPENUI_SYSTEM_PROMPT}\n\n${PLOT_PROMPT}\n${VIEW_ADDENDUM}`;
+}
 
 function gadgetPrompt(hostApi: string, bindings: string): string {
   return `You build a Breadboard gadget: a small self-contained app the user keeps and reopens. Output ONLY one JSON object, no prose, no code fences:
@@ -367,7 +376,7 @@ export function picturesFor(question: string, transcript: string, answer: string
   return pictures;
 }
 
-function briefFor(transcript: string, question: string, answer: string, sources: string[]): string {
+export function briefFor(transcript: string, question: string, answer: string, sources: string[]): string {
   const pictures = picturesFor(question, transcript, answer, sources);
   return [
     transcript ? `EARLIER CONVERSATION\n${transcript}` : "",
@@ -378,13 +387,117 @@ function briefFor(transcript: string, question: string, answer: string, sources:
   ].filter(Boolean).join("\n\n");
 }
 
-async function generateView(input: {
+const SEARCH_IMAGE = /\bSearchImage\(\s*"([^"]*)"/g;
+const URL_IMAGE = /(?<![\w])Image\(\s*"([^"]*)"/g;
+const FIGURE_WORD = /\b(diagram|figure|chart|graph|plot|illustration|schematic|infographic|visuali[sz]ation)s?\b/i;
+// LaTeX inside a string that is not the argument of Math(...).
+const LATEX = /\\[([]|\\(?:frac|cdot|mathbb|mathrm|sqrt|lVert|rVert|times|vec|hat|le|ge|neq)\b|[A-Za-z]_\{?\d/;
+const SHAPE_CALL = /\b(?:Line|Rect|Circle|Ellipse|Path|Polygon|Polyline|PlotLine|PlotSegment|PlotVector|PlotPoint)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g;
+
+/**
+ * What the user saw on 2026-11-29 and called worthless: explanations padded
+ * with searched web figures (a stock neuron collage, someone else's geometry)
+ * next to a "schematic" line that ignored its own inputs, with raw \\(u\\) in
+ * the labels. These are the mechanical halves of the view rules; a program
+ * that breaks one goes back to the model once and is not shown if it still
+ * does.
+ */
+export function viewProblems(program: string, allowedUrls: string[]): string[] {
+  const problems: string[] = [];
+  const searches = [...program.matchAll(SEARCH_IMAGE)].map((match) => match[1]);
+  const images = [...program.matchAll(URL_IMAGE)].map((match) => match[1]);
+  const draws = /\b(?:Svg|Plot)\(/.test(program);
+  if (/\bPlot\(/.test(program) && searches.length) {
+    problems.push(`This page explains an idea with its own drawing, so it has no searched pictures: remove ${searches.map((query) => `SearchImage("${query}")`).join(", ")} (and any Carousel that held them). Searched figures use other notation and confuse the reader.`);
+  }
+  for (const query of searches) {
+    if (FIGURE_WORD.test(query)) problems.push(`SearchImage("${query}") searches for a figure of an idea. Remove it; draw the idea with Svg from the answer's own symbols instead.`);
+  }
+  for (const url of images) {
+    if (!allowedUrls.includes(url)) problems.push(`Image("${url.slice(0, 80)}") is not one of the PICTURES urls. Use only a listed url, or no Image.`);
+  }
+  if (images.length > 1) problems.push("Show at most one Image: the one that is exactly what the user asked about.");
+
+  const withoutMath = program.replace(/\bMath\(\s*"(?:[^"\\]|\\.)*"/g, "Math(");
+  const latex = [...withoutMath.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]).find((text) => LATEX.test(text));
+  if (latex) problems.push(`"${latex.slice(0, 60)}" contains LaTeX, which Title, Text and SvgText show raw. Write it in plain Unicode (w₁, ‖u‖, ℝ³, ·) or put the formula in Math("…").`);
+
+  const rows = program.split(/\r?\n/);
+  const state = rows.flatMap((row) => row.match(/^\s*\$(\w+)\s*=/)?.[1] ?? []);
+  if (draws && state.length) {
+    // Names that move with the controls: the $variables and whatever is computed from them.
+    const moving = new Set(state.map((name) => `$${name}`));
+    const uses = (text: string) => [...moving].some((name) => new RegExp(`(^|[^\\w$])${name.replace("$", "\\$")}(?![\\w])`).test(text));
+    for (let pass = 0; pass < 6; pass += 1) {
+      for (const row of rows) {
+        const match = row.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.+)$/);
+        if (match && !moving.has(match[1]) && uses(match[2])) moving.add(match[1]);
+      }
+    }
+    const shapes = [...program.matchAll(SHAPE_CALL)].map((match) => match[1]);
+    if (shapes.length && !shapes.some(uses)) {
+      problems.push("The drawing ignores the controls: no Line, Rect, Circle, Path or Polygon takes its position or size from a $variable or a value computed from one. Compute the shapes' coordinates from the values (check one case by hand), or remove the controls.");
+    }
+  }
+  return problems;
+}
+
+export const VIEW_REVIEW_PROMPT = `You are checking a companion view before the reader sees it. A wrong or confusing picture is worse than no picture.
+Work through the page as the reader will: for every option of each SegmentedControl, Select or Checkbox, and for the default and both ends of each Slider or Input, work out what the page then shows: each label, where each shape sits, each number, each sentence.
+It passes only if all of this holds:
+- Every label, sign, number and sentence agrees with the ANSWER and with the rest of the page in that same state (a state called "adjacent" must show the adjacent case, a + must sit where the answer puts a +).
+- The picture is about what the user asked, in the answer's own symbols, and adds nothing the answer does not talk about. A page that explains an idea has no SearchImage: remove any. A page about concrete things (places, dishes, products) keeps its photos.
+- Every control changes something the reader can see.
+Reply with exactly OK if it passes. Otherwise reply with the whole corrected program, starting with root = and nothing before it, changing only what is wrong. Only if no correction can make it right, reply DROP: and one sentence saying why.`;
+
+export type ViewReview = { program: string } | { dropped: string };
+
+/** What a review reply means: keep the program, use a corrected one, or show no view. */
+export function reviewOutcome(reply: string, program: string, pictureUrls: string[]): ViewReview {
+  const text = reply.trim();
+  if (/^OK\b[.!]?$/i.test(text)) return { program };
+  const drop = text.match(/^DROP\b[:\s]*(.*)/i);
+  if (drop) return { dropped: drop[1].trim().slice(0, 300) || "no reason given" };
+  if (!/^\s*root\s*=/m.test(text)) return { dropped: "the review reply was neither OK nor a program" };
+  const corrected = extractProgram(text);
+  // The first program was judged wrong, so an unusable correction leaves nothing to show.
+  const problems = [...validateOpenUiProgram(corrected).errors, ...viewProblems(corrected, pictureUrls)];
+  return problems.length === 0 ? { program: corrected } : { dropped: `the corrected program was not usable: ${problems[0].slice(0, 200)}` };
+}
+
+/**
+ * A second look by the model before a view is shown. Live QA (2026-11-29) had
+ * a well-formed view whose "adjacent labels" state drew the diagonal case:
+ * nothing mechanical catches that, and the reader cannot tell which half to
+ * trust. A failed call keeps the program: the review is a filter, not a gate
+ * the companion depends on.
+ */
+async function reviewView(input: { model: string; brief: string; program: string; pictureUrls: string[] }): Promise<ViewReview> {
+  let reply: string;
+  try {
+    reply = await complete({
+      model: input.model,
+      timeoutMs: REVIEW_TIMEOUT_MS,
+      reasoningEffort: "medium",
+      messages: [
+        { role: "system", content: viewSystemPrompt() },
+        { role: "user", content: [input.brief, `PROGRAM TO CHECK\n${input.program}`, VIEW_REVIEW_PROMPT].join("\n\n") },
+      ],
+    });
+  } catch {
+    return { program: input.program };
+  }
+  return reviewOutcome(reply, input.program, input.pictureUrls);
+}
+
+export async function generateView(input: {
   key: string;
   model: string;
   brief: string;
-}): Promise<{ program: string; placeAfter?: string } | null> {
+  pictureUrls: string[];
+}): Promise<{ program: string; placeAfter?: string } | { dropped: string } | null> {
   const messages: ChatMessage[] = [
-    { role: "system", content: OPENUI_SYSTEM_PROMPT + VIEW_ADDENDUM },
+    { role: "system", content: viewSystemPrompt() },
     { role: "user", content: input.brief },
   ];
   let last = "";
@@ -397,11 +510,18 @@ async function generateView(input: {
       // made the companion arrive long after the answer.
       reasoningEffort: "medium",
       messages,
-      onDelta: (text) => setProgress(input.key, { status: "generating", kind: "view", partial: extractProgram(text) }),
+      // The draft is not shown while it is written: it has not been checked
+      // yet, and a picture that flashes up wrong and is then replaced is the
+      // confusion the review exists to prevent. The placeholder holds its place.
+      onDelta: () => setProgress(input.key, { status: "generating", kind: "view" }),
     });
     const program = extractProgram(raw);
-    const check = validateOpenUiProgram(program);
-    if (check.ok) return { program, placeAfter: extractPlacement(raw) };
+    const parsed = validateOpenUiProgram(program);
+    const check = { errors: [...parsed.errors, ...viewProblems(program, input.pictureUrls)] };
+    if (check.errors.length === 0) {
+      const reviewed = await reviewView({ model: input.model, brief: input.brief, program, pictureUrls: input.pictureUrls });
+      return "program" in reviewed ? { program: reviewed.program, placeAfter: extractPlacement(raw) } : reviewed;
+    }
     last = program;
     placeAfter = extractPlacement(raw) ?? placeAfter;
     messages.push(
@@ -410,7 +530,10 @@ async function generateView(input: {
     );
   }
   // A program that still parses to a root renders; its bad nodes are dropped.
-  return last && openUiProgramRenders(last) ? { program: last, placeAfter } : null;
+  // A program that still breaks a view rule is not shown: no view beats a confusing one.
+  if (!last || !openUiProgramRenders(last) || viewProblems(last, input.pictureUrls).length > 0) return null;
+  const reviewed = await reviewView({ model: input.model, brief: input.brief, program: last, pictureUrls: input.pictureUrls });
+  return "program" in reviewed ? { program: reviewed.program, placeAfter } : reviewed;
 }
 
 async function generateGadget(input: {
@@ -691,8 +814,11 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   setProgress(key, { status: "generating", kind: "view", partial: "" });
   try {
     const brief = briefFor(transcript, question, message.content, sources);
-    const generated = await withGenerationSlot(() => generateView({ key, model, brief }));
+    const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
+    const generated = await withGenerationSlot(() => generateView({ key, model, brief, pictureUrls }));
     if (!generated) return finish("failed", { kind: "view", reason: "invalid_program" });
+    // Reviewed and found wrong beyond repair: the answer stands on its own.
+    if ("dropped" in generated) return finish("none", { reason: "review_dropped" });
     const { program } = generated;
     // Only a paragraph that really is in the answer, and not its last one:
     // after the last paragraph is where the view goes anyway.
