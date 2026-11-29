@@ -23,6 +23,7 @@ import { normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
 import path from "node:path";
 import db from "../db.ts";
 import { readerClarityTurn, reviseForReader } from "../conversations/reader-clarity.ts";
+import { tidyAnswerOpening } from "../conversations/answer-opening.ts";
 import { persistAssistantProgress } from "../conversations/live-progress.ts";
 import { isQuestionResolved, recordQuestionNotification, resolveQuestionNotification } from "../chat-notifications/questions.ts";
 import { recordApprovalNotification } from "../chat-notifications/approvals.ts";
@@ -2179,6 +2180,7 @@ function legacyGardenEventStream(
               if (result.revised) assistantText = result.text;
               if (getRuntimeRun(runId)?.status !== "active") return;
             }
+            assistantText = tidyAnswerOpening(assistantText);
             emit({ type: "replace", text: assistantText });
             const verification = assessVerification(assistantText, evidence, {
               answerModel,

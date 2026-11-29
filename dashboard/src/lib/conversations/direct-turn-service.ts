@@ -65,6 +65,7 @@ import { getActiveRuntimeRun } from "../hermes/run-store.ts";
 import { preservesLiteralTeachingText } from "../teaching-plan.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { capsEmphasisSection } from "../hermes/caps-emphasis.ts";
+import { EXPLANATION_TURN_POLICY, isExplanationRequest } from "../hermes/explanation-turn.ts";
 import {
   chatCorePrompt,
 } from "../hermes/system-prompts.ts";
@@ -236,6 +237,8 @@ function directSystemPrompt(
     referencedChatContext,
     persona,
     capsEmphasisSection({ userText }),
+    // Agent-off chat teaches by the same standard as every other surface.
+    !directMode && isExplanationRequest(userText) ? EXPLANATION_TURN_POLICY : "",
   ].filter(Boolean).join("\n\n");
 }
 

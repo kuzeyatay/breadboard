@@ -212,3 +212,46 @@ test("voice keeps agent authority and asks for evidence when needed without maki
   assert.doesNotMatch(spoken, /This turn requires current external evidence/);
   assert.ok(spoken.length - typed.length < 3500, "voice adds a small instruction block, not another model call");
 });
+
+test("the teaching standard is attached beside the message only when it asks why or how", async () => {
+  const { EXPLANATION_TURN_POLICY, isExplanationRequest } = await import("../src/lib/hermes/explanation-turn.ts");
+  const count = text => text.split(EXPLANATION_TURN_POLICY).length - 1;
+  const why = "why is the weight vector perpendicular to the boundary?";
+  for (const surface of ["dashboard_terminal", "garden_chat", "quartz_ai"]) {
+    const prompt = composeHermesSystemPrompt({ surface, decision, userText: why });
+    assert.equal(count(prompt), 1, surface);
+    // After the marker: Hermes delivers that part on the user's message.
+    assert.ok(prompt.indexOf(EXPLANATION_TURN_POLICY) > prompt.indexOf(TURN_CONTEXT_MARKER), surface);
+    assert.ok(prompt.trimEnd().endsWith(EXPLANATION_TURN_POLICY), `${surface}: nothing follows it`);
+    // Any other kind of message is composed exactly as it was before the standard existed.
+    const narrow = composeHermesSystemPrompt({ surface, decision, userText: "what is a decision boundary?" });
+    assert.equal(count(narrow), 0, surface);
+    assert.equal(prompt.replace(`\n\n${EXPLANATION_TURN_POLICY}`, ""), narrow, surface);
+  }
+  // A spoken reply keeps its own length rules; Concise is the short form on request.
+  assert.equal(count(composeHermesSystemPrompt({ surface: "dashboard_terminal", decision, userText: why, voice: true })), 0);
+  assert.equal(count(composeHermesSystemPrompt({ surface: "dashboard_terminal", decision, userText: why, adhdMode: true })), 0);
+
+  // The user's own blind picks: the teaching version won all of these...
+  for (const text of [
+    "how do the weights w1, w2 and the bias b decide where a perceptron's decision boundary is? i dont get it",
+    "dont understand this bit, and the covers theorem",
+    "so why isn't e-prop used instead of bptt?",
+    "why do we want the smallest weight change in the first place?",
+    "how does a linear functinal connect to a hyperplane?",
+    "how does learning tie into decision makin",
+  ]) assert.ok(isExplanationRequest(text), text);
+  // ...and today's answer won these, so they must not get it.
+  for (const text of [
+    "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+    "what is the minimukm epoch for lms and perceptron and is there  a rule for chooising it",
+    "prove it",
+    "how is this chain different than moving from the perceptron to the neuron model",
+    "which lecture concenrs faradays cage",
+    "whats the difference between them?",
+    "What is the magnetic intensity field in Algos?",
+    "i am confused, if that quantity is -deltau then the potential difference would be reversed no?",
+    "why is the weight vector perpendicular? keep it short",
+    "",
+  ]) assert.ok(!isExplanationRequest(text), text);
+});

@@ -11,6 +11,7 @@ const { default: db } = await import("../src/lib/db.ts");
 const {
   readerClarityFindings,
   reviseForReader,
+  opensWithVerdict,
   unsafeRevisionReason,
   readerClarityTurn,
   READER_CLARITY_PROMPT_ID,
@@ -26,8 +27,8 @@ function completion(content, status = 200) {
   return async () => new Response(JSON.stringify({ model: "test-model", choices: [{ message: { content } }] }), { status });
 }
 
-test("the check flags bold-heavy fragmented answers and leaves connected prose alone", () => {
-  assert.deepEqual(readerClarityFindings(choppy, "why does the voltage change"), ["bold", "fragmented_paragraphs"]);
+test("the check flags fragmented answers and leaves connected prose alone", () => {
+  assert.deepEqual(readerClarityFindings(choppy, "why does the voltage change"), ["fragmented_paragraphs"]);
   assert.deepEqual(readerClarityFindings(prose, "why does the voltage change"), []);
 });
 
@@ -58,6 +59,9 @@ test("a passing answer costs no model call", async () => {
   assert.equal(result.text, prose);
 });
 
+// The pass is off by default; the tests below exercise it switched on.
+process.env.BREADBOARD_READER_CLARITY = "1";
+
 test("a failing answer is revised by the model that wrote it", async () => {
   let body;
   const fetcher = async (_url, init) => { body = JSON.parse(init.body); return completion(`<gaps>Defined plate charge.</gaps>\n<answer>${prose}</answer>`)(); };
@@ -67,7 +71,7 @@ test("a failing answer is revised by the model that wrote it", async () => {
   assert.deepEqual(result.gaps, ["Defined plate charge."]);
   assert.equal(body.model, "gpt-6.2-sol");
   assert.equal(body.messages[0].content, systemPromptText(READER_CLARITY_PROMPT_ID));
-  assert.match(body.messages[1].content, /LINT FINDINGS: bold, fragmented_paragraphs/);
+  assert.match(body.messages[1].content, /LINT FINDINGS: fragmented_paragraphs/);
 });
 
 test("model errors, bad output and timeouts keep the original answer", async () => {
@@ -82,12 +86,12 @@ test("model errors, bad output and timeouts keep the original answer", async () 
   assert.deepEqual([hung.revised, hung.text, hung.reason], [false, choppy, "timeout"]);
 });
 
-test("the revision can be switched off without a code change", async () => {
-  process.env.BREADBOARD_READER_CLARITY = "0";
+test("the revision is off unless it is switched on", async () => {
+  delete process.env.BREADBOARD_READER_CLARITY;
   try {
     const result = await reviseForReader({ answer: choppy, question: "why", fetcher: async () => { throw new Error("unexpected"); } });
-    assert.deepEqual([result.revised, result.reason], [false, "disabled"]);
-  } finally { delete process.env.BREADBOARD_READER_CLARITY; }
+    assert.deepEqual([result.revised, result.text, result.reason], [false, choppy, "disabled"]);
+  } finally { process.env.BREADBOARD_READER_CLARITY = "1"; }
 });
 
 test("the turn context is the user's question plus the turns before it", () => {
@@ -112,4 +116,14 @@ test("both garden answer paths revise before the stable answer is revealed and s
   const adapter = read("src/lib/hermes/garden-chat-adapter.ts");
   assert.ok(adapter.indexOf("reviseForReader(") < adapter.indexOf('emit({ type: "replace", text: assistantText });'));
   assert.ok(adapter.indexOf('emit({ type: "replace", text: assistantText });') < adapter.indexOf("...(readerClarity ? { readerClarity } : {})"));
+});
+
+test("a revision may not drop the verdict the draft opened with", () => {
+  const body = "The four allowed inputs give four points, and the plane comes from applying the same scoring formula to every real input pair between and beyond those corners.";
+  const draft = `You're right: ${body}`;
+  assert.equal(unsafeRevisionReason(draft, body), "lost_verdict");
+  assert.equal(unsafeRevisionReason(draft, `Yes. ${body}`), null);
+  assert.equal(unsafeRevisionReason(body, body), null);
+  for (const opening of ["Yes, that works.", "**No.** It does not.", "Not quite: the sign flips.", "That's right."]) assert.ok(opensWithVerdict(opening), opening);
+  for (const opening of ["The bias shifts the line.", "Notice the sign.", "Rightmost bit first."]) assert.ok(!opensWithVerdict(opening), opening);
 });

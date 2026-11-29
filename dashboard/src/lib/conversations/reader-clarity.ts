@@ -21,7 +21,7 @@ import { systemPromptText } from "../system-prompts/service.ts";
 export const READER_CLARITY_PROMPT_ID = "reader-clarity-revision";
 const DEFAULT_TIMEOUT_MS = 90_000;
 const MIN_WORDS = 120;
-const THRESHOLDS = { boldMax: 2, paragraphWordsMin: 42, listPercentMax: 20, negationsPer1kMax: 8.4, headingsWordsBelow: 600 };
+const THRESHOLDS = { paragraphWordsMin: 42, listPercentMax: 20, negationsPer1kMax: 8.4, headingsWordsBelow: 600 };
 
 export interface ReaderClarityLint {
   words: number;
@@ -93,7 +93,7 @@ export function readerClarityFindings(answer: string, question = ""): string[] {
   if (lint.words < MIN_WORDS) return [];
   const askedForStructure = LIST_REQUEST.test(question);
   const findings: string[] = [];
-  if (lint.bold > THRESHOLDS.boldMax) findings.push("bold");
+  // Bold is not a finding: the user wants it kept (vectors, key terms).
   if (lint.paragraphs >= 2 && lint.paragraphWords < THRESHOLDS.paragraphWordsMin) findings.push("fragmented_paragraphs");
   if (!askedForStructure && lint.listPercent > THRESHOLDS.listPercentMax) findings.push("list_heavy");
   if (lint.negationsPer1k > THRESHOLDS.negationsPer1kMax) findings.push("negation");
@@ -129,7 +129,17 @@ export function unsafeRevisionReason(original: string, revision: string): string
   const lost = linkTargets(original).filter((target) => !revision.includes(target));
   if (lost.length) return "lost_links";
   if (displayMathCount(revision) < displayMathCount(original)) return "lost_equations";
+  // Seen 2026-11-29: the draft opened "You're right: ..." and the revision
+  // dropped it as a negation; the student's next message was "so am i right".
+  if (opensWithVerdict(original) && !opensWithVerdict(revision)) return "lost_verdict";
   return null;
+}
+
+const VERDICT_OPENING = /^[\s>*_]*(yes|no|yep|nope|correct|exactly|right|not quite|almost|partly|you['’]re (right|correct|close)|you are (right|correct|close)|that['’]s (right|correct|wrong|not right)|that is (right|correct|wrong))\b/i;
+
+/** Whether an answer opens by telling the reader they were right or wrong. */
+export function opensWithVerdict(answer: string): boolean {
+  return VERDICT_OPENING.test(answer);
 }
 
 interface MessageReader {
@@ -148,8 +158,13 @@ export function readerClarityTurn(conversationId: number, database: MessageReade
   return { question: rows[lastUser].content, context: rows.slice(0, lastUser) };
 }
 
+// Off unless switched on. On 2026-11-29 the user read eight real answers blind,
+// each as the model's first draft and as this pass's revision: they preferred
+// the draft six times. Nine of the thirteen revisions made up to then had been
+// triggered by bold text alone, which the user wants kept. The pass stays in
+// the code for a narrower use; set BREADBOARD_READER_CLARITY=1 to run it.
 export function readerClarityEnabled(): boolean {
-  return process.env.BREADBOARD_READER_CLARITY !== "0";
+  return process.env.BREADBOARD_READER_CLARITY === "1";
 }
 
 export async function reviseForReader(input: {

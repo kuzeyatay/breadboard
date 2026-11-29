@@ -1,6 +1,7 @@
 import { explainFailure } from "../failure-explanations.ts";
 import { appendWeatherToolDisplays } from "../weather/tool-display.ts";
 import { readerClarityTurn, reviseForReader } from "../conversations/reader-clarity.ts";
+import { tidyAnswerOpening } from "../conversations/answer-opening.ts";
 import { isBareProviderError } from "../provider-error.ts";
 // Shared SSE relay: turns an authorized runtime session's Hermes event
 // subscription into a browser SSE stream of normalized events, and persists the
@@ -578,6 +579,10 @@ function driveSessionEventPump(
       if (stableAnswerEmitted) return;
       promoteNarrationFallback();
       stableAnswerEmitted = true;
+      // The answer opens as a reply: no "I'd write:" stage direction, no
+      // bolded headline sentence, no lone heading on a short answer. Applied
+      // here so every surface and every terminal path saves the same text.
+      assistantText = tidyAnswerOpening(assistantText);
       // Publish delegation provenance before the text, so a final hand-off
       // sentence enters Thinking immediately instead of flashing as an answer.
       const externalAgents = externalAgentsForTurn();

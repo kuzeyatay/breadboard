@@ -7,6 +7,7 @@ import { goalModeSection, type GoalModeState } from "../goal-mode.ts";
 import { capsEmphasisSection } from "./caps-emphasis.ts";
 import { isMcpAuthoringRequest, MCP_AUTHORING_TURN, MCP_INSTALLER_CONNECTION } from "./mcp-installer-context.ts";
 import { BOT_CREATION_TURN, isWorkspaceBotRequest } from "./workspace-context.ts";
+import { EXPLANATION_TURN_POLICY, isExplanationRequest } from "./explanation-turn.ts";
 import { boundPromptContext, COMPOSED_SYSTEM_PROMPT_LIMIT, HERMES_SYSTEM_PROMPT_LIMIT, TURN_CONTEXT_MARKER } from "./prompt-budget.ts";
 
 export function chatCorePrompt(userId?: number | null): string {
@@ -131,6 +132,11 @@ export function composeHermesSystemPrompt(input: {
   if (goal) appendTurnPolicy(goal);
   const shouted = capsEmphasisSection({ userText: input.userText });
   if (shouted) appendTurnPolicy(shouted);
+  // Only for a message that asks why or how (see explanation-turn.ts), and
+  // last, so it is the text nearest that message. Every other turn is composed
+  // exactly as before. A spoken reply keeps its own length rules, and Concise
+  // is the user asking for the short form.
+  if (!input.voice && !input.adhdMode && isExplanationRequest(input.userText)) appendTurnPolicy(EXPLANATION_TURN_POLICY);
   const ending = [input.persona?.trim() ?? "", readSystemPrompt(input.voice ? "voice-artifacts" : "artifact-delivery")].filter(Boolean).join("\n\n");
   const policy = sections.filter(Boolean).join("\n\n");
   const voiceAuthority = input.voice ? capabilityContext : '';

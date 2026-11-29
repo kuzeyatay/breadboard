@@ -22,7 +22,6 @@ export type SettingsTab =
   | "voice"
   | "speech"
   | "messaging"
-  | "guardrails"
   | "system"
   | "storage";
 
@@ -61,7 +60,7 @@ const TABS: Array<{ value: SettingsTab; label: string; description: string }> = 
   {
     value: "system",
     label: "System",
-    description: "Customize the instructions Breadboard uses.",
+    description: "Customize the instructions Breadboard uses and the guardrails on its replies.",
   },
   {
     value: "speech",
@@ -72,11 +71,6 @@ const TABS: Array<{ value: SettingsTab; label: string; description: string }> = 
     value: "messaging",
     label: "Messaging",
     description: "Reach Breadboard from WhatsApp or Telegram.",
-  },
-  {
-    value: "guardrails",
-    label: "Guardrails",
-    description: "Hide personal details in outgoing WhatsApp and Telegram replies.",
   },
 ];
 
@@ -229,6 +223,13 @@ export default function SettingsDialog({
             <div id="settings-panel-system" role="tabpanel" aria-labelledby="settings-tab-system" hidden={tab !== "system"}>
               <SettingsInteractiveAnswers />
               <SettingsSystem />
+              <section aria-labelledby="settings-guardrails-heading" className="mt-6 space-y-3 border-t border-[var(--line)] pt-5">
+                <div>
+                  <h3 id="settings-guardrails-heading" className="text-sm font-medium text-[var(--ink-heading)]">Guardrails</h3>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Hide personal details in outgoing WhatsApp and Telegram replies.</p>
+                </div>
+                <SettingsGuardrails />
+              </section>
             </div>
           ) : null}
           {visitedTabs.has("account") ? (
@@ -295,16 +296,6 @@ export default function SettingsDialog({
               hidden={tab !== "messaging"}
             >
               <SettingsMessaging />
-            </div>
-          ) : null}
-          {visitedTabs.has("guardrails") ? (
-            <div
-              id="settings-panel-guardrails"
-              role="tabpanel"
-              aria-labelledby="settings-tab-guardrails"
-              hidden={tab !== "guardrails"}
-            >
-              <SettingsGuardrails />
             </div>
           ) : null}
           {visitedTabs.has("voice") ? (
