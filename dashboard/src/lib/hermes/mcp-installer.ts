@@ -49,17 +49,17 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        repo: { type: "string", description: "owner/name on GitHub" },
-        name: { type: "string", description: "Display name, e.g. PowerWorld" },
+        repo: { type: "string", description: "owner/name on GitHub. Optional for remote: a program's own built-in server has no repository." },
+        name: { type: "string", description: "Display name, e.g. PowerWorld. Required when there is no repo." },
         launch: { type: "string", enum: LAUNCHES },
         package: { type: "string", description: "npm or PyPI package name when published" },
         command: { type: "string", description: "uvx from git: console-script name. clone: run command, e.g. 'python server.py' or 'node build/index.js'" },
         args: { type: "array", items: { type: "string" }, description: "Extra server arguments" },
-        url: { type: "string", description: "remote: the server's HTTPS MCP URL" },
+        url: { type: "string", description: "remote: the server's MCP URL: HTTPS, or a desktop program's own local server such as http://localhost:7782/mcp" },
         ref: { type: "string", description: "clone: branch or tag to check out" },
         environmentNames: { type: "array", items: { type: "string" }, description: "Environment variable NAMES the server reads (never values)" },
       },
-      required: ["repo", "launch"],
+      required: ["launch"],
     },
   },
 ];
@@ -287,14 +287,20 @@ function strings(value: unknown, max = 30): string[] {
 }
 
 function plan(args: Record<string, unknown>) {
-  const repo = repoName(args.repo);
   // Models often write the whole command into launch ("uvx freecad-mcp"):
   // take the launcher word, and the first non-flag word as the package.
   const words = typeof args.launch === "string" ? args.launch.trim().split(/\s+/) : [];
   if (words.length > 1 && !args.package) args = { ...args, package: words.slice(1).find((word) => !word.startsWith("-")) };
   const launch = words[0] as typeof LAUNCHES[number];
   if (!LAUNCHES.includes(launch)) throw new ApiError(400, "invalid_mcp_launch", `launch must be exactly one of ${LAUNCHES.join(", ")}; put the package name in package and server arguments in args.`);
-  const displayName = typeof args.name === "string" && args.name.trim() ? args.name.trim().slice(0, 100) : repo.split("/")[1];
+  // A program's own server (Mendix Studio Pro's, on localhost) comes from no
+  // repository. Without this, Bread reached such servers with one-off scripts
+  // every turn and never saved them, so no later turn could find them.
+  const builtIn = launch === "remote" && (args.repo === undefined || args.repo === null || args.repo === "");
+  const repo = builtIn ? null : repoName(args.repo);
+  const named = typeof args.name === "string" && args.name.trim() ? args.name.trim().slice(0, 100) : null;
+  if (!repo && !named) throw new ApiError(400, "mcp_name_required", "A server without a repo needs name: the program's short name, e.g. \"Mendix Studio Pro\".");
+  const displayName = named ?? repo!.split("/")[1];
   const slug = mcpSlug(displayName);
   const extra = strings(args.args);
   const environmentNames = strings(args.environmentNames, 50);
@@ -305,6 +311,7 @@ function plan(args: Record<string, unknown>) {
   if (launch === "remote") {
     return { repo, launch, slug, displayName, directory, environmentNames, url: str(args.url, "url", 2_000), preview: `connect to ${args.url}` };
   }
+  if (!repo) throw new ApiError(400, "invalid_mcp_repo", "repo is required for npx, uvx and clone.");
   if (launch === "npx") {
     // Models often repeat the launcher's own flags; the server would receive them as arguments.
     const argv = ["-y", pkg ?? `github:${repo}`, ...extra.filter((value) => !["-y", "--yes", pkg].includes(value))];
@@ -358,8 +365,9 @@ async function install(userId: number, args: Record<string, unknown>, permission
   const step = plan(args);
   if (!permissionGranted) {
     // Reuses Hermes' native connected-app approval; the retry repeats the same arguments.
-    throw new ApiError(428, "connected_app_permission_required",
-      `Add MCP server ${step.repo} to Breadboard as "${step.displayName}"? This runs code from GitHub on this computer: ${step.preview}`);
+    throw new ApiError(428, "connected_app_permission_required", step.repo
+      ? `Add MCP server ${step.repo} to Breadboard as "${step.displayName}"? This runs code from GitHub on this computer: ${step.preview}`
+      : `Add ${step.displayName}'s MCP server to Breadboard? This will ${step.preview}`);
   }
   const body = step.launch === "remote"
     ? { displayName: step.displayName, slug: step.slug, transport: "remote", url: step.url, oauth: false, timeout: 120_000 }
@@ -371,8 +379,9 @@ async function install(userId: number, args: Record<string, unknown>, permission
     setMcpConnectionEnabled(userId, connection.id, false);
     await setProxyMcpConnectionConnected(userId, step.slug, false).catch(() => {});
     const detail = (status[step.slug] as { error?: string } | undefined)?.error;
-    throw new ApiError(502, "mcp_install_not_connected",
-      `${step.repo} was saved as "${step.slug}" but did not start${detail ? `: ${detail}` : ""}. Check the README for required environment variables, a running desktop program, or a different run command, then install again.`);
+    throw new ApiError(502, "mcp_install_not_connected", step.repo
+      ? `${step.repo} was saved as "${step.slug}" but did not start${detail ? `: ${detail}` : ""}. Check the README for required environment variables, a running desktop program, or a different run command, then install again.`
+      : `${step.displayName}'s server was saved as "${step.slug}" but did not answer at ${step.url}${detail ? `: ${detail}` : ""}. Make sure the program is open with its MCP server enabled and check the port it shows, then install again under the same name.`);
   }
   const tools = proxyMcpTools(userId, step.slug).map((tool) => ({ name: tool.name, description: String(tool.description ?? "").slice(0, 200) }));
   return {

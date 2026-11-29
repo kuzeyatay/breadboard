@@ -74,6 +74,35 @@ test("a server that does not start is disabled rather than advertised", async ()
   assert.deepEqual(state.disabled, [{ id: 7, enabled: false }]);
 });
 
+test("a program's own local server is saved as a connection without a repository", async () => {
+  // Mendix Studio Pro ships its MCP server; Bread used to reach it with one-off
+  // scripts every turn because install insisted on a GitHub repo.
+  const args = { name: "Mendix Studio Pro", launch: "remote", url: "http://localhost:7782/mcp" };
+  await assert.rejects(
+    callMcpInstaller({ userId: 1, tool: "install", args, permissionGranted: false }),
+    error => error.status === 428 && error.message.includes("Mendix Studio Pro's MCP server") && !error.message.includes("GitHub"),
+  );
+  const result = await callMcpInstaller({ userId: 1, tool: "install", args, permissionGranted: true });
+  assert.equal(result.installedSlug, "mendix-studio-pro");
+  assert.equal(state.saved[0].transport, "remote");
+  assert.equal(state.saved[0].url, "http://localhost:7782/mcp");
+  assert.equal(result.data.repo, null);
+});
+
+test("a closed program's server is kept but disabled, with advice to open it", async () => {
+  state.status = "failed";
+  await assert.rejects(
+    callMcpInstaller({ userId: 1, tool: "install", args: { name: "Mendix Studio Pro", launch: "remote", url: "http://localhost:7782/mcp" }, permissionGranted: true }),
+    error => error.code === "mcp_install_not_connected" && /program is open/.test(error.message),
+  );
+  assert.deepEqual(state.disabled, [{ id: 7, enabled: false }]);
+});
+
+test("only remote may omit the repository, and it then needs a name", async () => {
+  await assert.rejects(callMcpInstaller({ userId: 1, tool: "install", args: { launch: "remote", url: "http://localhost:7782/mcp" }, permissionGranted: true }), error => error.code === "mcp_name_required");
+  await assert.rejects(callMcpInstaller({ userId: 1, tool: "install", args: { name: "X", launch: "npx", package: "x" }, permissionGranted: true }), error => error.code === "invalid_mcp_repo");
+});
+
 test("invalid repositories and launches are refused", async () => {
   await assert.rejects(callMcpInstaller({ userId: 1, tool: "install", args: { repo: "../../etc", launch: "npx" }, permissionGranted: true }), /owner\/name/);
   await assert.rejects(callMcpInstaller({ userId: 1, tool: "install", args: { repo: "a/b", launch: "curl" }, permissionGranted: true }), /launch must be/);
