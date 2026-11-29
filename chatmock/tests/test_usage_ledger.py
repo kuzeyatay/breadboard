@@ -182,3 +182,32 @@ class UsageLedgerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TurnAttributionTests(unittest.TestCase):
+    def test_cache_writes_are_kept_apart_from_plain_input(self) -> None:
+        tokens = usage_ledger.tokens_from_usage(
+            {
+                "prompt_tokens": 1000,
+                "completion_tokens": 10,
+                "prompt_tokens_details": {"cached_tokens": 600, "cache_write_tokens": 300},
+            }
+        )
+        self.assertEqual(tokens["cached"], 600)
+        self.assertEqual(tokens["cacheWrite"], 300)
+
+    def test_origin_names_session_turn_and_step(self) -> None:
+        from flask import Flask
+
+        app = Flask(__name__)
+        headers = {
+            "X-Session-Id": "s-1",
+            "X-Breadboard-Turn-Id": "t-9",
+            "X-Breadboard-Call-Index": "3",
+        }
+        with app.test_request_context("/v1/chat/completions", headers=headers):
+            origin = usage_ledger.request_origin({"tools": [{"type": "function"}]})
+        self.assertEqual(origin["session"], "s-1")
+        self.assertEqual(origin["turn"], "t-9")
+        self.assertEqual(origin["callIndex"], 3)
+        self.assertEqual(origin["source"], "agent-turn")

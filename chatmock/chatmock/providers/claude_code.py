@@ -13,8 +13,10 @@ Every other subscription continues through CLIProxyAPI unchanged.
 """
 
 import base64
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -132,6 +134,83 @@ def _kill_tree(process: "subprocess.Popen[str]") -> None:
             pass
 
 
+_NO_SUCH_TOOL = "No such tool available"
+_NO_SUCH_TOOL_NAME = re.compile(r"No such tool available: ([A-Za-z0-9_.\-]+)")
+
+
+def _refused_native_tools(line: str) -> "frozenset[str]":
+    """Names the CLI refused in one stdout frame, or empty when it is not such a frame."""
+    try:
+        frame = json.loads(line)
+    except ValueError:
+        return frozenset()
+    if not isinstance(frame, dict) or frame.get("type") != "user":
+        return frozenset()
+    message = frame.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    names = set()
+    for block in content if isinstance(content, list) else []:
+        if isinstance(block, dict) and block.get("type") == "tool_result":
+            names.update(_NO_SUCH_TOOL_NAME.findall(json.dumps(block.get("content"))))
+    return frozenset(names)
+
+
+def _native_function_calls(stdout: str, functions: "frozenset[str]") -> Dict[str, Any] | None:
+    """A result body built from native tool calls to Breadboard functions.
+
+    Returns None unless the last assistant message in the kept frames called
+    only known functions and the CLI refused them, i.e. exactly the case
+    ``_launch`` stops on.
+    """
+    if not functions or _NO_SUCH_TOOL not in (stdout or ""):
+        return None
+    message_id = None
+    calls: List[Dict[str, Any]] = []
+    text: List[str] = []
+    usage: Dict[str, Any] = {}
+    refused: set = set()
+    for line in stdout.splitlines():
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(frame, dict):
+            continue
+        if frame.get("type") == "user":
+            refused.update(_refused_native_tools(line))
+            continue
+        message = frame.get("message")
+        if frame.get("type") != "assistant" or not isinstance(message, dict):
+            continue
+        if message.get("id") != message_id:
+            message_id, calls, text, refused = message.get("id"), [], [], set()
+        if isinstance(message.get("usage"), dict):
+            usage = message["usage"]
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                text.append(block["text"])
+            elif block.get("type") == "tool_use":
+                arguments = block.get("input")
+                calls.append({
+                    "name": block.get("name"),
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                })
+    names = {call["name"] for call in calls}
+    if not calls or not names <= functions or not names <= refused:
+        return None
+    return {
+        "type": "result",
+        "is_error": False,
+        "structured_output": {
+            "content": "".join(text).strip(),
+            "tool_calls": calls[:_MAX_TOOL_CALLS],
+        },
+        "usage": usage,
+    }
+
+
 def _launch(
     command: List[str],
     *,
@@ -141,8 +220,16 @@ def _launch(
     ceiling: float,
     idle_limit: float = _IDLE_TIMEOUT_SECONDS,
     cancel: "threading.Event | None" = None,
+    native_functions: "frozenset[str]" = frozenset(),
 ) -> SimpleNamespace:
     """Run the CLI, stopping it only when it goes silent, hits the ceiling, or is cancelled.
+
+    One more stop: the model often requests a Breadboard function as a native
+    tool call. The CLI refuses it ("No such tool available") and the model then
+    repeats the same request through StructuredOutput, a second full model
+    request per tool step. When the refused name is one of ``native_functions``
+    the first request already says everything, so the CLI is stopped there and
+    ``_parse_cli_result`` reads the call from the frames it kept.
 
     The CLI runs with ``--include-partial-messages``, so every thinking and text
     delta is a stdout line: output is the liveness signal. Delta lines are not
@@ -162,6 +249,7 @@ def _launch(
     kept: List[str] = []
     errors: List[str] = []
     last_output = [time.monotonic()]
+    native_call = threading.Event()
 
     def feed() -> None:
         try:
@@ -186,6 +274,10 @@ def _launch(
                 except (ValueError, AttributeError):
                     pass
             kept.append(line)
+            if native_functions and _NO_SUCH_TOOL in line:
+                refused = _refused_native_tools(line)
+                if refused and refused <= native_functions:
+                    native_call.set()
 
     def pump_stderr() -> None:
         assert process.stderr is not None
@@ -208,6 +300,10 @@ def _launch(
             except subprocess.TimeoutExpired:
                 pass
             now = time.monotonic()
+            if native_call.is_set():
+                _kill_tree(process)
+                returncode = 0
+                break
             if cancel is not None and cancel.is_set():
                 raise _CliStopped("cancelled", now - started)
             if now - last_output[0] >= idle_limit:
@@ -329,15 +425,54 @@ def _image_part_url(part: Any) -> str | None:
     return None
 
 
+_IMAGE_RETENTION_SECONDS = 60 * 60
+
+
+def _image_dir() -> Path:
+    """The one folder attached images are written to for the CLI's Read tool."""
+    return Path(tempfile.gettempdir()) / "breadboard-claude-images"
+
+
+def _store_image(directory: Path, data: bytes, suffix: str) -> Path:
+    """Write an image under a name derived from its bytes and return the path.
+
+    The same image gets the same path on every call, so the turn that points
+    at it reads the same each time. Copies not used for an hour are removed;
+    a conversation that is still going rewrites its images on its next call.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    try:
+        for stale in directory.iterdir():
+            if now - stale.stat().st_mtime > _IMAGE_RETENTION_SECONDS:
+                stale.unlink(missing_ok=True)
+    except OSError:
+        pass
+    path = directory / f"attachment-{hashlib.sha256(data).hexdigest()[:20]}{suffix}"
+    try:
+        if path.is_file() and path.stat().st_size == len(data):
+            os.utime(path, None)
+            return path
+    except OSError:
+        pass
+    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    partial.write_bytes(data)
+    os.replace(partial, path)
+    return path
+
+
 def _extract_image_files(
-    messages: List[Any], temp_dir: str
+    messages: List[Any], image_dir: "str | Path"
 ) -> tuple[List[Any], int]:
     """Replace image content parts with files the CLI's Read tool can view.
 
     The conversation reaches the CLI as stdin prompt text, so a data URL kept
     inline arrives as tens of thousands of tokens of base64 the model can only
     describe, never see. Claude Code's Read tool renders image files natively,
-    so the bytes are written into the CLI's cwd and the part becomes a pointer.
+    so the bytes are written to ``image_dir`` and the part becomes a pointer.
+    The pointer must read the same on every call of a conversation: a path
+    inside the CLI's per-call directory changed each time, and a turn whose
+    text changes stops the provider cache reading back anything after it.
     Copy-on-write: the caller's payload is shared with dispatch's failover
     chain, which must keep the original image parts for non-CLI substitutes.
     """
@@ -367,8 +502,7 @@ def _extract_image_files(
                 if data:
                     extracted += 1
                     suffix = _IMAGE_EXTENSIONS.get(media_type, ".png")
-                    path = Path(temp_dir) / f"attachment-{extracted}{suffix}"
-                    path.write_bytes(data)
+                    path = _store_image(Path(image_dir), data, suffix)
                     replacement = (
                         f"[Attached image {extracted}: view it with the Read tool at {path}]"
                     )
@@ -453,15 +587,66 @@ def _output_schema(payload: Dict[str, Any], tools: List[Dict[str, Any]]) -> Dict
     }
 
 
+_SYSTEM_ROLES = ("system", "developer")
+
+
+def _split_conversation(messages: List[Any]) -> tuple[str, List[Any]]:
+    """Split off the conversation's leading system text from its turns.
+
+    The leading system message is the same on every call of a conversation, so
+    it belongs in the CLI's system prompt, which Anthropic caches. Left inside
+    the conversation it was re-billed in full on every step of the tool loop.
+    Only plain-text system messages at the very start move; anything later, or
+    in a shape other than text, stays in the conversation where it was.
+    """
+    lead: List[str] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        if not isinstance(message, dict) or message.get("role") not in _SYSTEM_ROLES:
+            break
+        content = message.get("content")
+        if not isinstance(content, str):
+            break
+        if content.strip():
+            lead.append(content)
+        index += 1
+    return "\n\n".join(lead), list(messages[index:])
+
+
+def _conversation_input(turns: List[Any]) -> str:
+    """The conversation as one stream-json user message, one block per turn.
+
+    A turn's block never changes once written, so each call's input is the
+    previous call's input plus new blocks at the end. That is what lets the
+    provider's prompt cache read the earlier history back instead of billing
+    it again: sent as a single text blob, the whole history was one block that
+    differed on every call and nothing behind the system prompt was cached.
+    """
+    blocks = [
+        {"type": "text", "text": json.dumps(turn, ensure_ascii=False, separators=(",", ":"))}
+        for turn in turns
+    ] or [{"type": "text", "text": "[]"}]
+    return json.dumps(
+        {"type": "user", "message": {"role": "user", "content": blocks}},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ) + "\n"
+
+
 def _system_prompt(
-    payload: Dict[str, Any], tools: List[Dict[str, Any]], image_count: int = 0
+    payload: Dict[str, Any],
+    tools: List[Dict[str, Any]],
+    image_count: int = 0,
+    conversation_system: str = "",
 ) -> str:
     choice = payload.get("tool_choice", "auto")
     return "\n".join(
         [
             "You are the inference model for Bread, the Breadboard assistant, inside the Hermes agent loop.",
             "The user-facing assistant's name is Bread. Hermes, ChatMock, Claude Code, the provider, and the model are runtime details, not the assistant's name.",
-            "The JSON document supplied on stdin is the complete chronological conversation.",
+            "The user message is the complete chronological conversation: each content block is one JSON turn, in order.",
+            "Return the next assistant decision for that conversation.",
             "Honor its system, developer, user, assistant, and tool-result roles exactly.",
             # The CLI receives the whole conversation as prompt text, so the
             # envelope is visible to the model as if the user had typed it.
@@ -478,6 +663,11 @@ def _system_prompt(
             "Select Breadboard functions only from AVAILABLE_FUNCTIONS when they are needed.",
             # Seen 2026-11-17: the model invoked map_search as a native CLI
             # tool, got "no such tool", and told the user the maps were down.
+            # Measured 2026-11-29: every call that needed a function still invoked
+            # it natively first, whatever this line said, so `_launch` stops on the
+            # refused native call and uses it. Do not tell the model here that
+            # StructuredOutput is its only tool: with images attached it also has
+            # Read, and that wording made it skip opening them half the time.
             "AVAILABLE_FUNCTIONS are not tools you can invoke in this session: request one only by listing it in the tool_calls field of your structured output, and Breadboard runs it. Never treat an unavailable-tool error as the function failing; return the call in tool_calls instead.",
             "Return requested functions in tool_calls and never claim a function result before its tool-result message exists.",
             "When no function is needed, return the user-facing answer in content and an empty tool_calls array.",
@@ -485,11 +675,24 @@ def _system_prompt(
             f"TOOL_CHOICE={json.dumps(choice, ensure_ascii=False, separators=(',', ':'))}",
             "AVAILABLE_FUNCTIONS="
             + json.dumps(tools, ensure_ascii=False, separators=(",", ":")),
+            *(
+                [
+                    "CONVERSATION_SYSTEM_MESSAGE (the conversation's system-role directives, to follow silently):",
+                    conversation_system,
+                ]
+                if conversation_system
+                else []
+            ),
         ]
     )
 
 
-def _parse_cli_result(stdout: str, stderr: str, returncode: int) -> Dict[str, Any]:
+def _parse_cli_result(
+    stdout: str,
+    stderr: str,
+    returncode: int,
+    functions: "frozenset[str]" = frozenset(),
+) -> Dict[str, Any]:
     body: Any = None
     limit_info = {}
     try:
@@ -510,6 +713,12 @@ def _parse_cli_result(stdout: str, stderr: str, returncode: int) -> Dict[str, An
                     limit_info = info
             if frame.get("type") == "result" or "structured_output" in frame or "is_error" in frame:
                 body = frame
+
+    if not (isinstance(body, dict) and body.get("type") == "result"):
+        # No result frame: the CLI was stopped on a refused native call.
+        native = _native_function_calls(stdout, functions)
+        if native is not None:
+            return native
 
     if isinstance(body, dict) and returncode == 0 and body.get("is_error") is not True:
         structured = body.get("structured_output")
@@ -565,10 +774,15 @@ def _run_cli(
         messages = []
 
     with tempfile.TemporaryDirectory(prefix="breadboard-claude-") as temp_dir, SessionLease(temp_dir):
-        messages, image_count = _extract_image_files(messages, temp_dir)
+        image_dir = _image_dir()
+        messages, image_count = _extract_image_files(messages, image_dir)
+        conversation_system, turns = _split_conversation(messages)
+        allowed, _required, forbidden = _tool_choice(payload, [tool["name"] for tool in tools])
+        native_functions = frozenset() if forbidden else frozenset(allowed)
         prompt_path = Path(temp_dir) / "system-prompt.txt"
         prompt_path.write_text(
-            _system_prompt(payload, tools, image_count), encoding="utf-8"
+            _system_prompt(payload, tools, image_count, conversation_system),
+            encoding="utf-8",
         )
         try:
             prompt_path.chmod(0o600)
@@ -587,6 +801,8 @@ def _run_cli(
             # that is still generating apart from one that is stuck; see
             # ``_launch``. They also carry the rate-limit events the account
             # rotation below reads.
+            "--input-format",
+            "stream-json",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -601,6 +817,8 @@ def _run_cli(
             # base64 prompt text. cwd is the throwaway temp_dir.
             "--tools",
             "Read" if image_count else "",
+            # The images live outside the CLI's throwaway cwd; let Read reach them.
+            *(["--add-dir", str(image_dir)] if image_count else []),
             "--setting-sources",
             "",
             "--strict-mcp-config",
@@ -609,7 +827,6 @@ def _run_cli(
             str(prompt_path),
             "--json-schema",
             json.dumps(schema, ensure_ascii=False, separators=(",", ":")),
-            "Return the next assistant decision for the JSON conversation supplied on stdin.",
         ]
         effort = str(payload.get("reasoning_effort") or "").strip().lower()
         if effort in {"low", "medium", "high", "xhigh", "max"}:
@@ -644,13 +861,16 @@ def _run_cli(
             try:
                 completed = _launch(
                     command,
-                    input=json.dumps(messages, ensure_ascii=False, separators=(",", ":")),
+                    input=_conversation_input(turns),
                     cwd=temp_dir,
                     env=attempt_env,
                     ceiling=max(0.0, deadline - time.monotonic()),
                     cancel=cancel,
+                    native_functions=native_functions,
                 )
-                return _parse_cli_result(completed.stdout, completed.stderr, completed.returncode)
+                return _parse_cli_result(
+                    completed.stdout, completed.stderr, completed.returncode, native_functions
+                )
             except ProviderError as exc:
                 if exc.status_code != 429:
                     raise
@@ -690,7 +910,7 @@ def _usage(body: Dict[str, Any]) -> Dict[str, Any]:
         "prompt_tokens": prompt_tokens,
         "completion_tokens": output_tokens,
         "total_tokens": prompt_tokens + output_tokens,
-        "prompt_tokens_details": {"cached_tokens": cache_read},
+        "prompt_tokens_details": {"cached_tokens": cache_read, "cache_write_tokens": cache_write},
     }
 
 

@@ -1,0 +1,159 @@
+{
+  "tools": {
+    "allCount": 165,
+    "allChars": 184574,
+    "visibleCount": 41,
+    "visibleChars": 57256,
+    "deferredCount": 127,
+    "largestVisible": [
+      {
+        "name": "agent_launch",
+        "chars": 6155
+      },
+      {
+        "name": "delegate_task",
+        "chars": 5885
+      },
+      {
+        "name": "terminal_execute_command",
+        "chars": 3604
+      },
+      {
+        "name": "breadboard_process_status",
+        "chars": 2477
+      },
+      {
+        "name": "bot_manage",
+        "chars": 2462
+      },
+      {
+        "name": "garden_get_source_figure",
+        "chars": 2356
+      },
+      {
+        "name": "calendar_create_event",
+        "chars": 2063
+      },
+      {
+        "name": "clarify",
+        "chars": 1913
+      },
+      {
+        "name": "calendar_update_event",
+        "chars": 1645
+      },
+      {
+        "name": "map_route",
+        "chars": 1598
+      },
+      {
+        "name": "chat_search",
+        "chars": 1598
+      },
+      {
+        "name": "product_search",
+        "chars": 1582
+      },
+      {
+        "name": "artifact_import",
+        "chars": 1405
+      },
+      {
+        "name": "save_memory",
+        "chars": 1340
+      },
+      {
+        "name": "map_nearby",
+        "chars": 1277
+      }
+    ]
+  },
+  "distinctStablePrefixes": 1,
+  "scenarios": [
+    {
+      "id": "plain-chat",
+      "allowedTools": 151,
+      "chars": {
+        "runtimeBase": 9733,
+        "dashboardStable": 41110,
+        "dashboardPerTurn": 1185,
+        "toolSchemas": 57256,
+        "unslop": 4020
+      },
+      "totalChars": 113304,
+      "totalTokens": 28326,
+      "claudeCodeSystemFileChars": 58178,
+      "claudeCodeJsonSchemaChars": 1117,
+      "unslopFullChars": 33197,
+      "unslopCompactChars": 4018
+    },
+    {
+      "id": "web-research",
+      "allowedTools": 151,
+      "chars": {
+        "runtimeBase": 9733,
+        "dashboardStable": 41110,
+        "dashboardPerTurn": 1799,
+        "toolSchemas": 57256,
+        "unslop": 4020
+      },
+      "totalChars": 113918,
+      "totalTokens": 28480,
+      "claudeCodeSystemFileChars": 58178,
+      "claudeCodeJsonSchemaChars": 1117,
+      "unslopFullChars": 33197,
+      "unslopCompactChars": 4018
+    },
+    {
+      "id": "file-artifact",
+      "allowedTools": 151,
+      "chars": {
+        "runtimeBase": 9733,
+        "dashboardStable": 41110,
+        "dashboardPerTurn": 1185,
+        "toolSchemas": 57256,
+        "unslop": 4020
+      },
+      "totalChars": 113304,
+      "totalTokens": 28326,
+      "claudeCodeSystemFileChars": 58178,
+      "claudeCodeJsonSchemaChars": 1117,
+      "unslopFullChars": 33197,
+      "unslopCompactChars": 4018
+    },
+    {
+      "id": "weather",
+      "allowedTools": 151,
+      "chars": {
+        "runtimeBase": 9733,
+        "dashboardStable": 41110,
+        "dashboardPerTurn": 1185,
+        "toolSchemas": 57256,
+        "unslop": 4020
+      },
+      "totalChars": 113304,
+      "totalTokens": 28326,
+      "claudeCodeSystemFileChars": 58178,
+      "claudeCodeJsonSchemaChars": 1117,
+      "unslopFullChars": 33197,
+      "unslopCompactChars": 4018
+    },
+    {
+      "id": "chat-recall",
+      "allowedTools": 151,
+      "chars": {
+        "runtimeBase": 9733,
+        "dashboardStable": 41110,
+        "dashboardPerTurn": 1185,
+        "toolSchemas": 57256,
+        "unslop": 4020
+      },
+      "totalChars": 113304,
+      "totalTokens": 28326,
+      "claudeCodeSystemFileChars": 58178,
+      "claudeCodeJsonSchemaChars": 1117,
+      "unslopFullChars": 33197,
+      "unslopCompactChars": 4018
+    }
+  ]
+}

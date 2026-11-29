@@ -107,14 +107,21 @@ _EDITOR_FORMAT_REMINDER = """Required editor output: return only valid JSON matc
 # about marketing copy that a subsection prompt does not produce, so on this path
 # they cost ~7.4k tokens per call and change nothing measurable.
 #
-# Interactive chat is a different genre and is NOT covered by that measurement,
-# so it keeps the full skill. Flip UNSLOP_COMPACT_PROSE=false to restore the old
-# behavior everywhere.
+# Interactive chat was measured separately on 2026-11-29
+# (dashboard/scripts/request-size/unslop-ab.mjs: six chat prompts behind the real
+# Breadboard system prompt, scored with lib/prose-score, lower is better):
+#   gpt-5.6-sol        none 34.5   full skill 11    this block 1.7
+#   claude-sonnet-5-5  none 4.8    full skill 0.2   this block 0.5
+# (the block's quote and emoji sentence was added during that run; before it the
+# block scored 24.8 on GPT, nearly all curly quotes). The full skill is ~33k
+# characters on every model call of every chat turn, so chat now gets this block
+# too. Flip UNSLOP_COMPACT_CHAT=false to give chat the full skill again, or
+# UNSLOP_COMPACT_PROSE=false to restore it for page prose.
 #
 # The first line matches _UNSLOP_HEADER's so the passthrough's
 # already-attached check works against either form.
 _UNSLOP_COMPACT = """=== UNSLOP: humanize this final, user-facing answer ===
-Write like a person, not a press release. Use "is" and "has", not "serves as", "stands as" or "boasts". Straight quotes and apostrophes only, never curly ones. No em dashes; use a period, comma, colon or parentheses. Avoid: delve, tapestry, vibrant, crucial, robust, seamless, groundbreaking, pivotal, testament, leverage, empower, realm, intricate, showcase, foster, underscore. No "it's not just X, it's Y". No "it is important to note that". One qualifier per claim. Vary sentence length. End on a concrete fact, not on why the topic matters.
+Write like a person, not a press release. Use "is" and "has", not "serves as", "stands as" or "boasts". Straight quotes and apostrophes only (the plain keyboard characters ' and "), never curly ones, including in contractions such as it's and don't. No emoji and no hashtags unless the request asks for them. No em dashes; use a period, comma, colon or parentheses. Avoid: delve, tapestry, vibrant, crucial, robust, seamless, groundbreaking, pivotal, testament, leverage, empower, realm, intricate, showcase, foster, underscore. No "it's not just X, it's Y". No "it is important to note that". One qualifier per claim. Vary sentence length. End on a concrete fact, not on why the topic matters.
 
 Hard limits, which override the rules above:
 - Rewrite natural-language prose ONLY. Never alter fenced code, inline or display math, LaTeX, formulas and their term definitions, ```breadboard-visual``` JSON blocks, tables, source-anchor ids such as S1.P12.F1, question/answer numbering, or YAML frontmatter.
@@ -156,12 +163,20 @@ def compact_prose_enabled() -> bool:
     return _env_bool("UNSLOP_COMPACT_PROSE", True)
 
 
+def compact_chat_enabled() -> bool:
+    """Whether interactive chat gets the compact block instead of the full
+    skill. Read at request time so it can be flipped live."""
+    return _env_bool("UNSLOP_COMPACT_CHAT", True)
+
+
 def use_compact(task_type: Optional[str]) -> bool:
-    """Compact for generated page prose (which carries a task type); full skill
-    for interactive chat (which carries none)."""
+    """Compact for interactive chat (which carries no task type) and for
+    generated page prose (which carries one), each behind its own switch."""
+    if not task_type or not str(task_type).strip():
+        return compact_chat_enabled()
     if not compact_prose_enabled():
         return False
-    return bool(task_type and str(task_type).strip() in UNSLOP_PROSE_TASK_TYPES)
+    return str(task_type).strip() in UNSLOP_PROSE_TASK_TYPES
 
 
 def _candidate_skill_dirs() -> List[Path]:

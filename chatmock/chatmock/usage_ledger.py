@@ -175,18 +175,26 @@ def tokens_from_usage(usage: Any) -> Optional[Dict[str, int]]:
     input_details = usage.get("input_tokens_details") or usage.get("prompt_tokens_details")
     output_details = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
     cached = _int(input_details.get("cached_tokens")) if isinstance(input_details, dict) else 0
+    # Anthropic bills prompt-cache writes above plain input; the Anthropic and
+    # Claude Code adapters report them as ``cache_write_tokens``.
+    cache_write = (
+        _int(input_details.get("cache_write_tokens")) if isinstance(input_details, dict) else 0
+    )
     reasoning = (
         _int(output_details.get("reasoning_tokens")) if isinstance(output_details, dict) else 0
     )
     if not (input_tokens or output_tokens or total):
         return None
-    return {
+    normalized = {
         "input": input_tokens,
         "output": output_tokens,
         "reasoning": reasoning,
         "cached": cached,
         "total": total,
     }
+    if cache_write:
+        normalized["cacheWrite"] = cache_write
+    return normalized
 
 
 def _empty_tokens() -> Dict[str, int]:
@@ -198,6 +206,8 @@ def _add_tokens(into: Dict[str, int], tokens: Any) -> None:
         return
     for field in ("input", "output", "reasoning", "cached", "total"):
         into[field] = into.get(field, 0) + _int(tokens.get(field))
+    if tokens.get("cacheWrite"):
+        into["cacheWrite"] = into.get("cacheWrite", 0) + _int(tokens.get("cacheWrite"))
 
 
 # -------------------------------------------------------------------- origin
@@ -214,6 +224,8 @@ def _request_headers() -> Dict[str, str]:
             "purpose": request.headers.get("X-Breadboard-Purpose") or "",
             "user_agent": request.headers.get("User-Agent") or "",
             "session": request.headers.get("X-Session-Id") or "",
+            "turn": request.headers.get("X-Breadboard-Turn-Id") or "",
+            "call_index": request.headers.get("X-Breadboard-Call-Index") or "",
         }
     except Exception:
         return {}
@@ -271,6 +283,11 @@ def request_origin(payload: Any = None, *, kind: Optional[str] = None) -> Dict[s
         "gardenId": _clean(_payload_flag(payload, "gardenId", "garden_id"), 120),
         "pageId": _clean(_payload_flag(payload, "pageId", "page_id"), 120),
         "client": _clean(headers.get("user_agent"), 120),
+        # Which conversation / user turn / tool-loop step this call belonged
+        # to, so the quota one turn spends can be added up. Opaque ids only.
+        "session": _clean(headers.get("session"), 120),
+        "turn": _clean(headers.get("turn"), 120),
+        "callIndex": _int(headers.get("call_index")) if headers.get("call_index") else None,
     }
 
 

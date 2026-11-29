@@ -1301,7 +1301,7 @@ class AnthropicTranslationTests(unittest.TestCase):
         self.assertEqual(completion["usage"]["prompt_tokens"], 49)
         self.assertEqual(completion["usage"]["total_tokens"], 54)
         self.assertEqual(
-            completion["usage"]["prompt_tokens_details"], {"cached_tokens": 30}
+            completion["usage"]["prompt_tokens_details"], {"cached_tokens": 30, "cache_write_tokens": 7}
         )
         self.assertEqual(completion["model"], "anthropic/claude-opus-4-5")
 

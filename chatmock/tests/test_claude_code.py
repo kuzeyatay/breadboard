@@ -45,6 +45,13 @@ def _cli_body(*, content: str = "ok", tool_calls=None):
     }
 
 
+def _turns(stdin: str):
+    """The conversation turns the CLI was sent: one JSON turn per content block."""
+    message = json.loads(stdin)
+    assert message["type"] == "user"
+    return [json.loads(block["text"]) for block in message["message"]["content"]]
+
+
 class ClaudeCodeBridgeTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -188,7 +195,56 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--tools") + 1], "")
         self.assertEqual(command[command.index("--setting-sources") + 1], "")
         self.assertEqual(command[command.index("--effort") + 1], "high")
-        self.assertEqual(json.loads(captured["input"]), [{"role": "user", "content": "hello"}])
+        self.assertEqual(command[command.index("--input-format") + 1], "stream-json")
+        self.assertEqual(_turns(captured["input"]), [{"role": "user", "content": "hello"}])
+
+    def test_system_message_moves_to_the_cached_system_prompt(self) -> None:
+        captured = {}
+
+        def fake_run(command, **kwargs):
+            prompt = Path(command[command.index("--system-prompt-file") + 1])
+            captured["system"] = prompt.read_text(encoding="utf-8")
+            captured["input"] = kwargs["input"]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(_cli_body(content="ok")), stderr="")
+
+        messages = [
+            {"role": "system", "content": "STANDING RULES: answer briefly."},
+            {"role": "user", "content": "hello"},
+            {"role": "system", "content": "A later system note stays in place."},
+        ]
+        with (
+            patch.object(claude_code, "_claude_executable", return_value="claude"),
+            patch.object(claude_code, "_launch", side_effect=fake_run),
+        ):
+            claude_code._run_cli({"messages": messages}, "claude-sonnet-5")
+
+        self.assertIn("STANDING RULES: answer briefly.", captured["system"])
+        self.assertNotIn("STANDING RULES", captured["input"])
+        self.assertEqual(_turns(captured["input"]), messages[1:])
+
+    def test_each_call_extends_the_previous_calls_input(self) -> None:
+        # The provider cache reads history back only when a call's blocks begin
+        # with exactly the previous call's blocks.
+        system = {"role": "system", "content": "rules"}
+        first = [system, {"role": "user", "content": "List my gardens."}]
+        second = first + [
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "garden_list", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "[\"a\"]"},
+        ]
+
+        def blocks(messages):
+            _system, turns = claude_code._split_conversation(messages)
+            return json.loads(claude_code._conversation_input(turns))["message"]["content"]
+
+        earlier, later = blocks(first), blocks(second)
+        self.assertEqual(later[: len(earlier)], earlier)
+        self.assertEqual(len(later), len(earlier) + 2)
+        payload = {"messages": first}
+        self.assertEqual(
+            claude_code._system_prompt(payload, [], 0, "rules"),
+            claude_code._system_prompt({"messages": second}, [], 0, "rules"),
+        )
 
     def test_one_call_outlasts_a_whole_generated_mini_app(self) -> None:
         # The in-chat visualizer asks for a complete three-file app as a single
@@ -338,30 +394,40 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
         def fake_run(command, **kwargs):
             captured["command"] = command
             captured["input"] = kwargs["input"]
-            cwd = Path(kwargs["cwd"])
-            captured["files"] = {p.name: p.read_bytes() for p in cwd.glob("attachment-*")}
+            captured["files"] = [p.read_bytes() for p in Path(image_dir).glob("attachment-*.png")]
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(_cli_body(content="Red")),
                 stderr="",
             )
 
+        inputs = []
         with (
+            tempfile.TemporaryDirectory() as image_dir,
+            patch.object(claude_code, "_image_dir", return_value=Path(image_dir)),
             patch.object(claude_code, "_claude_executable", return_value="claude"),
             patch.object(claude_code, "_launch", side_effect=fake_run),
         ):
-            claude_code._run_cli(payload, "claude-sonnet-5")
+            for _call in range(2):
+                claude_code._run_cli(payload, "claude-sonnet-5")
+                inputs.append(captured["input"])
 
         command = captured["command"]
         self.assertEqual(command[command.index("--tools") + 1], "Read")
         self.assertEqual(command[command.index("--max-turns") + 1], "8")
-        # The decoded pixels were on disk for the CLI's Read tool at run time...
-        self.assertEqual(captured["files"], {"attachment-1.png": png})
+        # Read may open the folder the images were written to.
+        self.assertEqual(command[command.index("--add-dir") + 1], image_dir)
+        # The decoded pixels were on disk for the CLI's Read tool at run time,
+        # once, however many calls pointed at them...
+        self.assertEqual(captured["files"], [png])
         # ...and the stdin conversation carries pointers, never base64.
-        parts = json.loads(captured["input"])[0]["content"]
+        parts = _turns(captured["input"])[0]["content"]
         self.assertTrue(all(part["type"] == "text" for part in parts))
-        self.assertIn("attachment-1.png", parts[1]["text"])
+        self.assertIn(image_dir, parts[1]["text"])
         self.assertIn("Read tool", parts[1]["text"])
+        # The pointer reads the same on every call: a path that changed would
+        # change the turn's text and defeat the provider cache behind it.
+        self.assertEqual(inputs[0], inputs[1])
         self.assertIn("https://example.test/a.png", parts[2]["text"])
         self.assertNotIn(data_url, captured["input"])
         # Copy-on-write: dispatch's failover chain reuses this payload, so the
@@ -444,3 +510,48 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeFunctionCallTests(unittest.TestCase):
+    """A Breadboard function requested as a native CLI tool call is used as is."""
+
+    FUNCTIONS = frozenset({"garden_list", "garden_search"})
+
+    @staticmethod
+    def _frames(*names: str, refused: bool = True) -> str:
+        lines = [json.dumps({"type": "system", "subtype": "init"})]
+        for index, name in enumerate(names):
+            lines.append(json.dumps({"type": "assistant", "message": {
+                "id": "msg_1",
+                "usage": {"input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "output_tokens": 18},
+                "content": [{"type": "tool_use", "id": f"tu_{index}", "name": name, "input": {"q": name}}],
+            }}))
+        if refused:
+            lines.append(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": f"tu_{index}",
+                 "content": f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"}
+                for index, name in enumerate(names)
+            ]}}))
+        return "\n".join(lines) + "\n"
+
+    def test_refused_native_call_becomes_the_tool_call(self) -> None:
+        body = claude_code._parse_cli_result(self._frames("garden_list", "garden_search"), "", 0, self.FUNCTIONS)
+        self.assertEqual(body["structured_output"]["tool_calls"], [
+            {"name": "garden_list", "arguments": {"q": "garden_list"}},
+            {"name": "garden_search", "arguments": {"q": "garden_search"}},
+        ])
+        usage = claude_code._usage(body)
+        self.assertEqual(usage["prompt_tokens"], 1002)
+        self.assertEqual(usage["prompt_tokens_details"]["cached_tokens"], 900)
+
+    def test_unknown_or_unrefused_native_call_is_not_accepted(self) -> None:
+        for stdout in (self._frames("delete_everything"), self._frames("garden_list", refused=False)):
+            with self.assertRaises(claude_code.ProviderError):
+                claude_code._parse_cli_result(stdout, "", 0, self.FUNCTIONS)
+        with self.assertRaises(claude_code.ProviderError):
+            claude_code._parse_cli_result(self._frames("garden_list"), "", 0, frozenset())
+
+    def test_refusal_frame_names_only_refused_tools(self) -> None:
+        line = self._frames("garden_list").splitlines()[-1]
+        self.assertEqual(claude_code._refused_native_tools(line), frozenset({"garden_list"}))
+        self.assertEqual(claude_code._refused_native_tools('{"type":"assistant"}'), frozenset())

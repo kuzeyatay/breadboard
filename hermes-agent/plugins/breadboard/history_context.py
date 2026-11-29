@@ -112,20 +112,35 @@ def _project(text: str, history: dict) -> tuple[str, int]:
     return text[:start] + "\n".join(lines) + text[end:], removed
 
 
-def tag_session(request: dict[str, Any], session_id: str = "", **_context: Any) -> dict[str, Any] | None:
+def tag_session(
+    request: dict[str, Any],
+    session_id: str = "",
+    turn_id: Any = None,
+    api_call_count: Any = None,
+    **_context: Any,
+) -> dict[str, Any] | None:
     """Hermes llm_request middleware: name the conversation to the model proxy.
 
     ChatMock keys the upstream prompt cache on this header. Without it the key
     is derived from the first user message, whose wire form differs between
     the turn it is sent on (it carries that turn's context) and every later
     replay, so the first two turns of a conversation would not share a cache.
+
+    The turn id and call index let ChatMock's usage ledger group every model
+    call a user turn made (tool-loop steps, tool_search hops), which is how
+    the quota a single turn spends is measured.
     """
     if not session_id:
         return None
     headers = dict(request.get("extra_headers") or {})
-    if headers.get("X-Session-Id") == session_id:
+    wanted = {"X-Session-Id": session_id}
+    if turn_id not in (None, ""):
+        wanted["X-Breadboard-Turn-Id"] = str(turn_id)[:120]
+    if isinstance(api_call_count, int) and not isinstance(api_call_count, bool):
+        wanted["X-Breadboard-Call-Index"] = str(api_call_count)
+    if all(headers.get(name) == value for name, value in wanted.items()):
         return None
-    headers["X-Session-Id"] = session_id
+    headers.update(wanted)
     return {"request": {**request, "extra_headers": headers}, "source": "breadboard-session",
             "reason": "Named the conversation for the provider prompt cache."}
 

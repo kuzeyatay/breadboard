@@ -1615,8 +1615,24 @@ class UnslopIntegrationTests(unittest.TestCase):
                 requested_model="gpt-test",
             )
         )
-        # Direct council: exactly one final-answer call, and it carries the skill.
+        # Direct council: exactly one final-answer call, and it carries the
+        # compact rules (measured 2026-11-29 to do the full skill's job in chat
+        # at an eighth of the size), with the reply defaults alongside.
         self.assertEqual(len(router.calls), 1)
+        system = router.calls[0].system or ""
+        self.assertIn("=== UNSLOP: humanize this final, user-facing answer ===", system)
+        self.assertIn("Breadboard reply defaults", system)
+        self.assertNotIn("UNSLOP_SKILL_MARKER", system)
+
+    def test_interactive_chat_can_be_given_the_full_skill_again(self) -> None:
+        runtime, router = self._runtime()
+        with patch.dict(os.environ, {"UNSLOP_COMPACT_CHAT": "false"}):
+            runtime.run(
+                CouncilInput(
+                    messages=[{"role": "user", "content": "explain entropy"}],
+                    requested_model="gpt-test",
+                )
+            )
         self.assertIn("UNSLOP_SKILL_MARKER", router.calls[0].system or "")
 
     def test_learning_page_prose_gets_the_compact_block(self) -> None:
@@ -1624,8 +1640,8 @@ class UnslopIntegrationTests(unittest.TestCase):
 
         Measured 2026-08-14 by replaying real subsection prompts: the compact
         block scores at least as well as the ~30KB skill on this path, so the
-        skill's remaining patterns were pure token cost. Interactive chat is a
-        different genre and still gets the full skill - see the direct-council
+        skill's remaining patterns were pure token cost. Interactive chat was
+        measured separately and gets the same block - see the direct-council
         test above.
         """
         runtime, router = self._runtime()
@@ -1689,7 +1705,7 @@ class UnslopIntegrationTests(unittest.TestCase):
         full_directive = unslop_directive(compact=False) or ""
         for repair_exception in ("missing-source-formula", "VERBATIM SOURCE FORMULA COPY SHEET", "byte-for-byte"):
             self.assertIn(repair_exception, full_directive)
-        self.assertLess(len(directive), 4000, "the compact block stopped being compact")
+        self.assertLess(len(directive), 4500, "the compact block stopped being compact")
 
     def test_structured_task_type_is_never_unslopped(self) -> None:
         runtime, router = self._runtime()

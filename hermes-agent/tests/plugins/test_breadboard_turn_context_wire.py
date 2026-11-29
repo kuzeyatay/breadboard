@@ -42,3 +42,16 @@ def test_session_is_named_once_for_the_provider_cache():
     assert "X-Session-Id" not in request["extra_headers"]
     assert tag_session(tagged, session_id="abc") is None
     assert tag_session(request, session_id="") is None
+
+
+def test_turn_and_call_index_are_named_for_the_usage_ledger():
+    request = {"messages": []}
+    tagged = tag_session(request, session_id="abc", turn_id="t-1", api_call_count=2)["request"]
+    assert tagged["extra_headers"] == {
+        "X-Session-Id": "abc",
+        "X-Breadboard-Turn-Id": "t-1",
+        "X-Breadboard-Call-Index": "2",
+    }
+    assert tag_session(tagged, session_id="abc", turn_id="t-1", api_call_count=2) is None
+    retagged = tag_session(tagged, session_id="abc", turn_id="t-1", api_call_count=3)["request"]
+    assert retagged["extra_headers"]["X-Breadboard-Call-Index"] == "3"

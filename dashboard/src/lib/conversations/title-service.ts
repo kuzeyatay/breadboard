@@ -1,6 +1,7 @@
 import { systemPromptText } from "../system-prompts/service.ts";
 import type Database from "better-sqlite3";
-import { DEFAULT_MODEL, normalizeAssistantModelId } from "../ai-models.ts";
+import { DEFAULT_MODEL, NO_MODEL_SENTINEL, normalizeAssistantModelId } from "../ai-models.ts";
+import { selectedModelForUser } from "../selected-model.ts";
 import { localChatmockBaseUrl, normalizeChatmockBaseUrl } from "../chatmock-server.ts";
 import db from "../db.ts";
 import {
@@ -262,7 +263,20 @@ export async function generateAndApplyConversationTitle(input: {
   // A temporary chat is never listed anywhere its title could be read, so
   // naming it would only send the transcript to one more model for nothing.
   if (conversationIsTemporary(input.conversation)) return null;
-  const generatedTitle = await generateConversationTitle({ ...input, userId: input.conversation.user_id });
+  // A title is a few words about the first prompt: side work, so it runs on
+  // the background model the user chose on the profile page, like memory and
+  // interactive answers do, instead of spending the chat's (often largest)
+  // model on it. With no background model set, the chat's model still names it.
+  const background = selectedModelForUser(input.conversation.user_id);
+  const model = background && background !== NO_MODEL_SENTINEL ? background : input.model;
+  let generatedTitle = await generateConversationTitle({ ...input, model, userId: input.conversation.user_id });
+  // The background model may be one this account cannot reach, in which case
+  // the call above fell back to a clipped copy of the prompt. The chat's own
+  // model answered the user, so it can still name the chat.
+  const unnamed = !generatedTitle || generatedTitle === fallbackConversationTitle(input.firstPrompt.trim());
+  if (unnamed && input.model && model !== input.model) {
+    generatedTitle = await generateConversationTitle({ ...input, userId: input.conversation.user_id });
+  }
   if (!generatedTitle) return null;
   return applyGeneratedConversationTitle({
     conversationId: input.conversation.id,

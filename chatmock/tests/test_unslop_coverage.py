@@ -83,7 +83,10 @@ class UnslopModelCoverageTests(unittest.TestCase):
         self._reset_cache()
         self._env = patch.dict(
             os.environ,
-            {"ENABLE_UNSLOP": "true", "UNSLOP_SKILL_DIR": self.skill_dir.name},
+            # These tests follow the skill text to every provider and route, so
+            # they pin chat to the full skill; chat's default is the compact
+            # block (see test_council's UnslopIntegrationTests).
+            {"ENABLE_UNSLOP": "true", "UNSLOP_SKILL_DIR": self.skill_dir.name, "UNSLOP_COMPACT_CHAT": "false"},
         )
         self._env.start()
         self.addCleanup(self._env.stop)
@@ -182,10 +185,13 @@ class UnslopTransportCoverageTests(unittest.TestCase):
         self.assertTrue(systems)
         self.assertIn(MARKER, systems[0]["content"])
 
-    def test_claude_code_sends_it_in_the_conversation_on_stdin(self) -> None:
+    def test_claude_code_sends_it_in_the_cached_system_prompt(self) -> None:
         captured: dict = {}
 
-        def fake_run(command, **kwargs):
+        def fake_launch(command, **kwargs):
+            prompt = command[command.index("--system-prompt-file") + 1]
+            with open(prompt, encoding="utf-8") as handle:
+                captured["system"] = handle.read()
             captured["input"] = kwargs["input"]
             return SimpleNamespace(
                 returncode=0,
@@ -200,15 +206,15 @@ class UnslopTransportCoverageTests(unittest.TestCase):
 
         with (
             patch.object(claude_code, "_claude_executable", return_value="claude"),
-            patch.object(subprocess, "run", side_effect=fake_run),
+            patch.object(claude_code, "_launch", side_effect=fake_launch),
         ):
             claude_code.call_model(
                 self._call(f"policy\n{MARKER}"), _credentials("cliproxy"), "claude-opus-5"
             )
-        messages = json.loads(captured["input"])
-        systems = [m for m in messages if m.get("role") == "system"]
-        self.assertTrue(systems)
-        self.assertIn(MARKER, systems[0]["content"])
+        # The system message rides in the CLI's system prompt, which the
+        # provider caches, and is not repeated in the conversation.
+        self.assertIn(MARKER, captured["system"])
+        self.assertNotIn(MARKER, captured["input"])
 
 
 class UnslopRequestCoverageTests(unittest.TestCase):
@@ -225,7 +231,10 @@ class UnslopRequestCoverageTests(unittest.TestCase):
         UnslopModelCoverageTests._reset_cache()
         self._env = patch.dict(
             os.environ,
-            {"ENABLE_UNSLOP": "true", "UNSLOP_SKILL_DIR": self.skill_dir.name},
+            # These tests follow the skill text to every provider and route, so
+            # they pin chat to the full skill; chat's default is the compact
+            # block (see test_council's UnslopIntegrationTests).
+            {"ENABLE_UNSLOP": "true", "UNSLOP_SKILL_DIR": self.skill_dir.name, "UNSLOP_COMPACT_CHAT": "false"},
         )
         self._env.start()
         self.addCleanup(self._env.stop)

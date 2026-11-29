@@ -115,6 +115,13 @@ writeFileSync(
     // Do not pin ancient user requests ahead of the summary in long Garden chats.
     "compression:",
     "  protect_first_n: 0",
+    // Start summarising at 120k tokens instead of ~190k (75% of the 256K
+    // fallback window). Every step of a tool loop re-reads the whole history,
+    // so the longest chats dominate what a provider window is charged: replayed
+    // over 3,689 real sessions (dashboard/scripts/request-size/
+    // history_policy_sim.py) this cut effective input by 22%, and only the 7%
+    // of sessions that pass 100k tokens are touched at all.
+    "  threshold_tokens: 120000",
     // Breadboard owns the canonical sidebar title. Hermes receives that title
     // at session creation; its background titler would pay for a second label.
     "auxiliary:",
