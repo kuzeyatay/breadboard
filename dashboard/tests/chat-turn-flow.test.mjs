@@ -44,4 +44,7 @@ test("both chat surfaces use the shared turn flow, not their own copies", () => 
     assert.match(file, /companionBuilding\)? && (index|i) === lastAssistantIndex/, `${name} holds the action row while a companion builds`);
     assert.match(file, /answerDone=\{newestAnswerDone\}/, `${name} shows the companion placeholder`);
   }
+  // Held while the router is still choosing too: live QA saw the action row
+  // flash in under "Thinking" and vanish when the view started building.
+  assert.match(source("app/components/hermes/interactive-answer-watcher.tsx"), /building: Boolean\(activity\) \}/);
 });

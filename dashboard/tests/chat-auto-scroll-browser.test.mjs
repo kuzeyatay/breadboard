@@ -36,6 +36,7 @@ test("chat answers preserve a reader's scroll position", { timeout: 60_000 }, as
             conversationKey: state.conversation,
             virtual: virtual ? bridge : undefined,
           });
+          window.bridge = bridge;
           window.chat = {
             begin: () => setState(s => ({...s, responding: true, response: s.response + 1})),
             restart: () => setState(s => ({...s, responding: true})),
@@ -52,11 +53,21 @@ test("chat answers preserve a reader's scroll position", { timeout: 60_000 }, as
             settleGrow: () => setState(s => ({...s, revision: s.revision + 1,
               items: s.items.map((item, index) => index === s.items.length - 1 ? {...item, height: item.height + 140} : item),
             })),
+            // A row above the fold gets shorter (a finished turn folding its
+            // notes, an artifact card settling); the virtualizer keeps the rows
+            // above still, which moves the foot.
+            // Seen live: in one commit, with no new content key, a row above
+            // the fold loses 48px while the newest row gains them, so the
+            // total height (and any observer on it) never changes.
+            shiftAbove: () => setState(s => ({...s, shifted: (s.shifted ?? 0) + 1,
+              items: s.items.map((item, index) => index === s.items.length - 12 ? {...item, height: item.height - 48}
+                : index === s.items.length - 1 ? {...item, height: item.height + 48} : item),
+            })),
             open: () => setState(s => ({...s, responding: false, conversation: 'other-chat'})),
           };
           return <>
             <div id="scroller" ref={scroll.ref} tabIndex={0}
-              data-revision={state.revision} data-responding={state.responding}
+              data-revision={state.revision} data-shifted={state.shifted ?? 0} data-responding={state.responding}
               style={{height: 480, width: 600, overflowY: 'auto', overflowAnchor: 'none'}}>
               {virtual ? <VirtualizedMessageList surface="scroll-regression"
                 items={state.items} getItemKey={key} estimateSize={estimate} renderItem={render}
@@ -169,6 +180,23 @@ test("chat answers preserve a reader's scroll position", { timeout: 60_000 }, as
       await step("shrink");
       await grow();
       await expect.poll(distance, { message: "a shrink mid-answer stopped following" }).toBeLessThanOrEqual(2);
+      // Regression (seen live, 48px): a row above the fold shrinking mid-answer
+      // must not leave the reader above the foot until the next growth.
+      await page.evaluate(() => window.chat.shiftAbove());
+      await settle();
+      await expect.poll(distance, { message: "a row above the fold shrank and the foot slid away" }).toBeLessThanOrEqual(2);
+      if (virtual) {
+        // The live trace exactly: the virtualizer's own flagged correction
+        // moves the scroller up 48px while nothing changes height.
+        await page.evaluate(() => {
+          const scroller = document.getElementById("scroller");
+          window.bridge.programmaticRef.current = true;
+          scroller.scrollTo({ top: scroller.scrollTop - 48 });
+          setTimeout(() => { window.bridge.programmaticRef.current = false; }, 120);
+        });
+        await settle();
+      }
+      await expect.poll(distance, { message: "a row above the fold shrank and the foot slid away" }).toBeLessThanOrEqual(2);
       // Regression: growth after the answer finished keeps a reader at the
       // foot there, so the closing disclaimer never slides out of view.
       await grow(true);

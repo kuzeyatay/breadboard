@@ -56,7 +56,10 @@ export function useTurnCompanion(input: {
   snapshot: InteractiveAnswerSnapshot | null;
   activity: ActivityItem | null;
   answerDone: boolean;
-  /** A companion is known to be coming: hold the action row back. */
+  /**
+   * The turn is still deciding on or building its companion: hold the action
+   * row back, so it does not flash in while the router is still choosing.
+   */
   building: boolean;
 } {
   const { newestAssistant } = input;
@@ -70,7 +73,7 @@ export function useTurnCompanion(input: {
     gardenSlug: input.gardenSlug,
   });
   const activity = interactiveAnswerActivity(snapshot, answerDone, newestAssistant?.responseCompletedAt);
-  return { snapshot, activity, answerDone, building: Boolean(activity && snapshot?.kind) };
+  return { snapshot, activity, answerDone, building: Boolean(activity) };
 }
 
 /**

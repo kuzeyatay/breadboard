@@ -513,6 +513,14 @@ export function useChatAutoScroll<T extends HTMLElement>({
       // reader deciding to read upward, so it must not end follow mode.
       if (virtual?.programmaticRef.current) {
         lastScrollTopRef.current = nextScrollTop;
+        // The correction keeps the rows above the fold still, so the foot
+        // moves when one of them shrinks (seen live as 48px mid-answer). A
+        // reader who was following, or resting at the foot, stays there.
+        if (respondingRef.current && followingRef.current) {
+          scheduleScrollToBottom();
+        } else if (restingAtFootRef.current && !landingRef.current && !jumpingRef.current) {
+          scheduleScrollToBottom(true, true);
+        }
         measureDistance();
         return;
       }
@@ -550,7 +558,7 @@ export function useChatAutoScroll<T extends HTMLElement>({
       container.removeEventListener("touchmove", handleTouchMove);
       container.removeEventListener("scroll", handleScroll);
     };
-  }, [cancelLanding, measureDistance, virtual]);
+  }, [cancelLanding, measureDistance, scheduleScrollToBottom, virtual]);
 
   useEffect(() => {
     const container = containerRef.current;
