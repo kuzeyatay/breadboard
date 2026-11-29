@@ -904,7 +904,7 @@ export function InlineSelectionAnswerPopover({
       frame = 0;
       // Artifacts may arrive after the answer. ResizeObserver schedules this
       // again when their renderer mounts or the preview reports a new height.
-      const expanded = Boolean(popover.querySelector("[data-inline-visualizer], [data-chat-diagram]"));
+      const expanded = Boolean(popover.querySelector("[data-inline-visualizer], [data-chat-diagram], [data-openui-answer], [data-inline-gadget]"));
       // A clicked rect is only a snapshot. The actual mark can move when the
       // composer focuses, the chat scrolls, or an earlier answer grows.
       // Scrolling changes rectangles, not the identity of the marked spans.

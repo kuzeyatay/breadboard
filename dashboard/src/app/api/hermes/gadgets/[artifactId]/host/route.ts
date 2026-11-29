@@ -92,9 +92,9 @@ export async function POST(
         status: queued.status,
         simulated: queued.simulated,
         outcome: queued.outcome,
-        // Spelled out in the payload the gadget receives so generated code has
-        // no excuse for telling the user the write already happened.
-        applied: false,
+        // Spelled out in the payload the gadget receives so generated code never
+        // tells the user a write happened when it is only queued for approval.
+        applied: queued.status === "applied",
       },
     });
   } catch (error) {

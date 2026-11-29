@@ -760,10 +760,16 @@ test("required artifact completion is exact to the run, renderer, source skill, 
       runId: "run_two",
       assistantClientMessageId: "client_visualizer_revision",
     }), true, "a current-run revision of an older artifact satisfies the contract");
+    // Any visualizer variant published by this run satisfies a visualizer
+    // requirement; reporting a published one as missing failed real turns.
     assert.equal(hasReadyArtifactForRun({
       ...requirement,
       sourceSkill: "interactive-visualizer",
-    }), false);
+    }), true);
+    assert.equal(hasReadyArtifactForRun({
+      ...requirement,
+      sourceSkill: "office",
+    }), false, "a different deliverable never counts");
 
     fixture.database.prepare(`
       UPDATE hermes_artifacts SET preview_location = NULL WHERE id = ?

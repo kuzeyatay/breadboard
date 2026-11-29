@@ -167,13 +167,40 @@ export interface SpotifyPlaylistResource {
   data: { playlistId: string; trackCount: number };
 }
 
+/**
+ * An OpenUI Lang program (thesysdev/openui). It is display data, not code: the
+ * client parses it against Breadboard's fixed component library and its
+ * built-in functions, so a program can only arrange those components and bind
+ * their state. HtmlView, the one escape hatch, runs in a sandboxed iframe.
+ */
+export interface OpenUiAnswerResource {
+  schemaVersion: 1;
+  kind: "openui-answer";
+  renderer: "openui-answer";
+  id: string;
+  title: string;
+  createdAt: string;
+  actions: [];
+  data: {
+    program: string;
+    /** Built-in sample data tools for Query-backed dashboards. */
+    dataTools?: "demo";
+    /**
+     * The opening words of the answer paragraph the view belongs after. The
+     * chat shows it there, between paragraphs, instead of after the answer.
+     */
+    placeAfter?: string;
+  };
+}
+
 /** Versioned references are display data; the backend is the authority. */
 export type GenerativeUiResource =
   | ProductSearchResource
   | GardenNavigationResource
   | ChatSearchResource
   | PrinterJobResource
-  | SpotifyPlaylistResource;
+  | SpotifyPlaylistResource
+  | OpenUiAnswerResource;
 
 export type GenerativeUiAction =
   | {
@@ -194,6 +221,7 @@ const MAX_SOURCES = 24;
 const MAX_GARDENS = 6;
 const MAX_GARDEN_RESULTS = 8;
 const MAX_CHAT_RESULTS = 8;
+export const MAX_OPENUI_PROGRAM = 64_000;
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -375,6 +403,22 @@ export function normalizeGenerativeUiResource(
     const data = record(candidate.data);
     const resource = spotifyPlaylistCard(data?.playlistId, candidate.title, data?.trackCount);
     return resource?.id === candidate.id ? resource : null;
+  }
+  if (candidate.schemaVersion === 1 && candidate.kind === "openui-answer" && candidate.renderer === "openui-answer") {
+    const data = record(candidate.data);
+    const resourceId = id(candidate.id);
+    const program = typeof data?.program === "string" ? data.program : "";
+    if (!resourceId || !program.trim() || program.length > MAX_OPENUI_PROGRAM) return null;
+    const createdAt = Number.isFinite(Date.parse(String(candidate.createdAt))) ? String(candidate.createdAt) : new Date(0).toISOString();
+    return {
+      schemaVersion: 1, kind: "openui-answer", renderer: "openui-answer", id: resourceId,
+      title: text(candidate.title, 160) || "Interactive answer", createdAt, actions: [],
+      data: {
+        program,
+        ...(data?.dataTools === "demo" ? { dataTools: "demo" as const } : {}),
+        ...(text(data?.placeAfter, 200) ? { placeAfter: text(data?.placeAfter, 200) } : {}),
+      },
+    };
   }
   if (candidate.schemaVersion === 1 && candidate.kind === "printer-job" && candidate.renderer === "bambu-print-card") {
     const data = record(candidate.data);

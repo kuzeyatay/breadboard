@@ -8,7 +8,7 @@ const db = new Database(":memory:");
 db.exec(`
   CREATE TABLE clusters (id INTEGER PRIMARY KEY, user_id INTEGER);
   CREATE TABLE chat_sessions (id INTEGER PRIMARY KEY, cluster_id INTEGER, user_id INTEGER, title TEXT, updated_at TEXT);
-  CREATE TABLE conversation_messages (id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, role TEXT);
+  CREATE TABLE conversation_messages (id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, role TEXT, content TEXT DEFAULT '', status TEXT DEFAULT 'pending');
   CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id INTEGER);
   CREATE TABLE chat_messages (
     id INTEGER PRIMARY KEY, session_id INTEGER, role TEXT, content TEXT, sources TEXT,
@@ -34,6 +34,7 @@ const modules = {
   "@/lib/hermes/session-cancel": {},
   "@/lib/hermes/runtime-store": { listRuntimeSessionsForChatSession: () => [] },
   "@/lib/hermes/run-store": { getActiveRuntimeRun: () => null },
+  "@/lib/swarm/activity.ts": { conversationHasActiveSwarm: () => false },
 };
 for (const name of [
   "chat-token-usage", "chat-attachments", "chat-text-selection", "garden-document-focus",
@@ -57,7 +58,7 @@ beforeEach(() => {
   completions.length = 0;
 });
 function seed(id, content, role = "user") {
-  db.prepare("INSERT INTO conversation_messages VALUES (?, 1, ?, ?)").run(id, `saved-turn-${id}`, role);
+  db.prepare("INSERT INTO conversation_messages (id, conversation_id, client_message_id, role) VALUES (?, 1, ?, ?)").run(id, `saved-turn-${id}`, role);
   db.prepare(`INSERT INTO chat_messages
     (session_id, role, content, canonical_message_id, tool_calls, order_index, created_at)
     VALUES (1, ?, ?, ?, ?, ?, '2026-10-09T10:00:00Z')`).run(
@@ -107,7 +108,7 @@ test("mixed old and identified repeated answers save the new response and its co
     { clientMessageId: "latest-question", role: "user", content: "Explain Msg4" },
     { clientMessageId: "latest-answer", role: "assistant", content: "Msg4 resolves contention." },
   ];
-  db.prepare("INSERT INTO conversation_messages VALUES (14, 1, 'latest-question', 'user'), (15, 1, 'latest-answer', 'assistant')").run();
+  db.prepare("INSERT INTO conversation_messages (id, conversation_id, client_message_id, role) VALUES (14, 1, 'latest-question', 'user'), (15, 1, 'latest-answer', 'assistant')").run();
   assert.equal((await save(messages)).status, 200);
   assert.deepEqual(rows().map(row => row.canonical_message_id), [10, 11, 12, 13, 14, 15]);
   assert.equal(rows().at(-1).content, "Msg4 resolves contention.");
@@ -143,7 +144,7 @@ test("a browser's trimmed verification keeps the evidence panel's links and drop
 });
 
 test("saving a trimmed verification back keeps the stored full one", async () => {
-  db.prepare("INSERT INTO conversation_messages VALUES (20, 1, 'turn-20', 'assistant')").run();
+  db.prepare("INSERT INTO conversation_messages (id, conversation_id, client_message_id, role) VALUES (20, 1, 'turn-20', 'assistant')").run();
   seedAnswer({ canonical: 20, clientMessageId: "turn-20", content: "Answer" });
   const trimmed = trimVerificationForTransport(fullVerification);
   assert.equal((await save([{ id: "msg_20", role: "assistant", content: "Answer", verification: trimmed }])).status, 200);
@@ -158,7 +159,7 @@ test("a trimmed verification finds its original by turn id when no row matches",
 });
 
 test("a full verification from a live turn still replaces the stored one", async () => {
-  db.prepare("INSERT INTO conversation_messages VALUES (21, 1, 'turn-21', 'assistant')").run();
+  db.prepare("INSERT INTO conversation_messages (id, conversation_id, client_message_id, role) VALUES (21, 1, 'turn-21', 'assistant')").run();
   seedAnswer({ canonical: 21, clientMessageId: "turn-21", content: "Answer" });
   const fresh = { ...fullVerification, state: "partially_verified" };
   assert.equal((await save([{ id: "msg_21", role: "assistant", content: "Answer", verification: fresh }])).status, 200);
@@ -166,7 +167,7 @@ test("a full verification from a live turn still replaces the stored one", async
 });
 
 test("a retry's branch copy of trimmed answers is stored with their full evidence", async () => {
-  db.prepare("INSERT INTO conversation_messages VALUES (30, 1, 'turn-30', 'assistant')").run();
+  db.prepare("INSERT INTO conversation_messages (id, conversation_id, client_message_id, role) VALUES (30, 1, 'turn-30', 'assistant')").run();
   seedAnswer({ canonical: 30, clientMessageId: "turn-30", content: "First attempt" });
   const trimmed = trimVerificationForTransport(fullVerification);
   const question = { clientMessageId: "q-1", role: "user", content: "Derive it" };
@@ -181,4 +182,35 @@ test("a retry's branch copy of trimmed answers is stored with their full evidenc
   const stored = JSON.parse(db.prepare("SELECT value FROM garden_response_branches WHERE session_id = 1 AND group_id = 'q-1'").get().value);
   assert.deepEqual(stored.variants[0][1].verification, fullVerification, "the trimmed earlier answer keeps its stored evidence");
   assert.equal(stored.variants[1][1].verification.state, "unverified", "the new attempt's own evidence is saved as sent");
+});
+
+test("a snapshot holding a finished answer back as blank cannot erase its text", async () => {
+  seed(10, "what is the curse of dimensionality");
+  seed(11, "", "assistant");
+  db.prepare("UPDATE conversation_messages SET content = ?, status = 'complete' WHERE id = 11").run("Here, the curse of dimensionality means…");
+  assert.equal((await save([
+    { id: "msg_10", role: "user", content: "what is the curse of dimensionality" },
+    { id: "msg_11", clientMessageId: "saved-turn-11", role: "assistant", content: "" },
+  ])).status, 200);
+  assert.equal(rows()[1].content, "Here, the curse of dimensionality means…");
+});
+
+test("reopening a Garden chat shows a finished answer whose mirror was left blank", () => {
+  const list = fs.readFileSync(new URL("../src/app/api/chat-sessions/route.ts", import.meta.url), "utf8");
+  const start = list.indexOf("`SELECT legacy.session_id, legacy.canonical_message_id");
+  const sql = list.slice(start + 1, list.indexOf("`", start + 1)).replace("${placeholders}", "?");
+  const memory = new Database(":memory:");
+  memory.exec(`
+    CREATE TABLE chat_messages (session_id INTEGER, canonical_message_id INTEGER, role TEXT, content TEXT, sources TEXT,
+      token_usage TEXT, tool_calls TEXT, runtime_status TEXT, runtime_error TEXT, created_at TEXT, order_index INTEGER);
+    CREATE TABLE conversation_messages (id INTEGER PRIMARY KEY, client_message_id TEXT, token_usage TEXT, content TEXT, status TEXT);
+    CREATE VIEW conversation_message_reads AS SELECT id, NULL AS metadata FROM conversation_messages;
+    INSERT INTO conversation_messages VALUES (11, 'turn', NULL, 'The finished answer.', 'complete');
+    INSERT INTO chat_messages VALUES (1, 11, 'assistant', '', NULL, NULL, '{}', 'complete', NULL, '2026-11-28', 0);
+  `);
+  try {
+    assert.equal(memory.prepare(sql).get(1).content, "The finished answer.");
+  } finally {
+    memory.close();
+  }
 });

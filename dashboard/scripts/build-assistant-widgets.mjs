@@ -14,6 +14,15 @@ await build({
   outfile: path.join(output, 'renderer.js'),
   bundle: true, minify: true, platform: 'browser', format: 'iife', target: 'es2020',
   define: { 'process.env.NODE_ENV': '"production"' },
+  // Interactive answers (OpenUI, maps, charts) add megabytes and lazy-load an
+  // icon per file; the static embed shows a short placeholder for them
+  // instead. Breadboard itself renders them in full.
+  plugins: [{
+    name: 'openui-answer-stub',
+    setup(builder) {
+      builder.onResolve({ filter: /[\\/]openui-answer$/ }, () => ({ path: path.join(root, 'src/embeds/openui-answer-stub.tsx') }));
+    },
+  }],
 });
 const cssPath = path.join(root, 'src/app/globals.css');
 const bundledCss = await fs.readFile(path.join(output, 'renderer.css'), 'utf8');

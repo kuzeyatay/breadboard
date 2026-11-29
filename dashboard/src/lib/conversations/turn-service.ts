@@ -2072,7 +2072,7 @@ export async function startConversationTurn(
     input.voice && input.personalize !== false && input.surface !== 'quartz_ai' && !input.conversation.temporary && !input.internalAgentContinuation
       ? input.voiceOpener : undefined,
   );
-  const runtimeText = withGardenConnections(input.chatCoordination
+  const baseRuntimeText = withGardenConnections(input.chatCoordination
     ? `Message from chat ${JSON.stringify(input.chatCoordination.sourceTitle)} (${input.chatCoordination.sourceChatId}):\n\n${defaultRuntimeText}`
     : input.textSelection
     ? chatTextSelectionQuestionPrompt(
@@ -2083,6 +2083,20 @@ export async function startConversationTurn(
     : input.scheduledRunContext
     ? `${input.scheduledRunContext}\n\n${defaultRuntimeText}`
     : defaultRuntimeText, gardenGrounding.connections);
+  // When a background gadget is already being built for this request, the
+  // agent is told so it answers in text instead of building a second one.
+  let runtimeText = baseRuntimeText;
+  // Retries count too: one that inherited the gadget must not rebuild it.
+  if (!input.textSelection && !input.chatCoordination) {
+    try {
+      const companion = await import("../generative-ui/interactive-answers.ts");
+      if (await companion.companionKindForTurn(input.conversation.id, input.clientMessageId) === "gadget") {
+        runtimeText = `${baseRuntimeText}\n\n${companion.COMPANION_GADGET_NOTE}`;
+      }
+    } catch (error) {
+      console.error("[interactive-answers] companion check failed", error);
+    }
+  }
   const requiredVisualizerSkill = selectedInteractiveVisualizerSkill(
     new Set(
       resolved.invocations

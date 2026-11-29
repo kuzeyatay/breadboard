@@ -166,6 +166,15 @@ export function remainingStartupVisibleMs(
  * existed on the previous launch—or may contain an older choice from a port
  * used before. The page treats this durable launch value as authoritative.
  */
+/** Whether a window is already showing a page served by this dashboard. */
+export function showsDashboardPage(pageUrl: string, dashboardUrl: string): boolean {
+  try {
+    return new URL(pageUrl).origin === new URL(dashboardUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
 export function dashboardUrlWithTheme(
   dashboardUrl: string,
   theme: BreadboardWindowTheme,
@@ -1319,6 +1328,7 @@ export class WindowManager {
     // letting missing/stale origin storage reset the last active decision.
     const launchUrl = dashboardUrlWithTheme(defaultScreenUrl, this.currentTheme);
     const window = this.createMainWindow();
+    const waitedForWelcome = this.startupShownAt !== null;
     if (this.startupShownAt !== null) {
       const preload = this.beginDashboardPreload(launchUrl, dashboardUrl);
       // Hold the reveal until the person clicks through the welcome, so the
@@ -1344,6 +1354,16 @@ export class WindowManager {
     }
     if (window.isDestroyed()) return;
     this.installLocalPageRecovery(window, launchUrl);
+    if (waitedForWelcome && showsDashboardPage(this.page(window).getURL(), dashboardUrl)) {
+      // Signing in from the startup window already put the dashboard in it and
+      // retired the preload. The welcome wait then only ends on its five-minute
+      // timeout; loading the start page now threw the person out of the chat
+      // they had opened since.
+      this.startupShownAt = null;
+      this.startupSoundAvailable = false;
+      this.tabs.setNotificationsVisible(true);
+      return;
+    }
     // A window that already has a page on screen — the startup screen, almost
     // always — keeps showing it until the dashboard has painted. One that has
     // nothing in it yet (the app reopened after its last window was closed)

@@ -867,7 +867,18 @@ export function reserveConversationTurn(input: {
       isNew: true,
     };
   });
-  return reserve.immediate();
+  const reserved = reserve.immediate();
+  if (database === db && reserved.isNew) {
+    // Routing for an interactive companion starts with the question, so a
+    // gadget can be built while the agent answers. Loaded after the commit.
+    void import("../generative-ui/interactive-answers.ts")
+      .then(({ beginInteractiveAnswer }) => beginInteractiveAnswer({
+        conversationId: reserved.conversation.id,
+        clientMessageId: reserved.assistantMessage.client_message_id ?? clientMessageId,
+      }))
+      .catch((error) => console.error("[interactive-answers] begin failed", error));
+  }
+  return reserved;
 }
 
 /**
@@ -1019,6 +1030,19 @@ export function completeAssistantMessage(input: {
       )
       .catch((error) => {
         console.error("[hooks] chat completion hook loader failed", error);
+      });
+    // The fallback model may add an interactive companion (an OpenUI view or
+    // a gadget) under the answer. It runs after the answer is saved and can
+    // only ever add to the message, never delay or change it.
+    void import("../generative-ui/interactive-answers.ts")
+      .then(({ scheduleInteractiveAnswer }) =>
+        scheduleInteractiveAnswer({
+          conversationId: input.conversationId,
+          clientMessageId: input.clientMessageId,
+        }),
+      )
+      .catch((error) => {
+        console.error("[interactive-answers] scheduler failed", error);
       });
     // A Garden chat's new turn gets its Thought Topology vector now, so the
     // map shows the chat beside its pages without embedding on page load.

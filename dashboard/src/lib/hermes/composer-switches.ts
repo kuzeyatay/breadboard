@@ -17,6 +17,9 @@
 //
 // `memoryExtraction` is a server-only account setting (Settings → Memory) read
 // by lib/mem0/conversation-extraction.ts; absent means on.
+//
+// `interactiveAnswers` is a server-only account setting read by
+// lib/generative-ui/openui-generation.ts; absent means on.
 
 export const COMPOSER_SWITCH_KEYS = [
   "yoloMode",
@@ -32,6 +35,7 @@ export const COMPOSER_SWITCH_KEYS = [
   "askPasswordAtStartup",
   "intermediateResponses",
   "memoryExtraction",
+  "interactiveAnswers",
 ] as const;
 
 export type ComposerSwitchKey = (typeof COMPOSER_SWITCH_KEYS)[number];

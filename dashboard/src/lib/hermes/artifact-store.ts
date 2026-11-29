@@ -11,6 +11,7 @@ import {
 import { dashboardDataDir } from "../runtime-paths.ts";
 import { withTransientFileOpenRetry } from "../resilient-fs.ts";
 import { artifactRenderer } from "./artifact-renderers.ts";
+import { isInteractiveVisualizerSkill, INTERACTIVE_VISUALIZER_SKILL, INTERACTIVE_VISUALIZER_IN_CHAT_SKILL, DIAGRAM_IN_CHAT_SKILL } from "./interactive-visualizer-skills.ts";
 import {
   ArtifactImportError,
   inspectArtifactImport,
@@ -1480,7 +1481,7 @@ export function hasReadyArtifactForRun(input: {
       AND artifact.status = 'ready'
       AND artifact.kind = ?
       AND artifact.renderer_id = ?
-      AND artifact.source_skill = ?
+      AND artifact.source_skill IN (SELECT value FROM json_each(?))
       AND (? = 0 OR (
         artifact.preview_location IS NOT NULL
         AND artifact.preview_location <> ''
@@ -1493,7 +1494,11 @@ export function hasReadyArtifactForRun(input: {
     input.assistantClientMessageId,
     input.kind,
     input.rendererId,
-    input.sourceSkill,
+    // A visualizer is a visualizer: the in-chat and diagram variants satisfy a
+    // visualizer requirement too, or a published one is reported as missing.
+    JSON.stringify(isInteractiveVisualizerSkill(input.sourceSkill)
+      ? [INTERACTIVE_VISUALIZER_SKILL, INTERACTIVE_VISUALIZER_IN_CHAT_SKILL, DIAGRAM_IN_CHAT_SKILL]
+      : [input.sourceSkill]),
     input.previewRequired === true ? 1 : 0,
   );
   return Boolean(row);

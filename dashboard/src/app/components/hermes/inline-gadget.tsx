@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useYoloMode } from "@/app/components/use-yolo-mode";
 import type { PresentedArtifact } from "@/lib/hermes/artifact-types";
 import type { GadgetAction } from "@/lib/hermes/gadget-types";
+import { useClippedScrollGuard } from "./use-clipped-scroll-guard";
 
 interface Props {
   artifact: PresentedArtifact;
@@ -48,6 +49,8 @@ export default function InlineGadget({ artifact }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [yoloMode] = useYoloMode();
+  // Clicking into the frame focuses it; that must not scroll the app shell.
+  useClippedScrollGuard(frameRef, artifact.status);
   const autoApprovedRef = useRef(new Set<string>());
 
   const documentUrl = `/api/hermes/gadgets/${encodeURIComponent(artifact.id)}/document?conversationId=${encodeURIComponent(artifact.conversationId)}`;
@@ -182,10 +185,14 @@ export default function InlineGadget({ artifact }: Props) {
     );
   }
 
-  const settled = actions.filter((action) => action.status !== "pending").slice(0, 6);
+  // Saves the gadget makes to its own storage apply on their own; listing each
+  // one would bury the decisions the user actually made.
+  const settled = actions
+    .filter((action) => action.status !== "pending" && !(action.autoApplied && action.status === "applied"))
+    .slice(0, 6);
 
   return (
-    <article className="relative mt-3 min-w-0" aria-label={`${artifact.title} gadget`}>
+    <article className="relative mt-3 min-w-0" data-inline-gadget aria-label={`${artifact.title} gadget`}>
       <iframe
         ref={frameRef}
         title={`${artifact.title} gadget`}

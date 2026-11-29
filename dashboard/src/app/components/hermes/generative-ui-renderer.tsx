@@ -1,11 +1,16 @@
 "use client";
 import { memo } from "react";
+import dynamic from "next/dynamic";
 
 import { ArrowUpRight, ListMusic } from "lucide-react";
 import BambuPrintCard from "./bambu-print-card";
 import ProductCarousel from "./product-carousel";
 import GardenNavigator from "./garden-navigator";
 import ChatSearchResults from "./chat-search-results";
+
+// The OpenUI library, maps and charts load only when a chat has such an answer.
+import PlacedInAnswer from "./placed-in-answer";
+const OpenUiAnswer = dynamic(() => import("./openui-answer"), { ssr: false });
 import {
   type GenerativeUiAction,
   type GenerativeUiResource,
@@ -16,6 +21,8 @@ interface Props {
   conversationPublicId?: string | null;
   legacyChatSessionId?: number | null;
   onAction: (action: GenerativeUiAction) => void;
+  /** A button inside an interactive answer asked the assistant something. */
+  onFollowUp?: (text: string) => void;
   activeProductComparison?: {
     resourceId: string;
     productIds: readonly string[];
@@ -27,6 +34,7 @@ function GenerativeUiRenderer({
   conversationPublicId,
   legacyChatSessionId,
   onAction,
+  onFollowUp,
   activeProductComparison = null,
 }: Props) {
   return resources.map((resource) => {
@@ -69,6 +77,12 @@ function GenerativeUiRenderer({
         return <GardenNavigator key={resource.id} resource={resource} />;
       case "chat-search-results":
         return <ChatSearchResults key={resource.id} resource={resource} />;
+      case "openui-answer":
+        return (
+          <PlacedInAnswer key={resource.id} anchor={resource.data.placeAfter}>
+            <OpenUiAnswer resource={resource} onFollowUp={onFollowUp} />
+          </PlacedInAnswer>
+        );
     }
   });
 }

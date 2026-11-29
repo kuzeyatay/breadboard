@@ -1238,7 +1238,16 @@ export class TabManager {
       return true;
     }
     const owners = [...this.hosts.values()].filter(host => !host.window.isDestroyed());
-    const main = owners.find(host => host.sessionMain) ?? owners.find(host => !host.privateBrowsing);
+    // Keep the window the person is looking at. The dashboard preload parked
+    // behind the sign-in screen is fully transparent yet can already carry the
+    // session mark; choosing it destroyed the visible sign-in window, whose
+    // closing then discarded the preload too, leaving no window at all.
+    const seen = (host: Host) => host.window.isVisible() && !host.window.isMinimized() && host.window.getOpacity() > 0;
+    const main = owners.find(host => host.sessionMain && seen(host)) ??
+      owners.find(host => !host.privateBrowsing && host.window.isFocused()) ??
+      owners.find(host => !host.privateBrowsing && seen(host)) ??
+      owners.find(host => host.sessionMain) ??
+      owners.find(host => !host.privateBrowsing);
     if (!main) return false;
     // Capture the outgoing account before clearing live tabs. During a queued
     // restore its complete disk snapshot is more authoritative than partial UI.
@@ -1246,6 +1255,7 @@ export class TabManager {
       for (const host of owners) this.rememberSession(host);
       this.flushSession();
     }
+    this.log(`signed-in account changed (${this.authenticatedUser === undefined ? "unknown" : this.authenticatedUser ?? "signed out"} -> ${userId ?? "signed out"}); resetting windows`);
     this.restoreGeneration += 1;
     this.restoringSession = false;
     this.sessionRestored = false;
@@ -4303,6 +4313,9 @@ export class TabManager {
   }
 
   private broadcast(host: Host): void {
+    // Signing in reloads tabs whose window may already be closing; their late
+    // load events must not read the destroyed window and crash the app.
+    if (host.window.isDestroyed()) return;
     ensureAiTabGroup(host);
     if (this.restoringSession) positionAiTabGroup(host);
     else normalizeTabGroups(host);

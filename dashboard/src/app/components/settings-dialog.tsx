@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import ViewportPopover from "@/app/components/viewport-popover";
 import SettingsAgentMemory from "@/app/components/settings-agent-memory";
+import SettingsInteractiveAnswers from "@/app/components/settings-interactive-answers";
 import SettingsAccounts from "@/app/components/settings-accounts";
 import SettingsConnections from "@/app/components/settings-connections";
 import SettingsMessaging from "@/app/components/settings-messaging";
@@ -226,6 +227,7 @@ export default function SettingsDialog({
           ) : null}
           {visitedTabs.has("system") ? (
             <div id="settings-panel-system" role="tabpanel" aria-labelledby="settings-tab-system" hidden={tab !== "system"}>
+              <SettingsInteractiveAnswers />
               <SettingsSystem />
             </div>
           ) : null}

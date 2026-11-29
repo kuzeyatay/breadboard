@@ -611,7 +611,12 @@ async function readSessions(
               COALESCE(canonical.client_message_id,
                 CASE WHEN json_valid(legacy.tool_calls)
                   THEN json_extract(legacy.tool_calls, '$.clientMessageId') END
-              ) AS client_message_id, legacy.role, legacy.content,
+              ) AS client_message_id, legacy.role,
+              -- A browser snapshot saved while the answer was still held back
+              -- left some mirrors blank; the finished canonical text wins.
+              CASE WHEN legacy.role = 'assistant' AND TRIM(legacy.content) = ''
+                    AND canonical.status = 'complete' AND TRIM(COALESCE(canonical.content, '')) <> ''
+                THEN canonical.content ELSE legacy.content END AS content,
               legacy.sources, CASE WHEN legacy.runtime_status = 'pending' AND canonical.client_message_id LIKE 'goal:%'
                 THEN COALESCE(canonical.token_usage, legacy.token_usage) ELSE legacy.token_usage END AS token_usage,
               CASE WHEN legacy.runtime_status = 'pending' AND canonical.client_message_id LIKE 'goal:%'

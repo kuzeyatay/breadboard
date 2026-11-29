@@ -208,6 +208,6 @@ test("the in-chat visualizer cannot complete without its current-run artifact", 
   );
   assert.match(
     artifactStore,
-    /event\.run_id = \?[\s\S]*event\.event_type = \?[\s\S]*event\.status = 'ready'[\s\S]*message\.client_message_id = \?[\s\S]*artifact\.renderer_id = \?[\s\S]*artifact\.source_skill = \?/,
+    /event\.run_id = \?[\s\S]*event\.event_type = \?[\s\S]*event\.status = 'ready'[\s\S]*message\.client_message_id = \?[\s\S]*artifact\.renderer_id = \?[\s\S]*artifact\.source_skill IN \(SELECT value FROM json_each\(\?\)\)/,
   );
 });

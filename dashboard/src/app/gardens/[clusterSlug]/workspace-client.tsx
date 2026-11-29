@@ -52,6 +52,11 @@ import ProductDetailsPanel, {
   type ProductPanelSelection,
 } from "@/app/components/hermes/product-details-panel";
 import GenerativeUiRenderer from "@/app/components/hermes/generative-ui-renderer";
+import {
+  InteractiveAnswerContent,
+  interactiveAnswerActivity,
+  useInteractiveAnswer,
+} from "@/app/components/hermes/interactive-answer-watcher";
 import InlineProposalCards, { InlineProposalCardsProvider } from "@/app/components/hermes/inline-proposal-cards";
 import { useRailResize } from "@/app/components/hermes/use-rail-resize";
 import { useUnreadChats } from "@/lib/conversations/unread-client";
@@ -2273,6 +2278,24 @@ const ChatTranscript = memo(function ChatTranscript({
   );
   const newestAssistant =
     lastAssistantIndex >= 0 ? messages[lastAssistantIndex] : undefined;
+  // The fallback model's companion for the newest turn (an interactive view
+  // or a gadget), followed live like the Terminal does: it continues the
+  // thinking row and appears under the answer the moment it is ready, rather
+  // than only after the chat is reopened.
+  const newestAnswerDone = Boolean(newestAssistant) && !isStreaming && !newestAssistant?.pending;
+  const interactiveAnswer = useInteractiveAnswer({
+    conversationPublicId: chatSessionId ? String(chatSessionId) : null,
+    clientMessageId: newestAssistant?.clientMessageId,
+    disabled: Boolean(newestAssistant?.failed || newestAssistant?.interrupted || temporaryChat),
+    completedAt: newestAssistant?.responseCompletedAt,
+    answerDone: newestAnswerDone,
+    gardenSlug: clusterSlug,
+  });
+  const interactiveActivity = interactiveAnswerActivity(
+    interactiveAnswer,
+    newestAnswerDone,
+    newestAssistant?.responseCompletedAt,
+  );
   const newestAssistantVisibleContent = assistantVisibleContent(
     newestAssistant?.content ?? "",
     newestAssistant,
@@ -2932,7 +2955,9 @@ const ChatTranscript = memo(function ChatTranscript({
                               renderPanel={(hideNotes, notesOnly) => (
                             <ActivityPanel
                               activities={
-                                i === lastAssistantIndex ? activities : []
+                                i === lastAssistantIndex
+                                  ? interactiveActivity ? [...activities, interactiveActivity] : activities
+                                  : []
                               }
                               progressNotes={hideNotes ? [] : thinkingUpdates}
                               reasoning={notesOnly ? undefined : msg.thinking}
@@ -3830,6 +3855,13 @@ const ChatTranscript = memo(function ChatTranscript({
                               legacyChatSessionId={chatSessionId}
                               onAction={onGenerativeUiAction}
                               activeProductComparison={activeProductComparison}
+                            />
+                          ) : null}
+                          {i === lastAssistantIndex && msg.clientMessageId ? (
+                            <InteractiveAnswerContent
+                              snapshot={interactiveAnswer}
+                              clientMessageId={msg.clientMessageId}
+                              existingResourceIds={(msg.uiResources ?? []).map((resource) => resource.id)}
                             />
                           ) : null}
                           {chatSessionId ? (

@@ -233,6 +233,22 @@ export async function submitGadgetActionForApproval(input: {
     database,
   });
 
+  // An auto-approval rule decides the action at submission; nothing else
+  // applies approved actions, so do it now or the write never happens.
+  if (queued.status === "approved") {
+    try {
+      const applied = await applyApprovedAction({ actionId: queued.id, database });
+      return {
+        actionId: queued.id,
+        status: applied.status,
+        simulated: simulation.simulatedResult,
+        outcome: simulation.outcome,
+      };
+    } catch {
+      // A failed apply stays a failed row the user can retry from the queue.
+    }
+  }
+
   return {
     actionId: queued.id,
     status: queued.status,

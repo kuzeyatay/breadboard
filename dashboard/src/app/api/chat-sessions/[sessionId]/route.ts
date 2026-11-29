@@ -572,23 +572,20 @@ export async function PATCH(
     return NextResponse.json({ error: "These response branches belong to another chat." }, { status: 409 });
   }
   if (branchGroups) ensureGardenResponseBranches(db);
-  const canonicalByClientRole = new Map<string, {
-    id: number;
-    client_message_id: string;
-  }>();
-  const canonicalById = new Map<number, {
-    id: number;
-    client_message_id: string;
-  }>();
+  type CanonicalRow = { id: number; client_message_id: string; content?: string; status?: string };
+  const canonicalByClientRole = new Map<string, CanonicalRow>();
+  const canonicalById = new Map<number, CanonicalRow>();
   if (conversation) {
     const rows = db.prepare(`
-      SELECT id, client_message_id, role
+      SELECT id, client_message_id, role, content, status
       FROM conversation_messages
       WHERE conversation_id = ?
     `).all(conversation.id) as Array<{
       id: number;
       client_message_id: string;
       role: ChatRole;
+      content: string;
+      status: string;
     }>;
     for (const row of rows) {
       canonicalById.set(row.id, row);
@@ -690,10 +687,16 @@ export async function PATCH(
         // leave their row in the text queue, causing UNIQUE violations when a
         // later legacy message had identical content (including empty answers).
         if (prior) matchedMetadata.add(prior);
+        // A snapshot taken while the browser still held the answer back carries
+        // it empty. Never let that blank a finished answer: the canonical text
+        // (or the mirror's own) stays.
+        const content = message.role === "assistant" && !message.content.trim()
+          ? (canonical?.status === "complete" && canonical.content?.trim() ? canonical.content : prior?.content ?? message.content)
+          : message.content;
         insert.run(
           sessionAccess.id,
           message.role,
-          message.content,
+          content,
           message.sources && message.sources.length > 0
             ? JSON.stringify(message.sources)
             : null,

@@ -79,7 +79,7 @@ function bridgeClientSource(bindings: GadgetBinding[]): string {
   var host = {
     /** Tell the embedder the gadget mounted, so it can size and reveal it. */
     ready: function () {
-      parent.postMessage({ channel: "breadboard-gadget", kind: "ready", height: document.documentElement.scrollHeight }, "*");
+      reportHeight();
     },
     log: function (message) {
       parent.postMessage({ channel: "breadboard-gadget", kind: "log", message: String(message) }, "*");
@@ -103,6 +103,20 @@ function bridgeClientSource(bindings: GadgetBinding[]): string {
   });
 
   window.host = host;
+
+  // The frame follows its content. A gadget that renders after ready(), grows
+  // as rows are added, or never calls ready() at all is still shown whole.
+  var lastHeight = -1;
+  function reportHeight() {
+    var height = Math.ceil(document.body ? document.body.getBoundingClientRect().height : document.documentElement.scrollHeight);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    parent.postMessage({ channel: "breadboard-gadget", kind: "ready", height: height }, "*");
+  }
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(reportHeight).observe(document.body || document.documentElement);
+  }
+  window.addEventListener("load", reportHeight);
 
   window.addEventListener("error", function (event) {
     host.log("Uncaught error: " + (event.message || "unknown"));

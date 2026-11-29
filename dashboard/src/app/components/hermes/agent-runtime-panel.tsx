@@ -85,6 +85,11 @@ import InlineConversationMap, {
 } from "./inline-conversation-map";
 import InlineSpotifyPlayer from "./inline-spotify-player";
 import GenerativeUiRenderer from "./generative-ui-renderer";
+import InteractiveAnswerWatcher, {
+  InteractiveAnswerContent,
+  interactiveAnswerActivity,
+  useInteractiveAnswer,
+} from "./interactive-answer-watcher";
 import InlineDeepResearchRun from "./inline-deep-research-run";
 import InlineMaxResearchRun from "./inline-max-research-run";
 import { useMaxResearchProgress } from "./use-max-research-progress";
@@ -528,6 +533,9 @@ interface InlineSelectionThread {
   answerMessageId?: string;
   starMessageId?: string;
   artifactMessageId?: string;
+  /** The answer turn, for its interactive companion (OpenUI view or gadget). */
+  clientMessageId?: string;
+  uiResources?: AgentMessage["uiResources"];
   /** Every question asked on this highlight, oldest first (the last is this one). */
   attempts?: InlineSelectionThread[];
 }
@@ -901,6 +909,15 @@ export default function AgentRuntimePanel({
     },
     [composerTextareaRef, onGenerativeUiAction, onInputChange],
   );
+  // A button inside an interactive answer drafts the follow-up; sending stays
+  // the person's choice, so generated UI can never start a turn on its own.
+  const handleGenerativeUiFollowUp = useCallback(
+    (text: string) => {
+      onInputChange(text);
+      window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
+    },
+    [composerTextareaRef, onInputChange],
+  );
   const copiedUserTimerRef = useRef<number | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [messageEditText, setMessageEditText] = useState("");
@@ -1205,6 +1222,23 @@ export default function AgentRuntimePanel({
   );
   const newestAssistant =
     lastAssistantIndex >= 0 ? messages[lastAssistantIndex] : undefined;
+  // The fallback model's companion for the newest turn (a gadget or an
+  // interactive view). Followed from the moment the question is sent, so its
+  // progress continues the thinking row instead of appearing afterwards.
+  const newestAnswerDone = Boolean(newestAssistant) && !runInFlight && !newestAssistant?.pending;
+  const interactiveAnswer = useInteractiveAnswer({
+    conversationPublicId: surface !== "quartz_ai" ? sessionId : null,
+    clientMessageId: newestAssistant?.clientMessageId,
+    disabled: Boolean(newestAssistant?.failed || newestAssistant?.interrupted),
+    completedAt: newestAssistant?.responseCompletedAt,
+    answerDone: newestAnswerDone,
+    gardenSlug,
+  });
+  const interactiveActivity = interactiveAnswerActivity(
+    interactiveAnswer,
+    newestAnswerDone,
+    newestAssistant?.responseCompletedAt,
+  );
   const newestAssistantVisibleContent = assistantVisibleContent(
     newestAssistant?.content ?? "",
     newestAssistant,
@@ -1449,6 +1483,8 @@ export default function AgentRuntimePanel({
         current.verification = message.verification;
         current.artifactMessageId = message.artifactMessageId ?? message.id;
         current.starMessageId = message.clientMessageId ?? message.id;
+        current.clientMessageId = message.clientMessageId;
+        current.uiResources = message.uiResources;
         current.answerMessageId = messageSelectionSourceId(
           message,
           messageIndex,
@@ -3984,7 +4020,7 @@ export default function AgentRuntimePanel({
                         <ActivityPanel
                           activities={
                             index === lastAssistantIndex && !inlineRunActive
-                              ? activities
+                              ? interactiveActivity ? [...activities, interactiveActivity] : activities
                               : []
                           }
                           progressNotes={liveIntermediateTurn ? [] : thinkingUpdates}
@@ -4077,7 +4113,16 @@ export default function AgentRuntimePanel({
                             resources={message.uiResources}
                             conversationPublicId={sessionId}
                             onAction={handleGenerativeUiAction}
+                            onFollowUp={handleGenerativeUiFollowUp}
                             activeProductComparison={activeProductComparison}
+                          />
+                        ) : null}
+                        {index === lastAssistantIndex && message.clientMessageId ? (
+                          <InteractiveAnswerContent
+                            snapshot={interactiveAnswer}
+                            clientMessageId={message.clientMessageId}
+                            existingResourceIds={message.uiResources?.map((resource) => resource.id) ?? []}
+                            onFollowUp={handleGenerativeUiFollowUp}
                           />
                         ) : null}
                         {liveTimeline.length || awaitingSteerReply ? (
@@ -4347,8 +4392,28 @@ export default function AgentRuntimePanel({
             startedAt={thread.startedAt}
             answerMessageId={thread.answerMessageId}
             starMessageId={thread.starMessageId}
-            artifacts={thread.artifactMessageId && surface !== "quartz_ai" ? <InlineArtifactCards
-              conversationId={sessionId} ownerMessageId={thread.artifactMessageId} /> : undefined}
+            artifacts={thread.artifactMessageId && surface !== "quartz_ai" ? <>
+              {thread.uiResources?.length ? (
+                <GenerativeUiRenderer
+                  resources={thread.uiResources}
+                  conversationPublicId={sessionId}
+                  onAction={handleGenerativeUiAction}
+                  onFollowUp={handleGenerativeUiFollowUp}
+                  activeProductComparison={activeProductComparison}
+                />
+              ) : null}
+              {!thread.pending && thread.clientMessageId && sessionId ? (
+                <InteractiveAnswerWatcher
+                  conversationPublicId={sessionId}
+                  clientMessageId={thread.clientMessageId}
+                  existingResourceIds={thread.uiResources?.map((resource) => resource.id) ?? []}
+                  completedAt={thread.responseCompletedAt}
+                  gardenSlug={gardenSlug}
+                  onFollowUp={handleGenerativeUiFollowUp}
+                />
+              ) : null}
+              <InlineArtifactCards conversationId={sessionId} ownerMessageId={thread.artifactMessageId} />
+            </> : undefined}
             conversationId={surface !== "quartz_ai" ? sessionId : null}
             canStar={(!temporaryChat || sideChat) && surface !== "quartz_ai"}
             persistDraft={!temporaryChat || sideChat}
