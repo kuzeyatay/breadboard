@@ -257,6 +257,11 @@ test("figures ride along with any choice and are used only when the chat has doc
   const view = decision.parseDecision('{"kind":"VIEW","value":"picture","does":"drag a point across the regions","figures":["QPSK decision regions"]}');
   assert.deepEqual(decision.settleDecision(view, { question, answer, gardens: true }), { kind: "photos", photos: [], figures: ["QPSK decision regions"] });
   assert.deepEqual(decision.settleDecision(view, { question: `${question}, show me`, answer, gardens: true }), { kind: "view", value: "picture", does: "drag a point across the regions" });
+  // An unasked view carries its figure subjects, so a matching figure in the reader's documents can take its place.
+  const unasked = decision.parseDecision('{"kind":"VIEW","value":"mechanism","does":"step through the regions","figures":["QPSK decision regions"]}');
+  assert.deepEqual(decision.settleDecision(unasked, { question, answer, gardens: true }), { kind: "view", value: "mechanism", does: "step through the regions", figures: ["QPSK decision regions"] });
+  // Before the answer exists they are carried as given and checked later.
+  assert.deepEqual(decision.settleDecision(unasked, { question, gardens: true }).figures, ["QPSK decision regions"]);
 });
 
 test("a figure drawn as a figure may be a fixed drawing; anywhere else a fixed sketch is decoration", () => {

@@ -54,12 +54,13 @@ const server = http.createServer((request, response) => {
     const payload = JSON.parse(body || "{}");
     const system = payload.messages?.[0]?.content ?? "";
     const asked = payload.messages?.[1]?.content ?? "";
-    const kind = system.startsWith("You decide whether") ? "route" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
+    const kind = system.startsWith("You decide whether") ? "route" : system.startsWith("You choose which found pictures") ? "select" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
     calls.push(kind);
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
-    const text = kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
+    // The relevance check keeps the first found picture.
+    const text = kind === "select" ? "[1]" : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
     if (payload.stream) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       for (const piece of text.match(/[\s\S]{1,40}/g)) {
@@ -101,8 +102,11 @@ async function until(check, label, timeoutMs = 10_000) {
   }
 }
 
-function turn(question, metadata) {
-  const conversation = store.createConversation({ userId, surface: "dashboard_terminal", title: "QA" });
+function turn(question, metadata, gardenId) {
+  // With a Garden, the turn belongs to a Garden chat in it from the start.
+  const conversation = gardenId
+    ? store.createConversation({ userId, surface: "garden_chat", title: "QA", defaultGardenId: gardenId })
+    : store.createConversation({ userId, surface: "dashboard_terminal", title: "QA" });
   const clientMessageId = `qa-${Math.random().toString(36).slice(2)}`;
   const reserved = store.reserveConversationTurn({ conversation, clientMessageId, surface: "dashboard_terminal", content: question, ...(metadata ? { metadata } : {}) });
   const session = Number(db.prepare(`
@@ -563,4 +567,37 @@ test("only a view the user asked to see is announced while it is built", async (
     content: "A 1500 loan costs less in total than a 2500 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
   });
   await until(() => progress(loud)?.status === "ready", "view ready");
+});
+
+test("a figure in the reader's own documents takes the place of a view nobody asked for", async () => {
+  const contentPath = fs.mkdtempSync(path.join(os.tmpdir(), "bb-document-figure-"));
+  const garden = path.join(contentPath, "loops-qa");
+  fs.mkdirSync(path.join(garden, "assets"), { recursive: true });
+  fs.mkdirSync(path.join(garden, "sources"), { recursive: true });
+  // A 1 by 1 PNG, embedded in a source note with a caption that names the subject.
+  fs.writeFileSync(path.join(garden, "assets", "loops.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwGAZJ2wOAAAAABJRU5ErkJggg==", "base64"));
+  fs.writeFileSync(path.join(garden, "sources", "lecture-4.md"), "---\ntitle: Lecture 4\n---\n\n# Lecture 4\n\n![Magnetic field lines around two parallel current loops](/loops-qa/assets/loops.png)\n");
+  const before = process.env.QUARTZ_CONTENT_PATH;
+  process.env.QUARTZ_CONTENT_PATH = contentPath;
+  const gardenId = Number(db.prepare("INSERT INTO clusters (user_id, name, slug) VALUES (?, 'Loops QA', 'loops-qa')").run(userId).lastInsertRowid);
+  const answer = "Between two parallel current loops the magnetic field lines run nearly straight along the shared axis and bulge outward beyond the loops. ".repeat(2);
+  routeAnswer = JSON.stringify({ kind: "VIEW", value: "mechanism", does: "move the loops apart and watch the field", figures: ["magnetic field lines"] });
+  const views = calls.filter((call) => call === "view").length;
+  try {
+    const quiet = turn("how do the magnetic field lines of two parallel current loops look and why", undefined, gardenId);
+    store.completeAssistantMessage({ conversationId: quiet.conversation.id, clientMessageId: quiet.clientMessageId, content: answer, metadata: { toolCalls: [] } });
+    const ready = await until(() => progress(quiet)?.status === "ready" && progress(quiet), "document figure shown");
+    assert.equal(ready.kind, "photos");
+    const resource = metadata(quiet.assistantId).uiResources.find((item) => item.id === ready.resourceId);
+    assert.match(resource.data.program, /Figure\("\/loops-qa\/assets\/loops\.png", "Magnetic field lines around two parallel current loops"/);
+    assert.equal(calls.filter((call) => call === "view").length, views, "no view was drawn");
+
+    // Asked to be shown something to play with: the view is built, the document figure does not replace it.
+    const asked = turn("show me an interactive view of how the magnetic field lines of two parallel current loops look", undefined, gardenId);
+    store.completeAssistantMessage({ conversationId: asked.conversation.id, clientMessageId: asked.clientMessageId, content: answer, metadata: { toolCalls: [] } });
+    const built = await until(() => progress(asked)?.status === "ready" && progress(asked), "asked-for view built");
+    assert.equal(built.kind, "view");
+  } finally {
+    if (before === undefined) delete process.env.QUARTZ_CONTENT_PATH; else process.env.QUARTZ_CONTENT_PATH = before;
+  }
 });

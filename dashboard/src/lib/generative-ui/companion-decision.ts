@@ -189,8 +189,11 @@ export function settleDecision(
   if (decision.value === "practice" && !asked) return refused("practice_not_asked");
   // One view explains a thread's idea; a view under every follow-up is noise.
   if (context.recentView && !asked) return refused("recent_view");
-  // A view is the companion; its figures are not also shown.
-  return { kind: "view", value: decision.value, does: decision.does };
+  // A view nobody asked for gives way to a figure from the reader's own
+  // documents when one matches, so its figure subjects travel with it (checked
+  // against the answer once there is one). A view that was asked for is built.
+  const carried = asked ? [] : context.answer !== undefined ? figures : (decision.figures ?? []);
+  return { kind: "view", value: decision.value, does: decision.does, ...(carried.length ? { figures: carried } : {}) };
 }
 
 // ---------------------------------------------------------------------------

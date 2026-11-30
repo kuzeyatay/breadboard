@@ -30,6 +30,7 @@ import {
   parseDecision,
   parseUsefulness,
   asksToSee,
+  figureSubjects,
   photoNames,
   photosProgram,
   ROUTER_PROMPT,
@@ -1042,6 +1043,28 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     } catch (error) {
       console.error("[interactive-answers] photos failed", error);
       return finish("none", { reason: "photos_failed" });
+    }
+  }
+
+  // The reader's own documents come first. When a view was not asked for and
+  // a figure in the Gardens in scope shows the same thing, that figure is the
+  // companion: it is theirs, in their course's notation, and it is there at
+  // once. Only when nothing matches is the view drawn.
+  if (decision.kind === "view" && !drawnFallback && !announce && (decision.figures ?? []).length) {
+    try {
+      const subjects = figureSubjects(decision.figures ?? [], question, message.content);
+      const gardenSearch = gardenSearchFor(conversation, `${question}\n${message.content}\n${message.sources ?? ""}`);
+      if (subjects.length && gardenSearch) {
+        const candidates = await findPhotos({ names: [], figures: subjects, gardenSearch });
+        const found = candidates.length ? await relevantPhotos(model, question, message.content, candidates) : [];
+        if (found.length) {
+          kind = "photos";
+          attach(photosProgram(found), firstParagraphAnchor(message.content));
+          return;
+        }
+      }
+    } catch (error) {
+      console.error("[interactive-answers] document figure lookup failed", error);
     }
   }
 
