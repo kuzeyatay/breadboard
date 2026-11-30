@@ -338,3 +338,11 @@ test("words that ask for text are honoured, and a derivation gets no figure", as
   // Asked to be shown, a derivation may still get a view.
   assert.equal(decision.viewRuledOut("derive the range formula and show me how it changes with the angle"), null);
 });
+
+test("a writing task that opens with a linking word is still a writing task", () => {
+  // Seen in the replay of real turns: this one got a view.
+  assert.equal(decision.viewRuledOut("Now write 1200 words on how lithium-ion batteries differ from lead-acid ones"), "writing_task");
+  assert.equal(decision.viewRuledOut("ok, draft an email to my supervisor about the delay"), "writing_task");
+  // A question that merely opens the same way is not one.
+  assert.equal(decision.viewRuledOut("now how does a lithium-ion battery charge, and what limits how fast it can be charged safely?"), null);
+});

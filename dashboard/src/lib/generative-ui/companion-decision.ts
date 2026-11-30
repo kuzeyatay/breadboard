@@ -61,7 +61,8 @@ Before choosing VIEW, ask: if the companion vanished and only the text stayed, w
 const ASKS_TO_SEE = /\b(?:show me|show (?:it|this|that)|visuali[sz]\w*|a visual|picture (?:it|this|that)|draw\w*|plot\w*|graph (?:it|this|that)|chart|diagram|interactive|simulat\w+|animat\w+|let me (?:play|try|adjust|change|drag)|i can (?:change|adjust|drag|move)|slider|calculator|quiz me|practi[cs]e|flashcards?)\b/i;
 // Typed fast and often misspelt ("dont udnerstand"), so "understand" is matched loosely.
 const CONFUSED = /\b(?:don'?t|do not|cannot|can'?t|not)\s+(?:really\s+|even\s+)?(?:get|u\w{8,12}|see|picture|imagine|follow)\b|\bconfus\w+|\blost me\b|\bmakes? no sense\b/i;
-const WRITING_TASK = /^\s*(?:please\s+|can you\s+|could you\s+)?(?:write|draft|rewrite|rephrase|summari[sz]e|translate|proofread|edit|compose)\b|\b(?:essay|cover letter|email|blog post|paragraph)\b/i;
+// A request may open with a linking word ("Now write 1200 words on…"); it is a writing task all the same.
+const WRITING_TASK = /^\s*(?:(?:now|then|next|also|and|so|ok|okay)[,\s]+)?(?:please\s+|can you\s+|could you\s+)?(?:write|draft|rewrite|rephrase|summari[sz]e|translate|proofread|edit|compose)\b|\b(?:essay|cover letter|email|blog post|paragraph)\b/i;
 // Asked to derive or prove: the answer is a chain of steps, and a figure beside it showed one frozen moment of it.
 const DERIVATION = /\b(?:derive|derivation|prove|proof|show that)\b/i;
 const NOT_A_PHOTO = /\b(?:diagram|figure|chart|graph|plot|illustration|schematic|infographic|logo|screenshot|formula|equation|algorithm|theorem)s?\b/i;
