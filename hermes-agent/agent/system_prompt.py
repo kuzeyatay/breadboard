@@ -470,8 +470,23 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
         # (developing Hermes). Every other surface (desktop chat panel,
         # gateway daemons) self-spawns into the install tree, where the
         # fallback would inject this repo's contributor AGENTS.md (#64590).
+        _context_cwd = resolve_context_cwd()
+        # Breadboard chats: the Hermes source tree is never the user's
+        # project. Their working directory is a per-chat workspace, yet the
+        # process-wide TERMINAL_CWD (or a session cwd healed back to the launch
+        # dir) can come to point at this tree, and then it counted as an
+        # explicitly configured cwd: every chat carried this repo's 75,000-
+        # character contributor AGENTS.md in its system prompt, about 19k
+        # tokens on every model call (live 2026-11-30: a first message billed
+        # at 90k tokens). Treat it as the fallback it is, so the guard in
+        # build_context_files_prompt skips it.
+        if _context_cwd is not None and agent.platform == "breadboard":
+            from agent.runtime_cwd import _is_install_tree
+
+            if _is_install_tree(_context_cwd):
+                _context_cwd = None
         context_files_prompt = _r.build_context_files_prompt(
-            cwd=resolve_context_cwd(), skip_soul=_soul_loaded,
+            cwd=_context_cwd, skip_soul=_soul_loaded,
             context_length=_ctx_len,
             allow_install_tree_fallback=agent.platform in ("cli", "tui"))
         if context_files_prompt:

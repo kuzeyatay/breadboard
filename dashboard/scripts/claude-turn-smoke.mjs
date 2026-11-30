@@ -174,10 +174,11 @@ try {
   assert.ok(gone !== null && gone <= 20, "the Claude CLI kept running after Stop");
   step(`PASS: ${only.includes("essay") ? "the essay reached the chat whole, and " : ""}Stop stopped Claude.`);
 } catch (error) {
-  if (error?.done) process.exit(0);
-  failed = true;
-  console.error(`FAIL: ${error?.stack || error}`);
-  console.error(logs.join("").split(token).join("[redacted]").split(toolSecret).join("[redacted]").slice(-6000));
+  if (!error?.done) {
+    failed = true;
+    console.error(`FAIL: ${error?.stack || error}`);
+    console.error(logs.join("").split(token).join("[redacted]").split(toolSecret).join("[redacted]").slice(-6000));
+  }
 } finally {
   // Hermes's own account of each model call: size, cache share and latency.
   try {

@@ -145,3 +145,43 @@ class TestTelegramRichMessagesHint:
             stable = _stable_prompt(agent)
         assert "Standard Markdown is automatically converted" in stable
         assert "lean into it" not in stable
+
+
+class TestBreadboardNeverReadsTheHermesTree:
+    """A Breadboard chat must not take the Hermes source tree for the user's project."""
+
+    def _install_tree(self):
+        from agent.runtime_cwd import _PACKAGE_ROOT
+
+        return _PACKAGE_ROOT
+
+    def test_install_tree_cwd_is_treated_as_the_fallback(self, monkeypatch):
+        # Live 2026-11-30: TERMINAL_CWD came to point at the Hermes tree, which
+        # counted as an explicitly configured cwd, and every chat carried this
+        # repo's contributor AGENTS.md in its system prompt.
+        monkeypatch.setenv("TERMINAL_CWD", str(self._install_tree()))
+        assert _captured_context_cwd(_make_agent(platform="breadboard")) is None
+        monkeypatch.setenv("TERMINAL_CWD", str(self._install_tree() / "agent"))
+        assert _captured_context_cwd(_make_agent(platform="breadboard")) is None
+
+    def test_a_real_workspace_is_still_read(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))
+        assert _captured_context_cwd(_make_agent(platform="breadboard")) == tmp_path
+
+    def test_other_surfaces_keep_an_explicit_in_tree_cwd(self, monkeypatch):
+        # Developing Hermes in its own tree from the CLI is deliberate.
+        monkeypatch.setenv("TERMINAL_CWD", str(self._install_tree()))
+        assert _captured_context_cwd(_make_agent(platform="cli")) == self._install_tree()
+
+    def test_the_contributor_guide_does_not_reach_a_breadboard_prompt(self, monkeypatch):
+        monkeypatch.setenv("TERMINAL_CWD", str(self._install_tree()))
+        with (
+            patch("run_agent.load_soul_md", return_value=""),
+            patch("run_agent.build_nous_subscription_prompt", return_value=""),
+            patch("run_agent.build_environment_hints", return_value=""),
+        ):
+            parts = build_system_prompt_parts(_make_agent(platform="breadboard"))
+            in_tree = build_system_prompt_parts(_make_agent(platform="cli"))
+        text = lambda value: "\n".join(str(v) for v in (value.values() if isinstance(value, dict) else value))  # noqa: E731
+        assert "Hermes Agent - Development Guide" not in text(parts)
+        assert "Hermes Agent - Development Guide" in text(in_tree)
