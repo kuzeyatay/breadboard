@@ -88,6 +88,12 @@ test('the viewer shows the larger original, and falls back when its host refuses
   ]);
   assert.match(program, /Carousel\(\[p0, p1\], 380\)/);
   assert.match(program, /"cover", "http:\/\/localhost:53160\/original-a\.png"\)/);
+  // Rows saved at the old sizes are shown at the new ones.
+  const {fullSizeSinglePicture} = await import('../src/app/components/hermes/openui-answer-sizes.ts');
+  assert.match(fullSizeSinglePicture(program.replace('], 380)', '], 280)')), /Carousel\(\[p0, p1\], 380\)/);
+  assert.match(fullSizeSinglePicture('root = Col([strip])\nstrip = Carousel([p0, p1, p2], 220)\np0 = Figure("a", "b")'), /Carousel\(\[p0, p1, p2\], 300\)/);
+  // A view that is not a photo strip is left alone.
+  assert.equal(fullSizeSinglePicture('root = Col([x])\nstrip = Carousel([p0, p1], 280)'), 'root = Col([x])\nstrip = Carousel([p0, p1], 280)');
   // A picture with nothing larger carries no sixth argument.
   assert.doesNotMatch(photosProgram([{name: 'x', url: '/g/assets/x.png', from: 'garden'}]), /"contain", /);
 });

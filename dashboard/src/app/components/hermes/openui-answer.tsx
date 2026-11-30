@@ -1,5 +1,6 @@
 "use client";
 
+import { fullSizeSinglePicture } from "./openui-answer-sizes";
 import { Renderer, type ActionEvent, type OpenUIError } from "@openuidev/react-lang";
 import { ThemeProvider } from "@openuidev/intelligent-ui-library";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -140,16 +141,6 @@ function useFullRoundCorners(ref: RefObject<HTMLElement | null>, active: boolean
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [ref, active]);
-}
-
-/**
- * A strip saved before single pictures got their full size put its one
- * picture in a 360 px carousel. Answers already in a chat are shown the way
- * new ones are.
- */
-export function fullSizeSinglePicture(program: string): string {
-  if (!program.startsWith("root = Col([strip])")) return program;
-  return program.replace(/^strip = Carousel\(\[p0\], \d+\)$/m, "strip = Col([p0])");
 }
 
 function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
