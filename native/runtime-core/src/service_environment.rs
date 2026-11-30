@@ -5940,6 +5940,8 @@ fn build_cliproxy_environment(
         os_environment,
     )?;
     let home = paths.data_root().join("cliproxy");
+    // The packaged launcher derives its home from the data root and exits without it.
+    builder.insert("BREADBOARD_DATA_DIR", paths.data_root().as_os_str())?;
     builder.insert("WRITABLE_PATH", home.as_os_str())?;
     builder.insert("CLIPROXY_HOME", home.as_os_str())?;
     builder.insert(
@@ -7171,6 +7173,13 @@ fn write_hermes_runtime_config(
             "      enabled: false\n",
             "compression:\n",
             "  protect_first_n: 0\n",
+            // Start summarising at 120k tokens, not at 75% of the model's
+            // window (192k for a 256K model, 750k for one listed at 1M).
+            // Every step of a tool loop re-reads the whole history, so long
+            // chats dominate what a provider window is charged. This line was
+            // added to scripts/start-hermes.mjs on 2026-11-29 but not here, so
+            // the desktop app never applied it. Mirrors start-hermes.mjs.
+            "  threshold_tokens: 120000\n",
             // The canonical Breadboard title is supplied at session creation.
             "auxiliary:\n",
             "  title_generation:\n",
@@ -10560,6 +10569,7 @@ mod tests {
                 "      enabled: false\n",
                 "compression:\n",
                 "  protect_first_n: 0\n",
+                "  threshold_tokens: 120000\n",
                 "auxiliary:\n",
                 "  title_generation:\n",
                 "    enabled: false\n",
