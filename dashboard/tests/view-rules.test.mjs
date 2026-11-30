@@ -266,3 +266,8 @@ test("the review is told whether the companion was asked for", () => {
   assert.match(answers.VIEW_REVIEW_PROMPT, /did not ask for a companion, the page cannot be ESSENTIAL/);
   assert.match(answers.VIEW_REVIEW_PROMPT, /A fixed figure of the topic .* is DECORATIVE/);
 });
+
+test("the review checks that nothing leaves the plot at either end of a control", () => {
+  // Seen in the replay of real turns: at 20 features the far point fell outside a plot fixed at 95 to 130.
+  assert.match(answers.VIEW_REVIEW_PROMPT, /each control at its lowest and at its highest value, everything drawn is still inside the plot/);
+});

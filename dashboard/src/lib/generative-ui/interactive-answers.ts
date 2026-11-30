@@ -554,6 +554,7 @@ It passes only if all of this holds:
 - The picture is about what the user asked, in the answer's own symbols, and adds nothing the answer does not talk about. A page that explains an idea has no SearchImage: remove any. A page about concrete things (places, dishes, products) keeps its photos.
 - The page continues the answer's own example and numbers. A page that explains the same idea with a different example or different quantities than the answer is CONFUSING, however correct it is: correct it to the answer's example, or class it so.
 - Every control changes something the reader can see.
+- With each control at its lowest and at its highest value, everything drawn is still inside the plot: work out the moving points at both ends and compare them with the plot's range. A point that leaves the plot at one end of a slider makes the page CONFUSING; the fix is a range taken from those extremes.
 - When the brief says the user did not ask for a companion, the page cannot be ESSENTIAL, and it is held to this: it shows the specific point this question is about, in this answer's own numbers and symbols, not the general topic. A fixed figure of the topic (one case, nothing to change, no part of it tied to what was asked) is DECORATIVE. A follow-up question about one detail does not need a figure of the whole subject.
 
 ${USEFULNESS_RUBRIC}
