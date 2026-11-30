@@ -14,7 +14,20 @@ import { sendDesktopTabsCommand } from './desktop-browser-tabs.ts';
 export type ChatNotificationSurface =
   | "dashboard_terminal"
   | "garden_chat"
-  | "garden_learn";
+  | "garden_learn"
+  /** A room on the Organization page; `chatId` is the room's public id. */
+  | "organization_room"
+  /** An organization's crumbs, read on the Crumbs page; `chatId` is its crumbs room's public id. */
+  | "organization_crumbs"
+  /** The Organization inbox, where invitations are answered; `chatId` is "inbox". */
+  | "organization_inbox";
+
+const ORGANIZATION_SURFACES: readonly ChatNotificationSurface[] = ["organization_room", "organization_crumbs", "organization_inbox"];
+
+/** A notice about the Organization page rather than about a chat with the assistant. */
+export function isOrganizationNotificationSurface(surface: unknown): boolean {
+  return ORGANIZATION_SURFACES.includes(surface as ChatNotificationSurface);
+}
 
 export interface ChatNotificationTarget {
   surface: ChatNotificationSurface;
@@ -36,6 +49,13 @@ export const CHAT_RESPONSE_NOTIFICATION_TITLES = [
   "Approval needed",
 ] as const;
 
+export const ORGANIZATION_NOTIFICATION_TITLES = [
+  "New message",
+  "Mentioned you",
+  "New crumb",
+  "Organization invitation",
+] as const;
+
 export const LEARN_NOTIFICATION_TITLES = [
   "Learn in progress",
   "Learn paused",
@@ -47,9 +67,10 @@ export const LEARN_NOTIFICATION_TITLES = [
 
 export type ChatNotificationTitle =
   | (typeof CHAT_RESPONSE_NOTIFICATION_TITLES)[number]
-  | (typeof LEARN_NOTIFICATION_TITLES)[number];
+  | (typeof LEARN_NOTIFICATION_TITLES)[number]
+  | (typeof ORGANIZATION_NOTIFICATION_TITLES)[number];
 
-export type ChatNotificationKind = "chat_response" | "chat_question" | "chat_approval" | "learn";
+export type ChatNotificationKind = "chat_response" | "chat_question" | "chat_approval" | "learn" | "organization";
 
 /** A runtime approval card, answerable from the notification without opening the chat. */
 export interface NotificationApproval {
@@ -141,7 +162,8 @@ export function isChatNotificationTarget(
   if (
     candidate.surface !== "dashboard_terminal" &&
     candidate.surface !== "garden_chat" &&
-    candidate.surface !== "garden_learn"
+    candidate.surface !== "garden_learn" &&
+    !isOrganizationNotificationSurface(candidate.surface)
   ) {
     return false;
   }
@@ -150,7 +172,7 @@ export function isChatNotificationTarget(
   }
   if (candidate.conversationId !== undefined &&
       (typeof candidate.conversationId !== "string" || !candidate.conversationId.trim())) return false;
-  return candidate.surface === "dashboard_terminal" ||
+  return candidate.surface === "dashboard_terminal" || isOrganizationNotificationSurface(candidate.surface) ||
     (typeof candidate.gardenSlug === "string" && Boolean(candidate.gardenSlug.trim()));
 }
 
@@ -162,7 +184,8 @@ export function isChatNotificationRecord(
   const knownTitle = (
     CHAT_RESPONSE_NOTIFICATION_TITLES as readonly string[]
   ).includes(candidate.title as string) ||
-    (LEARN_NOTIFICATION_TITLES as readonly string[]).includes(candidate.title as string);
+    (LEARN_NOTIFICATION_TITLES as readonly string[]).includes(candidate.title as string) ||
+    (ORGANIZATION_NOTIFICATION_TITLES as readonly string[]).includes(candidate.title as string);
   return (
     typeof candidate.id === "string" &&
     (candidate.inlineSelectionId === undefined ||
@@ -178,6 +201,7 @@ export function isChatNotificationRecord(
       candidate.kind === "chat_response" ||
       candidate.kind === "chat_question" ||
       candidate.kind === "chat_approval" ||
+      candidate.kind === "organization" ||
       candidate.kind === "learn") &&
     (candidate.message === undefined || typeof candidate.message === "string") &&
     (candidate.progressPercent === undefined ||
@@ -199,6 +223,7 @@ export function chatNotificationTargetKey(
   if (target.surface === "garden_learn") {
     return `garden_learn:${target.gardenSlug}:${target.chatId}`;
   }
+  if (isOrganizationNotificationSurface(target.surface)) return `${target.surface}:${target.chatId}`;
   return target.surface === "garden_chat"
     ? `garden_chat:${target.gardenSlug}:${target.chatId}`
     : `dashboard_terminal:${target.chatId}`;
@@ -209,7 +234,7 @@ export function sameChatNotificationTarget(
   right: ChatNotificationTarget,
 ): boolean {
   const canonicalId = (target: ChatNotificationTarget) =>
-    target.surface === 'garden_learn' ? undefined :
+    target.surface === 'garden_learn' || isOrganizationNotificationSurface(target.surface) ? undefined :
       target.surface === 'dashboard_terminal' ? target.chatId : target.conversationId;
   const leftId = canonicalId(left);
   const rightId = canonicalId(right);
@@ -261,6 +286,11 @@ function publishNotificationViews(): void {
 }
 
 export function chatNotificationHref(target: ChatNotificationTarget): string {
+  if (target.surface === "organization_room") return `/buzz?room=${encodeURIComponent(target.chatId)}`;
+  if (target.surface === "organization_inbox") return "/buzz?view=inbox";
+  if (target.surface === "organization_crumbs") {
+    return `/crumbs?tab=organizations&org=${encodeURIComponent(`room:${target.chatId}`)}`;
+  }
   if (target.surface === "garden_learn") {
     return `/gardens/${encodeURIComponent(target.gardenSlug ?? "")}?learn=1`;
   }

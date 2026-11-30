@@ -50,6 +50,7 @@ export function ThreadPanel({ roomPublicId, rootId, userId, onClose, onChanged }
 
       canDelete={message.memberId === thread.selfMemberId || thread.detail?.permissions.canManage}
 
+      onFetchFile={thread.detail?.linked && !message.delivery ? position => thread.fetchFile(message.id, position) : undefined}
       onReact={emoji => void thread.react(message.id, emoji)} onOpenThread={() => {}}
 
       onDelete={() => void thread.remove(message.id)} onEdit={body => thread.edit(message.id, body)}

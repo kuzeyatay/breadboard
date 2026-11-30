@@ -15,6 +15,8 @@
 // An organization made on the Organization page is put on Crumbs by itself
 // once its owner is signed in, so members on other machines can be added.
 import type Database from "better-sqlite3";
+import { createHash } from "node:crypto";
+import { BREAD_NAME, BREAD_SLUG, breadNameFor } from "../buzz/bread.ts";
 import { addMember, createRoom, editMessage, listMembers, postMessage, softDeleteMessage } from "../buzz/store.ts";
 import { CrumbsError, type ChatCrumb, type ChatEvent, type ChatFile, type Crumbs, type OrgSignal } from "./core.ts";
 import { ensureCrumbsSchema, getAccount } from "./store.ts";
@@ -60,7 +62,37 @@ function ensureBridgeSchema(db: Database.Database) {
     CREATE TABLE IF NOT EXISTS crumbs_buzz_detached (
       organization_id INTEGER PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE
     );
+    -- Where each file another member shared is, kept for as long as its message: a file that did not arrive
+    -- (Drive was unreachable, the wait ran out) can be fetched again whenever someone opens it.
+    CREATE TABLE IF NOT EXISTS crumbs_buzz_file_refs (
+      message_id INTEGER NOT NULL REFERENCES buzz_room_messages(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+      ref TEXT NOT NULL, PRIMARY KEY(message_id, position)
+    );
+    -- A message being sent right now. Whoever holds the row sends it; anything else that syncs the room
+    -- meanwhile (another copy of this service, another process on the same database) leaves it alone.
+    CREATE TABLE IF NOT EXISTS crumbs_buzz_sending (
+      message_id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL, claimed_at INTEGER NOT NULL
+    );
+    -- Organizations someone added this account to, waiting for its answer. Nothing of theirs is shown
+    -- on this machine until the invitation is accepted; declining leaves the organization.
+    CREATE TABLE IF NOT EXISTS crumbs_buzz_invites (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, org_id TEXT NOT NULL, name TEXT NOT NULL,
+      invited_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY(user_id, org_id)
+    );
   `);
+  // What a relayed message says and when the store received it, so the same message sent twice is shown once.
+  const messageColumns = db.prepare("PRAGMA table_info(crumbs_buzz_messages)").all() as Array<{ name: string }>;
+  if (!messageColumns.some(column => column.name === "twin_key")) db.exec("ALTER TABLE crumbs_buzz_messages ADD COLUMN twin_key TEXT");
+  if (!messageColumns.some(column => column.name === "sent_at")) db.exec("ALTER TABLE crumbs_buzz_messages ADD COLUMN sent_at TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS crumbs_buzz_messages_twin ON crumbs_buzz_messages(room_id, twin_key)");
+  // Rooms whose transcript has been checked once for messages that older builds sent twice.
+  if (!(db.prepare("PRAGMA table_info(crumbs_buzz_rooms)").all() as Array<{ name: string }>).some(column => column.name === "repaired")) {
+    db.exec("ALTER TABLE crumbs_buzz_rooms ADD COLUMN repaired INTEGER NOT NULL DEFAULT 0");
+  }
+  // Another member's Bread arrived from older builds as a nameless agent; it is Bread, and is drawn as Bread.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='buzz_room_messages'").get()) {
+    db.prepare("UPDATE buzz_room_messages SET persona_slug=? WHERE persona_slug IS NULL AND author_kind='agent' AND author_name=? AND client_message_id LIKE 'crumbs:%'").run(BREAD_SLUG, BREAD_NAME);
+  }
   // Who sent each relayed message, so an edit or deletion is applied only when it comes from them.
   if (!(db.prepare("PRAGMA table_info(crumbs_buzz_messages)").all() as Array<{ name: string }>).some(column => column.name === "sender")) {
     db.exec("ALTER TABLE crumbs_buzz_messages ADD COLUMN sender TEXT");
@@ -117,8 +149,24 @@ function senderOf(row: { sender: string | null; metadata: string | null }, me: s
   return me;
 }
 
-interface RoomLink { room_id: number; user_id: number; org_id: string; channel: string; pulled_at: string; pushed_id: number }
-interface LocalMessage { id: number; member_id: number | null; author_kind: string; author_name: string; author_handle: string; body: string; parent_id: number | null; metadata: string | null; target_json: string | null }
+interface RoomLink { room_id: number; user_id: number; org_id: string; channel: string; pulled_at: string; pushed_id: number; repaired: number }
+interface LocalMessage { id: number; member_id: number | null; author_kind: string; author_name: string; author_handle: string; persona_slug: string | null; body: string; parent_id: number | null; metadata: string | null; target_json: string | null }
+
+/** How long a send in progress keeps its message to itself. A send that died is retried after this. */
+const SEND_CLAIM_MS = 120_000;
+/**
+ * Two relayed messages this close together, from the same sender and saying
+ * the same thing, are one message that was sent twice. Nobody types and sends
+ * the same line twice in this time; a double send lands well inside it.
+ */
+const TWIN_MS = 5_000;
+type RelayedMessage = Awaited<ReturnType<Crumbs["readChat"]>>["messages"][number];
+/** What makes two relayed messages the same message: who sent it, as whom, what it says and where. */
+function twinKey(message: Pick<RelayedMessage, "did" | "agent" | "author" | "body" | "parent" | "crumb" | "files">): string {
+  return createHash("sha256").update(JSON.stringify([message.did, message.agent ? message.author : "", message.body, message.parent ?? "",
+    message.crumb ? [message.crumb.target, message.crumb.body] : "", (message.files ?? []).map(file => [file.name, file.size])])).digest("hex").slice(0, 32);
+}
+const stamp = (iso: string | null | undefined) => { const at = Date.parse(iso ?? ""); return Number.isNaN(at) ? 0 : at; };
 
 export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database; crumbs: Crumbs; files?: BridgeFiles }) {
   ensureCrumbsSchema(db);
@@ -156,6 +204,11 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         catch { retryAt.set(key, Date.now() + 10 * 60_000); }
       }
       const orgs = await crumbs.listOrgs(userId);
+      // An invitation to an organization that is gone, or that this account was removed from, goes with it.
+      const listed = new Set(orgs.map(org => org.id));
+      for (const { org_id: orgId } of db.prepare("SELECT org_id FROM crumbs_buzz_invites WHERE user_id=?").all(userId) as Array<{ org_id: string }>) {
+        if (!listed.has(orgId)) db.prepare("DELETE FROM crumbs_buzz_invites WHERE user_id=? AND org_id=?").run(userId, orgId);
+      }
       // A link to an organization the store no longer lists (you left, it was deleted, or Breadboard moved to
       // other servers) is dropped. The Breadboard organization and its rooms stay, and it can be connected again
       // by hand; it is not reconnected by itself, or leaving someone else's organization would republish it.
@@ -174,14 +227,9 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         if (!org.ready) continue;
         let mapped = db.prepare("SELECT o.id, o.name FROM crumbs_buzz_orgs m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.org_id=?").get(userId, org.id) as { id: number; name: string } | undefined;
         if (!mapped) {
-          const id = db.transaction(() => {
-            const created = Number(db.prepare("INSERT INTO organizations(name, created_by_user_id) VALUES(?, ?)").run(org.name.slice(0, 80), userId).lastInsertRowid);
-            // The local twin is this machine's copy; who runs the organization is decided on Crumbs, not by this role.
-            db.prepare("INSERT INTO organization_members(organization_id, user_id, role) VALUES(?, ?, 'owner')").run(created, userId);
-            db.prepare("INSERT INTO crumbs_buzz_orgs(user_id, org_id, organization_id) VALUES(?,?,?) ON CONFLICT(user_id, org_id) DO UPDATE SET organization_id=excluded.organization_id").run(userId, org.id, created);
-            return created;
-          })();
-          mapped = { id, name: org.name };
+          // Someone else's organization is an invitation until this account accepts it.
+          if (await awaitsAnswer(userId, org)) continue;
+          mapped = { id: adopt(userId, org), name: org.name };
         }
         // The name and picture an admin set in the organization's settings win over the name it was created with.
         const profile = await crumbs.readOrgProfile(userId, org.id).catch(() => null);
@@ -209,6 +257,65 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     });
   }
 
+  /** Make a Crumbs organization exist on this machine as a community, and answer its local id. */
+  function adopt(userId: number, org: { id: string; name: string }): number {
+    return db.transaction(() => {
+      const created = Number(db.prepare("INSERT INTO organizations(name, created_by_user_id) VALUES(?, ?)").run(org.name.slice(0, 80), userId).lastInsertRowid);
+      // The local twin is this machine's copy; who runs the organization is decided on Crumbs, not by this role.
+      db.prepare("INSERT INTO organization_members(organization_id, user_id, role) VALUES(?, ?, 'owner')").run(created, userId);
+      db.prepare("INSERT INTO crumbs_buzz_orgs(user_id, org_id, organization_id) VALUES(?,?,?) ON CONFLICT(user_id, org_id) DO UPDATE SET organization_id=excluded.organization_id").run(userId, org.id, created);
+      db.prepare("DELETE FROM crumbs_buzz_invites WHERE user_id=? AND org_id=?").run(userId, org.id);
+      return created;
+    })();
+  }
+
+  /**
+   * Whether an organization this machine does not show yet is waiting for this
+   * account's answer. Crumbs makes an added person a member at once, so the
+   * choice is given back here: an organization somebody else runs is held as
+   * an invitation, and only accepting it brings its rooms and messages onto
+   * this machine. One this account runs alone is its own (made on another
+   * machine, or before a reinstall) and needs no invitation.
+   */
+  async function awaitsAnswer(userId: number, org: { id: string; name: string; role: "admin" | "member" }): Promise<boolean> {
+    if (db.prepare("SELECT 1 FROM crumbs_buzz_invites WHERE user_id=? AND org_id=?").get(userId, org.id)) return true;
+    const detail = await crumbs.orgDetail(userId, org.id).catch(() => null);
+    if (!detail) return true; // not readable right now: decided on a later sync, and not shown meanwhile
+    const me = getAccount(db, userId)?.did;
+    const admins = detail.members.filter(member => member.role === "admin");
+    if (org.role === "admin" && admins.every(member => member.did === me)) return false;
+    const inviters = admins.filter(member => member.did !== me).map(member => member.displayName || shortHandle(member.handle)).filter((name): name is string => Boolean(name)).slice(0, 2);
+    db.prepare("INSERT INTO crumbs_buzz_invites(user_id, org_id, name, invited_by) VALUES(?,?,?,?) ON CONFLICT(user_id, org_id) DO NOTHING")
+      .run(userId, org.id, org.name.slice(0, 80), inviters.join(" and ") || null);
+    return true;
+  }
+
+  /** Invitations waiting for this account's answer, oldest first. */
+  function listInvites(userId: number): Array<{ orgId: string; name: string; invitedBy: string | null; createdAt: string }> {
+    return (db.prepare("SELECT org_id, name, invited_by, created_at FROM crumbs_buzz_invites WHERE user_id=? ORDER BY created_at, org_id").all(userId) as Array<{ org_id: string; name: string; invited_by: string | null; created_at: string }>)
+      .map(row => ({ orgId: row.org_id, name: row.name, invitedBy: row.invited_by, createdAt: row.created_at }));
+  }
+
+  /**
+   * Answer an invitation. Accepting makes the organization a community on this
+   * machine and fetches its rooms; declining leaves it, so its members no
+   * longer see this account in it. Answers the community's local id on accept.
+   */
+  async function answerInvite(userId: number, orgId: string, accept: boolean): Promise<number | null> {
+    const invite = db.prepare("SELECT name FROM crumbs_buzz_invites WHERE user_id=? AND org_id=?").get(userId, orgId) as { name: string } | undefined;
+    if (!invite) throw new CrumbsError(404, "That invitation is no longer open.");
+    if (!accept) {
+      await crumbs.leaveOrg(userId, orgId);
+      db.prepare("DELETE FROM crumbs_buzz_invites WHERE user_id=? AND org_id=?").run(userId, orgId);
+      return null;
+    }
+    const organizationId = adopt(userId, { id: orgId, name: invite.name });
+    // A sync already under way was started before the answer; the one after it links the rooms.
+    await syncOrganizations(userId).catch(() => {});
+    await syncOrganizations(userId).catch(() => {});
+    return organizationId;
+  }
+
   /** Send what was written here, then fetch what others wrote. Rooms that are not linked are left alone. */
   function syncRoom(userId: number, roomId: number): Promise<void> {
     const link = linkOf(roomId);
@@ -216,16 +323,47 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     return once(`room:${roomId}`, async () => {
       const me = getAccount(db, userId);
       if (!me || me.needsSignIn) return;
-      const remoteOf = db.prepare("SELECT remote_id FROM crumbs_buzz_messages WHERE room_id=? AND message_id=?");
+      // A message on its way out holds a "sending:" row until the store has answered with its real id.
+      const remoteOf = db.prepare("SELECT remote_id FROM crumbs_buzz_messages WHERE room_id=? AND message_id=? AND remote_id NOT LIKE 'sending:%'");
+      // A send that died left its holding row behind; without its claim it is cleared and the message goes again.
+      db.prepare(`DELETE FROM crumbs_buzz_messages WHERE room_id=? AND remote_id LIKE 'sending:%'
+        AND message_id NOT IN (SELECT message_id FROM crumbs_buzz_sending WHERE claimed_at > ?)`).run(roomId, Date.now() - SEND_CLAIM_MS);
       const localOf = db.prepare("SELECT message_id FROM crumbs_buzz_messages WHERE remote_id=?");
-      const record = db.prepare("INSERT INTO crumbs_buzz_messages(remote_id, room_id, message_id, sender) VALUES(?,?,?,?) ON CONFLICT(remote_id) DO NOTHING");
+      const record = db.prepare("INSERT INTO crumbs_buzz_messages(remote_id, room_id, message_id, sender, twin_key, sent_at) VALUES(?,?,?,?,?,?) ON CONFLICT(remote_id) DO NOTHING");
+      /**
+       * Take a message to send it. The check and the claim happen together, with
+       * nothing awaited between them, so two syncs of one room can never both
+       * send it: the second finds it sent, or finds it claimed and waits.
+       *
+       * The claim also files the message as relayed under a holding id. Every
+       * build has always skipped a message that is filed, so a copy of this
+       * service from before claims existed (still running until the app is
+       * restarted) leaves it alone too.
+       */
+      const claim = db.transaction((messageId: number): "sent" | "busy" | "mine" => {
+        if (remoteOf.get(roomId, messageId)) return "sent";
+        const held = db.prepare("SELECT claimed_at FROM crumbs_buzz_sending WHERE message_id=?").get(messageId) as { claimed_at: number } | undefined;
+        if (held && Date.now() - held.claimed_at < SEND_CLAIM_MS) return "busy";
+        db.prepare("INSERT INTO crumbs_buzz_sending(message_id, room_id, claimed_at) VALUES(?,?,?) ON CONFLICT(message_id) DO UPDATE SET claimed_at=excluded.claimed_at").run(messageId, roomId, Date.now());
+        record.run(`sending:${roomId}:${messageId}`, roomId, messageId, me.did, null, null);
+        return "mine";
+      });
+      const release = db.transaction((messageId: number) => {
+        db.prepare("DELETE FROM crumbs_buzz_messages WHERE remote_id=?").run(`sending:${roomId}:${messageId}`);
+        db.prepare("DELETE FROM crumbs_buzz_sending WHERE message_id=?").run(messageId);
+      });
 
       // Outbound: finished messages from people and agents that did not come from the store.
-      const outgoing = db.prepare(`SELECT m.id, m.member_id, m.author_kind, m.author_name, m.author_handle, m.body, m.parent_id, m.metadata,
+      const outgoing = db.prepare(`SELECT m.id, m.member_id, m.author_kind, m.author_name, m.author_handle, m.persona_slug, m.body, m.parent_id, m.metadata,
           (SELECT t.target_json FROM browser_annotation_threads t WHERE t.root_message_id=m.parent_id) AS target_json FROM buzz_room_messages m
         WHERE m.room_id=? AND m.id>? AND m.deleted_at IS NULL AND m.status='complete' AND m.author_kind IN ('human','agent') AND ${HAS_CONTENT}
           AND m.id NOT IN (SELECT message_id FROM crumbs_buzz_messages WHERE room_id=?) ORDER BY m.id LIMIT 100`).all(roomId, link.pushed_id, roomId) as LocalMessage[];
       for (const message of outgoing) {
+        const taken = claim(message.id);
+        if (taken === "sent") continue;
+        // Being sent by another sync right now. It and what follows wait, so the room keeps its order.
+        if (taken === "busy") break;
+        try {
         const mine = message.author_kind === "human";
         const parent = message.parent_id ? (remoteOf.get(roomId, message.parent_id) as { remote_id: string } | undefined)?.remote_id : undefined;
         // A crumb's root post is made on each machine, so the passage travels with every comment on it.
@@ -240,11 +378,15 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         const shared = await outgoingFiles(userId, message.metadata);
         if (shared === null) break;
         if (!message.body.trim() && !shared.length) { db.prepare("UPDATE crumbs_buzz_rooms SET pushed_id=? WHERE room_id=?").run(message.id, roomId); continue; }
+        // Bread answers as its owner's Bread, and says so to members whose machines draw it.
+        const bread = !mine && message.persona_slug === BREAD_SLUG;
+        const agentName = bread && message.author_name === BREAD_NAME ? breadNameFor(me.displayName || shortHandle(me.handle)) : message.author_name;
         const sent = await crumbs.sendChat(userId, link.org_id, link.channel, message.body.slice(0, 12000), {
-          ...(mine ? {} : { agent: true, author: { handle: null, displayName: message.author_name, avatar: null } }), ...(parent ? { parent } : {}), ...(crumb ? { crumb } : {}), ...(shared.length ? { files: shared } : {}) });
-        record.run(sent.id, roomId, message.id, me.did);
+          ...(mine ? {} : { agent: true, ...(bread ? { persona: BREAD_SLUG } : {}), author: { handle: null, displayName: agentName, avatar: null } }), ...(parent ? { parent } : {}), ...(crumb ? { crumb } : {}), ...(shared.length ? { files: shared } : {}) });
+        record.run(sent.id, roomId, message.id, me.did, null, new Date().toISOString());
         if (!mine) db.prepare("UPDATE crumbs_buzz_messages SET pushed_body=? WHERE remote_id=?").run(message.body, sent.id);
         db.prepare("UPDATE crumbs_buzz_rooms SET pushed_id=? WHERE room_id=?").run(message.id, roomId);
+        } finally { release(message.id); }
       }
 
       // Agent answers run here and then regenerated: the same message now reads differently, so the new
@@ -277,6 +419,7 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
 
       // Inbound: decrypted on this machine, then added to the local transcript.
       await retryPendingFiles(userId, roomId);
+      if (!link.repaired) await repairTwins(userId, link).catch(() => {});
       const { messages, events } = await crumbs.readChat(userId, link.org_id, link.channel, link.pulled_at || null);
       const members = listMembers(db, roomId);
       const room = { id: roomId, publicId: (db.prepare("SELECT public_id FROM buzz_rooms WHERE id=?").get(roomId) as { public_id: string }).public_id };
@@ -289,16 +432,23 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         return memberId;
       };
       for (const message of messages) {
-        if (!localOf.get(message.id)) {
+        const key = twinKey(message);
+        const twin = localOf.get(message.id) ? null : twinOf(roomId, message.id, key, message.createdAt);
+        // The same message, sent twice by its sender's machine: it is the one already here.
+        if (twin !== null) record.run(message.id, roomId, twin, message.did, key, message.createdAt);
+        else if (!localOf.get(message.id)) {
           const memberId = message.agent ? null : seatOf(message.did, message.author, message.handle, message.avatar);
           const parent = message.crumb ? annotationRootMessage(db, room, message.crumb.target)
             : message.parent ? (localOf.get(message.parent) as { message_id: number } | undefined)?.message_id ?? null : null;
+          // Bread by name from builds that did not say which agent answered.
+          const bread = Boolean(message.agent) && (message.persona === BREAD_SLUG || message.author === BREAD_NAME);
           const local = postMessage(db, roomId, { clientMessageId: `crumbs:${message.id}`, memberId, authorKind: message.agent ? "agent" : "human", authorName: message.author, authorHandle: message.handle ?? "",
+            ...(bread ? { personaSlug: BREAD_SLUG } : {}),
             body: message.body, parentId: parent, metadata: { crumbs: { did: message.did, avatar: message.avatar, ...(message.unverified ? { unverified: true } : {}) },
               ...(message.crumb ? { annotationBody: message.crumb.body, annotationSource: message.crumb.source } : {}),
               // Shown by name at once; each fills in when its bytes have been fetched and decrypted.
               ...(message.files ? { attachments: message.files.map(file => ({ type: "file", name: file.name, sizeBytes: file.size })) } : {}) } });
-          record.run(message.id, roomId, local.id, message.did);
+          record.run(message.id, roomId, local.id, message.did, key, message.createdAt);
           if (message.files) await receiveFiles(userId, roomId, local.id, message.files);
         }
         db.prepare("UPDATE crumbs_buzz_rooms SET pulled_at=? WHERE room_id=? AND pulled_at<?").run(message.createdAt, roomId, message.createdAt);
@@ -325,6 +475,58 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         db.prepare("UPDATE crumbs_buzz_rooms SET pulled_at=? WHERE room_id=? AND pulled_at<?").run(event.createdAt, roomId, event.createdAt);
       }
     });
+  }
+
+  /** The local message a relayed one duplicates, when the same thing arrived from the same sender moments apart. */
+  function twinOf(roomId: number, remoteId: string, key: string, sentAt: string): number | null {
+    const at = stamp(sentAt);
+    if (!at) return null;
+    const candidates = db.prepare(`SELECT x.message_id, x.sent_at FROM crumbs_buzz_messages x JOIN buzz_room_messages m ON m.id=x.message_id
+      WHERE x.room_id=? AND x.twin_key=? AND x.remote_id<>? ORDER BY x.sent_at DESC LIMIT 8`).all(roomId, key, remoteId) as Array<{ message_id: number; sent_at: string | null }>;
+    return candidates.find(candidate => { const other = stamp(candidate.sent_at); return other > 0 && Math.abs(other - at) <= TWIN_MS; })?.message_id ?? null;
+  }
+
+  /**
+   * Once per room: fold together messages an older build sent twice. Both
+   * copies are on the store and were added here as two messages. The first
+   * stays and takes the second's reactions and replies; the second, an exact
+   * copy that arrived from the store, is removed from this transcript.
+   * A message written on this machine is never removed.
+   */
+  async function repairTwins(userId: number, link: RoomLink): Promise<void> {
+    const roomId = link.room_id;
+    const { messages } = await crumbs.readChat(userId, link.org_id, link.channel, null);
+    const ordered = [...messages].sort((left, right) => stamp(left.createdAt) - stamp(right.createdAt));
+    db.transaction(() => {
+      const kept = new Map<string, { at: number; localId: number }>();
+      for (const message of ordered) {
+        const row = db.prepare("SELECT message_id FROM crumbs_buzz_messages WHERE remote_id=? AND room_id=?").get(message.id, roomId) as { message_id: number } | undefined;
+        if (!row) continue;
+        const key = twinKey(message);
+        const at = stamp(message.createdAt);
+        db.prepare("UPDATE crumbs_buzz_messages SET twin_key=?, sent_at=? WHERE remote_id=?").run(key, message.createdAt, message.id);
+        const first = kept.get(key);
+        if (!first || at - first.at > TWIN_MS) { kept.set(key, { at, localId: row.message_id }); continue; }
+        if (first.localId === row.message_id) continue;
+        const copy = db.prepare("SELECT client_message_id FROM buzz_room_messages WHERE id=?").get(row.message_id) as { client_message_id: string } | undefined;
+        if (!copy?.client_message_id.startsWith("crumbs:")) continue;
+        db.prepare("INSERT OR IGNORE INTO buzz_room_reactions(message_id, member_id, emoji) SELECT ?, member_id, emoji FROM buzz_room_reactions WHERE message_id=?").run(first.localId, row.message_id);
+        db.prepare("UPDATE buzz_room_messages SET parent_id=? WHERE parent_id=?").run(first.localId, row.message_id);
+        db.prepare("UPDATE crumbs_buzz_messages SET message_id=? WHERE room_id=? AND message_id=?").run(first.localId, roomId, row.message_id);
+        db.prepare("UPDATE crumbs_buzz_outbox SET message_id=? WHERE room_id=? AND message_id=?").run(first.localId, roomId, row.message_id);
+        db.prepare("DELETE FROM buzz_room_messages WHERE id=?").run(row.message_id);
+      }
+      db.prepare("UPDATE crumbs_buzz_rooms SET repaired=1 WHERE room_id=?").run(roomId);
+    })();
+  }
+
+  /** What a member on another machine is called in this room, from their seat or from what they last wrote. */
+  function personName(roomId: number, did: string): string | null {
+    const seat = db.prepare("SELECT m.display_name FROM crumbs_buzz_people p JOIN buzz_room_members m ON m.id=p.member_id WHERE p.room_id=? AND p.did=?").get(roomId, did) as { display_name: string } | undefined;
+    if (seat) return seat.display_name;
+    const wrote = db.prepare(`SELECT m.author_name FROM crumbs_buzz_messages x JOIN buzz_room_messages m ON m.id=x.message_id
+      WHERE x.sender=? AND m.author_kind='human' ORDER BY (x.room_id=?) DESC, m.id DESC LIMIT 1`).get(did, roomId) as { author_name: string } | undefined;
+    return wrote?.author_name ?? null;
   }
 
   const attachmentsOf = (metadata: string | null): FileAttachment[] => {
@@ -392,11 +594,44 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
   }
   async function receiveFiles(userId: number, roomId: number, messageId: number, refs: ChatFile[]) {
     for (const [position, ref] of refs.entries()) {
+      db.prepare("INSERT OR REPLACE INTO crumbs_buzz_file_refs(message_id, position, ref) VALUES(?,?,?)").run(messageId, position, JSON.stringify(ref));
       const known = db.prepare("SELECT blob_id FROM crumbs_buzz_files WHERE user_id=? AND drive=?").get(userId, ref.drive) as { blob_id: string } | undefined;
       if (known) { setAttachment(messageId, position, { type: "file", name: ref.name, sizeBytes: ref.size, blobId: known.blob_id }); continue; }
       await receiveOne(userId, roomId, messageId, position, ref, 0);
     }
   }
+  /**
+   * Fetch one shared file now, because someone pressed its card. It is looked
+   * for where the bridge remembers it: its kept reference, a retry still
+   * waiting, or (for files that arrived before references were kept) the
+   * message as the store still has it. Answers the attachment as it now reads:
+   * with its bytes here, still waiting, or unavailable with the reason.
+   */
+  async function fetchFile(userId: number, roomId: number, messageId: number, position: number): Promise<FileAttachment> {
+    const link = linkOf(roomId);
+    const current = () => {
+      const row = db.prepare("SELECT metadata FROM buzz_room_messages WHERE id=? AND room_id=?").get(messageId, roomId) as { metadata: string | null } | undefined;
+      return row ? attachmentsOf(row.metadata)[position] ?? null : null;
+    };
+    const shown = current();
+    if (!shown) throw new CrumbsError(404, "That file is not on this message.");
+    if (shown.blobId) return shown;
+    if (!files) throw new CrumbsError(409, "Shared files cannot be fetched on this machine.");
+    let ref = (db.prepare("SELECT ref FROM crumbs_buzz_file_refs WHERE message_id=? AND position=?").get(messageId, position) as { ref: string } | undefined)?.ref
+      ?? (db.prepare("SELECT ref FROM crumbs_buzz_pending_files WHERE message_id=? AND position=?").get(messageId, position) as { ref: string } | undefined)?.ref;
+    if (!ref && link && link.user_id === userId) {
+      const remoteIds = new Set((db.prepare("SELECT remote_id FROM crumbs_buzz_messages WHERE room_id=? AND message_id=?").all(roomId, messageId) as Array<{ remote_id: string }>).map(row => row.remote_id));
+      const { messages } = await crumbs.readChat(userId, link.org_id, link.channel, null);
+      const found = messages.find(message => remoteIds.has(message.id))?.files?.[position];
+      if (found) ref = JSON.stringify(found);
+    }
+    if (!ref) throw new CrumbsError(404, "This file is no longer available from the person who shared it.");
+    db.prepare("INSERT OR REPLACE INTO crumbs_buzz_file_refs(message_id, position, ref) VALUES(?,?,?)").run(messageId, position, ref);
+    // Asked for by a person, so it is tried now whatever the retry schedule says.
+    await receiveOne(userId, roomId, messageId, position, JSON.parse(ref) as ChatFile, 0);
+    return current() ?? shown;
+  }
+
   async function retryPendingFiles(userId: number, roomId: number) {
     const due = db.prepare("SELECT * FROM crumbs_buzz_pending_files WHERE room_id=? AND next_at<=? ORDER BY message_id, position LIMIT 20").all(roomId, Date.now()) as Array<{ message_id: number; position: number; ref: string; tries: number }>;
     for (const item of due) await receiveOne(userId, roomId, item.message_id, item.position, JSON.parse(item.ref) as ChatFile, item.tries);
@@ -533,26 +768,39 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     if (organizationId === null || !crumbsOrgOf(userId, organizationId)) return [];
     const me = getAccount(db, userId);
     const seated = new Set((db.prepare("SELECT did FROM crumbs_buzz_people WHERE room_id=?").all(roomId) as Array<{ did: string }>).map(row => row.did));
+    // Someone invited who has not answered yet is a member on Crumbs already, and is not offered again either.
+    for (const did of await memberDids(userId, crumbsOrgOf(userId, organizationId)!)) seated.add(did);
     return (await crumbs.typeahead(query)).filter(person => person.did !== me?.did && !seated.has(person.did) && person.handle)
       .map(person => ({ did: person.did, handle: person.handle!, displayName: person.displayName }));
   }
 
+  /** Who is in an organization on Crumbs, remembered briefly: the people picker asks on every keystroke. */
+  const membersKnown = new Map<string, { at: number; dids: string[] }>();
+  async function memberDids(userId: number, orgId: string): Promise<string[]> {
+    const known = membersKnown.get(orgId);
+    if (known && Date.now() - known.at < 30_000) return known.dids;
+    const dids = (await crumbs.orgDetail(userId, orgId).catch(() => null))?.members.map(member => member.did) ?? [];
+    membersKnown.set(orgId, { at: Date.now(), dids });
+    return dids;
+  }
+
   /**
-   * Add a Crumbs account to a linked organization and seat them in this room.
-   * They become a member at once (Crumbs has no pending invitations): their
-   * Breadboard receives the organization's key and lists it on its next sync.
+   * Invite a Crumbs account to a linked organization. Crumbs has no pending
+   * invitations of its own, so they are added there (which is what lets their
+   * Breadboard hear of it) and their Breadboard holds the organization back
+   * as an invitation until they accept. Nobody is seated in the room here:
+   * their seat appears when they have accepted and written something.
    */
-  async function addPerson(userId: number, roomId: number, did: string) {
+  async function addPerson(userId: number, roomId: number, did: string): Promise<{ username: string; community: string }> {
     const organizationId = roomOrganization(roomId);
     const orgId = organizationId === null ? null : crumbsOrgOf(userId, organizationId);
     if (!orgId) throw new CrumbsError(409, "This organization is not on Crumbs yet. Sign in to Crumbs and try again.");
+    if (db.prepare("SELECT 1 FROM crumbs_buzz_people WHERE room_id=? AND did=?").get(roomId, did)) throw new CrumbsError(409, "They are already here.");
     const detail = await crumbs.addOrgMember(userId, orgId, did, "member");
+    membersKnown.delete(orgId);
     const person = detail.members.find(member => member.did === did);
-    const name = person?.displayName || shortHandle(person?.handle ?? null) || "A member";
-    const known = db.prepare("SELECT member_id FROM crumbs_buzz_people WHERE room_id=? AND did=?").get(roomId, did) as { member_id: number } | undefined;
-    const memberId = known?.member_id ?? addMember(db, roomId, { kind: "human", userId: null, displayName: name, handle: person?.handle?.split(".")[0] ?? name }).id;
-    db.prepare("INSERT INTO crumbs_buzz_people(room_id, did, member_id, avatar) VALUES(?,?,?,?) ON CONFLICT(room_id, did) DO UPDATE SET avatar=COALESCE(excluded.avatar, avatar)").run(roomId, did, memberId, person?.avatar ?? null);
-    return listMembers(db, roomId).find(member => member.id === memberId)!;
+    const community = (db.prepare("SELECT name FROM organizations WHERE id=?").get(organizationId) as { name: string } | undefined)?.name ?? detail.name;
+    return { username: person?.displayName || shortHandle(person?.handle ?? null) || "them", community };
   }
 
   /** The crumbs room of the Breadboard organization this Crumbs organization is connected to, if it is. */
@@ -562,7 +810,7 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     return row?.public_id ?? null;
   }
 
-  return { syncOrganizations, syncRoom, syncAll, memberAvatars, updateOrganization, localOrganizations, connectOrganization, crumbsRoomOf, crumbsOrgOf, findPeople, addPerson, recordChange, handleSignal, hasOutgoing,
+  return { syncOrganizations, syncRoom, syncAll, memberAvatars, listInvites, answerInvite, personName, fetchFile, updateOrganization, localOrganizations, connectOrganization, crumbsRoomOf, crumbsOrgOf, findPeople, addPerson, recordChange, handleSignal, hasOutgoing,
     isLinked: (roomId: number) => Boolean(linkOf(roomId)) };
 }
 export type BuzzBridge = ReturnType<typeof createBuzzBridge>;

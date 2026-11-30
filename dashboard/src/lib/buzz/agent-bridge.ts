@@ -30,7 +30,7 @@ import {
 } from "@/lib/conversations/store.ts";
 import { startConversationTurn } from "@/lib/conversations/turn-service.ts";
 import { loadAgencyAgentsCatalog } from "@/lib/hermes/agency-agents.ts";
-import { BREAD_INSTRUCTIONS, isBreadSlug } from "./bread.ts";
+import { BREAD_INSTRUCTIONS, breadNameFor, isBreadSlug } from "./bread.ts";
 import { botsStore } from "../bots/server.ts";
 import { BOT_PERSONA_PREFIX, botByHandle } from "../bots/team.ts";
 import { roomLessons } from "../personal-context/room.ts";
@@ -49,6 +49,7 @@ import { artifactFile, getArtifactForUser } from "../hermes/artifact-store.ts";
 import { writeStoredFileBlob, StoredFileBlobError } from "../conversations/stored-file-blob-store.ts";
 import { MAX_STORED_FILE_ATTACHMENT_BYTES, storedFileAttachmentFormat, type StoredFileAttachmentFormat } from "../stored-file-attachments.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
+import { relayOrganizations } from "../crumbs/service.ts";
 
 /**
  * What an agent made while answering in a room — documents, slides, images,
@@ -284,11 +285,13 @@ export async function startMemberReply(input: {
     requestedByMemberId: members.find(candidate => candidate.userId === input.actingUserId)?.id,
     claimId,
   };
+  // Bread runs on the asker's machine with the asker's tools, so the room names it as theirs.
+  const asker = members.find(candidate => candidate.kind === "human" && candidate.userId === input.actingUserId);
   const placeholder = input.replaceMessageId ? getMessage(input.replaceMessageId)! : postMessage(room.id, {
     clientMessageId,
     memberId: member.id,
     authorKind: "agent",
-    authorName: member.displayName,
+    authorName: isBreadSlug(member.personaSlug) ? breadNameFor(asker?.displayName) : member.displayName,
     authorHandle: member.handle,
     personaSlug: member.personaSlug,
     body: "",
@@ -433,6 +436,7 @@ async function reconcileRoom(roomId: number): Promise<void> {
         const output = runtimeOutput(events, row.body);
         const made = output.status === "complete" ? await runArtifacts(meta) : [];
         updateMessageBody(row.id, output.body, output.status, { ...meta, lastSequence: events.at(-1)?.sequenceNumber ?? meta.lastSequence ?? 0, ...(made.length ? { attachments: made } : {}) });
+        if (output.status === "complete") void relayOrganizations(meta.actingUserId, roomId, { force: true });
         if (output.status !== "streaming") finishExternalAgentTurn({ conversationId: meta.conversationId, clientMessageId: meta.turnClientMessageId, content: output.body, outcome: output.status === "complete" ? "completed" : output.status });
       } catch (error) {
         if (error instanceof Error && /run_not_found|not found|expired/i.test(error.message)) updateMessageBody(row.id, "This agent run is no longer available. Regenerate the response to start again.", "failed");
@@ -472,6 +476,8 @@ async function reconcileRoom(roomId: number): Promise<void> {
     }
     const made = status === "complete" ? await runArtifacts(meta) : [];
     updateMessageBody(row.id, answer.content, status, { ...meta, answerModel: answer.answerModel, usedFallback: answer.usedFallback === 1, ...(made.length ? { attachments: made } : {}) });
+    // A finished answer goes to the other members now, not when a timer next looks for it.
+    if (status === "complete" && meta.actingUserId) void relayOrganizations(meta.actingUserId, roomId, { force: true });
   }
 }
 

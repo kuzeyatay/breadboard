@@ -40,6 +40,18 @@ interface Props {
    * removed names out of the props above.
    */
   onRemove?: (name: string) => void;
+  /**
+   * Which edge the cards sit against. A private chat puts the sender's files
+   * on the right, with their message. A room draws every message from the
+   * left under its author's name, so its files start there too.
+   */
+  align?: "start" | "end";
+  /**
+   * A file named on the message whose bytes are not on this machine yet (a
+   * colleague shared it and it has not arrived). Given, its card can be
+   * pressed to fetch it now; without it the card is only a label.
+   */
+  onRequestFile?: (name: string) => void;
 }
 
 /** One attached-file chip, whether it links anywhere or not. */
@@ -72,6 +84,8 @@ function attachmentPropsEqual(previous: Props, next: Props): boolean {
   for (const key of keys) {
     const a = previous[key];
     const b = next[key];
+    // The owner passes a new closure each render; whether one is given is what changes the cards.
+    if (key === "onRequestFile" || key === "onRemove") { if (Boolean(a) === Boolean(b)) continue; return false; }
     if (a === b) continue;
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     if (a.some((item, index) => item !== b[index])) return false;
@@ -156,7 +170,10 @@ function ChatMessageAttachments({
   attachmentNames: allAttachmentNames,
   sourceAttachments = [],
   onRemove,
+  align = "end",
+  onRequestFile,
 }: Props) {
+  const edge = align === "start" ? "items-start" : "items-end";
   const { attachments, attachmentNames } = useMemo(
     () => visibleChatMessageAttachments(allAttachments, allAttachmentNames),
     [allAttachments, allAttachmentNames],
@@ -301,7 +318,7 @@ function ChatMessageAttachments({
 
   return (
     <>
-      <div className="flex min-w-0 max-w-full flex-col items-end gap-1.5">
+      <div className={`flex min-w-0 max-w-full flex-col ${edge} gap-1.5`}>
         {pdfPage ? (
           <MessageDocumentCard
             name={pdfPage.title}
@@ -359,7 +376,7 @@ function ChatMessageAttachments({
         ) : null}
 
         {models.length ? (
-          <div className="flex w-full flex-col items-end gap-1.5">
+          <div className={`flex w-full flex-col ${edge} gap-1.5`}>
             {models.map((attachment, index) => (
               <ModelAttachmentViewer
                 key={`${attachment.blobId}-${index}`}
@@ -370,7 +387,7 @@ function ChatMessageAttachments({
         ) : null}
 
         {videos.length ? (
-          <div className="flex w-full flex-col items-end gap-1.5">
+          <div className={`flex w-full flex-col ${edge} gap-1.5`}>
             {videos.map((attachment, index) => (
               <ChatVideoAttachmentCard
                 key={`${attachment.blobId}-${index}`}
@@ -386,7 +403,7 @@ function ChatMessageAttachments({
         ) : null}
 
         {tracks.length ? (
-          <div className="flex w-full flex-col items-end gap-1.5">
+          <div className={`flex w-full flex-col ${edge} gap-1.5`}>
             {tracks.map((attachment, index) => (
               <AttachmentPreviewDialog
                 key={`${attachment.blobId}-${index}`}
@@ -458,7 +475,7 @@ function ChatMessageAttachments({
         ) : null}
 
         {sourceAttachments.length || fileEntries.length ? (
-          <div className="flex w-full min-w-0 flex-col items-end gap-1.5" data-testid="message-file-attachments">
+          <div className={`flex w-full min-w-0 flex-col ${edge} gap-1.5`} data-testid="message-file-attachments">
             {sourceAttachments.map((source, index) => (
               <MessageDocumentCard
                 key={`${source.kind}:${source.href}:${index}`}
@@ -484,6 +501,7 @@ function ChatMessageAttachments({
                   name={attachment.name}
                   format={"format" in attachment && typeof attachment.format === "string" ? attachment.format : undefined}
                   source={preview}
+                  {...(!preview && onRequestFile ? { onOpen: () => onRequestFile(attachment.name), title: `Fetch ${attachment.name}` } : {})}
                 />
               );
             })}

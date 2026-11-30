@@ -592,7 +592,7 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
       const cached = force
         ? null
         : peekCachedCommandResponse<CommandResponse>(paletteUrl);
-      if (cached) {
+      if (cached?.groups) {
         setData(cached);
         setError(null);
         setLoading(false);
@@ -601,7 +601,7 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
         // a chat stays open even though the catalog itself is mostly stable.
         void migrateLegacyPrompts()
           .then(() => loadCachedCommandResponse<CommandResponse>(paletteUrl, { force: true }))
-          .then(setData)
+          .then(next => { if (next?.groups) setData(next); })
           .catch(() => undefined);
         return;
       }
@@ -609,7 +609,10 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
       setError(null);
       try {
         await migrateLegacyPrompts();
-        setData(await loadCachedCommandResponse<CommandResponse>(paletteUrl, { force }));
+        const loaded = await loadCachedCommandResponse<CommandResponse>(paletteUrl, { force });
+        // An answer without the catalog is a failed load, shown as one, not a page that breaks on reading it.
+        if (!loaded?.groups) throw new Error("Capabilities could not be loaded.");
+        setData(loaded);
       } catch (cause) {
         const status = Number((cause as { status?: unknown })?.status);
         setError(status === 401
@@ -635,7 +638,7 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
       const timer = window.setTimeout(() => {
         void migrateLegacyPrompts()
           .then(() => loadCachedCommandResponse<CommandResponse>(preloadUrl))
-          .then((value) => setData((current) => current ?? value))
+          .then((value) => { if (value?.groups) setData((current) => current ?? value); })
           .catch(() => undefined);
         void loadCachedSkillsCatalog(skillsCatalogUrl({ surface })).catch(() => undefined);
         void loadAgencyAgents();

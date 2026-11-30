@@ -36,6 +36,7 @@ import { useRoom } from "./use-room";
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { openInDesktopTab } from "@/lib/desktop-browser-tabs";
 import { usePageAppearance } from "@/app/components/use-page-appearance";
+import { setActiveChatNotificationTarget } from "@/lib/chat-notification-inbox";
 import SpotifyAmbientBackground from "@/app/components/spotify-ambient-background";
 import { SpotifyAmbientProvider } from "@/app/components/spotify-ambient-context";
 import type {
@@ -89,6 +90,7 @@ export default function BuzzClient(props: {
   rosterReady: boolean;
   initialRoomId?: string | null;
   initialThreadRootId?: number | null;
+  initialView?: RailView;
 }) {
   // The provider wraps the workspace rather than sitting inside it: the root
   // element carries the `dark` class the vendored stylesheet keys its palette
@@ -111,6 +113,7 @@ function BuzzWorkspace({
   rosterReady,
   initialRoomId,
   initialThreadRootId,
+  initialView = "room",
 }: {
   selfUserId: number;
   appearanceOwnerKey: string;
@@ -120,6 +123,7 @@ function BuzzWorkspace({
   rosterReady: boolean;
   initialRoomId?: string | null;
   initialThreadRootId?: number | null;
+  initialView?: RailView;
 }) {
   const { isDark } = useTheme();
   const [communities, setCommunities] = useState(initialCommunities);
@@ -137,7 +141,7 @@ function BuzzWorkspace({
     requestedRoom ? initialThreadRootId ?? null : null,
   );
   const [showMembers, setShowMembers] = useState(!initialThreadRootId);
-  const [view, setView] = useState<RailView>("room");
+  const [view, setView] = useState<RailView>(initialView);
 
   // Every control that used to call `window.prompt` opens one of these. Radix
   // portals their content to `document.body`, which is why the effect below
@@ -154,6 +158,19 @@ function BuzzWorkspace({
 
   const room = useRoom(view === "room" ? roomId : null, selfUserId);
   const railViews = useRailViews(view !== "room" || communities.length === 0);
+
+  // What is on screen here is not announced again by a corner notice: the open
+  // room, or the inbox with its invitations. The Crumbs room only points at the
+  // Crumbs page, so it counts as nothing being read.
+  const openRoomSlug = rooms.find((entry) => entry.publicId === roomId)?.slug;
+  useEffect(() => {
+    setActiveChatNotificationTarget(
+      view === "inbox" ? { surface: "organization_inbox", chatId: "inbox" }
+        : view === "room" && roomId && openRoomSlug !== "crumbs" ? { surface: "organization_room", chatId: roomId }
+          : null,
+    );
+    return () => setActiveChatNotificationTarget(null);
+  }, [view, roomId, openRoomSlug]);
 
   const community = communities.find((entry) => entry.id === communityId) ?? null;
   const communityRooms = useMemo(
@@ -180,7 +197,8 @@ function BuzzWorkspace({
   // rails refresh at once. The short beat stays as the fallback for when the
   // live connection is down.
   const refreshRoom = useRef(room.refresh);
-  useEffect(() => { refreshRoom.current = room.refresh; });
+  const refreshInbox = useRef(railViews.refresh);
+  useEffect(() => { refreshRoom.current = room.refresh; refreshInbox.current = railViews.refresh; });
   const linkedRoom = room.detail?.linked === true;
   useEffect(() => {
     if (!linkedRoom) return;
@@ -190,7 +208,7 @@ function BuzzWorkspace({
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const source = new EventSource("/api/buzz/live");
-    source.onmessage = () => { void refreshRoom.current(); void refreshRails(); };
+    source.onmessage = () => { void refreshRoom.current(); void refreshRails(); void refreshInbox.current(); };
     return () => source.close();
   }, [refreshRails]);
 
@@ -433,6 +451,8 @@ function openCrumbs(roomPublicId: string) {
 
   /** Jump from a cross-room row to the message it names. */
   const openHit = (hit: BuzzMessageHit) => {
+    // An organization's crumbs are read on the Crumbs page, not in a transcript.
+    if (hit.roomSlug === "crumbs") { openCrumbs(hit.roomPublicId); void markRead(hit.roomPublicId); return; }
     openRoom(hit.roomPublicId, hit.organizationId);
     if (hit.message.parentId !== null) {
       setThreadRootId(hit.message.parentId);
@@ -449,13 +469,33 @@ function openCrumbs(roomPublicId: string) {
    * only be a slower way of asking the server the same question.
    */
   const respondToInvite = async (invite: BuzzInvite, accept: boolean) => {
-    await requestJson("/api/organizations/invites", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ inviteId: invite.id, accept }),
-    });
+    // An organization on Crumbs is not on this machine until it is accepted, so the answer names where it landed.
+    const answered = invite.crumbsOrgId
+      ? await requestJson<{ organizationId: number | null }>("/api/buzz/invites", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ orgId: invite.crumbsOrgId, accept }),
+        })
+      : await requestJson<{ organizationId?: number | null }>("/api/organizations/invites", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ inviteId: invite.id, accept }),
+        });
+    const organizationId = answered.organizationId ?? invite.organizationId;
     const [, next] = await Promise.all([railViews.refresh(), accept ? refreshRails() : null]);
-    if (accept) { setCommunityId(invite.organizationId); setRoomId(next?.rooms.find(item => item.organizationId === invite.organizationId)?.publicId ?? null); setView("room"); }
+    if (accept) { setCommunityId(organizationId); setRoomId(next?.rooms.find(item => item.organizationId === organizationId)?.publicId ?? null); setView("room"); }
+  };
+
+  /** Mark one room read from the inbox, or every room when none is named. */
+  const markRead = async (roomPublicId?: string) => {
+    try {
+      await requestJson("/api/buzz/inbox", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "read", ...(roomPublicId ? { roomId: roomPublicId } : {}) }),
+      });
+      await Promise.all([railViews.refresh(), refreshRails()]);
+    } catch (error) { setRailError(error instanceof Error ? error.message : "Those messages could not be marked read."); }
   };
 
   useEffect(() => {
@@ -507,7 +547,7 @@ function openCrumbs(roomPublicId: string) {
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <NoCommunity onCreate={() => setNewCommunityOpen(true)} />
           {railViews.error ? <p role="alert" className="p-4 text-sm">{railViews.error}</p> : null}
-          <InboxView unread={[]} invites={railViews.invites} loading={railViews.loading} onRefresh={() => void railViews.refresh()} onOpen={openHit} onRespondToInvite={respondToInvite} />
+          <InboxView activity={[]} invites={railViews.invites} loading={railViews.loading} onRefresh={() => void railViews.refresh()} onOpen={openHit} onRespondToInvite={respondToInvite} />
         </div>
       ) : (
         <>
@@ -527,7 +567,7 @@ function openCrumbs(roomPublicId: string) {
             rooms={communityRooms}
             activeRoomId={roomId}
             view={view}
-            inboxCount={unreadTotal}
+            inboxCount={unreadTotal + railViews.invites.length}
             agentCount={
               new Set(
                 communityRooms.flatMap((entry) => entry.agentHandles),
@@ -553,12 +593,13 @@ function openCrumbs(roomPublicId: string) {
               {railError || (view !== "room" && railViews.error) ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{railError ?? railViews.error} <button onClick={() => { void refreshRails(); void railViews.refresh(); }}>Retry</button></p> : null}
               {view === "inbox" ? (
                 <InboxView
-                  unread={railViews.unread}
+                  activity={railViews.activity}
                   invites={railViews.invites}
                   loading={railViews.loading}
                   onRefresh={() => void railViews.refresh()}
                   onOpen={openHit}
                   onRespondToInvite={respondToInvite}
+                  onMarkRead={markRead}
                 />
               ) : view === "agents" ? (
                 <AgentsView
@@ -876,6 +917,7 @@ function Transcript({
             onEdit={(body) => onEdit(message.id, body)}
             canDelete={message.memberId === selfMemberId || controller.detail?.permissions.canManage}
             onRetry={() => void controller.retry(message)}
+            onFetchFile={controller.detail?.linked && !message.delivery ? (position) => controller.fetchFile(message.id, position) : undefined}
             runHref={message.metadata?.requestedByMemberId === selfMemberId && typeof message.metadata.conversationPublicId === "string" && message.metadata.externalAgentRun ? `/dashboard?conversation=${encodeURIComponent(message.metadata.conversationPublicId)}` : undefined}
             onApprove={message.metadata?.requestedByMemberId === selfMemberId ? () => void controller.approve(message.id) : undefined}
             onStop={message.metadata?.requestedByMemberId === selfMemberId || controller.detail?.permissions.canManage ? () => void controller.stop(message.id) : undefined}

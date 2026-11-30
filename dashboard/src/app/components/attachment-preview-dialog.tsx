@@ -40,6 +40,8 @@ export interface AttachmentPreviewSource {
   href: string;
   /** The original bytes, for the popup's download button. */
   downloadHref?: string;
+  /** The bytes under their own type, for a stored picture, PDF, video or sound the popup draws itself. */
+  inlineHref?: string;
   /** A full-page reader, offered from the right-click menu only. */
   pageHref?: string;
   /** Names used by older transcript rows for the same Garden source. */
@@ -87,7 +89,8 @@ export function storedFilePreviewSource(attachment: {
     kind: "file",
     name: attachment.name,
     href: `/api/chat-attachments/files/${id}/view`,
-    downloadHref: `/api/chat-attachments/files/${id}/view?download=1`,
+    downloadHref: `/api/chat-attachments/files/${id}/view?download=1&name=${encodeURIComponent(attachment.name)}`,
+    inlineHref: `/api/chat-attachments/files/${id}/view?inline=1`,
   };
 }
 
@@ -274,6 +277,35 @@ function FileBody({ source }: { source: AttachmentPreviewSource }) {
   }
   const data = reading.data;
   const format = typeof data.format === "string" ? data.format : "";
+  // Not text, but something to look at or listen to: drawn here from the stored bytes.
+  if (data.textual !== true && source.inlineHref && typeof data.media === "string") {
+    if (data.media === "image") {
+      return (
+        <div className="grid h-full min-h-0 place-items-center overflow-auto bg-[var(--paper-strong)] p-4" data-testid="attachment-image-preview">
+          {/* A stored file served from this app, not an optimizable remote asset. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={source.inlineHref} alt={source.name} className="max-h-full max-w-full rounded-md object-contain" />
+        </div>
+      );
+    }
+    if (data.media === "pdf") {
+      return <iframe title={`${source.name} preview`} src={source.inlineHref} className="h-full min-h-0 w-full border-0 bg-white" data-testid="attachment-pdf-preview" />;
+    }
+    if (data.media === "video") {
+      return (
+        <div className="grid h-full min-h-0 place-items-center bg-black p-2">
+          <video src={source.inlineHref} controls className="max-h-full max-w-full" />
+        </div>
+      );
+    }
+    if (data.media === "audio") {
+      return (
+        <div className="grid h-full min-h-0 place-items-center p-8">
+          <audio src={source.inlineHref} controls className="w-full max-w-xl" />
+        </div>
+      );
+    }
+  }
   if (data.textual !== true || typeof data.text !== "string") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">

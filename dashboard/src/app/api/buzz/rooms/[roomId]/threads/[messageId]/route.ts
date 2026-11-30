@@ -18,7 +18,7 @@ import {
 } from "@/lib/buzz/route-helpers.ts";
 import { ApiError } from "@/lib/hermes/route-helpers.ts";
 import { readMessageContent } from "@/lib/buzz/message-attachments.ts";
-import { buzzBridge } from "@/lib/crumbs/service.ts";
+import { buzzBridge, relayOrganizations } from "@/lib/crumbs/service.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +65,7 @@ export async function POST(
     const clientMessageId = requireString(body.clientMessageId, "clientMessageId", 128);
 
     const message = postHumanMessage(room, self, text, clientMessageId, parentId, metadata);
+    void relayOrganizations(userId, room.id, { force: true });
 
     const started = [];
     for (const responder of resolveResponders(members, text)) {

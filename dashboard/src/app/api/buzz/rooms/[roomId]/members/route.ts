@@ -60,16 +60,17 @@ export async function POST(
     const existing = listMembers(room.id);
 
     // ── a Crumbs account, in an organization on Crumbs ─────────────────────
-    // Members of such an organization are on other machines, so they are added
-    // by their Crumbs account. Crumbs makes them a member at once and their
-    // Breadboard lists the organization on its next sync.
+    // Members of such an organization are on other machines, so they are
+    // invited by their Crumbs account. Their Breadboard shows the invitation
+    // in its inbox and the organization appears there only once they accept,
+    // so this answers 202 like any other invitation: nobody was seated.
     if (typeof body.did === "string") {
       if (!/^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2000}$/.test(body.did)) {
         throw new ApiError(400, "invalid_request", "That is not a Crumbs account.");
       }
       try {
-        const member = await buzzBridge.addPerson(userId, room.id, body.did);
-        return NextResponse.json({ member }, { status: 201 });
+        const invited = await buzzBridge.addPerson(userId, room.id, body.did);
+        return NextResponse.json({ invited }, { status: 202 });
       } catch (error) {
         if (error instanceof CrumbsError) throw new ApiError(error.status, "crumbs_error", error.message);
         throw error;

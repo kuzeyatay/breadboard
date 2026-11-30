@@ -203,6 +203,16 @@ export function listUnreadMessages(
   return store.listUnreadMessages(db, userId, limit);
 }
 
+/** Other people's and agents' recent messages across the reader's rooms, each marked read or unread. */
+export function listInboxActivity(userId: number, limit?: number): store.BuzzInboxItem[] {
+  return store.listInboxActivity(db, userId, limit);
+}
+
+/** Mark one room, or every room, read for this reader. */
+export function markRoomsRead(userId: number, roomId?: number): number {
+  return store.markRoomsRead(db, userId, roomId);
+}
+
 /** Every agent seat the reader shares a room with. */
 export function listAgentSeats(userId: number): store.BuzzAgentSeat[] {
   return store.listAgentSeats(db, userId);

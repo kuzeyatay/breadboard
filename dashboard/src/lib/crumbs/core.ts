@@ -33,7 +33,7 @@ export interface CrumbsNote { uri: string; handle: string | null; displayName: s
 export interface AiFlagState { site: string | null; count: number; mine: boolean; level: "yellow" | "red" | null; signedIn: boolean }
 export interface CrumbsOrg { id: string; name: string; role: "admin" | "member"; ready: boolean }
 export interface CrumbsRoom { id: string; name: string; own: boolean; fixed: boolean }
-export interface CrumbsChatMessage { id: string; author: string; handle: string | null; avatar: string | null; did: string; body: string; createdAt: string; own: boolean; agent?: boolean; parent?: string; unverified?: boolean; /** Set when the message is a crumb: what it is about. */ crumb?: ChatCrumb; /** Files shared with it, each encrypted in the sender's Google Drive. */ files?: ChatFile[] }
+export interface CrumbsChatMessage { id: string; author: string; handle: string | null; avatar: string | null; did: string; body: string; createdAt: string; own: boolean; agent?: boolean; /** Which agent answered, when it is one every member knows by the same name (Bread). */ persona?: string; parent?: string; unverified?: boolean; /** Set when the message is a crumb: what it is about. */ crumb?: ChatCrumb; /** Files shared with it, each encrypted in the sender's Google Drive. */ files?: ChatFile[] }
 /** Where a shared file's ciphertext is in Google Drive, and the key that opens it. Only ever sent inside an encrypted message. */
 export interface ChatFile { drive: string; key: string; name: string; size: number }
 export interface ChatCrumb { target: BrowserAnnotationTarget; body: string; source: string | null }
@@ -739,7 +739,7 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
   const GENERAL: CrumbsRoom = { id: "general", name: "General", own: false, fixed: true };
   interface ChatPlain { kind: "chat" | "room" | "profile" | ChatEvent["kind"]; body?: string; name?: string;
     /** Profile records only: the organization's picture as a data URL, or null to clear it. */
-    image?: string | null; agent?: boolean; parent?: string; crumb?: ChatCrumb; author?: { handle: string | null; displayName: string | null; avatar: string | null }; files?: ChatFile[];
+    image?: string | null; agent?: boolean; persona?: string; parent?: string; crumb?: ChatCrumb; author?: { handle: string | null; displayName: string | null; avatar: string | null }; files?: ChatFile[];
     /** Events only: the message an edit, deletion or reaction is about. */
     target?: string; emoji?: string; on?: boolean }
 
@@ -827,7 +827,7 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     });
     return { admin: detail.role === "admin", events, messages: opened.filter(item => item.plain.kind === "chat" && typeof item.plain.body === "string" && (item.plain.body !== "" || filesOf(item.plain.files).files)).map(({ message, plain, verified }) => ({
       id: message.id, author: plain.author?.displayName || shortHandle(plain.author?.handle) || "A member", handle: plain.author?.handle ?? null, avatar: plain.author?.avatar ?? null, did: message.sender,
-      body: plain.body!, createdAt: message.createdAt, own: message.sender === me.did, ...(plain.agent ? { agent: true } : {}), ...(typeof plain.parent === "string" ? { parent: plain.parent } : {}), ...crumbOf(plain.crumb), ...filesOf(plain.files), ...(verified ? {} : { unverified: true }) })) };
+      body: plain.body!, createdAt: message.createdAt, own: message.sender === me.did, ...(plain.agent ? { agent: true } : {}), ...(plain.agent && typeof plain.persona === "string" && /^[a-z0-9-]{1,40}$/.test(plain.persona) ? { persona: plain.persona } : {}), ...(typeof plain.parent === "string" ? { parent: plain.parent } : {}), ...crumbOf(plain.crumb), ...filesOf(plain.files), ...(verified ? {} : { unverified: true }) })) };
   }
   /** File references another member sent, checked like anything typed here. */
   function filesOf(value: unknown): { files?: ChatFile[] } {
@@ -895,7 +895,7 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     const target = normalizeAnnotationTarget(raw.target);
     return target && typeof raw.body === "string" ? { crumb: { target, body: raw.body.slice(0, 4000), source: annotationPageUrl(raw.source) } } : {};
   }
-  async function sendChat(userId: number, orgId: string, roomId: unknown, text: unknown, extra: { agent?: boolean; parent?: string; crumb?: ChatCrumb; author?: ChatPlain["author"]; files?: ChatFile[] } = {}) {
+  async function sendChat(userId: number, orgId: string, roomId: unknown, text: unknown, extra: { agent?: boolean; persona?: string; parent?: string; crumb?: ChatCrumb; author?: ChatPlain["author"]; files?: ChatFile[] } = {}) {
     const body = typeof text === "string" ? text.trim() : "";
     const files = filesOf(extra.files).files;
     if ((!body && !files) || body.length > 12000) throw new CrumbsError(400, "Write between 1 and 12,000 characters.");
@@ -903,7 +903,7 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     if (!/^[a-zA-Z0-9-]{1,64}$/.test(room)) throw new CrumbsError(404, "Room not found.");
     const me = account(userId);
     const { detail, key } = await readyOrg(userId, orgId);
-    return { id: await postToChannel(userId, orgId, detail.epoch, key, roomChannel(room), { kind: "chat", body, author: extra.author ?? { handle: me.handle, displayName: me.displayName, avatar: me.avatar }, ...(extra.agent ? { agent: true } : {}), ...(extra.parent ? { parent: extra.parent } : {}), ...(extra.crumb ? { crumb: extra.crumb } : {}), ...(files ? { files } : {}) }) };
+    return { id: await postToChannel(userId, orgId, detail.epoch, key, roomChannel(room), { kind: "chat", body, author: extra.author ?? { handle: me.handle, displayName: me.displayName, avatar: me.avatar }, ...(extra.agent ? { agent: true } : {}), ...(extra.agent && extra.persona ? { persona: extra.persona } : {}), ...(extra.parent ? { parent: extra.parent } : {}), ...(extra.crumb ? { crumb: extra.crumb } : {}), ...(files ? { files } : {}) }) };
   }
   async function deleteChat(userId: number, orgId: string, messageId: unknown) { await orgStore(userId, "DELETE", `/orgs/${orgId}/messages/${encodeURIComponent(String(messageId))}`); }
   async function reportChat(userId: number, orgId: string, messageId: unknown, reason: unknown) {

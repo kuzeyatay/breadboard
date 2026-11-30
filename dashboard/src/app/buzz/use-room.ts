@@ -47,8 +47,13 @@ export function useRoom(roomPublicId: string | null, userId = 0, parentId: numbe
     try {
       const next = await requestJson<Detail>(endpoint, { signal });
       if (currentScope.current !== scope || signal?.aborted || sequence !== requestSequence.current) return null;
+      // What the server no longer lists inside the span it just answered for is gone (a copy of a message
+      // that was sent twice, folded into the first). Older pages already loaded are outside that span and stay.
+      const floor = next.messages[0]?.id;
+      const listed = new Set(next.messages.map(message => message.clientMessageId));
+      const stillThere = (message: BuzzMessage) => listed.has(message.clientMessageId) || (floor !== undefined && message.id < floor);
       setState(previous => ({ scope, detail: previous.scope === scope && previous.detail ? {
-        ...next, messages: mergeMessages(previous.detail.messages, next.messages),
+        ...next, messages: mergeMessages(previous.detail.messages.filter(stillThere), next.messages),
         hasOlder: previous.detail.hasOlder, nextCursor: previous.detail.nextCursor,
       } : next }));
       const acknowledged = new Set(next.messages.map(message => message.clientMessageId));
@@ -165,6 +170,21 @@ export function useRoom(roomPublicId: string | null, userId = 0, parentId: numbe
     regenerate: (id: number) => mutate(id, "POST", { action: "regenerate" }),
     approve: (id: number) => mutate(id, "POST", { action: "approve" }),
     stop: (id: number) => mutate(id, "POST", { action: "stop" }),
+    /**
+     * Fetch a shared file that has not arrived on this machine. Answers null
+     * when its bytes are here now, or a sentence saying why they are not.
+     */
+    fetchFile: async (id: number, position: number): Promise<string | null> => {
+      if (!roomPublicId) return "No room is open.";
+      try {
+        const result = await requestJson<{ attachment?: { blobId?: string; unavailable?: string } }>(`/api/buzz/rooms/${roomPublicId}/messages/${id}/files`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ position }),
+        });
+        await load();
+        if (result.attachment?.blobId) return null;
+        return result.attachment?.unavailable ?? "The file has not arrived yet. It will keep being tried.";
+      } catch (error) { return error instanceof Error ? error.message : "The file could not be fetched."; }
+    },
     markRead: async (readThrough: number) => {
       if (!roomPublicId) return false;
       try {

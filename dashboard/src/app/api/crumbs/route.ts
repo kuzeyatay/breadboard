@@ -1,13 +1,23 @@
 import { requireUserId } from "@/lib/server-auth";
 import { apiErrorResponse, readJsonBody } from "@/lib/hermes/route-helpers.ts";
 import { requireSameOrigin } from "@/lib/request-origin.ts";
-import { crumbs, crumbsErrorResponse, orgListener } from "@/lib/crumbs/service.ts";
+import { buzzBridge, crumbs, crumbsErrorResponse, orgListener } from "@/lib/crumbs/service.ts";
 import { AnnotationError, browserAnnotationMine } from "@/lib/browser-annotations-store.ts";
 import db from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const json = (value: unknown) => Response.json(value, { headers: { "Cache-Control": "no-store" } });
 const failure = (error: unknown) => error instanceof AnnotationError ? Response.json({ error: error.message }, { status: error.status }) : crumbsErrorResponse(error) ?? apiErrorResponse(error);
+
+/**
+ * The Crumbs organizations this account is in. One it was added to and has not
+ * accepted yet is an invitation in the Organization inbox, not an organization
+ * of theirs, so it is left out here too.
+ */
+async function joinedOrgs(userId: number) {
+  const waiting = new Set(buzzBridge.listInvites(userId).map(invite => invite.orgId));
+  return (await crumbs.listOrgs(userId)).filter(org => !waiting.has(org.id));
+}
 
 /** The browser-facing origin, so the sign-in redirect comes back to this same server. */
 function requestOrigin(request: Request) {
@@ -34,13 +44,13 @@ export async function GET(request: Request) {
       }
       case "organizations": {
         // Crumbs organizations: encrypted on the network, readable by their members anywhere.
-        const remote = crumbs.status(userId).signedIn ? await crumbs.listOrgs(userId).catch(() => []) : [];
+        const remote = crumbs.status(userId).signedIn ? await joinedOrgs(userId).catch(() => []) : [];
         return json({ organizations: remote.map(org => ({ name: org.name, scope: `org:${org.id}` })) });
       }
       case "follows": return json(await crumbs.follows(userId));
       // What people you follow highlighted on the page the browser has open.
       case "page-follows": return json(await crumbs.followedOnPage(userId, query.get("url")));
-      case "orgs": return json({ orgs: await crumbs.listOrgs(userId) });
+      case "orgs": return json({ orgs: await joinedOrgs(userId) });
       case "org": return json(await crumbs.orgDetail(userId, query.get("id") ?? ""));
       case "notes": return json(await crumbs.listNotes(userId, query.get("id")));
       case "rooms": return json({ rooms: await crumbs.listRooms(userId, query.get("id") ?? "") });

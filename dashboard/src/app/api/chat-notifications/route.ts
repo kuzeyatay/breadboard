@@ -23,6 +23,16 @@ import {
   type LearnNotificationPhase,
 } from "@/lib/chat-notifications/learn";
 import {
+  dismissOrganizationNotifications,
+  dismissOrganizationNotificationsForTarget,
+  isOrganizationNotificationTarget,
+  listPendingOrganizationNotifications,
+  organizationNotificationId,
+  type PendingOrganizationInvite,
+} from "@/lib/chat-notifications/organizations";
+import { listReceivedInvites } from "@/lib/organizations/store";
+import { buzzBridge } from "@/lib/crumbs/service";
+import {
   isChatNotificationTarget,
   sameChatNotificationTarget,
   type ChatNotificationRecord,
@@ -49,9 +59,26 @@ function notificationTime(record: ChatNotificationRecord): number {
   return notificationTimestamp(record.updatedAt);
 }
 
+/** Invitations waiting on the account: from this machine, and from organizations on Crumbs. */
+function pendingInvites(userId: number): PendingOrganizationInvite[] {
+  try {
+    return [
+      ...listReceivedInvites(userId).map(invite => ({ key: String(invite.id), organizationName: invite.organizationName, invitedBy: invite.invitedBy, createdAt: invite.createdAt })),
+      ...buzzBridge.listInvites(userId).map(invite => ({ key: invite.orgId, organizationName: invite.name, invitedBy: invite.invitedBy, createdAt: invite.createdAt })),
+    ];
+  } catch { return []; }
+}
+
+/** Organization notices never hold the rest of the inbox up: without them it still lists every chat notice. */
+function organizationNotifications(userId: number): ChatNotificationRecord[] {
+  try { return listPendingOrganizationNotifications(db, userId, pendingInvites(userId)); }
+  catch { return []; }
+}
+
 function pendingNotifications(userId: number): ChatNotificationRecord[] {
   return [...listPendingChatNotifications(db, userId), ...listPendingQuestionNotifications(db, userId),
-    ...listPendingApprovalNotifications(db, userId), ...listPendingLearnNotifications(db, userId)].sort((left, right) => notificationTime(left) - notificationTime(right));
+    ...listPendingApprovalNotifications(db, userId), ...listPendingLearnNotifications(db, userId),
+    ...organizationNotifications(userId)].sort((left, right) => notificationTime(left) - notificationTime(right));
 }
 
 /**
@@ -124,6 +151,8 @@ export async function POST(request: Request) {
       .filter((id): id is number => id !== null);
     const approvalIds = requestedIds.map(approvalNotificationId)
       .filter((id): id is number => id !== null);
+    const organizationIds = requestedIds.map(organizationNotificationId)
+      .filter((id): id is NonNullable<ReturnType<typeof organizationNotificationId>> => id !== null);
     const learnIds = requestedIds
       .map(parseLearnNotificationId)
       .filter((id): id is { jobId: string; phase: LearnNotificationPhase } => id !== null);
@@ -134,7 +163,7 @@ export async function POST(request: Request) {
     const viewed = view && isChatNotificationTarget(view.target) && Array.isArray(view.messageKeys)
       ? { target: view.target, keys: view.messageKeys.slice(0, MAX_DISMISSALS_PER_REQUEST)
         .filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= 512) } : null;
-    if (messageIds.length === 0 && questionIds.length === 0 && approvalIds.length === 0 && learnIds.length === 0 && readIds.length === 0 && !seen && !viewed && !clearHistory.length && !readHistory.length) {
+    if (messageIds.length === 0 && questionIds.length === 0 && approvalIds.length === 0 && learnIds.length === 0 && organizationIds.length === 0 && readIds.length === 0 && !seen && !viewed && !clearHistory.length && !readHistory.length) {
       throw new RouteError(400, "Nothing to dismiss.");
     }
 
@@ -163,10 +192,13 @@ export async function POST(request: Request) {
     dismissed += dismissApprovalNotifications(db, userId, approvalIds);
     dismissed += markUnreadChatMessagesSeen(db, userId, readIds, seen);
     dismissed += dismissLearnNotifications(db, userId, learnIds);
+    dismissed += dismissOrganizationNotifications(db, userId, organizationIds);
     if (seen) {
       dismissed += seen.surface === "garden_learn"
         ? dismissLearnNotificationsForGarden(db, userId, seen.gardenSlug ?? "")
-        : dismissChatNotificationsForTarget(db, userId, seen);
+        : isOrganizationNotificationTarget(seen)
+          ? dismissOrganizationNotificationsForTarget(db, userId, seen, pendingInvites(userId))
+          : dismissChatNotificationsForTarget(db, userId, seen);
     }
     return NextResponse.json({ ok: true, dismissed, acknowledged });
   } catch (error) {

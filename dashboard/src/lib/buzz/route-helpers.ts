@@ -17,7 +17,8 @@ import type { BuzzMember, BuzzMessage, BuzzRoom } from "./store.ts";
 import { buzzBridge } from "@/lib/crumbs/service.ts";
 import { getIdentity } from "@/lib/crumbs/store.ts";
 import db from "@/lib/db";
-import { BREAD_AVATAR, BREAD_SLUG } from "./bread.ts";
+import { BREAD_AVATAR, BREAD_NAME, BREAD_SLUG, breadNameFor } from "./bread.ts";
+import { getMember } from "./instance.ts";
 import { botsStore } from "@/lib/bots/server.ts";
 import { botHandle } from "@/lib/bots/mentions.ts";
 import { BOT_PERSONA_PREFIX } from "@/lib/bots/team.ts";
@@ -42,8 +43,11 @@ export function withPhotos(roomId: number, members: BuzzMember[], userId?: numbe
     }
     return bots.get(member.personaSlug.slice(BOT_PERSONA_PREFIX.length)) ?? { ...DEFAULT_BOT_AVATAR, color: member.accent || DEFAULT_BOT_AVATAR.color };
   };
+  // Each person's Bread is their own, so the one seated here is the reader's.
+  const reader = userId === undefined ? undefined : members.find(member => member.kind === "human" && member.userId === userId);
   return members.map(member => ({
     ...member,
+    ...(member.personaSlug === BREAD_SLUG && reader ? { displayName: breadNameFor(reader.displayName) } : {}),
     avatarUrl: photos[member.id] ?? (member.personaSlug === BREAD_SLUG ? BREAD_AVATAR : null),
     botAvatar: botAvatar(member),
   }));
@@ -145,8 +149,22 @@ export function requireString(value: unknown, field: string, max = 4000): string
   return value;
 }
 
+/**
+ * Whose Bread wrote a message that only says "Bread": the person it answered
+ * here, or the member on another machine it was relayed from. Messages written
+ * since Bread took its owner's name already carry it.
+ */
+function namedBread(message: BuzzMessage): BuzzMessage {
+  if (message.personaSlug !== BREAD_SLUG || message.authorName !== BREAD_NAME) return message;
+  const asker = typeof message.metadata?.requestedByMemberId === "number" ? getMember(message.metadata.requestedByMemberId)?.displayName : undefined;
+  const sender = (message.metadata?.crumbs as { did?: unknown } | undefined)?.did;
+  const owner = asker ?? (typeof sender === "string" ? buzzBridge.personName(message.roomId, sender) : null);
+  return owner ? { ...message, authorName: breadNameFor(owner) } : message;
+}
+
 /** Shared transcripts expose the answer, while account-specific approvals stay private. */
-export function presentRoomMessage(message: BuzzMessage, userId: number): BuzzMessage {
+export function presentRoomMessage(original: BuzzMessage, userId: number): BuzzMessage {
+  const message = namedBread(original);
   if (!message.metadata || message.metadata.actingUserId === userId) return message;
   const metadata = { ...message.metadata };
   delete metadata.pendingPermissions; delete metadata.conversationId; delete metadata.conversationPublicId;

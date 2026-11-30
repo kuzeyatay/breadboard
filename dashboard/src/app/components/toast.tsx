@@ -22,6 +22,7 @@ import {
   chatNotificationKind,
   isChatNotificationRecord,
   isChatNotificationRecordViewed,
+  isOrganizationNotificationSurface,
   sameChatNotificationTarget,
   sendChatNotificationReply,
   type ChatNotificationRecord,
@@ -594,7 +595,9 @@ function ToastCard({
   const [reply, setReply] = useState(initialDraft?.text ?? '');
   const hasAssistantResponse = Boolean(toast.response);
   const response = toast.clarification?.question ?? toast.response ?? '';
-  const canReply = Boolean(hasAssistantResponse && toast.target && !toast.question);
+  // A room's notice quotes what people wrote; answering them happens in the room, not through the assistant.
+  const aboutOrganization = isOrganizationNotificationSurface(toast.target?.surface);
+  const canReply = Boolean(hasAssistantResponse && toast.target && !toast.question && !aboutOrganization);
   const progressPercent =
     typeof toast.progressPercent === 'number' && Number.isFinite(toast.progressPercent)
       ? Math.max(0, Math.min(100, Math.round(toast.progressPercent)))
@@ -664,6 +667,16 @@ function ToastCard({
             >
               <ArrowUpRight size={13} strokeWidth={1.8} aria-hidden />
             </button>
+          ) : toast.target && aboutOrganization ? (
+            <button
+              type="button"
+              onClick={openChat}
+              className={TOAST_ACTION_BUTTON_CLASS}
+              aria-label="Open in Organization"
+              title="Open"
+            >
+              <ArrowUpRight size={13} strokeWidth={1.8} aria-hidden />
+            </button>
           ) : toast.target ? (
             <button
               type="button"
@@ -702,7 +715,7 @@ function ToastCard({
           <div
             className="bb-toast-message min-h-0 min-w-0 max-h-[min(42vh,24rem)] overflow-x-hidden overflow-y-auto overscroll-contain pr-2 text-sm leading-6 text-[var(--ink)]"
             tabIndex={0}
-            aria-label={toast.question ? 'Question from Breadboard' : 'AI response'}
+            aria-label={toast.question ? 'Question from Breadboard' : aboutOrganization ? 'Organization messages' : 'AI response'}
           >
             <Suspense fallback={<div className="whitespace-pre-wrap">{response}</div>}>
               <ChatMarkdown content={response} />

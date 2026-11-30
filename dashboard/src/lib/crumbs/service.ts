@@ -32,18 +32,14 @@ async function complete(_userId: number, system: string, prompt: string): Promis
   return text;
 }
 
-export const crumbs = createCrumbs({ db, complete, ensureServers: ensureLocalCrumbsServices, readFeedHistory: user => feedHistory(db, dashboardDataDir(), user) });
 export { CrumbsError };
-
-/** Google Drive, the carrier for files shared in organizations. */
-export const drive = createDrive({ db });
 
 /**
  * Files in organization messages: read from this machine's file store, sent
  * encrypted through the sender's Drive, and kept in the reader's own store on
  * arrival, so a file stays readable here even after the sender removes it.
  */
-const organizationFiles: BridgeFiles = {
+const createOrganizationFiles = (drive: ReturnType<typeof createDrive>): BridgeFiles => ({
   async upload(userId, file) {
     const blob = findStoredFileBlob({ userId, blobId: file.blobId });
     if (!blob) throw new DriveError(404, "That file is no longer on this machine.", "file_missing");
@@ -60,41 +56,67 @@ const organizationFiles: BridgeFiles = {
   // Network trouble and Google's own errors are tried again; a missing connection, a forbidden share,
   // a removed or damaged file, or one too large are not.
   retryable: error => !(error instanceof DriveError || error instanceof StoredFileBlobError) || (error instanceof DriveError && error.status >= 500 && error.status !== 507),
-};
-
-/** Carries encrypted organizations onto the Organization page. */
-export const buzzBridge = createBuzzBridge({ db, crumbs, files: organizationFiles });
+});
 
 /** Open Organization pages listen here for rooms that changed, so they refresh without waiting for their timer. */
 type OrgActivity = { userId: number; roomIds: number[] | null };
-const activity = new Set<(change: OrgActivity) => void>();
+
+/**
+ * One service per process, whoever imports this file.
+ *
+ * The server loads this module more than once: startup code and the page
+ * routes are bundled apart, so each got its own bridge and its own live
+ * connection. Two bridges do not see each other's work in progress, and both
+ * sent the same new message, which every other member then received twice.
+ * Keeping the service on `globalThis` gives every copy of the module the same
+ * bridge, listener and timers.
+ */
+function createService() {
+  const crumbs = createCrumbs({ db, complete, ensureServers: ensureLocalCrumbsServices, readFeedHistory: user => feedHistory(db, dashboardDataDir(), user) });
+  /** Google Drive, the carrier for files shared in organizations. */
+  const drive = createDrive({ db });
+  const organizationFiles = createOrganizationFiles(drive);
+  /** Carries encrypted organizations onto the Organization page. */
+  const buzzBridge = createBuzzBridge({ db, crumbs, files: organizationFiles });
+  const activity = new Set<(change: OrgActivity) => void>();
+  /** The live connection to the organization store, one per signed-in Crumbs account. */
+  const orgListener = createOrgListener({
+    crumbs, bridge: buzzBridge,
+    onChange: (userId, roomIds) => { for (const listener of activity) { try { listener({ userId, roomIds }); } catch { /* one page's failure is not the others' */ } } },
+  });
+  return { crumbs, drive, buzzBridge, activity, orgListener, lastRelay: new Map<string, number>(), outgoingTimer: null as ReturnType<typeof setInterval> | null };
+}
+const SERVICE_KEY = Symbol.for("breadboard.crumbs.service.v1");
+const holder = globalThis as typeof globalThis & { [SERVICE_KEY]?: ReturnType<typeof createService> };
+const service = holder[SERVICE_KEY] ??= createService();
+
+export const crumbs = service.crumbs;
+export const drive = service.drive;
+export const buzzBridge = service.buzzBridge;
+export const orgListener = service.orgListener;
+const activity = service.activity;
+const lastRelay = service.lastRelay;
+
 export function onOrganizationActivity(listener: (change: OrgActivity) => void): () => void {
   activity.add(listener);
   return () => { activity.delete(listener); };
 }
 
-/** The live connection to the organization store, one per signed-in Crumbs account. */
-export const orgListener = createOrgListener({
-  crumbs, bridge: buzzBridge,
-  onChange: (userId, roomIds) => { for (const listener of activity) { try { listener({ userId, roomIds }); } catch { /* one page's failure is not the others' */ } } },
-});
 /**
  * At startup: every account on this machine that is signed in to Crumbs starts
  * listening. A light local check also sends what was written here while no page
  * asked for it, such as an agent's answer that finished after its page closed.
  */
-let outgoingTimer: ReturnType<typeof setInterval> | null = null;
 export function startOrganizationListeners(): void {
   for (const { user_id: userId } of db.prepare("SELECT user_id FROM crumbs_accounts").all() as Array<{ user_id: number }>) orgListener.start(userId);
-  outgoingTimer ??= setInterval(() => {
+  service.outgoingTimer ??= setInterval(() => {
     for (const { user_id: userId } of db.prepare("SELECT DISTINCT user_id FROM crumbs_buzz_rooms").all() as Array<{ user_id: number }>) {
       if (orgListener.isLive(userId) && buzzBridge.hasOutgoing(userId)) void relayOrganizations(userId, undefined, { force: true });
     }
   }, 5_000);
-  outgoingTimer.unref?.();
+  service.outgoingTimer.unref?.();
 }
 
-const lastRelay = new Map<string, number>();
 /**
  * Relay organization messages for one room, or for everything this account
  * belongs to. Throttled, never throws, and waits at most `waitMs` so a slow

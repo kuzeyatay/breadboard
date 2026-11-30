@@ -19,6 +19,8 @@ export const SERIAL_BROWSER_TEST_FILES = Object.freeze([
   "desktop-tab-overflow-browser.test.mjs",
   "chat-notification-visibility-browser.test.mjs",
   "chat-notification-real-renderer.test.mjs",
+  "organization-notification-browser.test.mjs",
+  "stored-file-preview.test.mjs",
   "skills-chat-browser.test.mjs",
   "skills-library-browser.test.mjs",
   "private-browser-home-browser.test.mjs",

@@ -119,6 +119,15 @@ test('organization chat: rooms and messages are encrypted, verified, and can be 
 test('the Organization page: an encrypted organization appears with its rooms, and messages relay both ways', async () => {
   const { eve, finn } = people;
   await eve.bridge.syncAll(1); await finn.bridge.syncAll(1);
+  // Eve added Finn. Until he accepts, her organization is an invitation on his machine and nothing else.
+  assert.deepEqual(rooms(finn.db), [], 'nothing of an organization he has not accepted is shown');
+  assert.deepEqual(finn.bridge.listInvites(1).map(invite => [invite.name, invite.invitedBy]), [['Studio', 'eve']]);
+  await finn.bridge.syncAll(1);
+  assert.deepEqual(rooms(finn.db), [], 'and syncing again does not let it in');
+  await assert.rejects(finn.bridge.answerInvite(1, 'not-an-invitation', true), { status: 404 });
+  await finn.bridge.answerInvite(1, studio, true);
+  assert.deepEqual(finn.bridge.listInvites(1), []);
+  await finn.bridge.syncAll(1);
   assert.deepEqual(rooms(eve.db).map(room => [room.org, room.name]), [['Studio', 'General'], ['Studio', 'design']]);
   assert.deepEqual(rooms(finn.db).map(room => [room.org, room.name]), [['Studio', 'General'], ['Studio', 'design']]);
   const eveGeneral = rooms(eve.db)[0].id, finnGeneral = rooms(finn.db)[0].id;
@@ -274,10 +283,24 @@ test('people are added to an organization on Crumbs by their Crumbs account, fro
   const found = await eve.bridge.findPeople(1, eveGeneral, 'bo');
   assert.deepEqual(found.map(person => person.handle), ['bob.test']);
   assert.deepEqual((await eve.bridge.findPeople(1, eveGeneral, 'ev')), [], 'never yourself');
-  const member = await eve.bridge.addPerson(1, eveGeneral, B);
-  assert.deepEqual([member.kind, member.userId, member.displayName], ['human', null, 'bob']);
-  assert.deepEqual(await eve.bridge.findPeople(1, eveGeneral, 'bo'), [], 'someone seated is not offered again');
-  // Bob's Breadboard lists the organization and can read and write in it.
+  const seats = () => eve.db.prepare('SELECT COUNT(*) AS n FROM buzz_room_members WHERE room_id=?').get(eveGeneral).n;
+  const before = seats();
+  const invited = await eve.bridge.addPerson(1, eveGeneral, B);
+  assert.deepEqual(invited, { username: 'bob', community: 'Studio' }, 'an invitation, not a seat');
+  assert.equal(seats(), before, 'nobody is seated until they have accepted');
+  assert.deepEqual(await eve.bridge.findPeople(1, eveGeneral, 'bo'), [], 'someone invited is not offered again');
+  // Bob's Breadboard shows the invitation. Declining leaves the organization; nothing of it was ever shown.
+  await bob.bridge.syncAll(1);
+  assert.deepEqual(rooms(bob.db), []);
+  assert.deepEqual(bob.bridge.listInvites(1).map(invite => invite.name), ['Studio']);
+  await bob.bridge.answerInvite(1, studio, false);
+  await bob.bridge.syncAll(1);
+  assert.deepEqual([rooms(bob.db), bob.bridge.listInvites(1)], [[], []], 'declined: gone, and not asked again');
+  await assert.rejects(bob.crumbs.readChat(1, studio, 'general'), { status: 404 }, 'he is no longer a member');
+  // Invited again, he accepts: his Breadboard lists the organization and can read and write in it.
+  await eve.bridge.addPerson(1, eveGeneral, B);
+  await bob.bridge.syncAll(1);
+  await bob.bridge.answerInvite(1, studio, true);
   await bob.bridge.syncAll(1);
   const bobGeneral = bob.db.prepare("SELECT r.id FROM buzz_rooms r JOIN organizations o ON o.id=r.organization_id WHERE o.name='Studio' AND r.name='General'").get().id;
   assert.ok(transcript(bob.db, bobGeneral).some(row => row.body === 'hello from eve'), 'history arrives with the key');
@@ -285,6 +308,77 @@ test('people are added to an organization on Crumbs by their Crumbs account, fro
   const localRoom = eve.db.prepare("SELECT id FROM buzz_rooms WHERE name='local'").get().id;
   assert.deepEqual(await eve.bridge.findPeople(1, localRoom, 'bo'), []);
   await assert.rejects(eve.bridge.addPerson(1, localRoom, B), { status: 409 });
+});
+
+test('a message sent twice is shown once, doubles already received are folded together, and Bread is named', async () => {
+  const { eve, finn } = people;
+  const general = db => db.prepare("SELECT r.id FROM buzz_rooms r JOIN organizations o ON o.id=r.organization_id WHERE o.name='Studio' AND r.name='General'").get().id;
+  const eveGeneral = general(eve.db), finnGeneral = general(finn.db);
+  const bodies = (db, roomId, body) => transcript(db, roomId).filter(row => row.body === body);
+  const finnSelf = finn.db.prepare('SELECT id FROM buzz_room_members WHERE room_id=? AND user_id=1').get(finnGeneral).id;
+
+  // Two syncs of one room at the same moment, as two copies of the service used to run: one message leaves.
+  const second = createBuzzBridge({ db: finn.db, crumbs: finn.crumbs });
+  const sentBefore = (await orgDb.all('SELECT 1 AS x FROM messages WHERE org_id=?', [studio])).length;
+  postMessage(finn.db, finnGeneral, { clientMessageId: 'race-1', memberId: finnSelf, authorKind: 'human', authorName: 'finn', body: 'sent by two syncs at once' });
+  await Promise.all([finn.bridge.syncRoom(1, finnGeneral), second.syncRoom(1, finnGeneral)]);
+  await finn.bridge.syncRoom(1, finnGeneral); await second.syncRoom(1, finnGeneral);
+  assert.equal((await orgDb.all('SELECT 1 AS x FROM messages WHERE org_id=?', [studio])).length, sentBefore + 1, 'the store received it once');
+  assert.equal(finn.db.prepare('SELECT COUNT(*) AS n FROM crumbs_buzz_sending').get().n, 0, 'and nothing is left claimed');
+  await eve.bridge.syncRoom(1, eveGeneral);
+  assert.equal(bodies(eve.db, eveGeneral, 'sent by two syncs at once').length, 1);
+
+  // A message someone else is sending right now is left alone, by this build and by one from before claims
+  // existed (which only ever skipped what is filed as relayed). A send that died is taken up again, once.
+  const held = postMessage(finn.db, finnGeneral, { clientMessageId: 'held-1', memberId: finnSelf, authorKind: 'human', authorName: 'finn', body: 'held by another send' });
+  finn.db.prepare('INSERT INTO crumbs_buzz_sending(message_id, room_id, claimed_at) VALUES(?,?,?)').run(held.id, finnGeneral, Date.now());
+  finn.db.prepare("INSERT INTO crumbs_buzz_messages(remote_id, room_id, message_id, sender) VALUES(?,?,?,?)").run(`sending:${finnGeneral}:${held.id}`, finnGeneral, held.id, F);
+  const filed = () => finn.db.prepare("SELECT COUNT(*) AS n FROM buzz_room_messages m WHERE m.room_id=? AND m.id NOT IN (SELECT message_id FROM crumbs_buzz_messages WHERE room_id=?) AND m.status='complete' AND m.body<>'' AND m.author_kind='human'").get(finnGeneral, finnGeneral).n;
+  assert.equal(filed(), 0, 'nothing an older build would pick up');
+  assert.equal(finn.bridge.hasOutgoing(1, finnGeneral), false);
+  await finn.bridge.syncRoom(1, finnGeneral);
+  assert.equal((await orgDb.all('SELECT 1 AS x FROM messages WHERE org_id=?', [studio])).length, sentBefore + 1, 'not sent while held');
+  finn.db.prepare('UPDATE crumbs_buzz_sending SET claimed_at=? WHERE message_id=?').run(Date.now() - 10 * 60_000, held.id);
+  await finn.bridge.syncRoom(1, finnGeneral); await finn.bridge.syncRoom(1, finnGeneral);
+  assert.equal((await orgDb.all('SELECT 1 AS x FROM messages WHERE org_id=?', [studio])).length, sentBefore + 2, 'sent once after the dead send is cleared');
+  assert.equal(finn.db.prepare("SELECT COUNT(*) AS n FROM crumbs_buzz_messages WHERE remote_id LIKE 'sending:%'").get().n, 0, 'no holding rows left');
+  assert.match(finn.db.prepare('SELECT remote_id FROM crumbs_buzz_messages WHERE message_id=?').get(held.id).remote_id, /^[0-9a-f-]{36}$/);
+
+  // A sender on an older build does send twice. The second copy is the first one, not a new message.
+  await finn.crumbs.sendChat(1, studio, 'general', 'hey');
+  await finn.crumbs.sendChat(1, studio, 'general', 'hey');
+  await eve.bridge.syncRoom(1, eveGeneral);
+  assert.equal(bodies(eve.db, eveGeneral, 'hey').length, 1, 'shown once');
+  await eve.bridge.syncRoom(1, eveGeneral);
+  assert.equal(bodies(eve.db, eveGeneral, 'hey').length, 1, 'and it stays once');
+
+  // Doubles this machine already took in, before it knew better, are folded together: the first copy keeps
+  // the reactions and replies of both, and a message written here is never the one removed.
+  const sentTwice = [await finn.crumbs.sendChat(1, studio, 'general', 'meme'), await finn.crumbs.sendChat(1, studio, 'general', 'meme')];
+  const finnSeat = eve.db.prepare("SELECT member_id AS id FROM crumbs_buzz_people WHERE room_id=?").get(eveGeneral).id;
+  const eveSeat = eve.db.prepare('SELECT id FROM buzz_room_members WHERE room_id=? AND user_id=1').get(eveGeneral).id;
+  const copies = sentTwice.map(sent => {
+    const local = postMessage(eve.db, eveGeneral, { clientMessageId: `crumbs:${sent.id}`, memberId: finnSeat, authorKind: 'human', authorName: 'finn', body: 'meme' });
+    eve.db.prepare('INSERT INTO crumbs_buzz_messages(remote_id, room_id, message_id, sender) VALUES(?,?,?,?)').run(sent.id, eveGeneral, local.id, F);
+    return local.id;
+  });
+  eve.db.prepare("INSERT INTO buzz_room_reactions(message_id, member_id, emoji) VALUES(?, ?, '❤️')").run(copies[1], eveSeat);
+  const reply = postMessage(eve.db, eveGeneral, { clientMessageId: 'reply-to-copy', memberId: eveSeat, authorKind: 'human', authorName: 'eve', body: 'replying to the second copy', parentId: copies[1] });
+  eve.db.prepare('UPDATE crumbs_buzz_rooms SET repaired=0 WHERE room_id=?').run(eveGeneral);
+  await eve.bridge.syncRoom(1, eveGeneral);
+  assert.deepEqual(bodies(eve.db, eveGeneral, 'meme').map(row => row.id), [copies[0]], 'one copy is left, the first');
+  assert.equal(eve.db.prepare('SELECT COUNT(*) AS n FROM buzz_room_reactions WHERE message_id=?').get(copies[0]).n, 1, 'with the reaction given to the other');
+  assert.equal(eve.db.prepare('SELECT parent_id AS parent FROM buzz_room_messages WHERE id=?').get(reply.id).parent, copies[0], 'and its reply');
+  assert.equal(eve.db.prepare('SELECT repaired FROM crumbs_buzz_rooms WHERE room_id=?').get(eveGeneral).repaired, 1, 'checked once');
+
+  // Bread answers on Finn's machine: it leaves as his Bread, and arrives as Bread with its owner's name.
+  const breadSeat = finn.db.prepare("SELECT id FROM buzz_room_members WHERE room_id=? AND persona_slug='bread'").get(finnGeneral)?.id
+    ?? Number(finn.db.prepare("INSERT INTO buzz_room_members(room_id, kind, persona_slug, display_name, handle, respond_to) VALUES(?, 'agent', 'bread', 'Bread', 'bread', 'always')").run(finnGeneral).lastInsertRowid);
+  postMessage(finn.db, finnGeneral, { clientMessageId: 'bread-named', memberId: breadSeat, authorKind: 'agent', authorName: 'Bread', personaSlug: 'bread', body: 'Hey Eve! What can I help with?' });
+  await finn.bridge.syncRoom(1, finnGeneral); await eve.bridge.syncRoom(1, eveGeneral);
+  const arrived = eve.db.prepare("SELECT author_name AS author, persona_slug AS persona, author_kind AS kind, member_id AS member FROM buzz_room_messages WHERE room_id=? AND body='Hey Eve! What can I help with?'").all(eveGeneral);
+  assert.deepEqual(arrived, [{ author: "finn's Bread", persona: 'bread', kind: 'agent', member: null }]);
+  assert.equal(eve.bridge.personName(eveGeneral, F), 'finn', 'whose Bread an unnamed one was is known from their seat');
 });
 
 test('a Breadboard organization goes on Crumbs by itself; one that was dropped waits to be connected again', async () => {
@@ -385,6 +479,24 @@ test('files: shared through Drive encrypted, kept in the reader’s own store, r
   assert.deepEqual([missing.name, missing.blobId, missing.unavailable], ['notes.md', undefined, 'The sender removed this file from their Google Drive.']);
   assert.equal(finn.db.prepare('SELECT COUNT(*) AS n FROM crumbs_buzz_pending_files').get().n, 0);
   assert.equal(eve.bridge.hasOutgoing(1), false);
+
+  // A file that did not arrive is not a dead name: pressing it fetches it now. Still gone, it says why again.
+  const goneRow = finn.db.prepare("SELECT id FROM buzz_room_messages WHERE room_id=? AND client_message_id=?").get(finnGeneral, `crumbs:${remote(eve.db, gone.id)}`).id;
+  const stillGone = await finn.bridge.fetchFile(1, finnGeneral, goneRow, 0);
+  assert.deepEqual([stillGone.blobId, stillGone.unavailable], [undefined, 'The sender removed this file from their Google Drive.']);
+  // Back on Drive (the trouble was passing): the same press now brings its bytes onto this machine.
+  driveTrouble.gone.clear();
+  const fetched = await finn.bridge.fetchFile(1, finnGeneral, goneRow, 0);
+  assert.equal(finn.files.get(fetched.blobId).bytes.toString(), '# notes');
+  assert.equal(fetched.unavailable, undefined);
+  assert.equal((await finn.bridge.fetchFile(1, finnGeneral, goneRow, 0)).blobId, fetched.blobId, 'already here: nothing is fetched twice');
+  // A file that arrived before its whereabouts were kept is found again from the message itself.
+  const flakyRow = finn.db.prepare("SELECT id, metadata FROM buzz_room_messages WHERE room_id=? AND client_message_id=?").get(finnGeneral, flakyAt);
+  finn.db.prepare('DELETE FROM crumbs_buzz_file_refs WHERE message_id=?').run(flakyRow.id);
+  finn.db.prepare('UPDATE buzz_room_messages SET metadata=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(flakyRow.metadata), attachments: [{ type: 'file', name: 'figures.csv', unavailable: 'Google Drive did not send the file.' }] }), flakyRow.id);
+  const recovered = await finn.bridge.fetchFile(1, finnGeneral, flakyRow.id, 0);
+  assert.equal(finn.files.get(recovered.blobId).bytes.toString(), 'a,b;1,2');
+  await assert.rejects(finn.bridge.fetchFile(1, finnGeneral, flakyRow.id, 5), { status: 404 }, 'not a file on that message');
 });
 
 

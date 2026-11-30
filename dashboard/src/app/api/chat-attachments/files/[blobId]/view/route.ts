@@ -12,6 +12,41 @@ export const runtime = "nodejs";
 const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 
 /**
+ * What a stored file is, read from its first bytes rather than from its name:
+ * a picture, a PDF, a video or a sound that a browser can show safely. A name
+ * can lie and a file kept as plain bytes has no telling format, so only what
+ * the bytes prove is ever served under its own type. Anything that could run
+ * as a page (HTML, SVG) is never in this list.
+ */
+function mediaType(head: Buffer): { media: "image" | "pdf" | "video" | "audio"; contentType: string } | null {
+  const ascii = (start: number, end: number) => head.subarray(start, end).toString("latin1");
+  if (head.length >= 8 && head[0] === 0x89 && ascii(1, 4) === "PNG") return { media: "image", contentType: "image/png" };
+  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return { media: "image", contentType: "image/jpeg" };
+  if (ascii(0, 4) === "GIF8") return { media: "image", contentType: "image/gif" };
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { media: "image", contentType: "image/webp" };
+  if (ascii(4, 12) === "ftypavif") return { media: "image", contentType: "image/avif" };
+  if (ascii(0, 5) === "%PDF-") return { media: "pdf", contentType: "application/pdf" };
+  if (ascii(4, 8) === "ftyp") return ascii(8, 11) === "M4A" ? { media: "audio", contentType: "audio/mp4" } : { media: "video", contentType: "video/mp4" };
+  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return { media: "video", contentType: "video/webm" };
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE") return { media: "audio", contentType: "audio/wav" };
+  if (ascii(0, 4) === "OggS") return { media: "audio", contentType: "audio/ogg" };
+  if (ascii(0, 3) === "ID3" || (head.length >= 2 && head[0] === 0xff && (head[1] & 0xe0) === 0xe0)) return { media: "audio", contentType: "audio/mpeg" };
+  return null;
+}
+
+function fileHead(path: string): Buffer {
+  const head = Buffer.alloc(16);
+  const handle = fs.openSync(path, "r");
+  try { return head.subarray(0, fs.readSync(handle, head, 0, 16, 0)); } finally { fs.closeSync(handle); }
+}
+
+/** The name a download is saved under: the one the file was shared with, when the caller gives it. */
+function downloadName(requested: string | null, fallback: string): string {
+  const name = (requested ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 180);
+  return name || fallback;
+}
+
+/**
  * GET: a stored chat file's text, for the in-chat preview popup.
  *
  * Only textual formats are read, and only as JSON text: nothing here is served
@@ -29,19 +64,38 @@ export async function GET(
     const blob = findStoredFileBlob({ userId, blobId });
     if (!blob) return NextResponse.json({ error: "file_not_found" }, { status: 404 });
 
-    if (new URL(request.url).searchParams.get("download") === "1") {
+    const query = new URL(request.url).searchParams;
+    if (query.get("download") === "1") {
+      const name = downloadName(query.get("name"), `${blob.blobId}.${blob.format}`);
       return new Response(new Uint8Array(fs.readFileSync(blob.path)), {
         headers: {
           "content-type": "application/octet-stream",
-          "content-disposition": `attachment; filename="${blob.blobId}.${blob.format}"`,
+          // The plain name for old clients, the exact one (any language) for the rest.
+          "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
           "cache-control": "private, max-age=3600",
           "x-content-type-options": "nosniff",
         },
       });
     }
 
+    const media = storedFileIsText(blob.format) ? null : mediaType(fileHead(blob.path));
+    // The bytes themselves, for the popup to draw: only for what the bytes prove to be a picture, PDF, video or sound.
+    if (query.get("inline") === "1") {
+      if (!media) return NextResponse.json({ error: "not_viewable" }, { status: 415 });
+      return new Response(new Uint8Array(fs.readFileSync(blob.path)), {
+        headers: {
+          "content-type": media.contentType,
+          "content-disposition": "inline",
+          "cache-control": "private, max-age=3600",
+          "x-content-type-options": "nosniff",
+          // Shown, never run: nothing in it may load or execute anything.
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        },
+      });
+    }
+
     if (!storedFileIsText(blob.format)) {
-      return NextResponse.json({ format: blob.format, textual: false, sizeBytes: blob.byteSize });
+      return NextResponse.json({ format: blob.format, textual: false, sizeBytes: blob.byteSize, media: media?.media ?? null });
     }
     const buffer = fs.readFileSync(blob.path) as Buffer;
     const truncated = buffer.byteLength > MAX_VIEW_BYTES;

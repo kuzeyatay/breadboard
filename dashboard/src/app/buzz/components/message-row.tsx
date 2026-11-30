@@ -44,6 +44,18 @@ function messageFiles(metadata: BuzzMessage["metadata"]) {
   return { files, unavailable: files.filter(file => file.unavailable) };
 }
 import type { BuzzMember, BuzzMessage } from "../types.ts";
+import { BREAD_AVATAR, isBreadSlug } from "@/lib/buzz/bread";
+
+/**
+ * The picture beside a message. Bread is drawn as Bread whoever it belongs to:
+ * a colleague's Bread answers from their machine and has no seat here, so it
+ * must not borrow the reader's Bread's seat or fall back to the blank face.
+ */
+function messageAvatar(message: BuzzMessage, member: BuzzMember | undefined): string | null {
+  if (isBreadSlug(message.personaSlug)) return BREAD_AVATAR;
+  const relayed = (message.metadata?.crumbs as { avatar?: unknown } | undefined)?.avatar;
+  return member?.avatarUrl ?? (typeof relayed === "string" ? relayed : null);
+}
 
 /** Offered without opening a picker, as upstream's action bar does. */
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉"];
@@ -72,6 +84,8 @@ export interface MessageRowProps {
   onStop?: () => void;
   canDelete?: boolean;
   runHref?: string;
+  /** Fetch a shared file whose bytes have not arrived, by its place on the message. */
+  onFetchFile?: (position: number) => Promise<string | null>;
 }
 
 function MessageRowImpl({
@@ -90,7 +104,10 @@ function MessageRowImpl({
   onStop,
   canDelete = isSelf,
   runHref,
+  onFetchFile,
 }: MessageRowProps) {
+  const [fetching, setFetching] = useState<string | null>(null);
+  const [fetchNote, setFetchNote] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const { files, unavailable } = messageFiles(message.metadata);
   const [draft, setDraft] = useState(message.body);
@@ -136,7 +153,7 @@ function MessageRowImpl({
           </span>
         ) : (
           <UserAvatar
-            avatarUrl={member?.avatarUrl ?? (typeof (message.metadata?.crumbs as { avatar?: unknown } | undefined)?.avatar === "string" ? (message.metadata!.crumbs as { avatar: string }).avatar : null)}
+            avatarUrl={messageAvatar(message, member)}
             displayName={message.authorName}
             testId="message-avatar"
           />
@@ -217,8 +234,19 @@ function MessageRowImpl({
 
         {files.length ? (
           <div className={cn("mt-1 flex flex-col gap-1 transition-opacity duration-300", message.delivery === "sending" && "opacity-45")}>
-            <ChatMessageAttachments attachments={files} />
-            {unavailable.length ? <p className="text-2xs text-muted-foreground">{unavailable.map(file => `${file.name}: ${file.unavailable}`).join(" · ")}</p> : null}
+            <ChatMessageAttachments
+              attachments={files}
+              align="start"
+              onRequestFile={onFetchFile && !fetching ? (name) => {
+                const position = files.findIndex(file => file.name === name && !("blobId" in file && file.blobId));
+                if (position < 0) return;
+                setFetching(name); setFetchNote(null);
+                void onFetchFile(position).then(problem => setFetchNote(problem)).finally(() => setFetching(null));
+              } : undefined}
+            />
+            {fetching ? <p role="status" className="text-2xs text-muted-foreground">Fetching {fetching}…</p> : null}
+            {!fetching && fetchNote ? <p role="alert" className="text-2xs text-muted-foreground">{fetchNote}</p> : null}
+            {!fetching && !fetchNote && unavailable.length ? <p className="text-2xs text-muted-foreground">{unavailable.map(file => `${file.name}: ${file.unavailable}`).join(" · ")} Press the file to try again.</p> : null}
           </div>
         ) : null}
 

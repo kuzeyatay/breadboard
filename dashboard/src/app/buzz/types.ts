@@ -138,6 +138,13 @@ export interface BuzzMessageHit {
   mentionsYou: boolean;
 }
 
+/** A line of the inbox: someone else's message, whether it has been read, and whose face to draw. */
+export interface BuzzInboxItem extends BuzzMessageHit {
+  unread: boolean;
+  organizationName: string;
+  avatarUrl?: string | null;
+}
+
 /** One agent's seat in one room, as the Agents view lists it. */
 export interface BuzzAgentSeat {
   canManage?: boolean;
@@ -163,6 +170,12 @@ export interface BuzzInvite {
   /** The account that sent it, or null if that account is gone. */
   invitedBy: string | null;
   createdAt: string;
+  /**
+   * Set when the invitation is to an organization on Crumbs, sent from another
+   * machine. It is answered by this id; `id` and `organizationId` mean nothing
+   * for it, because the organization is not on this machine until it is accepted.
+   */
+  crumbsOrgId?: string;
 }
 
 /** A room as the search palette lists it — including archived ones. */

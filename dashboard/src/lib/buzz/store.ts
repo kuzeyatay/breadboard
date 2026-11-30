@@ -1058,6 +1058,76 @@ export function listUnreadMessages(
   return rows.map((row) => toHit(row, handles));
 }
 
+/** A line of the inbox: a message from someone else, and whether the reader has seen it. */
+export interface BuzzInboxItem extends BuzzMessageHit {
+  unread: boolean;
+  organizationName: string;
+}
+
+/**
+ * The inbox: what other people and agents wrote in the reader's rooms, newest
+ * first. Everything unread is here however old it is; what has been read stays
+ * for two weeks, so the inbox is a place to find the room a conversation
+ * happened in and not a list that is empty whenever the reader is caught up.
+ * Replies inside threads are included, since a thread is where a reply to the
+ * reader usually lands.
+ */
+export function listInboxActivity(
+  database: Database.Database,
+  userId: number,
+  limit = 150,
+): BuzzInboxItem[] {
+  const handles = handlesForUser(database, userId);
+  const rows = database
+    .prepare(
+      `SELECT m.*, r.public_id AS room_public_id, r.name AS room_name,
+              r.slug AS room_slug, r.kind AS room_kind,
+              r.organization_id AS organization_id, o.name AS organization_name,
+              (m.id > COALESCE(rd.last_read_message_id, 0)) AS is_unread
+       FROM buzz_room_messages m
+       ${VISIBLE_ROOM_JOIN}
+       JOIN organizations o ON o.id = r.organization_id
+       LEFT JOIN buzz_room_members author ON author.id = m.member_id
+       LEFT JOIN buzz_room_reads rd
+         ON rd.room_id = m.room_id AND rd.user_id = @userId
+       WHERE m.deleted_at IS NULL
+         AND r.archived_at IS NULL
+         AND COALESCE(author.user_id, -1) <> @userId
+         AND m.status NOT IN ('pending','streaming')
+         AND (m.body <> '' OR m.metadata LIKE '%"attachments"%')
+         AND (m.id > COALESCE(rd.last_read_message_id, 0) OR m.created_at >= datetime('now', '-14 days'))
+       ORDER BY m.id DESC
+       LIMIT @limit`,
+    )
+    .all({ userId, limit }) as Array<HitRow & { organization_name: string; is_unread: number }>;
+  return rows.map((row) => ({ ...toHit(row, handles), unread: row.is_unread === 1, organizationName: row.organization_name }));
+}
+
+/**
+ * Mark everything in one room, or in every room the reader can open, as read.
+ * Answers how many rooms moved.
+ */
+export function markRoomsRead(
+  database: Database.Database,
+  userId: number,
+  roomId?: number,
+): number {
+  const rooms = database
+    .prepare(
+      `SELECT m.room_id, MAX(m.id) AS newest
+       FROM buzz_room_messages m
+       ${VISIBLE_ROOM_JOIN}
+       LEFT JOIN buzz_room_reads rd
+         ON rd.room_id = m.room_id AND rd.user_id = @userId
+       WHERE (@roomId IS NULL OR m.room_id = @roomId)
+       GROUP BY m.room_id
+       HAVING MAX(m.id) > COALESCE(MAX(rd.last_read_message_id), 0)`,
+    )
+    .all({ userId, roomId: roomId ?? null }) as Array<{ room_id: number; newest: number }>;
+  for (const room of rooms) markRoomRead(database, room.room_id, userId, room.newest);
+  return rooms.length;
+}
+
 /** Every agent seat the reader shares a room with, newest room first. */
 export interface BuzzAgentSeat {
   member: BuzzMember;

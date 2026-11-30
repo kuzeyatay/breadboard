@@ -59,6 +59,16 @@ export const BREAD_PERSONA = {
   emoji: "",
 } as const;
 
+/**
+ * Bread as a room names it. Each person's Bread runs on their own machine with
+ * their own tools, so a room with several people has several Breads, and each
+ * is called by whose it is: "Ada's Bread". With nobody to name, it is "Bread".
+ */
+export function breadNameFor(ownerName: string | null | undefined): string {
+  const owner = ownerName?.trim();
+  return owner ? `${owner}'s ${BREAD_NAME}`.slice(0, 80) : BREAD_NAME;
+}
+
 export function isBreadSlug(slug: string | null | undefined): boolean {
   return slug === BREAD_SLUG;
 }

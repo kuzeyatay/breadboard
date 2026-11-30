@@ -41,7 +41,7 @@ export const dynamic = "force-dynamic";
 export default async function BuzzPage({
   searchParams,
 }: {
-  searchParams: Promise<{ room?: string | string[]; thread?: string | string[] }>;
+  searchParams: Promise<{ room?: string | string[]; thread?: string | string[]; view?: string | string[] }>;
 }) {
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect("/auth/login?callbackUrl=/buzz");
@@ -165,6 +165,7 @@ export default async function BuzzPage({
         rosterReady={catalog.status === "ready"}
         initialRoomId={opening?.publicId ?? null}
         initialThreadRootId={initialThreadRootId}
+        initialView={requested.view === "inbox" ? "inbox" : "room"}
       />
     </div>
   );

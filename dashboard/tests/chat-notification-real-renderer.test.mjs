@@ -100,6 +100,11 @@ function leafModule(modulePath) {
     return 'export const InlineProposalCardsProvider = ({ children }) => children;'
       + 'export default function Cards() { return null; }';
   }
+  if (modulePath.endsWith('inline-progress-notes')) {
+    // Part of how the transcript draws an answer, so it is the real one, named by a path the stub filter does not match.
+    const real = JSON.stringify(path.join(root, 'src/app/components/hermes/inline-progress-notes.tsx').split(path.sep).join('/'));
+    return 'export * from ' + real + '; export { default } from ' + real + ';';
+  }
   return 'export default function Leaf() { return null; }';
 }
 
@@ -108,6 +113,8 @@ test('the real chat suppresses a visible answer through unrelated overflow ances
     stdin: { resolveDir: root, loader: 'tsx', contents: fixture },
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: 'app.js',
     define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
+    // The transcript's math stylesheet names its font files; this fixture draws no math and serves none.
+    loader: { '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty' },
     plugins: [{
       name: 'fixture',
       setup(builder) {

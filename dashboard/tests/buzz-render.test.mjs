@@ -268,48 +268,74 @@ function hit(overrides = {}) {
   };
 }
 
-test("the inbox sorts what names you above what merely arrived", () => {
+/** An inbox line: a hit plus whether it has been read and which organization it is in. */
+function line(overrides = {}) {
+  return { ...hit(), unread: true, organizationName: "Fieldwork", avatarUrl: null, ...overrides };
+}
+
+const inboxProps = {
+  invites: [],
+  loading: false,
+  onRefresh: () => {},
+  onOpen: () => {},
+  onRespondToInvite: () => {},
+  onMarkRead: () => {},
+};
+
+test("the inbox gathers messages by room, says what is new, and marks what names you", () => {
   const html = renderToStaticMarkup(
     React.createElement(InboxView, {
-      unread: [
-        hit({ message: message({ id: 1, body: "shipping the survey" }) }),
-        hit({
-          message: message({ id: 2, body: "@ada can you check the transect?" }),
-          mentionsYou: true,
-        }),
+      ...inboxProps,
+      // Newest first, as the server sends them.
+      activity: [
+        line({ message: message({ id: 3, body: "@ada can you check the **transect**?" }), mentionsYou: true }),
+        line({ message: message({ id: 2, body: "shipping the survey" }) }),
+        line({ message: message({ id: 1, body: "read last week" }), unread: false, roomPublicId: "r2", roomName: "field-notes", roomSlug: "field-notes" }),
       ],
-      invites: [],
-      loading: false,
-      onRefresh: () => {},
-      onOpen: () => {},
-      onRespondToInvite: () => {},
     }),
   );
-  const mentions = html.indexOf("Mentions you");
-  const unread = html.indexOf("Unread:");
-  assert.ok(mentions > -1 && unread > -1, "both sections render");
-  assert.ok(mentions < unread, "the line that names you comes first");
-  assert.match(html, /check the transect/);
+  assert.equal(html.split('data-testid="inbox-room"').length - 1, 2, "one card per room, not one row per message");
+  assert.match(html, /2 unread · 1 mention/);
+  assert.match(html, /2 new/);
+  assert.match(html, /mentions you/);
+  // Lines read in the order they were said, and without their markdown marks.
+  assert.ok(html.indexOf("shipping the survey") < html.indexOf("can you check the transect?"));
+  assert.doesNotMatch(html, /\*\*transect\*\*/);
+  // A room with nothing new is still there to go back to, and offers no "mark read".
+  assert.match(html, /field-notes/);
+  assert.match(html, /Mark all read/);
+  assert.equal(html.split('title="Mark read"').length - 1, 1);
 });
 
-test("an empty inbox says so rather than rendering a blank pane", () => {
+test("a room with more lines than the inbox shows sends the reader to the room for the rest", () => {
   const html = renderToStaticMarkup(
     React.createElement(InboxView, {
-      unread: [],
-      invites: [],
-      loading: false,
-      onRefresh: () => {},
-      onOpen: () => {},
-      onRespondToInvite: () => {},
+      ...inboxProps,
+      activity: [6, 5, 4, 3, 2, 1].map((id) => line({ message: message({ id, body: `line ${id}` }) })),
     }),
   );
-  assert.match(html, /Nothing waiting/);
+  assert.match(html, /2 earlier messages in engineering/);
+  assert.doesNotMatch(html, /line 1</);
+  assert.match(html, /line 6/);
+});
+
+test("an inbox with everything read says so and keeps the rooms; an empty one says so rather than rendering a blank pane", () => {
+  const read = renderToStaticMarkup(
+    React.createElement(InboxView, { ...inboxProps, activity: [line({ unread: false })] }),
+  );
+  assert.match(read, /You are caught up\./);
+  assert.doesNotMatch(read, /Mark all read/);
+  assert.match(read, /engineering/);
+
+  const empty = renderToStaticMarkup(React.createElement(InboxView, { ...inboxProps, activity: [] }));
+  assert.match(empty, /Nothing waiting/);
 });
 
 test("a pending invitation is answerable from the inbox, above the messages", () => {
   const html = renderToStaticMarkup(
     React.createElement(InboxView, {
-      unread: [hit({ message: message({ id: 1, body: "shipping the survey" }) })],
+      ...inboxProps,
+      activity: [line({ message: message({ id: 1, body: "shipping the survey" }) })],
       invites: [
         {
           id: 7,
@@ -319,21 +345,30 @@ test("a pending invitation is answerable from the inbox, above the messages", ()
           invitedBy: "ada",
           createdAt: "2026-01-01 00:00:00",
         },
+        // From another machine, through Crumbs: answered by its organization id.
+        {
+          id: -1,
+          organizationId: 0,
+          organizationName: "Studio",
+          role: "member",
+          invitedBy: null,
+          createdAt: "2026-01-02 00:00:00",
+          crumbsOrgId: "0b0e3f0c-studio",
+        },
       ],
-      loading: false,
-      onRefresh: () => {},
-      onOpen: () => {},
-      onRespondToInvite: () => {},
     }),
   );
   // Both answers are present and named: an invitation the reader can see but
   // not act on is the state this whole section exists to prevent.
+  assert.equal(html.split('data-testid="inbox-invite"').length - 1, 2);
   assert.match(html, /Accept/);
   assert.match(html, /Decline/);
   assert.match(html, /ada invited you to join this organization/);
-  // It outranks the unread messages — until it is answered, the rooms behind
-  // it cannot be opened at all.
-  assert.ok(html.indexOf("Invitations:") < html.indexOf("Unread:"));
+  assert.match(html, /You have been invited to join this organization/);
+  assert.match(html, /1 unread · 2 invitations/);
+  // It outranks the messages — until it is answered, the rooms behind it
+  // cannot be opened at all.
+  assert.ok(html.indexOf('data-testid="inbox-invite"') < html.indexOf('data-testid="inbox-room"'));
 });
 
 test("the agents view groups one persona's rooms under one heading", () => {
