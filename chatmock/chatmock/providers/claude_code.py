@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -99,6 +100,40 @@ def _stream_timeout_seconds() -> int:
         _MIN_REQUEST_TIMEOUT_SECONDS,
         _MAX_STREAM_TIMEOUT_SECONDS,
     )
+
+
+# A call stopped at its ceiling was still generating: sending the very same
+# request again takes just as long and ends the same way. Hermes retries a
+# failed call up to three times without changing it (seen 2026-11-28: three
+# nine-minute attempts in a row, 27 minutes of quota for no answer), so the
+# request is remembered for a while and its repeat is refused at once with the
+# same explanation. Anything that changes the request — a new message, another
+# model or effort — is a different key and runs normally.
+_CEILING_MEMORY_SECONDS = 30 * 60
+_ceiling_stops: Dict[str, tuple[float, str]] = {}
+_ceiling_lock = threading.Lock()
+
+
+def _request_key(model: str, command: List[str], cli_input: str) -> str:
+    digest = hashlib.sha256()
+    for part in (model, "--effort" in command and command[command.index("--effort") + 1] or "", cli_input):
+        digest.update(str(part).encode("utf-8", errors="replace"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _recent_ceiling_stop(key: str) -> str | None:
+    now = time.monotonic()
+    with _ceiling_lock:
+        for stale in [k for k, (at, _m) in _ceiling_stops.items() if now - at > _CEILING_MEMORY_SECONDS]:
+            del _ceiling_stops[stale]
+        entry = _ceiling_stops.get(key)
+    return entry[1] if entry else None
+
+
+def _remember_ceiling_stop(key: str, message: str) -> None:
+    with _ceiling_lock:
+        _ceiling_stops[key] = (time.monotonic(), message)
 
 
 class _CliStopped(Exception):
@@ -211,6 +246,114 @@ def _native_function_calls(stdout: str, functions: "frozenset[str]") -> Dict[str
     }
 
 
+def _note_request_usage(requests_usage: List[Dict[str, Any]], event: Any) -> None:
+    """Keep the usage of each model request the CLI makes during one call.
+
+    One CLI call can make several model requests (a refused tool call it then
+    repeats, a structured answer it has to correct). Its final ``result``
+    frame only carries their sum, so the per-request figures are read here
+    from the stream: ``message_start`` opens a request and ``message_delta``
+    carries that request's final counts.
+    """
+    if not isinstance(event, dict):
+        return
+    kind = event.get("type")
+    if kind == "message_start":
+        message = event.get("message")
+        usage = message.get("usage") if isinstance(message, dict) else None
+        requests_usage.append(dict(usage) if isinstance(usage, dict) else {})
+    elif kind == "message_delta" and requests_usage:
+        usage = event.get("usage")
+        if isinstance(usage, dict):
+            requests_usage[-1].update(usage)
+
+
+# A long answer is often written twice in one model request: first as plain
+# text, then again as the structured `content` (measured 2026-11-30 on Opus at
+# high effort: a 9,722-character essay took 32s as text and another 24s to
+# repeat, character for character; sometimes the repeat opens with a line such
+# as "I've written the essay below"). The text already holds the whole answer,
+# so the CLI is stopped when the structured block begins and the text is used.
+#
+# The decision has to be made at that point, without seeing the block: the API
+# delivers a tool call's input in one burst when it is complete, so nothing of
+# the repeat is visible while it is being generated. Two things make that safe
+# for a long text. In every run measured, the content was the text. And a long
+# answer does not come with function calls: of the 59 Claude replies of 400+
+# characters in this machine's history, none carried one (a function is
+# requested natively, or after a short lead-in). A short text is never taken,
+# because a short lead-in is exactly what precedes a call.
+# CHATMOCK_CLAUDE_CODE_ACCEPT_DRAFT=0 turns this off.
+_DRAFT_MIN_CHARS = 1500
+# A turn that ended on text alone has already declined to call anything, so a
+# shorter answer can be taken; below this a restated answer costs little, and a
+# bare "I'll look into it" should still get its second, structured chance.
+_ENDED_TURN_MIN_CHARS = 400
+
+
+def _accept_draft_enabled() -> bool:
+    return os.environ.get("CHATMOCK_CLAUDE_CODE_ACCEPT_DRAFT", "").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _text_delta(event: Any) -> str:
+    """The answer text carried by one stream event, or an empty string."""
+    if not isinstance(event, dict) or event.get("type") != "content_block_delta":
+        return ""
+    delta = event.get("delta")
+    if isinstance(delta, dict) and delta.get("type") == "text_delta":
+        text = delta.get("text")
+        return text if isinstance(text, str) else ""
+    return ""
+
+
+class _DraftWatch:
+    """Notices a finished long text answer that is about to be repeated."""
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.message_id: Any = None
+        self.matched = False
+
+    def note_assistant(self, frame: Dict[str, Any]) -> None:
+        message = frame.get("message")
+        if not isinstance(message, dict):
+            return
+        if message.get("id") != self.message_id:
+            self.message_id, self.text = message.get("id"), ""
+        for block in message.get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                self.text += block["text"]
+
+    def note_event(self, event: Any) -> None:
+        if self.matched or not isinstance(event, dict):
+            return
+        if event.get("type") == "message_start":
+            self.text = ""
+        elif event.get("type") == "message_delta":
+            # The model ended its turn on text alone, asking for nothing. The
+            # CLI would now send the whole conversation again to have that
+            # same answer restated as structured output (live 2026-11-30: a
+            # 41k-token chat billed 81k, the essay generated twice).
+            delta = event.get("delta")
+            if (
+                isinstance(delta, dict)
+                and delta.get("stop_reason") == "end_turn"
+                and len(self.text.strip()) >= _ENDED_TURN_MIN_CHARS
+            ):
+                self.matched = True
+        elif event.get("type") == "content_block_start":
+            block = event.get("content_block")
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") == "StructuredOutput"
+                and len(self.text.strip()) >= _DRAFT_MIN_CHARS
+            ):
+                self.matched = True
+
+
 def _launch(
     command: List[str],
     *,
@@ -221,6 +364,8 @@ def _launch(
     idle_limit: float = _IDLE_TIMEOUT_SECONDS,
     cancel: "threading.Event | None" = None,
     native_functions: "frozenset[str]" = frozenset(),
+    accept_draft: bool = False,
+    on_text: Any = None,
 ) -> SimpleNamespace:
     """Run the CLI, stopping it only when it goes silent, hits the ceiling, or is cancelled.
 
@@ -248,6 +393,8 @@ def _launch(
     )
     kept: List[str] = []
     errors: List[str] = []
+    requests_usage: List[Dict[str, Any]] = []
+    draft = _DraftWatch()
     last_output = [time.monotonic()]
     native_call = threading.Event()
 
@@ -269,11 +416,25 @@ def _launch(
             last_output[0] = time.monotonic()
             if "stream_event" in line[:64]:
                 try:
-                    if json.loads(line).get("type") == "stream_event":
+                    frame = json.loads(line)
+                    if frame.get("type") == "stream_event":
+                        event = frame.get("event")
+                        _note_request_usage(requests_usage, event)
+                        if on_text is not None:
+                            piece = _text_delta(event)
+                            if piece:
+                                on_text(piece)
+                        if accept_draft:
+                            draft.note_event(event)
                         continue
                 except (ValueError, AttributeError):
                     pass
             kept.append(line)
+            if accept_draft and '"assistant"' in line[:64]:
+                try:
+                    draft.note_assistant(json.loads(line))
+                except (ValueError, AttributeError):
+                    pass
             if native_functions and _NO_SUCH_TOOL in line:
                 refused = _refused_native_tools(line)
                 if refused and refused <= native_functions:
@@ -300,7 +461,7 @@ def _launch(
             except subprocess.TimeoutExpired:
                 pass
             now = time.monotonic()
-            if native_call.is_set():
+            if native_call.is_set() or draft.matched:
                 _kill_tree(process)
                 returncode = 0
                 break
@@ -316,7 +477,21 @@ def _launch(
     finally:
         for worker in workers:
             worker.join(timeout=5)
-    return SimpleNamespace(returncode=returncode, stdout="".join(kept), stderr="".join(errors))
+    drafted = draft.text.strip() if draft.matched else None
+    if drafted and requests_usage:
+        # Stopped before the request's own final count arrived, so the text
+        # that was generated is counted at about four characters a token.
+        written = len(draft.text) // 4
+        requests_usage[-1]["output_tokens"] = max(
+            int(requests_usage[-1].get("output_tokens") or 0), written
+        )
+    return SimpleNamespace(
+        returncode=returncode,
+        stdout="".join(kept),
+        stderr="".join(errors),
+        requests=requests_usage,
+        drafted=drafted,
+    )
 
 
 def is_claude_model(model: object) -> bool:
@@ -765,6 +940,7 @@ def _run_cli(
     *,
     ceiling: int | None = None,
     cancel: "threading.Event | None" = None,
+    on_text: Any = None,
 ) -> Dict[str, Any]:
     executable = _claude_executable()
     tools = _function_tools(payload)
@@ -850,6 +1026,13 @@ def _run_cli(
             if streaming
             else "CHATMOCK_CLAUDE_CODE_TIMEOUT_SECONDS"
         )
+        cli_input = _conversation_input(turns)
+        request_key = _request_key(model, command, cli_input)
+        repeated = _recent_ceiling_stop(request_key)
+        if repeated:
+            raise ProviderError(
+                repeated + " The same request was just tried and is not being repeated."
+            )
         directory = claude_profiles.root()
         deadline = time.monotonic() + budget
         last_limit = None
@@ -861,16 +1044,33 @@ def _run_cli(
             try:
                 completed = _launch(
                     command,
-                    input=_conversation_input(turns),
+                    input=cli_input,
                     cwd=temp_dir,
                     env=attempt_env,
                     ceiling=max(0.0, deadline - time.monotonic()),
                     cancel=cancel,
                     native_functions=native_functions,
+                    # Not when a function is required: the answer must then
+                    # carry one, so a text-only draft is never the whole of it.
+                    accept_draft=not _required and _accept_draft_enabled(),
+                    on_text=on_text,
                 )
-                return _parse_cli_result(
-                    completed.stdout, completed.stderr, completed.returncode, native_functions
-                )
+                drafted = getattr(completed, "drafted", None)
+                if drafted:
+                    body = {
+                        "type": "result",
+                        "is_error": False,
+                        "structured_output": {"content": drafted, "tool_calls": []},
+                        "usage": {},
+                    }
+                else:
+                    body = _parse_cli_result(
+                        completed.stdout, completed.stderr, completed.returncode, native_functions
+                    )
+                requests_usage = getattr(completed, "requests", None)
+                if requests_usage:
+                    body["request_usage"] = requests_usage
+                return body
             except ProviderError as exc:
                 if exc.status_code != 429:
                     raise
@@ -885,11 +1085,13 @@ def _run_cli(
                         "was stopped. Try again; if it keeps happening, check that Claude "
                         "Code can reach Anthropic from this machine."
                     ) from exc
-                raise ProviderError(
+                message = (
                     f"Claude Code was still working after {budget} seconds and had to be "
                     "stopped. Ask for a smaller piece of work, or allow more time with "
                     f"{budget_variable}."
-                ) from exc
+                )
+                _remember_ceiling_stop(request_key, message)
+                raise ProviderError(message) from exc
             except OSError as exc:
                 raise ProviderError(f"Claude Code could not be started: {exc}") from exc
         if last_limit:
@@ -899,19 +1101,57 @@ def _run_cli(
         raise ProviderError("All Claude accounts have reached their usage limit. Check retry times in Settings.", status_code=429)
 
 
+def _usage_counts(raw: Any) -> tuple[int, int, int, int, int]:
+    """(plain input, cache read, cache write, output, thinking) of one usage object."""
+    raw = raw if isinstance(raw, dict) else {}
+    details = raw.get("output_tokens_details")
+    thinking = details.get("thinking_tokens") if isinstance(details, dict) else 0
+    return (
+        int(raw.get("input_tokens") or 0),
+        int(raw.get("cache_read_input_tokens") or 0),
+        int(raw.get("cache_creation_input_tokens") or 0),
+        int(raw.get("output_tokens") or 0),
+        int(thinking or 0),
+    )
+
+
 def _usage(body: Dict[str, Any]) -> Dict[str, Any]:
-    raw = body.get("usage") if isinstance(body.get("usage"), dict) else {}
-    input_tokens = int(raw.get("input_tokens") or 0)
-    cache_read = int(raw.get("cache_read_input_tokens") or 0)
-    cache_write = int(raw.get("cache_creation_input_tokens") or 0)
-    output_tokens = int(raw.get("output_tokens") or 0)
+    """Usage in the OpenAI shape, sized the way the caller reads it.
+
+    Hermes takes ``prompt_tokens`` as the size of the conversation and starts
+    summarising once it passes the threshold. The CLI's ``result`` frame sums
+    every model request the call made, so a call that needed two requests
+    reported the conversation at twice its size: Hermes then summarised a chat
+    that was nowhere near full, which also rewrote the history and threw away
+    the provider's cache of it. ``prompt_tokens`` is therefore the input of the
+    last request alone. What the account was actually charged across all
+    requests is kept beside it under ``billed`` for the usage ledger.
+    """
+    requests_usage = body.get("request_usage")
+    if isinstance(requests_usage, list) and requests_usage:
+        counts = [_usage_counts(entry) for entry in requests_usage]
+    else:
+        counts = [_usage_counts(body.get("usage"))]
+    input_tokens, cache_read, cache_write, _output, _thinking = counts[-1]
     prompt_tokens = input_tokens + cache_read + cache_write
-    return {
+    output_tokens = sum(entry[3] for entry in counts)
+    thinking_tokens = sum(entry[4] for entry in counts)
+    usage: Dict[str, Any] = {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": output_tokens,
         "total_tokens": prompt_tokens + output_tokens,
         "prompt_tokens_details": {"cached_tokens": cache_read, "cache_write_tokens": cache_write},
     }
+    if thinking_tokens:
+        usage["completion_tokens_details"] = {"reasoning_tokens": thinking_tokens}
+    if len(counts) > 1:
+        usage["billed"] = {
+            "model_requests": len(counts),
+            "prompt_tokens": sum(entry[0] + entry[1] + entry[2] for entry in counts),
+            "cached_tokens": sum(entry[1] for entry in counts),
+            "cache_write_tokens": sum(entry[2] for entry in counts),
+        }
+    return usage
 
 
 def _completion(body: Dict[str, Any], public_model: str) -> Dict[str, Any]:
@@ -1067,53 +1307,118 @@ def _sse(frame: Dict[str, Any]) -> bytes:
     return f"data: {json.dumps(frame, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
 
 
-def _late_stream(
+def _rest_of_answer(streamed: str, content: str) -> str:
+    """What still has to be sent of ``content`` after ``streamed`` went out live.
+
+    The text sent live is the model's own answer text. The final content is
+    normally that same text (nothing left to send) or continues it. When the
+    two differ, the final content is the answer of record and follows on.
+    """
+    if streamed and content.startswith(streamed):
+        return content[len(streamed):]
+    sent, final = streamed.strip(), content.strip()
+    if not final or not sent:
+        return content if not sent else ""
+    if final in sent or sent in final and not final.startswith(sent):
+        # Already shown, or shown inside a version that only adds a lead-in.
+        return ""
+    if final.startswith(sent):
+        return final[len(sent):]
+    return "\n\n" + final
+
+
+def _live_stream(
+    events: "queue.Queue[Any]",
+    first: List[Any],
     done: threading.Event,
     outcome: Dict[str, Any],
     cancel: threading.Event,
     public_model: str,
     include_usage: bool,
 ) -> Iterator[bytes]:
-    """Hold a streaming caller open while the CLI works, then send its answer.
+    """Relay a CLI call as it happens: answer text as it is written, then the rest.
 
-    Each keepalive is a real chunk with no choices — the shape of a usage
-    frame — rather than an SSE comment, because SDK clients drop comments
-    before their stall detectors see them. Hermes resets both its HTTP read
-    timeout and its stale-stream timer on every chunk.
+    The answer used to arrive only when the whole call had finished, so a long
+    reply showed as minutes of "waiting for model response". Text the model
+    writes is now sent on as content the moment it appears.
+
+    While nothing is being written (thinking, or a tool call being composed)
+    a keepalive goes out instead. Each keepalive is a real chunk with no
+    choices — the shape of a usage frame — rather than an SSE comment, because
+    SDK clients drop comments before their stall detectors see them. Hermes
+    resets both its HTTP read timeout and its stale-stream timer on every chunk.
     """
-    keepalive_id = f"chatcmpl-{uuid.uuid4().hex}"
+    base = {
+        "id": f"chatcmpl-{uuid.uuid4().hex}",
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": public_model,
+    }
+
+    def chunk(delta: Dict[str, Any], finish: Any = None) -> bytes:
+        return _sse({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+
+    streamed: List[str] = []
+    pending = list(first)
     try:
-        while not done.wait(_KEEPALIVE_SECONDS):
-            yield _sse(
-                {
-                    "id": keepalive_id,
-                    "object": "chat.completion.chunk",
-                    "created": int(time.time()),
-                    "model": public_model,
-                    "choices": [],
-                }
-            )
+        yield chunk({"role": "assistant"})
+        while True:
+            if pending:
+                piece = pending.pop(0)
+            else:
+                try:
+                    piece = events.get(timeout=_KEEPALIVE_SECONDS)
+                except queue.Empty:
+                    if done.is_set():
+                        break
+                    yield _sse({**base, "choices": []})
+                    continue
+            if piece is None:  # the call has finished
+                break
+            streamed.append(piece)
+            yield chunk({"content": piece})
+        # Anything still queued behind the end marker.
+        while True:
+            try:
+                piece = events.get_nowait()
+            except queue.Empty:
+                break
+            if piece:
+                streamed.append(piece)
+                yield chunk({"content": piece})
+
         error = outcome.get("error")
+        completion = None
         if error is None:
             try:
                 completion = _completion(outcome["body"], public_model)
             except Exception as exc:  # noqa: BLE001 - reported in-stream below
                 error = ProviderError(f"Claude Code returned an unreadable answer: {exc}")
-            else:
-                yield from _stream(completion, include_usage)
-                return
-        # Headers are already sent, so a failure can only travel in-stream.
-        # OpenAI clients raise an APIError carrying this message.
-        message = str(error) or "Claude Code failed."
-        yield _sse(
-            {
-                "error": {
-                    "message": message,
-                    "type": "provider_error",
-                    "code": getattr(error, "status_code", None),
+        if completion is None:
+            # Headers are already sent, so a failure can only travel in-stream.
+            # OpenAI clients raise an APIError carrying this message.
+            yield _sse(
+                {
+                    "error": {
+                        "message": str(error) or "Claude Code failed.",
+                        "type": "provider_error",
+                        "code": getattr(error, "status_code", None),
+                    }
                 }
-            }
-        )
+            )
+            return
+        message = completion["choices"][0]["message"]
+        rest = _rest_of_answer("".join(streamed), message.get("content") or "")
+        if rest:
+            yield chunk({"content": rest})
+        for index, call in enumerate(message.get("tool_calls") or []):
+            yield chunk(
+                {"tool_calls": [{"index": index, "id": call["id"], "type": "function", "function": call["function"]}]}
+            )
+        yield chunk({}, completion["choices"][0]["finish_reason"])
+        if include_usage:
+            yield _sse({**base, "choices": [], "usage": completion["usage"]})
+        yield b"data: [DONE]\n\n"
     finally:
         if not done.is_set():
             # The caller went away (interrupt, closed tab): stop the CLI too.
@@ -1128,19 +1433,36 @@ def _request_stream(payload: Dict[str, Any], upstream_model: str) -> requests.Re
     cancel = threading.Event()
     done = threading.Event()
     outcome: Dict[str, Any] = {}
+    events: "queue.Queue[Any]" = queue.Queue()
 
     def work() -> None:
         try:
             outcome["body"] = _run_cli(
-                payload, upstream_model, ceiling=_stream_timeout_seconds(), cancel=cancel
+                payload,
+                upstream_model,
+                ceiling=_stream_timeout_seconds(),
+                cancel=cancel,
+                on_text=events.put,
             )
         except BaseException as exc:  # noqa: BLE001 - handed to the caller
             outcome["error"] = exc
         finally:
             done.set()
+            events.put(None)
 
     threading.Thread(target=work, daemon=True, name="claude-code-cli").start()
-    if done.wait(_STREAM_COMMIT_SECONDS):
+    # Wait for whichever comes first: the call ending, its first answer text,
+    # or the commit time. A call that ends (or fails) before any text is
+    # answered exactly as before, so quick refusals — rate limits, sign-in, a
+    # bad proxy — still reach dispatch as real HTTP errors it can fall back on.
+    first: List[Any] = []
+    try:
+        piece = events.get(timeout=_STREAM_COMMIT_SECONDS)
+        if piece is not None:
+            first.append(piece)
+    except queue.Empty:
+        pass
+    if not first and done.is_set():
         error = outcome.get("error")
         if error is not None:
             raise error
@@ -1152,7 +1474,7 @@ def _request_stream(payload: Dict[str, Any], upstream_model: str) -> requests.Re
     response.headers["Content-Type"] = "text/event-stream"
     response.encoding = "utf-8"
     response.raw = _LiveBody(
-        _late_stream(done, outcome, cancel, upstream_model, include_usage),
+        _live_stream(events, first, done, outcome, cancel, upstream_model, include_usage),
         on_close=lambda: None if done.is_set() else cancel.set(),
     )
     response.url = "claude-code://local"

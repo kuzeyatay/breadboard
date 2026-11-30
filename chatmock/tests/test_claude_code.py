@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -17,6 +18,218 @@ from chatmock.providers.catalog import provider_spec
 from chatmock.providers.registry import resolve_model
 from chatmock.providers.store import ResolvedCredentials
 from chatmock.providers.types import ProviderError
+
+
+class RequestUsageTests(unittest.TestCase):
+    """A call that needed several model requests still reports the chat at its real size."""
+
+    @staticmethod
+    def _events(*requests):
+        events = []
+        for start, final in requests:
+            events.append({"type": "message_start", "message": {"usage": start}})
+            events.append({"type": "content_block_start", "content_block": {"type": "text"}})
+            events.append({"type": "message_delta", "usage": final})
+        return events
+
+    def _two_requests(self):
+        seen = []
+        for event in self._events(
+            ({"input_tokens": 2, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 50_000, "output_tokens": 3},
+             {"input_tokens": 2, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 50_000, "output_tokens": 9_000,
+              "output_tokens_details": {"thinking_tokens": 7_000}}),
+            ({"input_tokens": 2, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 9_100, "output_tokens": 3},
+             {"input_tokens": 2, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 9_100, "output_tokens": 1_200,
+              "output_tokens_details": {"thinking_tokens": 200}}),
+        ):
+            claude_code._note_request_usage(seen, event)
+        return seen
+
+    def test_each_model_request_is_kept_apart(self) -> None:
+        seen = self._two_requests()
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0]["output_tokens"], 9_000)
+        self.assertEqual(seen[1]["cache_read_input_tokens"], 50_000)
+        claude_code._note_request_usage(seen, None)
+        claude_code._note_request_usage([], {"type": "message_delta", "usage": {"output_tokens": 1}})
+        self.assertEqual(len(seen), 2)
+
+    def test_the_chat_is_sized_by_its_last_request_not_the_sum(self) -> None:
+        body = _cli_body()
+        # What the CLI's result frame says: both requests added together.
+        body["usage"] = {"input_tokens": 4, "cache_read_input_tokens": 50_000,
+                         "cache_creation_input_tokens": 59_100, "output_tokens": 10_200}
+        self.assertEqual(claude_code._usage(body)["prompt_tokens"], 109_104)
+        body["request_usage"] = self._two_requests()
+        usage = claude_code._usage(body)
+        # 59,102 is what the conversation holds; 109,104 would start a summary
+        # of a chat that is half the size Hermes thinks it is.
+        self.assertEqual(usage["prompt_tokens"], 59_102)
+        self.assertEqual(usage["prompt_tokens_details"], {"cached_tokens": 50_000, "cache_write_tokens": 9_100})
+        self.assertEqual(usage["completion_tokens"], 10_200)
+        self.assertEqual(usage["completion_tokens_details"], {"reasoning_tokens": 7_200})
+        self.assertEqual(usage["billed"], {
+            "model_requests": 2, "prompt_tokens": 109_104,
+            "cached_tokens": 50_000, "cache_write_tokens": 59_100,
+        })
+
+    def test_the_ledger_still_records_what_was_charged(self) -> None:
+        from chatmock import usage_ledger
+
+        body = _cli_body()
+        body["request_usage"] = self._two_requests()
+        tokens = usage_ledger.tokens_from_usage(claude_code._usage(body))
+        self.assertEqual(tokens["input"], 109_104)
+        self.assertEqual(tokens["cached"], 50_000)
+        self.assertEqual(tokens["cacheWrite"], 59_100)
+        self.assertEqual(tokens["output"], 10_200)
+        self.assertEqual(tokens["total"], 119_304)
+        self.assertEqual(tokens["modelRequests"], 2)
+
+    def test_a_single_request_reports_as_before(self) -> None:
+        usage = claude_code._usage(_cli_body())
+        self.assertEqual(usage["prompt_tokens"], 23)
+        self.assertNotIn("billed", usage)
+
+    def test_a_stopped_native_call_reports_its_real_output(self) -> None:
+        def cli(queue_lines):
+            return "".join(json.dumps(line) + "\n" for line in queue_lines)
+
+        script = cli([
+            {"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {
+                "input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "output_tokens": 3}}}},
+            {"type": "assistant", "message": {"id": "msg_1", "usage": {
+                "input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "output_tokens": 3},
+                "content": [{"type": "tool_use", "id": "tu_0", "name": "garden_list", "input": {}}]}},
+            {"type": "stream_event", "event": {"type": "message_delta", "usage": {
+                "input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "output_tokens": 640}}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_0",
+                "content": "<tool_use_error>Error: No such tool available: garden_list</tool_use_error>"}]}},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fake_cli.py"
+            path.write_text(
+                "import sys, time\nsys.stdin.read()\nsys.stdout.write(" + repr(script) + ")\nsys.stdout.flush()\ntime.sleep(30)\n",
+                encoding="utf-8",
+            )
+            started = time.monotonic()
+            completed = claude_code._launch(
+                [sys.executable, str(path)], input="{}\n", cwd=directory, env=os.environ.copy(),
+                ceiling=60, native_functions=frozenset({"garden_list"}),
+            )
+        self.assertLess(time.monotonic() - started, 20)
+        body = claude_code._parse_cli_result(completed.stdout, completed.stderr, completed.returncode, frozenset({"garden_list"}))
+        body["request_usage"] = completed.requests
+        usage = claude_code._usage(body)
+        self.assertEqual(usage["prompt_tokens"], 1002)
+        self.assertEqual(usage["completion_tokens"], 640)
+
+
+class DraftedAnswerTests(unittest.TestCase):
+    """A long answer written as text is used as is, not generated a second time."""
+
+    ESSAY = "# Title" + chr(10) + chr(10) + ("A full paragraph of the finished essay. " * 60)
+
+    def _events(self, text: str, then: str = "StructuredOutput"):
+        return [
+            {"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {
+                "input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "output_tokens": 3}}}},
+            {"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text"}}},
+            {"type": "assistant", "message": {"id": "msg_1", "usage": {"input_tokens": 2},
+                                              "content": [{"type": "text", "text": text}]}},
+            {"type": "stream_event", "event": {"type": "content_block_start",
+                                               "content_block": {"type": "tool_use", "name": then}}},
+        ]
+
+    def _watch(self, frames):
+        watch = claude_code._DraftWatch()
+        for frame in frames:
+            if frame["type"] == "assistant":
+                watch.note_assistant(frame)
+            else:
+                watch.note_event(frame["event"])
+        return watch
+
+    def test_a_long_text_followed_by_the_structured_block_is_the_answer(self) -> None:
+        self.assertTrue(self._watch(self._events(self.ESSAY)).matched)
+
+    def test_a_short_lead_in_is_never_taken_as_the_answer(self) -> None:
+        self.assertFalse(self._watch(self._events("I will read both files first, then apply the palette.")).matched)
+
+    def test_a_long_text_before_a_function_call_is_left_alone(self) -> None:
+        self.assertFalse(self._watch(self._events(self.ESSAY, then="garden_search")).matched)
+
+    def test_text_from_an_earlier_model_request_does_not_count(self) -> None:
+        frames = self._events(self.ESSAY, then="garden_search")
+        later = self._events("Short note.")
+        later[2]["message"]["id"] = "msg_2"
+        self.assertFalse(self._watch(frames + later).matched)
+
+    def test_a_turn_that_ended_on_text_is_not_sent_again_to_be_restated(self) -> None:
+        answer = "A complete answer in plain text. " * 20
+        for stop_reason, text, expected in (
+            ("end_turn", answer, True),
+            ("tool_use", answer, False),
+            ("end_turn", "I will look into it.", False),
+        ):
+            frames = self._events(text)[:3] + [
+                {"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": stop_reason}}},
+            ]
+            self.assertEqual(self._watch(frames).matched, expected, (stop_reason, len(text)))
+
+    def _fake_cli(self, directory: str) -> list:
+        lines = "".join(json.dumps(frame) + chr(10) for frame in self._events(self.ESSAY))
+        path = Path(directory) / "fake_cli.py"
+        path.write_text(
+            "import sys, time" + chr(10) + "sys.stdin.read()" + chr(10)
+            + "sys.stdout.write(" + repr(lines) + ")" + chr(10)
+            + "sys.stdout.flush()" + chr(10) + "time.sleep(30)" + chr(10),
+            encoding="utf-8",
+        )
+        return [sys.executable, str(path)]
+
+    def test_the_cli_is_stopped_and_the_text_returned(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            command = self._fake_cli(directory)
+            started = time.monotonic()
+            completed = claude_code._launch(
+                command, input="{}", cwd=directory, env=os.environ.copy(), ceiling=60, accept_draft=True,
+            )
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertEqual(completed.drafted, self.ESSAY.strip())
+            self.assertGreaterEqual(completed.requests[-1]["output_tokens"], len(self.ESSAY) // 4)
+
+            with (
+                patch.object(claude_code, "_claude_executable", return_value="claude"),
+                patch.object(claude_code, "_launch", return_value=completed),
+            ):
+                body = claude_code._run_cli(
+                    {"messages": [{"role": "user", "content": "essay"}]}, "claude-opus-5-5", ceiling=60
+                )
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        self.assertEqual(completion["choices"][0]["message"]["content"], self.ESSAY.strip())
+        self.assertEqual(completion["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(completion["usage"]["prompt_tokens"], 1002)
+
+    def test_it_is_not_used_when_a_function_is_required_or_it_is_switched_off(self) -> None:
+        seen = []
+
+        def fake_launch(command, **kwargs):
+            seen.append(kwargs["accept_draft"])
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps(_cli_body()), stderr="", requests=[], drafted=None
+            )
+
+        tools = [{"type": "function", "function": {"name": "garden_list", "parameters": {"type": "object"}}}]
+        with (
+            patch.object(claude_code, "_claude_executable", return_value="claude"),
+            patch.object(claude_code, "_launch", side_effect=fake_launch),
+        ):
+            claude_code._run_cli({"messages": []}, "claude-opus-5-5")
+            claude_code._run_cli({"messages": [], "tools": tools, "tool_choice": "required"}, "claude-opus-5-5")
+            with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_ACCEPT_DRAFT": "0"}):
+                claude_code._run_cli({"messages": []}, "claude-opus-5-5")
+        self.assertEqual(seen, [True, False, False])
 
 
 def _credentials() -> ResolvedCredentials:
@@ -266,6 +479,7 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
             patch.object(claude_code, "_claude_executable", return_value="claude"),
             patch.object(claude_code, "_launch", side_effect=fake_run),
             patch.dict("os.environ", {"CHATMOCK_CLAUDE_CODE_TIMEOUT_SECONDS": "300"}),
+            patch.dict(claude_code._ceiling_stops, {}, clear=True),
         ):
             with self.assertRaises(claude_code.ProviderError) as caught:
                 claude_code._run_cli({"messages": []}, "claude-sonnet-5")
@@ -273,6 +487,45 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
         # The message is the assistant's answer, so it must say what the limit
         # was rather than leave "timed out" to be read as a dead end.
         self.assertIn("300 seconds", str(caught.exception))
+
+    def test_a_call_stopped_at_its_ceiling_is_not_run_again_unchanged(self) -> None:
+        launches = []
+
+        def fake_run(command, **kwargs):
+            launches.append(kwargs["input"])
+            raise claude_code._CliStopped("ceiling", kwargs["ceiling"])
+
+        same = {"messages": [{"role": "user", "content": "rebuild the whole site"}]}
+        with (
+            patch.object(claude_code, "_claude_executable", return_value="claude"),
+            patch.object(claude_code, "_launch", side_effect=fake_run),
+            patch.dict(claude_code._ceiling_stops, {}, clear=True),
+        ):
+            messages = []
+            for _attempt in range(3):  # Hermes retries a failed call three times
+                with self.assertRaises(claude_code.ProviderError) as caught:
+                    claude_code._run_cli(same, "claude-opus-5-5", ceiling=1800)
+                messages.append(str(caught.exception))
+            self.assertEqual(len(launches), 1)
+            self.assertIn("1800 seconds", messages[2])
+            self.assertIn("not being repeated", messages[2])
+            # A changed request, or another model, is a new request.
+            with self.assertRaises(claude_code.ProviderError):
+                claude_code._run_cli(
+                    {"messages": [{"role": "user", "content": "rebuild only the header"}]},
+                    "claude-opus-5-5", ceiling=1800,
+                )
+            with self.assertRaises(claude_code.ProviderError):
+                claude_code._run_cli(same, "claude-sonnet-5-5", ceiling=1800)
+            self.assertEqual(len(launches), 3)
+
+    def test_a_remembered_ceiling_stop_expires(self) -> None:
+        with patch.dict(claude_code._ceiling_stops, {}, clear=True):
+            claude_code._remember_ceiling_stop("k", "stopped")
+            self.assertEqual(claude_code._recent_ceiling_stop("k"), "stopped")
+            at, message = claude_code._ceiling_stops["k"]
+            claude_code._ceiling_stops["k"] = (at - claude_code._CEILING_MEMORY_SECONDS - 1, message)
+            self.assertIsNone(claude_code._recent_ceiling_stop("k"))
 
     def _python_cli(self, script: str) -> list:
         return [sys.executable, "-I", "-c", script]
@@ -327,9 +580,120 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
         text = b"".join(frames).decode("utf-8")
         # Empty-choices chunks, not SSE comments: clients drop comments before
         # their stall detectors see them.
-        self.assertIn('"choices":[]', frames[0].decode("utf-8"))
+        self.assertIn('"delta":{"role":"assistant"}', frames[0].decode("utf-8"))
+        self.assertIn('"choices":[]', frames[1].decode("utf-8"))
         self.assertIn('"content":"finished"', text)
         self.assertTrue(text.endswith("data: [DONE]\n\n"))
+
+    def _stream_frames(self, cli, payload=None):
+        with (
+            patch.object(claude_code, "_run_cli", side_effect=cli),
+            patch.object(claude_code, "_STREAM_COMMIT_SECONDS", 5),
+            patch.object(claude_code, "_KEEPALIVE_SECONDS", 0.1),
+        ):
+            response = claude_code.request_chat(
+                _credentials(),
+                payload or {"messages": [{"role": "user", "content": "Hi"}], "stream_options": {"include_usage": True}},
+                "claude-opus-5-5", stream=True,
+            )
+            arrivals = []
+            for line in openai_compatible.relay_stream(response):
+                arrivals.append((time.monotonic(), line.decode("utf-8")))
+        return arrivals
+
+    @staticmethod
+    def _deltas(arrivals):
+        out = []
+        for _at, text in arrivals:
+            for line in text.splitlines():
+                if line.startswith("data: {"):
+                    out.append(json.loads(line[len("data: "):]))
+        return out
+
+    def test_answer_text_reaches_the_caller_while_the_call_is_still_running(self) -> None:
+        finished = {}
+
+        def writing_cli(*_args, on_text=None, **_kwargs):
+            for piece in ("The essay ", "arrives ", "piece by piece."):
+                on_text(piece)
+                time.sleep(0.3)
+            finished["at"] = time.monotonic()
+            return _cli_body(content="The essay arrives piece by piece.")
+
+        arrivals = self._stream_frames(writing_cli)
+        first_text = next(at for at, text in arrivals if '"content":"The essay "' in text)
+        # The first words are out long before the call ends, not after it.
+        self.assertLess(first_text, finished["at"] - 0.4)
+        content = "".join(
+            frame["choices"][0]["delta"].get("content") or ""
+            for frame in self._deltas(arrivals) if frame.get("choices")
+        )
+        # Sent once: the final content repeats what was streamed and adds nothing.
+        self.assertEqual(content, "The essay arrives piece by piece.")
+        frames = self._deltas(arrivals)
+        self.assertEqual(frames[-2]["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(frames[-1]["usage"]["completion_tokens"], 13)
+        self.assertTrue(arrivals[-1][1].endswith("data: [DONE]\n\n"))
+
+    def test_a_lead_in_is_streamed_and_its_function_calls_follow(self) -> None:
+        def calling_cli(*_args, on_text=None, **_kwargs):
+            on_text("I will read both files first.")
+            time.sleep(0.2)
+            return _cli_body(
+                content="I will read both files first.",
+                tool_calls=[{"name": "garden_list", "arguments": {"q": "x"}}],
+            )
+
+        frames = self._deltas(self._stream_frames(calling_cli))
+        deltas = [frame["choices"][0] for frame in frames if frame.get("choices")]
+        self.assertEqual(
+            "".join(d["delta"].get("content") or "" for d in deltas), "I will read both files first."
+        )
+        calls = [d["delta"]["tool_calls"][0] for d in deltas if d["delta"].get("tool_calls")]
+        self.assertEqual([c["function"]["name"] for c in calls], ["garden_list"])
+        self.assertEqual(deltas[-1]["finish_reason"], "tool_calls")
+
+    def test_only_the_missing_part_of_the_final_answer_is_sent_after_live_text(self) -> None:
+        rest = claude_code._rest_of_answer
+        self.assertEqual(rest("", "Whole answer."), "Whole answer.")
+        self.assertEqual(rest("Whole answer.", "Whole answer."), "")
+        self.assertEqual(rest("Whole ", "Whole answer."), "answer.")
+        # A final version that only adds a lead-in before the same text.
+        self.assertEqual(rest("# Essay body", "Here is the essay.\n\n# Essay body"), "")
+        self.assertEqual(rest("Working notes.", "The real answer."), "\n\nThe real answer.")
+        self.assertEqual(rest("Lead-in.", ""), "")
+
+    def test_a_failure_after_live_text_is_reported_inside_the_stream(self) -> None:
+        def failing_cli(*_args, on_text=None, **_kwargs):
+            on_text("Half an ans")
+            time.sleep(0.2)
+            raise ProviderError("Claude Code stopped producing output for 240 seconds")
+
+        frames = self._deltas(self._stream_frames(failing_cli))
+        self.assertIn("240 seconds", frames[-1]["error"]["message"])
+
+    def test_a_caller_that_leaves_stops_the_cli(self) -> None:
+        cancelled = threading.Event()
+
+        def endless_cli(*_args, on_text=None, cancel=None, **_kwargs):
+            on_text("Starting")
+            cancel.wait(10)
+            cancelled.set()
+            raise ProviderError("The request was cancelled before Claude Code finished.")
+
+        with (
+            patch.object(claude_code, "_run_cli", side_effect=endless_cli),
+            patch.object(claude_code, "_KEEPALIVE_SECONDS", 0.1),
+        ):
+            response = claude_code.request_chat(
+                _credentials(), {"messages": []}, "claude-opus-5-5", stream=True,
+            )
+            stream = openai_compatible.relay_stream(response)
+            next(stream)
+            next(stream)
+            stream.close()
+            response.close()
+        self.assertTrue(cancelled.wait(5))
 
     def test_a_late_failure_is_reported_inside_the_stream(self) -> None:
         def failing_cli(*_args, **_kwargs):

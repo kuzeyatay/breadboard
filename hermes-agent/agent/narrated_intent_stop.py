@@ -162,15 +162,42 @@ _REAL_BLOCKER = re.compile(
 _DEFAULT_MAX_HANDBACK_ATTEMPTS = 1
 
 
+# A hand-back is a short reply that ends by parking a step on the user. A long
+# deliverable is not one, however its prose reads: a 4,400-word essay matched
+# on "Start with temperature." in one section and "Once you know t and h" in
+# another, was filed as interim narration, and the user was shown only the
+# follow-up line "the rewritten essay above is the finished version" (live
+# 2026-11-30). So long replies are never hand-backs, and the step and the
+# wait must both sit in the closing lines, where a real hand-back puts them.
+_MAX_HANDBACK_WORDS = 400
+_HANDBACK_TAIL_CHARS = 700
+
+
+def _closing_lines(text: str) -> str:
+    """The last paragraphs of *text*, cut on paragraph breaks, up to the tail size."""
+    paragraphs = [part for part in re.split(r"\n\s*\n", text.strip()) if part.strip()]
+    kept: list = []
+    size = 0
+    for paragraph in reversed(paragraphs):
+        if kept and size + len(paragraph) > _HANDBACK_TAIL_CHARS:
+            break
+        kept.append(paragraph)
+        size += len(paragraph)
+    return "\n\n".join(reversed(kept))
+
+
 def looks_like_handback(text: Optional[str]) -> bool:
     """True when *text* refuses host access or parks a doable step on the user."""
     if not text or not isinstance(text, str) or not text.strip():
+        return False
+    if len(text.split()) > _MAX_HANDBACK_WORDS:
         return False
     if _REAL_BLOCKER.search(text):
         return False
     if _HOST_REFUSAL.search(text):
         return True
-    return bool(_USER_STEP.search(text) and _WAIT_FOR_USER.search(text))
+    closing = _closing_lines(text)
+    return bool(_USER_STEP.search(closing) and _WAIT_FOR_USER.search(closing))
 
 
 def build_handback_nudge(

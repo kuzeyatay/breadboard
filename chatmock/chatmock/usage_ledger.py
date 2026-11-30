@@ -183,6 +183,17 @@ def tokens_from_usage(usage: Any) -> Optional[Dict[str, int]]:
     reasoning = (
         _int(output_details.get("reasoning_tokens")) if isinstance(output_details, dict) else 0
     )
+    # One Claude Code call can make several model requests. Its usage then
+    # reports the size of the last one (what the agent loop needs) and puts
+    # what the account was charged for all of them under ``billed``.
+    billed = usage.get("billed")
+    model_requests = 0
+    if isinstance(billed, dict) and _int(billed.get("prompt_tokens")):
+        input_tokens = _int(billed.get("prompt_tokens"))
+        cached = _int(billed.get("cached_tokens"))
+        cache_write = _int(billed.get("cache_write_tokens"))
+        total = input_tokens + output_tokens
+        model_requests = _int(billed.get("model_requests"))
     if not (input_tokens or output_tokens or total):
         return None
     normalized = {
@@ -194,6 +205,8 @@ def tokens_from_usage(usage: Any) -> Optional[Dict[str, int]]:
     }
     if cache_write:
         normalized["cacheWrite"] = cache_write
+    if model_requests > 1:
+        normalized["modelRequests"] = model_requests
     return normalized
 
 
