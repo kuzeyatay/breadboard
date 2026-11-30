@@ -44,6 +44,11 @@ let routeAnswer = "NONE";
 // What the second look at a finished view replies: OK, a corrected program, or DROP.
 const PASSED = "USEFUL: HELPFUL\nOK";
 let reviewAnswer = PASSED;
+// The tests below that follow a view through its review use questions nobody
+// phrased as "show me", so they run with both checks on (review, then reader).
+// The default, where the reader alone checks an unasked view, has its own test
+// at the end of this file.
+process.env.BREADBOARD_VIEW_UNASKED_CHECK = "both";
 // What the second, independent reader says about a view nobody asked for.
 let readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
 const calls = [];
@@ -62,7 +67,7 @@ const server = http.createServer((request, response) => {
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
     // The relevance check keeps the first found picture.
-    const text = kind === "select" ? "[1]" : kind === "reader" ? readerAnswer : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
+    const text = kind === "select" ? "[1]" : kind === "reader" ? (typeof readerAnswer === "function" ? readerAnswer() : readerAnswer) : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
     if (payload.stream) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       for (const piece of text.match(/[\s\S]{1,40}/g)) {
@@ -631,7 +636,80 @@ test("a view nobody asked for must also pass a second, independent reader", asyn
       content: "A 1700 loan costs less in total than a 2700 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
     });
     await until(() => progress(asked)?.status === "ready", "asked-for view shown");
-    assert.equal(readers(), before);
+    // One reader reads it while the review runs; a "decorative" from that reader does not withhold what was asked for.
+    assert.equal(readers(), before + 1);
+  } finally {
+    readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
+  }
+});
+
+test("by default an unasked view is checked by the reader alone, with one rebuild when it is confusing", async () => {
+  routeAnswer = VIEW;
+  const count = (kind) => calls.filter((call) => call === kind).length;
+  delete process.env.BREADBOARD_VIEW_UNASKED_CHECK;
+  try {
+    // Useful at first read: shown without a review call, which was most of the wait.
+    let before = { review: count("review"), reader: count("reader"), view: count("view") };
+    const quick = turn("compare a 1800 and a 2800 loan over thirteen years for me");
+    store.completeAssistantMessage({
+      conversationId: quick.conversation.id, clientMessageId: quick.clientMessageId,
+      content: "A 1800 loan costs less in total than a 2800 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    const ready = await until(() => progress(quick)?.status === "ready" && progress(quick), "shown on the reader's word");
+    assert.equal(ready.usefulness, "HELPFUL");
+    assert.equal(count("review"), before.review, "no review call");
+    // Two readers, asked at the same time.
+    assert.equal(count("reader"), before.reader + 2);
+
+    // Confusing: the reason goes back to the builder once, and the rebuilt page is read again.
+    before = { review: count("review"), reader: count("reader"), view: count("view") };
+    // One of the two readers finds it confusing: that is enough to send it back. Both pass the rebuilt page.
+    const confusing = "USEFUL: CONFUSING\nThe legend says +1 where the page draws the negative side.";
+    const helpful = "USEFUL: HELPFUL\nThe reader can change the amount.";
+    const replies = [helpful, confusing, helpful, helpful];
+    // The fake model answers at once, so the two reads are scripted rather than swapped between polls.
+    readerAnswer = () => replies.shift();
+    const rebuilt = turn("compare a 1900 and a 2900 loan over fourteen years for me");
+    store.completeAssistantMessage({
+      conversationId: rebuilt.conversation.id, clientMessageId: rebuilt.clientMessageId,
+      content: "A 1900 loan costs less in total than a 2900 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    await until(() => progress(rebuilt)?.status === "ready", "shown after one rebuild");
+    assert.equal(count("view"), before.view + 2, "built twice");
+    assert.equal(count("reader"), before.reader + 4);
+    assert.equal(count("review"), before.review);
+
+    // Still confusing after the rebuild: nothing is shown.
+    readerAnswer = "USEFUL: CONFUSING\nThe second example is not the answer's.";
+    const withheld = turn("compare a 2000 and a 3000 loan over fifteen years for me");
+    store.completeAssistantMessage({
+      conversationId: withheld.conversation.id, clientMessageId: withheld.clientMessageId,
+      content: "A 2000 loan costs less in total than a 3000 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    const none = await until(() => progress(withheld)?.status === "none" && progress(withheld), "withheld");
+    assert.equal(none.usefulness, "CONFUSING");
+    assert.equal((metadata(withheld.assistantId).uiResources ?? []).length, 0);
+  } finally {
+    process.env.BREADBOARD_VIEW_UNASKED_CHECK = "both";
+    readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
+  }
+});
+
+test("an asked-for view the review passed is rebuilt once when an independent reader finds it confusing", async () => {
+  routeAnswer = VIEW;
+  const count = (kind) => calls.filter((call) => call === kind).length;
+  const before = { view: count("view"), reader: count("reader") };
+  const replies = ["USEFUL: CONFUSING\nThe chart plots negative counts on an unlabeled scale.", "USEFUL: HELPFUL\nThe reader can change the amount."];
+  readerAnswer = () => replies.shift() ?? "USEFUL: HELPFUL\nFine.";
+  try {
+    const asked = turn("show me how a 2100 and a 3100 loan compare over sixteen years");
+    store.completeAssistantMessage({
+      conversationId: asked.conversation.id, clientMessageId: asked.clientMessageId,
+      content: "A 2100 loan costs less in total than a 3100 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    await until(() => progress(asked)?.status === "ready", "shown after the rebuild");
+    assert.equal(count("view"), before.view + 2, "built twice");
+    assert.equal(count("reader"), before.reader + 2, "read once per draft");
   } finally {
     readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
   }

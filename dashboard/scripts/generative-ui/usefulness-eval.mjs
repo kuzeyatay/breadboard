@@ -142,7 +142,7 @@ async function runCase(testCase) {
       const built = await answers.generateView({
         key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value,
         // As in a chat: a view nobody asked for also has to pass a second reader.
-        ...(rules.asksToSee(testCase.question) ? {} : { secondOpinion: { question: testCase.question, answer: testCase.answer } }),
+        ...(rules.asksToSee(testCase.question) ? { askedReader: { question: testCase.question, answer: testCase.answer } } : { secondOpinion: { question: testCase.question, answer: testCase.answer } }),
       });
       row.buildSeconds = Math.round((Date.now() - buildStarted) / 1000);
       if (!built) row.build = { outcome: "invalid" };

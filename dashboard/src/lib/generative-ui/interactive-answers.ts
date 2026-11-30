@@ -645,14 +645,21 @@ export function readerGradePrompt(): string {
  * one in five was still found confusing or decorative by an independent
  * reader, all of them views nobody had asked for, in the hardest material.
  */
-export async function gradeAsReader(input: { model: string; question: string; answer: string; program: string }): Promise<{ usefulness: Usefulness | undefined; why: string }> {
+/**
+ * What the reader is told when their grade alone decides whether an unasked
+ * view is shown: the standard the review held such views to. The QA judge is
+ * not told this; it grades what a reader would get.
+ */
+const UNASKED_STANDARD = `THE USER DID NOT ASK FOR A COMPANION. Grade it against that: it earns its place only if it shows the specific point this question is about, in this answer's own numbers and symbols. A fixed figure of the general topic (one case, nothing to change, nothing tied to what was asked) is DECORATIVE, and a page that uses another example or other quantities than the answer is CONFUSING.`;
+
+export async function gradeAsReader(input: { model: string; question: string; answer: string; program: string; unasked?: boolean }): Promise<{ usefulness: Usefulness | undefined; why: string }> {
   const reply = await complete({
     model: input.model,
     timeoutMs: REVIEW_TIMEOUT_MS,
     reasoningEffort: "medium",
     messages: [
       { role: "system", content: readerGradePrompt() },
-      { role: "user", content: `USER ASKED\n${input.question.slice(0, 3000)}\n\nANSWER (shown directly above the companion)\n${input.answer.slice(0, 6000)}\n\nCOMPANION\n${input.program}` },
+      { role: "user", content: `${input.unasked ? `${UNASKED_STANDARD}\n\n` : ""}USER ASKED\n${input.question.slice(0, 3000)}\n\nANSWER (shown directly above the companion)\n${input.answer.slice(0, 6000)}\n\nCOMPANION\n${input.program}` },
     ],
   });
   const { usefulness, rest } = parseUsefulness(reply.trim());
@@ -681,6 +688,11 @@ async function secondLook(
   return { ...view, usefulness: grade.usefulness === "HELPFUL" ? "HELPFUL" : view.usefulness ?? grade.usefulness };
 }
 
+/** Whether an unasked view is checked by the second reader alone. BREADBOARD_VIEW_UNASKED_CHECK=both restores review plus reader. */
+function readerOnly(): boolean {
+  return process.env.BREADBOARD_VIEW_UNASKED_CHECK?.trim().toLowerCase() !== "both";
+}
+
 export async function generateView(input: {
   key: string;
   model: string;
@@ -696,6 +708,12 @@ export async function generateView(input: {
    * reader also finds it useful.
    */
   secondOpinion?: { question: string; answer: string };
+  /**
+   * For a view the user asked to see: the question and answer, so one reader
+   * can read the draft while the review runs. The review still decides and
+   * corrects; the reader only catches a page that is confusing as it stands.
+   */
+  askedReader?: { question: string; answer: string };
 }): Promise<{ program: string; placeAfter?: string; usefulness?: Usefulness } | { dropped: string; usefulness?: Usefulness } | null> {
   const messages: ChatMessage[] = [
     { role: "system", content: viewSystemPrompt() },
@@ -727,8 +745,57 @@ export async function generateView(input: {
     const useless = parsed.errors.length === 0 ? viewUselessness(program, input.value) : null;
     const errors = [...parsed.errors, ...viewProblems(program, input.pictureUrls), ...(useless ? [USELESS_SHAPES[useless]] : [])];
     placeAfter = extractPlacement(raw) ?? placeAfter;
+    if (errors.length === 0 && input.secondOpinion && readerOnly()) {
+      // A view nobody asked for is checked once, by the independent reader.
+      // Timed on real turns (2026-11-30): the build took about 20 s, the
+      // review 30 to 40 s and the reader 5 to 10 s, so the review was most of
+      // the minute a reader waited. The review's job is to put a wanted view
+      // right; an unwanted one only has to be worth showing, which is the
+      // reader's question, and a confusing one still gets its one rebuild.
+      // Two readers at once, and the more doubtful one decides: a single
+      // read let through a page a later reader found confusing (QA,
+      // 2026-12-01), and asking twice in parallel costs no extra wait.
+      let grade: Awaited<ReturnType<typeof gradeAsReader>>;
+      try {
+        const ask = () => gradeAsReader({ model: input.model, ...input.secondOpinion!, program, unasked: true });
+        const [one, two] = await Promise.all([ask(), ask()]);
+        const doubt = (read: typeof one) => (read.usefulness ? USEFULNESS_CLASSES.indexOf(read.usefulness) : USEFULNESS_CLASSES.length);
+        grade = doubt(two) > doubt(one) ? two : one;
+      } catch {
+        return { dropped: "the second reader could not be asked" };
+      }
+      if (grade.usefulness && shownWhen(grade.usefulness)) return { program, placeAfter, usefulness: grade.usefulness };
+      if (grade.usefulness !== "CONFUSING" || rebuilt || !grade.why) {
+        return { dropped: `not useful: ${(grade.usefulness ?? "ungraded").toLowerCase()} (second reader: ${grade.why})`, ...(grade.usefulness ? { usefulness: grade.usefulness } : {}) };
+      }
+      rebuilt = true;
+      messages.push(
+        { role: "assistant", content: raw },
+        { role: "user", content: `Someone read this page as the reader will and found it confusing: ${grade.why}\n\nWrite the whole page again with that put right, keeping what was correct. Output only openui-lang.` },
+      );
+      continue;
+    }
     if (errors.length === 0) {
+      // An asked-for view is read by one independent reader while the review
+      // runs, so it adds no wait. The review alone let a confusing page
+      // through twice in QA (2026-12-01: a chart with unlabeled negative bars).
+      const alongside = input.askedReader && !input.secondOpinion
+        ? gradeAsReader({ model: input.model, ...input.askedReader, program }).catch(() => null)
+        : null;
       const reviewed = await reviewView({ model: input.model, brief: input.brief, program, pictureUrls: input.pictureUrls });
+      if ("program" in reviewed && alongside && reviewed.program === program) {
+        // The review kept the draft as it was: the reader's objection, if any, stands.
+        const read = await alongside;
+        if (read?.usefulness === "CONFUSING") {
+          if (rebuilt || !read.why) return { dropped: `not useful: confusing (reader: ${read.why})`, usefulness: "CONFUSING" };
+          rebuilt = true;
+          messages.push(
+            { role: "assistant", content: raw },
+            { role: "user", content: `Someone read this page as the reader will and found it confusing: ${read.why}\n\nWrite the whole page again with that put right, keeping what was correct. Output only openui-lang.` },
+          );
+          continue;
+        }
+      }
       if ("program" in reviewed) return secondLook({ ...reviewed, placeAfter }, input);
       if (reviewed.usefulness !== "CONFUSING" || rebuilt) return reviewed;
       rebuilt = true;
@@ -1155,7 +1222,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
     const generated = await withGenerationSlot(() => generateView({
       key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback,
-      ...(asksToSee(question) ? {} : { secondOpinion: { question, answer: message.content } }),
+      ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
     if (!generated) return finish("failed", { kind: "view", reason: "invalid_program" });
     // Found wrong beyond repair, or correct but adding nothing: the answer stands on its own.

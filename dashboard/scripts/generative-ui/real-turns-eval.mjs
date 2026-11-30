@@ -95,7 +95,7 @@ async function runTurn(turn, recent) {
     }
     if (decision.kind === "view") {
       const built = await withRetry(() => answers.generateView({ key: `real:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
-        ...(rules.asksToSee(turn.question) ? {} : { secondOpinion: { question: turn.question, answer: turn.answer } }) }));
+        ...(rules.asksToSee(turn.question) ? { askedReader: { question: turn.question, answer: turn.answer } } : { secondOpinion: { question: turn.question, answer: turn.answer } }) }));
       if (built && "program" in built) {
         row.now = "view"; row.value = decision.value; row.review = built.usefulness; row.program = built.program;
         row.judged = await withRetry(() => judge(turn.question, turn.answer, built.program));
