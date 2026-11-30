@@ -148,6 +148,9 @@ function uniqueSources(chunks: readonly RetrievalChunk[]): TerminalGardenSource[
   return [...sources.values()];
 }
 
+/** The longest a turn waits for the cross-Garden bridge, counted from the start of grounding. */
+export const GARDEN_BRIDGE_WAIT_MS = 10_000;
+
 export async function retrieveTerminalGardenGrounding(input: {
   userId: number;
   request: string;
@@ -204,7 +207,7 @@ export async function retrieveTerminalGardenGrounding(input: {
   // adds only whatever it takes beyond that. It never rejects. It reads the
   // Gardens the user owns, every subject, which is the point: the active
   // Garden's own pages are what the retrieval below already covers.
-  const bridged = bridge
+  const bridgeWork = bridge
     ? import("./garden-bridge.ts").then(({ retrieveGardenBridge }) => retrieveGardenBridge({
         userId: input.userId,
         request: input.request,
@@ -217,6 +220,16 @@ export async function retrieveTerminalGardenGrounding(input: {
         (result): BridgeOutcome => ({ context: result.context, candidates: result.candidates.map(({ title, garden, location }) => ({ title, garden, location })) }),
         (): BridgeOutcome => ({ context: "", candidates: [] }))
     : Promise.resolve<BridgeOutcome>({ context: "", candidates: [] });
+  // The bridge is an addition to an answer, so it gets a fixed time and no
+  // more. Its own steps each had a limit, but nothing limited the whole: on
+  // 2026-11-30, with the provider's quota used up, it held two turns for 32
+  // and 39 seconds before the answering model was even called, and the reader
+  // stopped a turn that showed nothing. Late results are simply left out.
+  let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
+  const bridged = Promise.race([
+    bridgeWork,
+    new Promise<BridgeOutcome>((resolve) => { bridgeTimer = setTimeout(() => resolve({ context: "", candidates: [] }), GARDEN_BRIDGE_WAIT_MS); }),
+  ]).finally(() => clearTimeout(bridgeTimer));
   if (!ground || authorized.length === 0) {
     const bridgeResult = await bridged;
     return { attempted: strict, sources: [], context: bridgeResult.context, connections: bridgeResult.candidates };

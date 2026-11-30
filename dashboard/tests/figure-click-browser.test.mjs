@@ -78,6 +78,26 @@ test('a found picture is large, enlarges on click, and its caption opens its sou
   await viewer.getByRole('button', {name: 'Close image viewer'}).click();
   await expect(viewer).toHaveCount(0);
   assert.deepEqual(errors, []);
+
+  // Two pictures share the row: both fully visible, side by side, each as wide as half the answer allows.
+  const pair = await browser.newPage({viewport: {width: 1000, height: 800}});
+  await pair.route('http://localhost:53160/**', route => route.request().url().endsWith('.png')
+    ? route.fulfill({contentType: 'image/png', body: PNG})
+    : route.fulfill({contentType: 'text/html', body: '<!doctype html><html data-theme="dark"><body><div id="root"></div></body></html>'}));
+  await pair.goto('http://localhost:53160/');
+  await pair.addStyleTag({content: `${css}
+${libraryCss}`});
+  await pair.evaluate(program => { window.__program = program; }, photosProgram([
+    {name: 'Chain Bridge', url: 'http://localhost:53160/a.png', source: 'Wikipedia', href: 'https://en.wikipedia.org/wiki/Chain_Bridge', from: 'wikipedia'},
+    {name: 'Fishermans Bastion', url: 'http://localhost:53160/b.png', source: 'Wikipedia', href: 'https://en.wikipedia.org/wiki/Bastion', from: 'wikipedia'},
+  ]));
+  await pair.addScriptTag({content: script});
+  const figures = pair.locator('figure.bb-figure');
+  await expect(figures).toHaveCount(2);
+  const [left, right, answer] = [await figures.nth(0).boundingBox(), await figures.nth(1).boundingBox(), await pair.locator('main').boundingBox()];
+  assert.ok(Math.abs(left.y - right.y) <= 1 && right.x >= left.x + left.width, 'side by side');
+  assert.ok(left.width >= 300 && Math.abs(left.width - right.width) <= 1, `equal and large (${left.width}, ${right.width})`);
+  assert.ok(right.x + right.width <= answer.x + answer.width + 1, 'nothing runs past the answer');
 });
 
 test('the viewer shows the larger original, and falls back when its host refuses', {timeout: 90_000}, async () => {
@@ -86,12 +106,14 @@ test('the viewer shows the larger original, and falls back when its host refuses
     {name: 'Chain Bridge', url: 'http://localhost:53160/thumb-a.png', full: 'http://localhost:53160/original-a.png', source: 'Wikipedia', href: 'https://en.wikipedia.org/wiki/Chain_Bridge', from: 'wikipedia'},
     {name: 'Chimney cake', url: 'http://localhost:53160/thumb-b.png', full: 'http://localhost:53160/web-original.png', source: 'example.com', href: 'https://example.com/cake', from: 'web'},
   ]);
-  assert.match(program, /Carousel\(\[p0, p1\], 380\)/);
+  assert.match(program, /strip = Grid\(\[p0, p1\], 2, 170\)/);
   assert.match(program, /"cover", "http:\/\/localhost:53160\/original-a\.png"\)/);
-  // Rows saved at the old sizes are shown at the new ones.
+  // Rows saved the old way are shown the new way: two or three share the row, more scroll at the new size.
   const {fullSizeSinglePicture} = await import('../src/app/components/hermes/openui-answer-sizes.ts');
-  assert.match(fullSizeSinglePicture(program.replace('], 380)', '], 280)')), /Carousel\(\[p0, p1\], 380\)/);
-  assert.match(fullSizeSinglePicture('root = Col([strip])\nstrip = Carousel([p0, p1, p2], 220)\np0 = Figure("a", "b")'), /Carousel\(\[p0, p1, p2\], 300\)/);
+  const saved = n => 'root = Col([strip])\nstrip = Carousel([' + Array.from({length: n}, (_, i) => 'p' + i).join(', ') + '], 220)\np0 = Figure("a", "b")';
+  assert.match(fullSizeSinglePicture(saved(2)), /strip = Grid\(\[p0, p1\], 2, 170\)/);
+  assert.match(fullSizeSinglePicture(saved(3)), /strip = Grid\(\[p0, p1, p2\], 3, 170\)/);
+  assert.match(fullSizeSinglePicture(saved(4)), /strip = Carousel\(\[p0, p1, p2, p3\], 300\)/);
   // A view that is not a photo strip is left alone.
   assert.equal(fullSizeSinglePicture('root = Col([x])\nstrip = Carousel([p0, p1], 280)'), 'root = Col([x])\nstrip = Carousel([p0, p1], 280)');
   // A picture with nothing larger carries no sixth argument.

@@ -65,7 +65,9 @@ import { webGroundingDeciderModels } from "./web-grounding-decider.ts";
 // bridge matched on raw wording, which misses (Math 1's Hyperplanes page
 // scores 0.30 on the question, 0.58 on the topic name). It runs beside Garden
 // retrieval (2-7 s), so this costs a few seconds at most, on slow turns only.
-const RESTATE_TIMEOUT_MS = 12_000;
+// Short enough that, when no model answers, the search with the question's own
+// words still finishes inside the time a turn waits for the bridge.
+const RESTATE_TIMEOUT_MS = 6_000;
 const EMBED_TIMEOUT_MS = 3_000;
 const MAX_CANDIDATES = 5;
 /** One large Garden must not fill the list: the point is the other subjects. */

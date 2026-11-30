@@ -272,14 +272,17 @@ const quoted = (text: string) => `"${text.replace(/\\/g, "").replace(/"/g, "'").
 /** The strip shown in the answer: real, already-found pictures, each with its caption and source. */
 export function photosProgram(photos: FoundPhoto[]): string {
   const items = photos.map((_, index) => `p${index}`);
-  // Large enough to read a figure's labels without opening it. A single
-  // picture stands on its own at its full size (a Figure is at most 520 px
-  // wide); a carousel would cap it at a fraction of the row.
-  const width = photos.length === 2 ? 380 : 300;
+  // A single picture stands on its own at its full size (a Figure is at most
+  // 560 px wide). Two or three share the row in equal columns, so each is as
+  // large as the row allows and none is cut off or scrolled to; the columns
+  // drop on a narrow card. Four or more scroll.
+  const strip = photos.length === 1 ? "Col([p0])"
+    : photos.length <= 3 ? `Grid([${items.join(", ")}], ${photos.length}, 170)`
+    : `Carousel([${items.join(", ")}], 300)`;
   const optional = (value: string | undefined) => (value ? quoted(value) : "null");
   return [
     "root = Col([strip])",
-    photos.length === 1 ? "strip = Col([p0])" : `strip = Carousel([${items.join(", ")}], ${width})`,
+    `strip = ${strip}`,
     // A document's figure is shown whole; a photo fills its frame.
     ...photos.map((photo, index) => `p${index} = Figure(${quoted(photo.url)}, ${quoted(photo.name)}, ${optional(photo.source)}, ${optional(photo.href)}, "${photo.from === "garden" ? "contain" : "cover"}"${photo.full && photo.full !== photo.url ? `, ${quoted(photo.full)}` : ""})`),
   ].join("\n");

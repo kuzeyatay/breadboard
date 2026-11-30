@@ -139,7 +139,8 @@ test("a photo strip is a valid program of found pictures, placed under the openi
     { name: 'Field lines of two "parallel" loops', url: "/electromagnetism-1/assets/source-visuals/loops.png", source: "Lecture 4 · Electromagnetism 1", href: "/garden/electromagnetism-1?note=sources%2Flecture-4", from: "garden" },
   ]);
   assert.deepEqual(validateOpenUiProgram(program).errors, []);
-  assert.match(program, /Carousel\(\[p0, p1\], 380\)/);
+  // Two pictures share the row in equal columns.
+  assert.match(program, /strip = Grid\(\[p0, p1\], 2, 170\)/);
   // One picture gets the most room; a larger version, when there is one, is what opens on click.
   const single = decision.photosProgram([{ name: "Chain Bridge", url: "https://upload.wikimedia.org/a/500px-Bridge.jpg", full: "https://upload.wikimedia.org/a/1280px-Bridge.jpg", source: "Wikipedia", from: "wikipedia" }]);
   assert.match(single, /strip = Col\(\[p0\]\)/);
