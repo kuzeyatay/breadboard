@@ -34,3 +34,61 @@ export function mergeProductCarousels(resources: GenerativeUiResource[]): Merged
     mergedIds,
   };
 }
+
+const nameTokens = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The pictures of a photo strip ("pN = Figure(url, name, ...)"), or none when the program is anything else. */
+function stripPictures(program: string): { url: string; name: string }[] {
+  if (!program.startsWith("root = Col([strip])")) return [];
+  const pictures: { url: string; name: string }[] = [];
+  for (const line of program.split("\n")) {
+    const match = /^p\d+ = Figure\((.*)\)$/.exec(line.trim());
+    if (!match) continue;
+    try {
+      const [url, name] = JSON.parse(`[${match[1]}]`) as unknown[];
+      if (typeof url === "string" && typeof name === "string" && /^https:\/\//.test(url)) pictures.push({ url, name });
+    } catch { /* not a strip this app wrote */ }
+  }
+  return pictures;
+}
+
+/**
+ * A product's picture belongs on its card. An answer could carry product
+ * cards without pictures (the shop refused to be read) and, under them, a
+ * strip of photos of those same products: the cards looked empty and the
+ * photos repeated the row. Each card without a picture takes the photo that
+ * names it (every word of the photo's name is in the product's title), and a
+ * strip whose photos are all of products in the row is not shown again.
+ */
+export function picturesOntoProducts(resources: GenerativeUiResource[]): GenerativeUiResource[] {
+  const carousels = resources.filter((resource): resource is ProductSearchResource => resource.renderer === "product-carousel");
+  if (!carousels.length) return resources;
+  const titles = carousels.flatMap((carousel) => carousel.data.products).map((product) => new Set(nameTokens(product.title)));
+  const strips = new Map<string, { url: string; name: string }[]>();
+  for (const resource of resources) {
+    if (resource.renderer !== "openui-answer") continue;
+    const pictures = stripPictures(String((resource.data as { program?: unknown }).program ?? ""));
+    if (pictures.length) strips.set(resource.id, pictures);
+  }
+  if (!strips.size) return resources;
+  const names = (picture: { name: string }, title: Set<string>) => {
+    const words = nameTokens(picture.name);
+    return words.length >= 2 && words.every((word) => title.has(word));
+  };
+  const pictures = [...strips.values()].flat();
+  return resources.flatMap((resource): GenerativeUiResource[] => {
+    if (resource.renderer === "product-carousel") {
+      const carousel = resource as ProductSearchResource;
+      return [{ ...carousel, data: { ...carousel.data, products: carousel.data.products.map((product) => {
+        if (product.imageUrl) return product;
+        const title = new Set(nameTokens(product.title));
+        const picture = pictures.find((candidate) => names(candidate, title));
+        return picture ? { ...product, imageUrl: picture.url } : product;
+      }) } }];
+    }
+    const strip = strips.get(resource.id);
+    // Every photo is of a product in the row: the row now shows them.
+    if (strip && strip.every((picture) => titles.some((title) => names(picture, title)))) return [];
+    return [resource];
+  });
+}

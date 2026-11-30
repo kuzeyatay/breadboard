@@ -15,7 +15,7 @@ import {
   type GenerativeUiAction,
   type GenerativeUiResource,
 } from "@/lib/generative-ui/contracts.ts";
-import { mergeProductCarousels } from "@/lib/generative-ui/product-merge.ts";
+import { mergeProductCarousels, picturesOntoProducts } from "@/lib/generative-ui/product-merge.ts";
 
 interface Props {
   resources: GenerativeUiResource[];
@@ -45,7 +45,8 @@ function GenerativeUiRenderer({
   only,
 }: Props) {
   // The products of one answer are one row, however many searches found them.
-  const { resources: shown, mergedIds } = mergeProductCarousels(resources);
+  // ...and a product's picture is on its card, not in a separate strip under the row.
+  const { resources: shown, mergedIds } = mergeProductCarousels(picturesOntoProducts(resources));
   return shown.filter((resource) => !only || (resource.renderer === "product-carousel") === (only === "products")).map((resource) => {
     switch (resource.renderer) {
       case "spotify-playlist-card":

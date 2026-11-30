@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 
 register(pathToFileURL(path.resolve(import.meta.dirname, "../scripts/learn-worker-import-hook.mjs")));
 const lib = (file) => pathToFileURL(path.resolve(import.meta.dirname, "../src/lib", file)).href;
-const { mergeProductCarousels } = await import(lib("generative-ui/product-merge.ts"));
+const { mergeProductCarousels, picturesOntoProducts } = await import(lib("generative-ui/product-merge.ts"));
 const products = await import(lib("product-search/service.ts"));
 const { isRuntimeHandleBlock } = await import(lib("chat-runtime-blocks.ts"));
 
@@ -94,4 +94,38 @@ test("a visual is shown as building only while it can still finish", async () =>
   // A record that stayed "draft" from a run that never finished (two of them were in a real database).
   assert.equal(stillBuilding(made(BUILD_WINDOW_MS / 60_000 + 1, "draft"), now), false);
   assert.equal(stillBuilding({ status: "draft", createdAt: "not a date" }, now), false);
+});
+
+test("product cards without pictures take them from a photo strip of the same products", () => {
+  // As saved in a real chat: three keyboards from a shop that gave no pictures, and their photos in a strip below.
+  const card = (id, products) => ({ schemaVersion: 1, kind: "product-search", renderer: "product-carousel", id, title: "Products", createdAt: "2026-11-30T00:00:00.000Z", actions: [], data: { products, sources: [] } });
+  const product = (title, extra = {}) => ({ id: title, title, url: "https://shop.example/" + encodeURIComponent(title), merchant: "bol.com", ...extra });
+  const strip = (id, program) => ({ schemaVersion: 1, kind: "openui-answer", renderer: "openui-answer", id, title: "Photos", createdAt: "2026-11-30T00:00:00.000Z", actions: [], data: { program } });
+  const photos = [
+    "root = Col([strip])",
+    "strip = Carousel([p0, p1], 220)",
+    'p0 = Figure("https://img.example/c3.jpg", "Keychron C3 Pro 8K", "rtings.com", "https://rtings.example/c3", "cover")',
+    'p1 = Figure("https://img.example/g413.webp", "Logitech G413 TKL SE", "shop.example", null, "cover")',
+  ].join("\n");
+  const resources = [
+    card("a", [product("Keychron C3 Pro 8K Mechanical Keyboard, US QWERTY, 80%, Red Switch")]),
+    card("b", [product("Logitech G413 TKL SE Mechanical Gaming Keyboard, QWERTY ISO"), product("Keychron C3 Pro Mechanical Keyboard"), product("Keychron C3 Pro 8K White", { imageUrl: "https://shop.example/own.jpg" })]),
+    strip("s", photos),
+  ];
+  const shown = picturesOntoProducts(resources);
+  assert.deepEqual(shown.map((resource) => resource.id), ["a", "b"], "the strip is not shown a second time");
+  assert.equal(shown[0].data.products[0].imageUrl, "https://img.example/c3.jpg");
+  assert.equal(shown[1].data.products[0].imageUrl, "https://img.example/g413.webp");
+  // One model number away is a different keyboard: no picture rather than the wrong one.
+  assert.equal(shown[1].data.products[1].imageUrl, undefined);
+  // A product's own picture is kept.
+  assert.equal(shown[1].data.products[2].imageUrl, "https://shop.example/own.jpg");
+
+  // A strip with a photo of something that is not in the row stays.
+  const mixed = [resources[0], strip("s", photos + "\n" + 'p2 = Figure("https://img.example/desk.jpg", "Standing desk setup", null, null, "cover")')];
+  assert.deepEqual(picturesOntoProducts(mixed).map((resource) => resource.id), ["a", "s"]);
+  // A drawn view under products is never touched, and without products nothing changes.
+  const view = strip("v", 'root = Col([t])\nt = Text("x")');
+  assert.deepEqual(picturesOntoProducts([resources[0], view]).map((resource) => resource.id), ["a", "v"]);
+  assert.equal(picturesOntoProducts([resources[2]])[0], resources[2]);
 });
