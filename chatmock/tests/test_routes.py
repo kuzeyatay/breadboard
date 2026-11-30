@@ -105,7 +105,12 @@ class RouteTests(unittest.TestCase):
         body = response.get_json()
         self.assertEqual(response.status_code, 200)
         model_ids = [item["id"] for item in body["data"]]
-        self.assertEqual(model_ids, list_public_models())
+        # ChatGPT ids come first, unchanged. Any ids after them belong to
+        # providers connected on this machine (a signed-in web session adds
+        # e.g. `googleweb/auto`), and those always carry a provider prefix.
+        chatgpt_ids = list_public_models()
+        self.assertEqual(model_ids[: len(chatgpt_ids)], chatgpt_ids)
+        self.assertTrue(all("/" in model_id for model_id in model_ids[len(chatgpt_ids):]))
         self.assertIn("gpt-5.4", model_ids)
         self.assertIn("gpt-5.4-mini", model_ids)
         self.assertIn("gpt-5.3-codex-spark", model_ids)

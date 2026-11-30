@@ -199,3 +199,29 @@ def test_repeated_handback_stops_after_one_nudge(agent_env):
 
     assert len(_chat_requests(handler)) == 2
     assert result.get("final_response") == HANDBACK
+
+
+def test_a_long_essay_is_the_answer_not_interim_narration(agent_env):
+    # Live 2026-11-30: with terminal tools available, a 4,400-word essay was
+    # taken for a hand-back ("Start with temperature." ... "Once you know t and
+    # h"), filed as interim narration, and the model was asked to continue. The
+    # user saw only its follow-up line "the rewritten essay above is finished".
+    agent, handler, interims = agent_env
+    agent.valid_tool_names = {"terminal_execute_command"}
+    section = (
+        "## A picnic and two days of records\n\n"
+        "The program has to predict your decision from the weather.\n\n"
+        "Start with temperature. The rule is to move indoors above 20 degrees, and it "
+        "fits both recorded days.\n\n"
+        "The feature z adds no new information. Once you know t and h, you know z, so "
+        "its value is that it makes the pattern linear.\n\n"
+    )
+    essay = ("# More measurements, more ways to be right\n\n" + section * 30).strip()
+    assert len(essay.split()) > 1500
+    handler.response_queue.extend([essay, "The rewritten essay above is the finished version."])
+
+    result = agent.run_conversation("rewrite the essay", conversation_history=[], task_id="t")
+
+    assert result.get("final_response") == essay
+    assert len(_chat_requests(handler)) == 1
+    assert interims == []

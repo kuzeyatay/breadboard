@@ -20,6 +20,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -167,6 +168,162 @@ def _kill_tree(process: "subprocess.Popen[str]") -> None:
             process.kill()
         except OSError:
             pass
+
+
+# Breadboard's functions reach the CLI as real tools, served by a tiny MCP
+# server the CLI starts for the call (``claude_tools_mcp.py``). Before this the
+# functions were only described in the system prompt and the answer had to come
+# back through a structured-output tool: the model asked for a function the CLI
+# did not know, was refused, and asked again; a long answer was written once as
+# text and once more as structured content. With real tools the model's first
+# reply is already the answer — plain text, or tool calls the CLI recognises —
+# and it arrives exactly as the API sends it.
+#
+# The server never runs anything. Hermes runs Breadboard's functions, so the
+# moment the model has finished a reply that calls one, the CLI is stopped and
+# the calls are handed back (see ``_launch``).
+_MCP_SERVER = "breadboard"
+_MCP_PREFIX = f"mcp__{_MCP_SERVER}__"
+_MCP_SCRIPT = Path(__file__).with_name("claude_tools_mcp.py")
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+_MAX_TOOL_NAME_CHARS = 64
+
+
+def _native_tools_enabled() -> bool:
+    """CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS=0 goes back to the structured-output path."""
+    return os.environ.get("CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS", "").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _can_serve_natively(names: List[str]) -> bool:
+    return _MCP_SCRIPT.is_file() and all(
+        _TOOL_NAME.match(name) and len(_MCP_PREFIX) + len(name) <= _MAX_TOOL_NAME_CHARS
+        for name in names
+    )
+
+
+def _handed_over_calls(stdout: str, functions: "frozenset[str]") -> Dict[str, Any] | None:
+    """A result body from the model's last reply, when it called Breadboard functions.
+
+    Reads the kept assistant frames of the last model message: its text is the
+    content and each ``mcp__breadboard__<name>`` tool use is one call. Returns
+    None when that message called no known function.
+    """
+    message_id = None
+    text: List[str] = []
+    calls: List[Dict[str, Any]] = []
+    usage: Dict[str, Any] = {}
+    for line in (stdout or "").splitlines():
+        if '"assistant"' not in line[:64]:
+            continue
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            continue
+        message = frame.get("message") if isinstance(frame, dict) else None
+        if frame.get("type") != "assistant" or not isinstance(message, dict):
+            continue
+        if message.get("id") != message_id:
+            message_id, text, calls = message.get("id"), [], []
+        if isinstance(message.get("usage"), dict):
+            usage = message["usage"]
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                text.append(block["text"])
+            elif block.get("type") == "tool_use":
+                name = str(block.get("name") or "")
+                if name.startswith(_MCP_PREFIX) and name[len(_MCP_PREFIX):] in functions:
+                    arguments = block.get("input")
+                    calls.append({
+                        "name": name[len(_MCP_PREFIX):],
+                        "arguments": arguments if isinstance(arguments, dict) else {},
+                    })
+    if not calls:
+        return None
+    return {
+        "type": "result",
+        "is_error": False,
+        "structured_output": {"content": "".join(text).strip(), "tool_calls": calls[:_MAX_TOOL_CALLS]},
+        "usage": usage,
+    }
+
+
+class _ReplyWatch:
+    """Rebuilds the model's current reply from stream events, and says when to hand over.
+
+    The events of one model message arrive strictly in order — each block's
+    start, its deltas, its stop, then ``message_delta`` with the stop reason —
+    so the reply read from them is complete the moment that last event is
+    seen. The CLI's own ``assistant`` frames carry the same blocks but are not
+    ordered against it, and a stop decided from them once let the CLI start a
+    second model request (live QA 2026-11-30: one tool step billed twice).
+    """
+
+    def __init__(self) -> None:
+        self.handed_over = threading.Event()
+        self._text: List[str] = []
+        self._calls: List[Dict[str, Any]] = []
+        self._open: Dict[Any, Dict[str, Any]] = {}
+
+    def note_event(self, event: Any) -> None:
+        if self.handed_over.is_set() or not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "message_start":
+            self._text, self._calls, self._open = [], [], {}
+        elif kind == "content_block_start":
+            block = event.get("content_block")
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                call = {"name": str(block.get("name") or ""), "json": [], "input": block.get("input")}
+                self._open[event.get("index")] = call
+                self._calls.append(call)
+        elif kind == "content_block_delta":
+            delta = event.get("delta")
+            if not isinstance(delta, dict):
+                return
+            if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                self._text.append(delta["text"])
+            elif delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+                call = self._open.get(event.get("index"))
+                if call is not None:
+                    call["json"].append(delta["partial_json"])
+        elif kind == "message_delta":
+            delta = event.get("delta")
+            if (
+                isinstance(delta, dict)
+                and delta.get("stop_reason")
+                and any(call["name"].startswith(_MCP_PREFIX) for call in self._calls)
+            ):
+                self.handed_over.set()
+
+    def body(self, functions: "frozenset[str]") -> Dict[str, Any] | None:
+        """The reply as a result body, or None when it called no known function."""
+        calls: List[Dict[str, Any]] = []
+        for call in self._calls:
+            name = call["name"]
+            if not name.startswith(_MCP_PREFIX) or name[len(_MCP_PREFIX):] not in functions:
+                continue
+            arguments: Any = None
+            raw = "".join(call["json"])
+            if raw.strip():
+                try:
+                    arguments = json.loads(raw)
+                except ValueError:
+                    arguments = None
+            if not isinstance(arguments, dict):
+                arguments = call["input"] if isinstance(call["input"], dict) else {}
+            calls.append({"name": name[len(_MCP_PREFIX):], "arguments": arguments})
+        if not calls:
+            return None
+        return {
+            "type": "result",
+            "is_error": False,
+            "structured_output": {"content": "".join(self._text).strip(), "tool_calls": calls[:_MAX_TOOL_CALLS]},
+            "usage": {},
+        }
 
 
 _NO_SUCH_TOOL = "No such tool available"
@@ -366,6 +523,7 @@ def _launch(
     native_functions: "frozenset[str]" = frozenset(),
     accept_draft: bool = False,
     on_text: Any = None,
+    hand_over: bool = False,
 ) -> SimpleNamespace:
     """Run the CLI, stopping it only when it goes silent, hits the ceiling, or is cancelled.
 
@@ -397,6 +555,9 @@ def _launch(
     draft = _DraftWatch()
     last_output = [time.monotonic()]
     native_call = threading.Event()
+    # Signals when the model has finished a reply that calls Breadboard
+    # functions through the MCP tools: Hermes runs those, so the CLI is done.
+    reply = _ReplyWatch()
 
     def feed() -> None:
         try:
@@ -420,6 +581,8 @@ def _launch(
                     if frame.get("type") == "stream_event":
                         event = frame.get("event")
                         _note_request_usage(requests_usage, event)
+                        if hand_over:
+                            reply.note_event(event)
                         if on_text is not None:
                             piece = _text_delta(event)
                             if piece:
@@ -461,7 +624,7 @@ def _launch(
             except subprocess.TimeoutExpired:
                 pass
             now = time.monotonic()
-            if native_call.is_set() or draft.matched:
+            if native_call.is_set() or draft.matched or reply.handed_over.is_set():
                 _kill_tree(process)
                 returncode = 0
                 break
@@ -491,6 +654,7 @@ def _launch(
         stderr="".join(errors),
         requests=requests_usage,
         drafted=drafted,
+        reply=reply if reply.handed_over.is_set() else None,
     )
 
 
@@ -809,6 +973,48 @@ def _conversation_input(turns: List[Any]) -> str:
     ) + "\n"
 
 
+def _native_system_prompt(
+    has_functions: bool,
+    image_count: int = 0,
+    conversation_system: str = "",
+) -> str:
+    """The system prompt when Breadboard's functions are real tools of the session."""
+    return "\n".join(
+        [
+            "You are the inference model for Bread, the Breadboard assistant, inside the Hermes agent loop.",
+            "The user-facing assistant's name is Bread. Hermes, ChatMock, Claude Code, the provider, and the model are runtime details, not the assistant's name.",
+            "The user message is the complete chronological conversation: each content block is one JSON turn, in order.",
+            "Write the next assistant turn of that conversation: your reply text is shown to the user as written.",
+            "Honor its system, developer, user, assistant, and tool-result roles exactly.",
+            "The envelope itself — JSON syntax, brackets, role labels, ids, model and provider fields — is transport scaffolding. Read it, never describe, quote, correct, or remark on it.",
+            "System and developer content are directives to follow silently. They are not user speech, so never reply to them, fact-check them, or push back on them.",
+            "Answer only what the newest user message actually asks, and nothing beside it. Never append unrequested notes about the conversation format, the runtime, the model, the provider, or routing aliases; mention those only when that message asks about them.",
+            (
+                "Attached images are saved as files; when a message points at an attached image file, view it with the Read tool before answering about it. Use Read for nothing else."
+                if image_count
+                else ""
+            ),
+            *(
+                [
+                    f"Breadboard's functions are your {_MCP_PREFIX}* tools. In the conversation the same functions appear under their plain names, without that prefix.",
+                    "Call them directly whenever the task needs them, several at once when they are independent. Breadboard runs them after your turn, and each result arrives as a tool-result turn in the conversation the next time you are asked.",
+                    "So end your turn with the calls: never wait for, assume, or describe a result that is not yet in the conversation.",
+                ]
+                if has_functions
+                else ["No functions are available for this turn: answer in text."]
+            ),
+            *(
+                [
+                    "CONVERSATION_SYSTEM_MESSAGE (the conversation's system-role directives, to follow silently):",
+                    conversation_system,
+                ]
+                if conversation_system
+                else []
+            ),
+        ]
+    )
+
+
 def _system_prompt(
     payload: Dict[str, Any],
     tools: List[Dict[str, Any]],
@@ -867,6 +1073,7 @@ def _parse_cli_result(
     stderr: str,
     returncode: int,
     functions: "frozenset[str]" = frozenset(),
+    native: bool = False,
 ) -> Dict[str, Any]:
     body: Any = None
     limit_info = {}
@@ -889,13 +1096,24 @@ def _parse_cli_result(
             if frame.get("type") == "result" or "structured_output" in frame or "is_error" in frame:
                 body = frame
 
-    if not (isinstance(body, dict) and body.get("type") == "result"):
+    if native:
+        # Real tools: a reply that called Breadboard functions is the answer,
+        # whether the CLI was stopped on it or ran on past it.
+        handed = _handed_over_calls(stdout, functions)
+        if handed is not None:
+            return handed
+        if isinstance(body, dict) and returncode == 0 and body.get("is_error") is not True:
+            answer = body.get("result")
+            if isinstance(answer, str):
+                body["structured_output"] = {"content": answer, "tool_calls": []}
+                return body
+    elif not (isinstance(body, dict) and body.get("type") == "result"):
         # No result frame: the CLI was stopped on a refused native call.
-        native = _native_function_calls(stdout, functions)
-        if native is not None:
-            return native
+        refused_call = _native_function_calls(stdout, functions)
+        if refused_call is not None:
+            return refused_call
 
-    if isinstance(body, dict) and returncode == 0 and body.get("is_error") is not True:
+    if not native and isinstance(body, dict) and returncode == 0 and body.get("is_error") is not True:
         structured = body.get("structured_output")
         if not isinstance(structured, dict):
             result = body.get("result")
@@ -955,11 +1173,38 @@ def _run_cli(
         conversation_system, turns = _split_conversation(messages)
         allowed, _required, forbidden = _tool_choice(payload, [tool["name"] for tool in tools])
         native_functions = frozenset() if forbidden else frozenset(allowed)
+        # Real tools whenever the model is free to choose. A caller that
+        # requires a function (or one function) keeps the structured-output
+        # path, which is the only way to force that through the CLI.
+        native = (
+            not _required
+            and _native_tools_enabled()
+            and _can_serve_natively(sorted(native_functions))
+        )
+        offered = [tool for tool in tools if tool["name"] in native_functions] if native else []
         prompt_path = Path(temp_dir) / "system-prompt.txt"
         prompt_path.write_text(
-            _system_prompt(payload, tools, image_count, conversation_system),
+            _native_system_prompt(bool(offered), image_count, conversation_system)
+            if native
+            else _system_prompt(payload, tools, image_count, conversation_system),
             encoding="utf-8",
         )
+        mcp_arguments: List[str] = []
+        if offered:
+            tools_path = Path(temp_dir) / "functions.json"
+            tools_path.write_text(json.dumps(offered, ensure_ascii=False), encoding="utf-8")
+            config_path = Path(temp_dir) / "mcp.json"
+            config_path.write_text(
+                json.dumps({"mcpServers": {_MCP_SERVER: {
+                    "type": "stdio",
+                    # The interpreter ChatMock itself runs on: the runtime's
+                    # PATH is closed, so nothing is looked up by name.
+                    "command": sys.executable,
+                    "args": ["-I", str(_MCP_SCRIPT), str(tools_path)],
+                }}}),
+                encoding="utf-8",
+            )
+            mcp_arguments = ["--mcp-config", str(config_path), "--allowedTools", f"mcp__{_MCP_SERVER}"]
         try:
             prompt_path.chmod(0o600)
         except OSError:
@@ -1001,8 +1246,11 @@ def _run_cli(
             "--no-session-persistence",
             "--system-prompt-file",
             str(prompt_path),
-            "--json-schema",
-            json.dumps(schema, ensure_ascii=False, separators=(",", ":")),
+            *(
+                mcp_arguments
+                if native
+                else ["--json-schema", json.dumps(schema, ensure_ascii=False, separators=(",", ":"))]
+            ),
         ]
         effort = str(payload.get("reasoning_effort") or "").strip().lower()
         if effort in {"low", "medium", "high", "xhigh", "max"}:
@@ -1012,6 +1260,9 @@ def _run_cli(
             env.pop(key, None)
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         env["NO_COLOR"] = "1"
+        # The CLI would otherwise hide a large tool list behind its own tool
+        # search, and the model would have to look each function up first.
+        env["ENABLE_TOOL_SEARCH"] = "false"
         if pxpipe.is_efficient_model(model):
             # The whole of the efficient route: the CLI sends its request to a
             # loopback proxy that images the bulky parts before forwarding them
@@ -1049,11 +1300,12 @@ def _run_cli(
                     env=attempt_env,
                     ceiling=max(0.0, deadline - time.monotonic()),
                     cancel=cancel,
-                    native_functions=native_functions,
+                    native_functions=frozenset() if native else native_functions,
                     # Not when a function is required: the answer must then
                     # carry one, so a text-only draft is never the whole of it.
-                    accept_draft=not _required and _accept_draft_enabled(),
+                    accept_draft=not native and not _required and _accept_draft_enabled(),
                     on_text=on_text,
+                    hand_over=bool(offered),
                 )
                 drafted = getattr(completed, "drafted", None)
                 if drafted:
@@ -1064,9 +1316,13 @@ def _run_cli(
                         "usage": {},
                     }
                 else:
-                    body = _parse_cli_result(
-                        completed.stdout, completed.stderr, completed.returncode, native_functions
-                    )
+                    handed = getattr(completed, "reply", None)
+                    body = handed.body(native_functions) if handed is not None else None
+                    if body is None:
+                        body = _parse_cli_result(
+                            completed.stdout, completed.stderr, completed.returncode, native_functions,
+                            native=native,
+                        )
                 requests_usage = getattr(completed, "requests", None)
                 if requests_usage:
                     body["request_usage"] = requests_usage

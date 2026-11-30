@@ -197,7 +197,9 @@ class UnslopTransportCoverageTests(unittest.TestCase):
                 returncode=0,
                 stdout=json.dumps(
                     {
+                        "type": "result",
                         "is_error": False,
+                        "result": "ok",
                         "structured_output": {"content": "ok", "tool_calls": []},
                     }
                 ),

@@ -155,9 +155,12 @@ def check_essay():
     result = call([{"role": "user", "content": ask}])
     content = result["message"].get("content") or ""
     words = len(content.split())
-    # Generated once: output tokens stay near the essay's own size (about
-    # 1.4 tokens a word plus thinking), not twice that.
-    ok = words >= 800 and "#" in content and result["usage"]["completion_tokens"] < words * 2.6
+    # Generated once: output tokens stay near the essay's own size plus
+    # thinking (measured 1.5 to 2.8 tokens a word); written twice it was 5.4.
+    ok = (
+        words >= 800 and "#" in content and result["requests"] == 1
+        and result["usage"]["completion_tokens"] < words * 4
+    )
     return ok, {**summary(result), "words": words, "stoppedOnRepeat": result["stoppedOnRepeat"],
                 "outputTokensPerWord": round(result["usage"]["completion_tokens"] / max(words, 1), 2)}
 

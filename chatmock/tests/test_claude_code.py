@@ -202,6 +202,7 @@ class DraftedAnswerTests(unittest.TestCase):
             with (
                 patch.object(claude_code, "_claude_executable", return_value="claude"),
                 patch.object(claude_code, "_launch", return_value=completed),
+                patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS": "0"}),
             ):
                 body = claude_code._run_cli(
                     {"messages": [{"role": "user", "content": "essay"}]}, "claude-opus-5-5", ceiling=60
@@ -224,12 +225,253 @@ class DraftedAnswerTests(unittest.TestCase):
         with (
             patch.object(claude_code, "_claude_executable", return_value="claude"),
             patch.object(claude_code, "_launch", side_effect=fake_launch),
+            patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS": "0"}),
         ):
             claude_code._run_cli({"messages": []}, "claude-opus-5-5")
             claude_code._run_cli({"messages": [], "tools": tools, "tool_choice": "required"}, "claude-opus-5-5")
             with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_ACCEPT_DRAFT": "0"}):
                 claude_code._run_cli({"messages": []}, "claude-opus-5-5")
         self.assertEqual(seen, [True, False, False])
+
+
+class NativeToolsTests(unittest.TestCase):
+    """Breadboard's functions are real tools of the CLI session, served over MCP."""
+
+    TOOLS = [
+        {"type": "function", "function": {
+            "name": "garden_list", "description": "List the gardens. " * 200,
+            "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}},
+        {"type": "function", "function": {"name": "terminal_execute_command", "description": "Run a command."}},
+    ]
+    PREFIX = claude_code._MCP_PREFIX
+
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory}))
+        os.environ.pop("CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS", None)
+
+    @staticmethod
+    def _result(text: str) -> str:
+        return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text,
+                           "usage": {"input_tokens": 5, "cache_read_input_tokens": 7,
+                                     "cache_creation_input_tokens": 11, "output_tokens": 13}})
+
+    def _run(self, payload, stdout=None, model="claude-opus-5-5"):
+        seen = {}
+
+        def fake_launch(command, **kwargs):
+            seen["command"] = list(command)
+            seen["kwargs"] = kwargs
+            seen["env"] = kwargs["env"]
+            option = lambda name: command[command.index(name) + 1] if name in command else None  # noqa: E731
+            seen["system"] = Path(option("--system-prompt-file")).read_text(encoding="utf-8")
+            config = option("--mcp-config")
+            if config:
+                seen["config"] = json.loads(Path(config).read_text(encoding="utf-8"))
+                server = seen["config"]["mcpServers"]["breadboard"]
+                seen["functions"] = json.loads(Path(server["args"][-1]).read_text(encoding="utf-8"))
+            return SimpleNamespace(returncode=0, stdout=stdout or self._result("Plain answer."), stderr="",
+                                   requests=[], drafted=None, reply=None)
+
+        with (
+            patch.object(claude_code, "_claude_executable", return_value="claude"),
+            patch.object(claude_code, "_launch", side_effect=fake_launch),
+        ):
+            body = claude_code._run_cli(payload, model)
+        return body, seen
+
+    def test_functions_are_offered_as_real_tools_not_as_prompt_text(self) -> None:
+        body, seen = self._run({
+            "messages": [{"role": "system", "content": "Be Bread."}, {"role": "user", "content": "Hi"}],
+            "tools": self.TOOLS,
+        })
+        command = seen["command"]
+        self.assertNotIn("--json-schema", command)
+        self.assertIn("--strict-mcp-config", command)
+        self.assertEqual(command[command.index("--allowedTools") + 1], "mcp__breadboard")
+        server = seen["config"]["mcpServers"]["breadboard"]
+        self.assertEqual(server["command"], sys.executable)
+        self.assertTrue(Path(server["args"][-2]).is_file())
+        # Every function, with its whole description, however long.
+        self.assertEqual([f["name"] for f in seen["functions"]], ["garden_list", "terminal_execute_command"])
+        self.assertEqual(seen["functions"][0]["description"], "List the gardens. " * 200)
+        # The prompt no longer carries the function list, only how to use it.
+        self.assertNotIn("AVAILABLE_FUNCTIONS", seen["system"])
+        self.assertNotIn("List the gardens.", seen["system"])
+        self.assertIn(self.PREFIX, seen["system"])
+        self.assertIn("Be Bread.", seen["system"])
+        self.assertEqual(seen["env"]["ENABLE_TOOL_SEARCH"], "false")
+        self.assertTrue(seen["kwargs"]["hand_over"])
+        self.assertFalse(seen["kwargs"]["accept_draft"])
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        self.assertEqual(completion["choices"][0]["message"]["content"], "Plain answer.")
+        self.assertEqual(completion["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(completion["usage"]["prompt_tokens"], 23)
+
+    def _reply(self, *blocks, message_id="msg_1"):
+        return json.dumps({"type": "assistant", "message": {
+            "id": message_id, "usage": {"input_tokens": 2, "cache_read_input_tokens": 900},
+            "content": list(blocks)}})
+
+    def test_a_reply_that_calls_functions_comes_back_as_those_calls(self) -> None:
+        stdout = "\n".join([
+            json.dumps({"type": "system", "subtype": "init"}),
+            self._reply({"type": "text", "text": "Reading both files first."}),
+            self._reply({"type": "tool_use", "id": "tu_1", "name": self.PREFIX + "garden_list", "input": {"q": "a"}}),
+            self._reply({"type": "tool_use", "id": "tu_2", "name": self.PREFIX + "terminal_execute_command",
+                         "input": {"command": "ls"}}),
+        ]) + "\n"
+        body, _seen = self._run({"messages": [], "tools": self.TOOLS}, stdout=stdout)
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        message = completion["choices"][0]["message"]
+        self.assertEqual(message["content"], "Reading both files first.")
+        self.assertEqual(
+            [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in message["tool_calls"]],
+            [("garden_list", {"q": "a"}), ("terminal_execute_command", {"command": "ls"})],
+        )
+        self.assertEqual(completion["choices"][0]["finish_reason"], "tool_calls")
+
+    def test_only_the_last_reply_and_only_known_functions_count(self) -> None:
+        functions = frozenset({"garden_list"})
+        earlier = self._reply({"type": "tool_use", "id": "tu_0", "name": "Read", "input": {"file_path": "x.png"}},
+                              message_id="msg_0")
+        unknown = self._reply({"type": "tool_use", "id": "tu_1", "name": self.PREFIX + "delete_everything", "input": {}})
+        self.assertIsNone(claude_code._handed_over_calls(earlier + "\n" + unknown + "\n", functions))
+        known = self._reply({"type": "tool_use", "id": "tu_2", "name": self.PREFIX + "garden_list", "input": {}})
+        body = claude_code._handed_over_calls(earlier + "\n" + known + "\n", functions)
+        self.assertEqual(body["structured_output"]["tool_calls"], [{"name": "garden_list", "arguments": {}}])
+
+    def test_no_functions_means_no_tool_server(self) -> None:
+        for payload in ({"messages": []}, {"messages": [], "tools": self.TOOLS, "tool_choice": "none"}):
+            _body, seen = self._run(payload)
+            self.assertNotIn("--mcp-config", seen["command"])
+            self.assertNotIn("--json-schema", seen["command"])
+            self.assertFalse(seen["kwargs"]["hand_over"])
+            self.assertIn("No functions are available", seen["system"])
+
+    def test_a_required_function_keeps_the_structured_path(self) -> None:
+        stdout = json.dumps(_cli_body(tool_calls=[{"name": "garden_list", "arguments": {}}]))
+        for choice in ("required", {"type": "function", "function": {"name": "garden_list"}}):
+            _body, seen = self._run({"messages": [], "tools": self.TOOLS, "tool_choice": choice}, stdout=stdout)
+            self.assertIn("--json-schema", seen["command"])
+            self.assertNotIn("--mcp-config", seen["command"])
+
+    def test_the_switch_and_unusable_names_fall_back_to_the_structured_path(self) -> None:
+        stdout = json.dumps(_cli_body())
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS": "0"}):
+            _body, seen = self._run({"messages": [], "tools": self.TOOLS}, stdout=stdout)
+        self.assertIn("--json-schema", seen["command"])
+        odd = [{"type": "function", "function": {"name": "has space"}}]
+        _body, seen = self._run({"messages": [], "tools": odd}, stdout=stdout)
+        self.assertIn("--json-schema", seen["command"])
+        long_name = [{"type": "function", "function": {"name": "x" * 60}}]
+        _body, seen = self._run({"messages": [], "tools": long_name}, stdout=stdout)
+        self.assertIn("--json-schema", seen["command"])
+
+    def test_a_failed_call_is_still_reported(self) -> None:
+        failed = json.dumps({"type": "result", "is_error": True, "result": "Not logged in. Run claude auth login"})
+        with self.assertRaises(ProviderError) as caught:
+            self._run({"messages": [], "tools": self.TOOLS}, stdout=failed)
+        self.assertIn("not signed in", str(caught.exception))
+
+    def _fake_cli(self, directory: str, frames: list) -> list:
+        lines = "".join(json.dumps(frame) + chr(10) for frame in frames)
+        path = Path(directory) / "fake_cli.py"
+        path.write_text(
+            "import sys, time" + chr(10) + "sys.stdin.read()" + chr(10)
+            + "sys.stdout.write(" + repr(lines) + ")" + chr(10)
+            + "sys.stdout.flush()" + chr(10) + "time.sleep(30)" + chr(10),
+            encoding="utf-8",
+        )
+        return [sys.executable, str(path)]
+
+    def _frames(self, tool_name: str) -> list:
+        usage = {"input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100}
+        return [
+            {"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {**usage, "output_tokens": 3}}}},
+            {"type": "stream_event", "event": {"type": "content_block_delta",
+                                               "delta": {"type": "text_delta", "text": "Reading first."}}},
+            {"type": "stream_event", "event": {"type": "content_block_start", "index": 1, "content_block": {
+                "type": "tool_use", "id": "tu_1", "name": tool_name, "input": {}}}},
+            {"type": "stream_event", "event": {"type": "content_block_delta", "index": 1,
+                                               "delta": {"type": "input_json_delta", "partial_json": '{"q": '}}},
+            {"type": "stream_event", "event": {"type": "content_block_delta", "index": 1,
+                                               "delta": {"type": "input_json_delta", "partial_json": '"a"}'}}},
+            # The stop reason arrives before the CLI's own frame for the call:
+            # the hand-over must not depend on that frame.
+            {"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "tool_use"},
+                                               "usage": {**usage, "output_tokens": 240}}},
+            json.loads(self._reply({"type": "tool_use", "id": "tu_1", "name": tool_name, "input": {"q": "a"}})),
+        ]
+
+    def test_the_cli_is_stopped_once_the_reply_with_the_calls_is_complete(self) -> None:
+        heard = []
+        with tempfile.TemporaryDirectory() as directory:
+            started = time.monotonic()
+            completed = claude_code._launch(
+                self._fake_cli(directory, self._frames(self.PREFIX + "garden_list")),
+                input="{}", cwd=directory, env=os.environ.copy(), ceiling=60,
+                hand_over=True, on_text=heard.append,
+            )
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(heard, ["Reading first."])
+        body = completed.reply.body(frozenset({"garden_list"}))
+        body["request_usage"] = completed.requests
+        self.assertEqual(body["structured_output"]["content"], "Reading first.")
+        self.assertEqual(body["structured_output"]["tool_calls"], [{"name": "garden_list", "arguments": {"q": "a"}}])
+        self.assertIsNone(completed.reply.body(frozenset({"something_else"})))
+        usage = claude_code._usage(body)
+        # Stopped after the model's own final count, so nothing is estimated.
+        self.assertEqual((usage["prompt_tokens"], usage["completion_tokens"]), (1002, 240))
+
+    def test_the_cli_keeps_running_while_it_only_reads_an_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(claude_code._CliStopped) as caught:
+                claude_code._launch(
+                    self._fake_cli(directory, self._frames("Read")),
+                    input="{}", cwd=directory, env=os.environ.copy(), ceiling=3, hand_over=True,
+                )
+        self.assertEqual(caught.exception.kind, "ceiling")
+
+
+class ToolServerTests(unittest.TestCase):
+    """The MCP server lists Breadboard's functions and runs none of them."""
+
+    FUNCTIONS = [
+        {"name": "garden_list", "description": "List gardens.", "parameters": {"type": "object", "properties": {}}},
+        {"name": "no_schema", "description": "", "parameters": None},
+    ]
+
+    def _serve(self, *requests):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "functions.json"
+            path.write_text(json.dumps(self.FUNCTIONS), encoding="utf-8")
+            completed = subprocess.run(
+                [sys.executable, "-I", str(claude_code._MCP_SCRIPT), str(path), "0.2"],
+                input="".join(json.dumps(request) + chr(10) for request in requests),
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+
+    def test_it_speaks_enough_mcp_for_the_cli(self) -> None:
+        replies = self._serve(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "garden_list", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "resources/list"},
+        )
+        # The notification gets no reply; every request gets exactly one.
+        self.assertEqual([reply["id"] for reply in replies], [1, 2, 3, 4])
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", replies[0]["result"]["capabilities"])
+        tools = replies[1]["result"]["tools"]
+        self.assertEqual([tool["name"] for tool in tools], ["garden_list", "no_schema"])
+        self.assertEqual(tools[1]["inputSchema"], {"type": "object", "properties": {}})
+        # A call is acknowledged, never executed.
+        self.assertIn("run by Breadboard", replies[2]["result"]["content"][0]["text"])
+        self.assertEqual(replies[3]["error"]["code"], -32601)
 
 
 def _credentials() -> ResolvedCredentials:
@@ -266,9 +508,14 @@ def _turns(stdin: str):
 
 
 class ClaudeCodeBridgeTests(unittest.TestCase):
+    """The structured-output path: still used when a function is required, and as the fallback."""
+
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory}))
+        self.enterContext(patch.dict(os.environ, {
+            "CLAUDE_CONFIG_DIR": directory,
+            "CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS": "0",
+        }))
         self.profile_root = Path(directory)
 
     def test_quota_retries_the_same_turn_and_remembers_the_cooldown(self):
