@@ -98,6 +98,20 @@ ${libraryCss}`});
   assert.ok(Math.abs(left.y - right.y) <= 1 && right.x >= left.x + left.width, 'side by side');
   assert.ok(left.width >= 300 && Math.abs(left.width - right.width) <= 1, `equal and large (${left.width}, ${right.width})`);
   assert.ok(right.x + right.width <= answer.x + answer.width + 1, 'nothing runs past the answer');
+  // On a dark page the caption is the colour of the text around the picture (light), not the kit's dark ink.
+  const colours = await pair.evaluate(() => {
+    const figure = document.querySelector('figure.bb-figure');
+    const lightness = colour => { const canvas = document.createElement('canvas').getContext('2d'); canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1); const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data; return (r + g + b) / 3; };
+    return {
+      around: getComputedStyle(figure.parentElement).color,
+      caption: getComputedStyle(figure.querySelector('.bb-figure-caption')).color,
+      source: getComputedStyle(figure.querySelector('.bb-figure-source')).color,
+      captionLightness: lightness(getComputedStyle(figure.querySelector('.bb-figure-caption')).color),
+    };
+  });
+  assert.equal(colours.caption, colours.around);
+  assert.equal(colours.source, colours.around);
+  assert.ok(colours.captionLightness > 200, `light text on the dark page (${colours.captionLightness})`);
 });
 
 test('the viewer shows the larger original, and falls back when its host refuses', {timeout: 90_000}, async () => {
