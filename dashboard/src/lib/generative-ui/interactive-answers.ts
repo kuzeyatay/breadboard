@@ -99,6 +99,20 @@ interface ConversationRow {
 }
 
 const ROUTER_TIMEOUT_MS = 30_000;
+/**
+ * How hard the model thinks while writing a view. Measured on six view cases
+ * with the usefulness eval (2026-11-30): build plus review took 37 s on
+ * average at medium and 30 s at low, with the same judged usefulness, because
+ * most of the time is spent writing the program, not thinking about it. The
+ * review that follows stays at medium: it is the check, and it is short.
+ */
+const VIEW_BUILD_EFFORT: "low" | "medium" | "high" = "low";
+
+/** An effort level, overridable from the environment so the eval can compare settings without a code change. */
+function effortFor(variable: string, fallback: "low" | "medium" | "high"): "low" | "medium" | "high" {
+  const value = process.env[variable];
+  return value === "low" || value === "medium" || value === "high" ? value : fallback;
+}
 const GENERATION_TIMEOUT_MS = 150_000;
 const REVIEW_TIMEOUT_MS = 60_000;
 const MAX_JOBS = 8;
@@ -422,6 +436,10 @@ export function picturesFor(question: string, transcript: string, answer: string
 export function briefFor(transcript: string, question: string, answer: string, sources: string[], purpose?: { value?: ViewValue; does?: string }): string {
   const pictures = picturesFor(question, transcript, answer, sources);
   return [
+    // The review grades against this: something nobody asked for has to earn its place.
+    asksToSee(question)
+      ? "THE USER ASKED TO SEE OR TRY THIS."
+      : "THE USER DID NOT ASK FOR A COMPANION. It is shown only if it adds something this reader would miss.",
     purpose?.value === "figure"
       ? `WHAT THIS COMPANION IS FOR (build this and nothing beside it)\nfigure: ${purpose.does ?? ""}. Draw the one figure a textbook would print beside this answer: a Title, the drawing, and at most one Caption. Use Plot for anything in a plane, Chart for a curve or data, Svg for a structure, a circuit or a mechanism, with every part labelled in the answer's own symbols and placed from the answer's numbers. No controls unless one makes the figure clearer; no text that repeats the answer.`
       : purpose?.value === "mechanism"
@@ -536,6 +554,7 @@ It passes only if all of this holds:
 - The picture is about what the user asked, in the answer's own symbols, and adds nothing the answer does not talk about. A page that explains an idea has no SearchImage: remove any. A page about concrete things (places, dishes, products) keeps its photos.
 - The page continues the answer's own example and numbers. A page that explains the same idea with a different example or different quantities than the answer is CONFUSING, however correct it is: correct it to the answer's example, or class it so.
 - Every control changes something the reader can see.
+- When the brief says the user did not ask for a companion, the page cannot be ESSENTIAL, and it is held to this: it shows the specific point this question is about, in this answer's own numbers and symbols, not the general topic. A fixed figure of the topic (one case, nothing to change, no part of it tied to what was asked) is DECORATIVE. A follow-up question about one detail does not need a figure of the whole subject.
 
 ${USEFULNESS_RUBRIC}
 
@@ -601,7 +620,7 @@ async function reviewView(input: { model: string; brief: string; program: string
     reply = await complete({
       model: input.model,
       timeoutMs: REVIEW_TIMEOUT_MS,
-      reasoningEffort: "medium",
+      reasoningEffort: effortFor("BREADBOARD_VIEW_REVIEW_EFFORT", "medium"),
       messages: [
         { role: "system", content: reviewSystemPrompt() },
         { role: "user", content: [input.brief, `PROGRAM TO CHECK\n${input.program}`, VIEW_REVIEW_PROMPT].join("\n\n") },
@@ -641,7 +660,7 @@ export async function generateView(input: {
       timeoutMs: GENERATION_TIMEOUT_MS,
       // Medium keeps a view to ~15 s on a fast model; the user's max effort
       // made the companion arrive long after the answer.
-      reasoningEffort: "medium",
+      reasoningEffort: effortFor("BREADBOARD_VIEW_BUILD_EFFORT", VIEW_BUILD_EFFORT),
       messages,
       // The draft is not shown while it is written: it has not been checked
       // yet, and a picture that flashes up wrong and is then replaced is the

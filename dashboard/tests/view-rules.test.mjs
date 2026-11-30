@@ -259,3 +259,10 @@ test("axis numbers stay readable when the quantities are tiny or huge", () => {
   const plain = plot.geometry([], { xMin: -5, xMax: 5, yMin: -5, yMax: 5 });
   assert.equal(plain.ticks.filter((tick) => tick.anchor === "middle").length, 10);
 });
+
+test("the review is told whether the companion was asked for", () => {
+  assert.match(answers.briefFor("", "how does a relay switch a circuit on and off?", "A relay has a coil and contacts.", []), /^THE USER DID NOT ASK FOR A COMPANION/);
+  assert.match(answers.briefFor("", "show me how a relay switches", "A relay has a coil and contacts.", []), /^THE USER ASKED TO SEE OR TRY THIS/);
+  assert.match(answers.VIEW_REVIEW_PROMPT, /did not ask for a companion, the page cannot be ESSENTIAL/);
+  assert.match(answers.VIEW_REVIEW_PROMPT, /A fixed figure of the topic .* is DECORATIVE/);
+});

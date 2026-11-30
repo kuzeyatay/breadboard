@@ -71,7 +71,7 @@ export const PLOT_COMPONENTS = Object.keys(PLOT_DEFS);
 const APP_DEFS = {
   Figure: {
     type: "object",
-    properties: { src: string, caption: string, source: string, href: string, fit: { type: "string", enum: ["cover", "contain"] } },
+    properties: { src: string, caption: string, source: string, href: string, fit: { type: "string", enum: ["cover", "contain"] }, full: string },
     required: ["src", "caption"],
     additionalProperties: false,
     description: "A found picture with its caption and source.",

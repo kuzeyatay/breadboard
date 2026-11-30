@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 
-function ImageViewer({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+/** The full-screen viewer for a picture in a chat: an image in an answer, or a found picture in a strip. */
+export function ChatImageViewer({ src, alt, onClose, onError }: { src: string; alt: string; onClose: () => void; onError?: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [zoomed, setZoomed] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(1);
@@ -74,6 +75,8 @@ function ImageViewer({ src, alt, onClose }: { src: string; alt: string; onClose:
           src={src}
           alt={alt}
           decoding="async"
+          referrerPolicy="no-referrer"
+          onError={onError}
           style={{ '--chat-image-aspect-ratio': aspectRatio } as CSSProperties}
           onLoad={(event) => {
             const image = event.currentTarget;
@@ -121,7 +124,7 @@ export default function ChatMarkdownImage({ alt, src }: ComponentProps<'img'>) {
           event.currentTarget.click();
         }}
       />
-      {open && imageSrc ? <ImageViewer key={imageSrc} src={imageSrc} alt={alt ?? ''} onClose={() => setOpen(false)} /> : null}
+      {open && imageSrc ? <ChatImageViewer key={imageSrc} src={imageSrc} alt={alt ?? ''} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

@@ -104,6 +104,7 @@ const webSearch = async (query) => (await searchImages({ query, count: 4, safe: 
 
 async function runCase(testCase) {
   const row = { id: testCase.id, expect: testCase.expect, note: testCase.note, question: testCase.question };
+  const caseStarted = Date.now();
   try {
     // As in a chat: a question that rules a view out is routed once, with the
     // answer; otherwise from the question first and again with the answer if
@@ -119,6 +120,7 @@ async function runCase(testCase) {
     }
     row.decision = decision;
     row.kind = decision.kind;
+    row.decideSeconds = Math.round((Date.now() - caseStarted) / 1000);
     if (skipBuild) return row;
     if (decision.kind === "photos") {
       row.names = [...(decision.figures ?? []), ...(decision.photos ?? [])];
@@ -140,7 +142,9 @@ async function runCase(testCase) {
     }
     if (decision.kind === "view") {
       const brief = answers.briefFor("", testCase.question, testCase.answer, [], decision);
+      const buildStarted = Date.now();
       const built = await answers.generateView({ key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value });
+      row.buildSeconds = Math.round((Date.now() - buildStarted) / 1000);
       if (!built) row.build = { outcome: "invalid" };
       else if ("dropped" in built) row.build = { outcome: "dropped", why: built.dropped, review: built.usefulness };
       else {
@@ -166,7 +170,7 @@ console.log(`Replaying ${testset.length} turns with ${model}…`);
 const fresh = await pool(testset, 3, async (testCase) => {
   const row = await runCase(testCase);
   const shown = row.error ? `ERROR ${row.error}` : row.kind + (row.decision?.kind !== row.kind ? ` (decided ${row.decision.kind})` : "");
-  console.log(`  ${row.error || !row.expect.includes(row.kind) ? "✗" : "✓"} ${row.id.padEnd(18)} want ${row.expect.join("|").padEnd(11)} got ${shown}${row.judged ? ` · judged ${row.judged.usefulness}` : ""}`);
+  console.log(`  ${row.error || !row.expect.includes(row.kind) ? "✗" : "✓"} ${row.id.padEnd(18)} want ${row.expect.join("|").padEnd(11)} got ${shown}${row.judged ? ` · judged ${row.judged.usefulness}` : ""}${row.buildSeconds !== undefined ? ` · built in ${row.buildSeconds}s` : ""}`);
   return row;
 });
 
@@ -231,6 +235,11 @@ const lines = [
   ...rows.map((row) => `| ${row.id} | ${row.expect.join(" or ")} | ${row.error ? `error: ${row.error}` : `${row.expect.includes(row.kind) ? "" : "**"}${row.kind}${row.expect.includes(row.kind) ? "" : "**"}`} | ${escapeHtml(row.decision?.reason ?? row.decision?.does ?? (row.names ? row.names.join(", ") : "")).replace(/\|/g, "/")}${row.build && row.build.outcome !== "shown" ? ` (built, then ${row.build.outcome}: ${escapeHtml(row.build.why ?? "").replace(/\|/g, "/")})` : ""} |`),
   ``,
 ];
+const builds = ok.filter((row) => row.buildSeconds !== undefined).map((row) => row.buildSeconds).sort((a, b) => a - b);
+if (!skipBuild && builds.length) {
+  lines.push(`## How long a view takes to build and review`, ``,
+    `${builds.length} views: median ${builds[Math.floor(builds.length / 2)]} s, fastest ${builds[0]} s, slowest ${builds[builds.length - 1]} s (with three running at once). This is the wait after the answer, on top of a few seconds for the decision.`, ``);
+}
 if (!skipBuild) {
   lines.push(`## Usefulness of the views that would be shown`, ``, `| Turn | In-app review | Judge | Judge's reason |`, `|---|---|---|---|`,
     ...shown.map((row) => `| ${row.id} | ${row.build.review ?? "not graded"} | ${row.judged.usefulness} | ${escapeHtml(row.judged.why).replace(/\|/g, "/")} |`), ``,

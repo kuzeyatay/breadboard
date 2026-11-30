@@ -62,6 +62,8 @@ const ASKS_TO_SEE = /\b(?:show me|show (?:it|this|that)|visuali[sz]\w*|a visual|
 // Typed fast and often misspelt ("dont udnerstand"), so "understand" is matched loosely.
 const CONFUSED = /\b(?:don'?t|do not|cannot|can'?t|not)\s+(?:really\s+|even\s+)?(?:get|u\w{8,12}|see|picture|imagine|follow)\b|\bconfus\w+|\blost me\b|\bmakes? no sense\b/i;
 const WRITING_TASK = /^\s*(?:please\s+|can you\s+|could you\s+)?(?:write|draft|rewrite|rephrase|summari[sz]e|translate|proofread|edit|compose)\b|\b(?:essay|cover letter|email|blog post|paragraph)\b/i;
+// Asked to derive or prove: the answer is a chain of steps, and a figure beside it showed one frozen moment of it.
+const DERIVATION = /\b(?:derive|derivation|prove|proof|show that)\b/i;
 const NOT_A_PHOTO = /\b(?:diagram|figure|chart|graph|plot|illustration|schematic|infographic|logo|screenshot|formula|equation|algorithm|theorem)s?\b/i;
 
 export const asksToSee = (question: string): boolean => ASKS_TO_SEE.test(question);
@@ -82,6 +84,7 @@ export function shortFollowUp(question: string): boolean {
 export function viewRuledOut(question: string): string | null {
   if (asksToSee(question)) return null;
   if (WRITING_TASK.test(question)) return "writing_task";
+  if (DERIVATION.test(question)) return "derivation";
   if (shortFollowUp(question)) return "short_followup";
   return null;
 }
@@ -168,7 +171,10 @@ export function settleDecision(
   // documents when nothing else is shown. A figure under every follow-up of a
   // thread is the noise views used to be, so they need a real question, and a
   // thread that just got a companion does not get another unasked.
-  const figuresAllowed = asked || (!shortFollowUp(question) && !context.recentView && !context.recentPhotos);
+  // Whatever rules a view out for this question (a short follow-up, a writing
+  // task) rules a figure out too: a 1200-word essay request came back with a
+  // drawn figure because only the follow-up half was checked here.
+  const figuresAllowed = asked || (!viewRuledOut(question) && !context.recentView && !context.recentPhotos);
   const figures = context.answer !== undefined && figuresAllowed ? figureSubjects(decision.figures ?? [], question, context.answer) : [];
   const refused = (reason: string): CompanionDecision => (figures.length ? { kind: "photos", photos: [], figures } : none(reason));
 
@@ -256,6 +262,8 @@ export interface FoundPhoto {
   source?: string;
   /** The page it came from. */
   href?: string;
+  /** A larger version of the same picture, for the viewer that opens when it is clicked. */
+  full?: string;
   from?: "garden" | "wikipedia" | "web";
 }
 
@@ -264,11 +272,15 @@ const quoted = (text: string) => `"${text.replace(/\\/g, "").replace(/"/g, "'").
 /** The strip shown in the answer: real, already-found pictures, each with its caption and source. */
 export function photosProgram(photos: FoundPhoto[]): string {
   const items = photos.map((_, index) => `p${index}`);
-  const width = photos.length === 1 ? 360 : photos.length === 2 ? 280 : 220;
+  // Large enough to read a figure's labels without opening it. A single
+  // picture stands on its own at its full size (a Figure is at most 520 px
+  // wide); a carousel would cap it at a fraction of the row.
+  const width = photos.length === 2 ? 380 : 300;
+  const optional = (value: string | undefined) => (value ? quoted(value) : "null");
   return [
     "root = Col([strip])",
-    `strip = Carousel([${items.join(", ")}], ${width})`,
+    photos.length === 1 ? "strip = Col([p0])" : `strip = Carousel([${items.join(", ")}], ${width})`,
     // A document's figure is shown whole; a photo fills its frame.
-    ...photos.map((photo, index) => `p${index} = Figure(${quoted(photo.url)}, ${quoted(photo.name)}, ${photo.source ? quoted(photo.source) : "null"}, ${photo.href ? quoted(photo.href) : "null"}, "${photo.from === "garden" ? "contain" : "cover"}")`),
+    ...photos.map((photo, index) => `p${index} = Figure(${quoted(photo.url)}, ${quoted(photo.name)}, ${optional(photo.source)}, ${optional(photo.href)}, "${photo.from === "garden" ? "contain" : "cover"}"${photo.full && photo.full !== photo.url ? `, ${quoted(photo.full)}` : ""})`),
   ].join("\n");
 }

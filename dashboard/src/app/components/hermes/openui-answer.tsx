@@ -24,7 +24,7 @@ interface Props {
 // rows below never jump while a card waits for its turn to mount.
 const cardHeights = new Map<string, number>();
 const ESTIMATED_HEIGHT = 520;
-const PHOTO_STRIP_HEIGHT = 230;
+const PHOTO_STRIP_HEIGHT = 330;
 
 function pageTheme(): "light" | "dark" {
   const root = document.documentElement;

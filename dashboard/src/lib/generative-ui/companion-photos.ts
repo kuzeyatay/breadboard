@@ -125,7 +125,7 @@ export async function imageLoads(url: string, signal?: AbortSignal): Promise<boo
   }
 }
 
-async function wikipediaLeadImage(name: string, signal?: AbortSignal): Promise<{ url: string; href?: string } | null> {
+async function wikipediaLeadImage(name: string, signal?: AbortSignal): Promise<{ url: string; href?: string; full?: string } | null> {
   const title = encodeURIComponent(name.replace(/ /g, "_"));
   const response = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}?redirect=true`, {
     headers: HEADERS,
@@ -133,7 +133,7 @@ async function wikipediaLeadImage(name: string, signal?: AbortSignal): Promise<{
   });
   if (!response.ok) return null;
   const summary = await response.json() as {
-    type?: string; title?: string; thumbnail?: { source?: string }; content_urls?: { desktop?: { page?: string } };
+    type?: string; title?: string; thumbnail?: { source?: string }; originalimage?: { source?: string }; content_urls?: { desktop?: { page?: string } };
   };
   // A disambiguation page's picture belongs to whichever meaning came first.
   if (summary.type === "disambiguation" || !summary.thumbnail?.source) return null;
@@ -146,7 +146,9 @@ async function wikipediaLeadImage(name: string, signal?: AbortSignal): Promise<{
   const given = summary.thumbnail.source;
   const sharper = given.replace(/\/(\d+)px-/, (whole, size) => (Number(size) < 500 ? "/500px-" : whole));
   const url = sharper !== given && await imageLoads(sharper, signal) ? sharper : await imageLoads(given, signal) ? given : null;
-  return url ? { url, href: summary.content_urls?.desktop?.page } : null;
+  // For the viewer: 1280 px wide is one of Wikimedia's standard widths and large enough to fill a screen.
+  const full = given.replace(/\/(\d+)px-/, "/1280px-");
+  return url ? { url, href: summary.content_urls?.desktop?.page, ...(full !== url ? { full } : {}) } : null;
 }
 
 export type PhotoSearch = (query: string) => Promise<WebImage[]>;
@@ -175,7 +177,7 @@ export async function findPhotos(input: {
   gardenSearch?: GardenSearch;
   webSearch?: PhotoSearch;
   signal?: AbortSignal;
-  fetchLead?: (name: string) => Promise<{ url: string; href?: string } | string | null>;
+  fetchLead?: (name: string) => Promise<{ url: string; href?: string; full?: string } | string | null>;
 }): Promise<PhotoCandidate[]> {
   const figures = input.figures ?? [];
   const lead = input.fetchLead ?? ((name: string) => wikipediaLeadImage(name, input.signal));
@@ -204,8 +206,8 @@ export async function findPhotos(input: {
   input.names.forEach((name, index) => {
     const hit = leads[index];
     if (!hit || found.has(name)) return;
-    const { url, href } = typeof hit === "string" ? { url: hit, href: undefined } : hit;
-    add(name, { subject: name, from: "wikipedia", name, url, source: "Wikipedia", ...(href ? { href } : {}) });
+    const { url, href, full } = typeof hit === "string" ? { url: hit, href: undefined, full: undefined } : hit;
+    add(name, { subject: name, from: "wikipedia", name, url, source: "Wikipedia", ...(href ? { href } : {}), ...(full ? { full } : {}) });
   });
 
   const usedSites = new Set<string>();
@@ -222,6 +224,8 @@ export async function findPhotos(input: {
         // The search engine's own thumbnail loads everywhere; original hosts often refuse hotlinks.
         url: picked.thumb || picked.image,
         ...(picked.site ? { source: picked.site } : {}), ...(picked.page ? { href: picked.page } : {}),
+        // The original, for the viewer; if its host refuses, the viewer falls back to the thumbnail.
+        ...(picked.thumb && picked.image && picked.image !== picked.thumb ? { full: picked.image } : {}),
         detail: picked.title.slice(0, 200),
       });
     } catch {

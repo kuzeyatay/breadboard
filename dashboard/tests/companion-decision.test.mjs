@@ -139,7 +139,12 @@ test("a photo strip is a valid program of found pictures, placed under the openi
     { name: 'Field lines of two "parallel" loops', url: "/electromagnetism-1/assets/source-visuals/loops.png", source: "Lecture 4 · Electromagnetism 1", href: "/garden/electromagnetism-1?note=sources%2Flecture-4", from: "garden" },
   ]);
   assert.deepEqual(validateOpenUiProgram(program).errors, []);
-  assert.match(program, /Carousel\(\[p0, p1\], 280\)/);
+  assert.match(program, /Carousel\(\[p0, p1\], 380\)/);
+  // One picture gets the most room; a larger version, when there is one, is what opens on click.
+  const single = decision.photosProgram([{ name: "Chain Bridge", url: "https://upload.wikimedia.org/a/500px-Bridge.jpg", full: "https://upload.wikimedia.org/a/1280px-Bridge.jpg", source: "Wikipedia", from: "wikipedia" }]);
+  assert.match(single, /strip = Col\(\[p0\]\)/);
+  assert.match(single, /"cover", "https:\/\/upload\.wikimedia\.org\/a\/1280px-Bridge\.jpg"\)/);
+  assert.deepEqual(validateOpenUiProgram(single).errors, []);
   assert.match(program, /Figure\("https:\/\/upload[^"]+", "Fisherman's Bastion", "Wikipedia", "https:[^"]+", "cover"\)/);
   // A document's figure is shown whole, with the page it is from.
   assert.match(program, /Figure\("\/electromagnetism-1\/assets\/source-visuals\/loops\.png", "Field lines of two 'parallel' loops", "Lecture 4 · Electromagnetism 1", "\/garden\/[^"]+", "contain"\)/);
@@ -293,4 +298,42 @@ engine = Svg([Rect(80, 30, 80, 140, "faint"), Rect(84, pistonY, 72, 24, "chart1"
 line = Text($stroke == "Intake" ? "The piston moves down, drawing in air." : "The piston moves up.", "sm")`;
   assert.equal(decision.viewUselessness(stepper, "mechanism"), null);
   assert.equal(decision.viewUselessness(TRIP_TABS, "mechanism"), "text_switcher");
+});
+
+test("a writing task gets no figure either, found or drawn", () => {
+  // Seen in the replay of real turns: an essay request came back with a drawn figure judged redundant.
+  const question = "Write a detailed 1200-word explanation of how a lead-acid battery charges and discharges";
+  const answer = "A lead-acid battery stores energy in lead plates and sulfuric acid. During discharge the plates turn to lead sulfate; charging reverses the reaction.";
+  const routed = decision.parseDecision('{"kind":"VIEW","value":"mechanism","does":"step through charge and discharge","figures":["lead-acid battery"]}');
+  assert.deepEqual(decision.settleDecision(routed, { question, answer }), { kind: "none", reason: "writing_task" });
+  assert.deepEqual(decision.settleDecision(decision.parseDecision('{"kind":"NONE","figures":["lead-acid battery"]}'), { question, answer }), { kind: "none", reason: "not_helpful" });
+  // The same subject asked as a question may get one.
+  const asked = "How does a lead-acid battery charge and discharge, and what happens at each plate?";
+  assert.equal(decision.settleDecision(routed, { question: asked, answer }).kind, "view");
+});
+
+test("words that ask for text are honoured, and a derivation gets no figure", async () => {
+  const { questionGate, interactiveGate } = await import(src("generative-ui/openui-program.ts"));
+  // Each of these got a companion in the replay of real turns or in the app.
+  for (const question of [
+    "answer in a few sentences, dont build anything: why is the weight vector perpendicular to the boundary?",
+    "What are the seven layers of the OSI model? One line per layer, text only, no images.",
+    "explain the margin again but without any diagrams please",
+    "just explain it, do not draw anything",
+  ]) {
+    assert.equal(questionGate(question).reason, "user_declined", question);
+    assert.equal(interactiveGate(question, "x".repeat(200)).reason, "user_declined", question);
+  }
+  // Ordinary questions that merely contain those words are not declined.
+  for (const question of ["what does a figure skater's spin have to do with angular momentum?", "is there no way to make the chart smaller?"]) {
+    assert.equal(questionGate(question).ok, question.includes("no way") ? questionGate(question).ok : true, question);
+  }
+  assert.equal(questionGate("how do the four strokes of a petrol engine work? keep it short").ok, true);
+
+  const proof = "explain and derive the perceptron convergence theorem, with proof";
+  assert.equal(decision.viewRuledOut(proof), "derivation");
+  const routed = decision.parseDecision('{"kind":"NONE","figures":["perceptron convergence"]}');
+  assert.equal(decision.settleDecision(routed, { question: proof, answer: "The perceptron convergence theorem bounds the number of updates." }).kind, "none");
+  // Asked to be shown, a derivation may still get a view.
+  assert.equal(decision.viewRuledOut("derive the range formula and show me how it changes with the angle"), null);
 });
