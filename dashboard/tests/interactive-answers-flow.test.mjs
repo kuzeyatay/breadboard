@@ -44,6 +44,8 @@ let routeAnswer = "NONE";
 // What the second look at a finished view replies: OK, a corrected program, or DROP.
 const PASSED = "USEFUL: HELPFUL\nOK";
 let reviewAnswer = PASSED;
+// What the second, independent reader says about a view nobody asked for.
+let readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
 const calls = [];
 const routeInputs = [];
 const viewInputs = [];
@@ -54,13 +56,13 @@ const server = http.createServer((request, response) => {
     const payload = JSON.parse(body || "{}");
     const system = payload.messages?.[0]?.content ?? "";
     const asked = payload.messages?.[1]?.content ?? "";
-    const kind = system.startsWith("You decide whether") ? "route" : system.startsWith("You choose which found pictures") ? "select" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
+    const kind = system.startsWith("You decide whether") ? "route" : system.startsWith("You choose which found pictures") ? "select" : system.startsWith("You grade a companion") ? "reader" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
     calls.push(kind);
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
     // The relevance check keeps the first found picture.
-    const text = kind === "select" ? "[1]" : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
+    const text = kind === "select" ? "[1]" : kind === "reader" ? readerAnswer : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
     if (payload.stream) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       for (const piece of text.match(/[\s\S]{1,40}/g)) {
@@ -419,7 +421,8 @@ test("a review verdict written as a page is read as a verdict, never shown as th
     const resource = metadata(t.assistantId).uiResources.find((item) => item.id === ready.resourceId);
     assert.equal(resource.title, "Loan calculator", "the built view is shown, not the verdict");
     assert.doesNotMatch(resource.data.program, /USEFUL/);
-    assert.equal(ready.usefulness, "ESSENTIAL");
+    // Nobody asked for this view, so a second reader graded it too; the more cautious grade is the one kept.
+    assert.equal(ready.usefulness, "HELPFUL");
   } finally {
     reviewAnswer = PASSED;
   }
@@ -599,5 +602,37 @@ test("a figure in the reader's own documents takes the place of a view nobody as
     assert.equal(built.kind, "view");
   } finally {
     if (before === undefined) delete process.env.QUARTZ_CONTENT_PATH; else process.env.QUARTZ_CONTENT_PATH = before;
+  }
+});
+
+test("a view nobody asked for must also pass a second, independent reader", async () => {
+  routeAnswer = VIEW;
+  const readers = () => calls.filter((call) => call === "reader").length;
+  let before = readers();
+  // Not asked for, and the second reader finds it decorative: the review alone had passed it.
+  readerAnswer = "USEFUL: DECORATIVE\nA fixed figure of the topic, not of what was asked.";
+  try {
+    const withheld = turn("compare a 1600 and a 2600 loan over eleven years for me");
+    store.completeAssistantMessage({
+      conversationId: withheld.conversation.id, clientMessageId: withheld.clientMessageId,
+      content: "A 1600 loan costs less in total than a 2600 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    const done = await until(() => progress(withheld)?.status === "none" && progress(withheld), "withheld by the second reader");
+    assert.equal(done.reason, "not_useful");
+    assert.equal(done.usefulness, "DECORATIVE");
+    assert.equal(readers(), before + 1);
+    assert.equal((metadata(withheld.assistantId).uiResources ?? []).length, 0);
+
+    // Asked to be shown: the user wants it, so the review decides and no second reader is asked.
+    before = readers();
+    const asked = turn("show me how a 1700 and a 2700 loan compare over twelve years");
+    store.completeAssistantMessage({
+      conversationId: asked.conversation.id, clientMessageId: asked.clientMessageId,
+      content: "A 1700 loan costs less in total than a 2700 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+    });
+    await until(() => progress(asked)?.status === "ready", "asked-for view shown");
+    assert.equal(readers(), before);
+  } finally {
+    readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
   }
 });

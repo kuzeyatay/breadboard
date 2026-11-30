@@ -632,6 +632,54 @@ async function reviewView(input: { model: string; brief: string; program: string
   return reviewOutcome(reply, input.program, input.pictureUrls);
 }
 
+/** What a reader grading a finished companion is told. Shared with the QA judge, so both mean the same thing. */
+export function readerGradePrompt(): string {
+  return `You grade a companion shown under a chat answer. ${USEFULNESS_RUBRIC}\n\nThe companion is an OpenUI program; read it as the page it renders. The language reference at the end says what each component and function does; trust it over your assumptions.\nReply with two lines. Line 1: USEFUL: <one class>. Line 2: one sentence saying what the reader gains or why they gain nothing.\n\nLANGUAGE REFERENCE (for reading the companion only)\n${viewSystemPrompt()}`;
+}
+
+/**
+ * A fresh reader grades the finished page: only the question, the answer and
+ * the page, none of the builder's or the reviewer's reasoning. Replaying 100
+ * real turns showed why this is needed: of the views the review passed, about
+ * one in five was still found confusing or decorative by an independent
+ * reader, all of them views nobody had asked for, in the hardest material.
+ */
+export async function gradeAsReader(input: { model: string; question: string; answer: string; program: string }): Promise<{ usefulness: Usefulness | undefined; why: string }> {
+  const reply = await complete({
+    model: input.model,
+    timeoutMs: REVIEW_TIMEOUT_MS,
+    reasoningEffort: "medium",
+    messages: [
+      { role: "system", content: readerGradePrompt() },
+      { role: "user", content: `USER ASKED\n${input.question.slice(0, 3000)}\n\nANSWER (shown directly above the companion)\n${input.answer.slice(0, 6000)}\n\nCOMPANION\n${input.program}` },
+    ],
+  });
+  const { usefulness, rest } = parseUsefulness(reply.trim());
+  return { usefulness, why: rest.trim().split("\n")[0]?.slice(0, 240) ?? "" };
+}
+
+type BuiltView = { program: string; placeAfter?: string; usefulness?: Usefulness };
+
+/** A view nobody asked for is shown only if a second, independent reader also finds it useful. */
+async function secondLook(
+  view: BuiltView,
+  input: { model: string; secondOpinion?: { question: string; answer: string } },
+): Promise<BuiltView | { dropped: string; usefulness?: Usefulness }> {
+  if (!input.secondOpinion) return view;
+  let grade: Awaited<ReturnType<typeof gradeAsReader>>;
+  try {
+    grade = await gradeAsReader({ model: input.model, ...input.secondOpinion, program: view.program });
+  } catch {
+    // Unchecked is not shown: no view is better than a doubtful one nobody asked for.
+    return { dropped: "the second reader could not be asked" };
+  }
+  if (!grade.usefulness || !shownWhen(grade.usefulness)) {
+    return { dropped: `not useful: ${(grade.usefulness ?? "ungraded").toLowerCase()} (second reader: ${grade.why})`, ...(grade.usefulness ? { usefulness: grade.usefulness } : {}) };
+  }
+  // The more cautious of the two grades is the one recorded.
+  return { ...view, usefulness: grade.usefulness === "HELPFUL" ? "HELPFUL" : view.usefulness ?? grade.usefulness };
+}
+
 export async function generateView(input: {
   key: string;
   model: string;
@@ -641,6 +689,12 @@ export async function generateView(input: {
   value?: ViewValue;
   /** Whether the chat shows that a view is being built. Only for a view the user asked to see: an unasked one simply appears if it passes. */
   announce?: boolean;
+  /**
+   * For a view nobody asked for: the question and answer, so a second reader
+   * can grade the finished page on its own. The view is shown only if that
+   * reader also finds it useful.
+   */
+  secondOpinion?: { question: string; answer: string };
 }): Promise<{ program: string; placeAfter?: string; usefulness?: Usefulness } | { dropped: string; usefulness?: Usefulness } | null> {
   const messages: ChatMessage[] = [
     { role: "system", content: viewSystemPrompt() },
@@ -674,7 +728,7 @@ export async function generateView(input: {
     placeAfter = extractPlacement(raw) ?? placeAfter;
     if (errors.length === 0) {
       const reviewed = await reviewView({ model: input.model, brief: input.brief, program, pictureUrls: input.pictureUrls });
-      if ("program" in reviewed) return { ...reviewed, placeAfter };
+      if ("program" in reviewed) return secondLook({ ...reviewed, placeAfter }, input);
       if (reviewed.usefulness !== "CONFUSING" || rebuilt) return reviewed;
       rebuilt = true;
       const reason = reviewed.dropped.replace(/^not useful: confusing[ (]*/i, "").replace(/\)$/, "") || "it does not match the answer";
@@ -698,7 +752,7 @@ export async function generateView(input: {
   const useless = viewUselessness(last, input.value);
   if (useless) return { dropped: `not useful: ${useless}` };
   const reviewed = await reviewView({ model: input.model, brief: input.brief, program: last, pictureUrls: input.pictureUrls });
-  return "program" in reviewed ? { ...reviewed, placeAfter } : reviewed;
+  return "program" in reviewed ? secondLook({ ...reviewed, placeAfter }, input) : reviewed;
 }
 
 async function generateGadget(input: {
@@ -1098,7 +1152,10 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   try {
     const brief = briefFor(transcript, question, message.content, sources, decision);
     const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
-    const generated = await withGenerationSlot(() => generateView({ key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback }));
+    const generated = await withGenerationSlot(() => generateView({
+      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback,
+      ...(asksToSee(question) ? {} : { secondOpinion: { question, answer: message.content } }),
+    }));
     if (!generated) return finish("failed", { kind: "view", reason: "invalid_program" });
     // Found wrong beyond repair, or correct but adding nothing: the answer stands on its own.
     if ("dropped" in generated) {

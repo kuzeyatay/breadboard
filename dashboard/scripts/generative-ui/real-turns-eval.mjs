@@ -60,7 +60,7 @@ async function chat(messages, effort = "medium") {
 
 async function judge(question, answer, program) {
   const reply = await chat([
-    { role: "system", content: `You grade a companion shown under a chat answer. ${rules.USEFULNESS_RUBRIC}\n\nThe companion is an OpenUI program; read it as the page it renders. The language reference at the end says what each component and function does; trust it over your assumptions.\nReply with two lines. Line 1: USEFUL: <one class>. Line 2: one sentence saying what the reader gains or why they gain nothing.\n\nLANGUAGE REFERENCE (for reading the companion only)\n${answers.viewSystemPrompt()}` },
+    { role: "system", content: answers.readerGradePrompt() },
     { role: "user", content: `USER ASKED\n${question.slice(0, 3000)}\n\nANSWER (shown directly above the companion)\n${answer.slice(0, 6000)}\n\nCOMPANION\n${program}` },
   ]);
   const { usefulness, rest } = rules.parseUsefulness(reply.trim());
@@ -94,7 +94,8 @@ async function runTurn(turn, recent) {
       decision = { kind: "view", value: "figure", does: `see this drawn: ${decision.figures.join("; ")}` };
     }
     if (decision.kind === "view") {
-      const built = await withRetry(() => answers.generateView({ key: `real:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false }));
+      const built = await withRetry(() => answers.generateView({ key: `real:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
+        ...(rules.asksToSee(turn.question) ? {} : { secondOpinion: { question: turn.question, answer: turn.answer } }) }));
       if (built && "program" in built) {
         row.now = "view"; row.value = decision.value; row.review = built.usefulness; row.program = built.program;
         row.judged = await withRetry(() => judge(turn.question, turn.answer, built.program));

@@ -76,11 +76,7 @@ async function chat(messages, effort = "low") {
 /** The judge sees what the reader sees and nothing of the pipeline's reasoning. */
 async function judge(question, answer, program) {
   const reply = await chat([
-    { role: "system", content: `You grade a companion shown under a chat answer. ${rules.USEFULNESS_RUBRIC}\n\nThe companion is an OpenUI program: Slider, Input, Select, SegmentedControl, Checkbox and Button are controls; Chart, Plot and Svg draw; Text, Title, Card and Table show text; Image and SearchImage show photos. Read it as the page it renders. The language reference at the end says what each component and function does; trust it over your assumptions (for example, which functions take a rate in percent).
-Reply with two lines. Line 1: USEFUL: <one class>. Line 2: one sentence saying what the reader gains or why they gain nothing.
-
-LANGUAGE REFERENCE (for reading the companion only)
-${answers.viewSystemPrompt()}` },
+    { role: "system", content: answers.readerGradePrompt() },
     { role: "user", content: `USER ASKED\n${question.slice(0, 3000)}\n\nANSWER (shown directly above the companion)\n${answer.slice(0, 6000)}\n\nCOMPANION\n${program}` },
   ], "medium");
   const { usefulness, rest } = rules.parseUsefulness(reply.trim());
@@ -143,7 +139,11 @@ async function runCase(testCase) {
     if (decision.kind === "view") {
       const brief = answers.briefFor("", testCase.question, testCase.answer, [], decision);
       const buildStarted = Date.now();
-      const built = await answers.generateView({ key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value });
+      const built = await answers.generateView({
+        key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value,
+        // As in a chat: a view nobody asked for also has to pass a second reader.
+        ...(rules.asksToSee(testCase.question) ? {} : { secondOpinion: { question: testCase.question, answer: testCase.answer } }),
+      });
       row.buildSeconds = Math.round((Date.now() - buildStarted) / 1000);
       if (!built) row.build = { outcome: "invalid" };
       else if ("dropped" in built) row.build = { outcome: "dropped", why: built.dropped, review: built.usefulness };
