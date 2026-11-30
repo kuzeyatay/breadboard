@@ -123,6 +123,34 @@ function PreviewContextMenu({
   );
 }
 
+/**
+ * A download link that says it worked. In the desktop app a download is saved
+ * straight to the Downloads folder with nothing on screen, so a press looked
+ * like it did nothing; the line beside the link is the acknowledgement.
+ */
+function DownloadLink({ href, name, className, children, label, noteClassName }: {
+  href: string; name: string; className: string; children: ReactNode; label?: string; noteClassName?: string;
+}) {
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+  return (
+    <>
+      {saved ? (
+        <span role="status" className={noteClassName ?? "shrink-0 text-xs text-[var(--ink-muted)]"} data-testid="attachment-download-note">
+          Saved to your Downloads folder as {name}
+        </span>
+      ) : null}
+      <a href={href} download={name} className={className} aria-label={label} title={label ? "Download" : undefined} onClick={() => setSaved(true)}>
+        {children}
+      </a>
+    </>
+  );
+}
+
 type Reading =
   | { state: "loading" }
   | { state: "error"; message: string }
@@ -183,13 +211,13 @@ function ReadingError({ message, onRetry, downloadHref, name }: { message: strin
           Try again
         </button>
         {downloadHref ? (
-          <a
+          <DownloadLink
             href={downloadHref}
-            download={name}
+            name={name}
             className="rounded-lg border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-1.5 text-sm text-[var(--ink-heading)] transition hover:border-[var(--botanical)]"
           >
             Download
-          </a>
+          </DownloadLink>
         ) : null}
       </div>
     </div>
@@ -313,13 +341,13 @@ function FileBody({ source }: { source: AttachmentPreviewSource }) {
           {format === "zip" ? "This is an archive" : "This file is not text"}, so it has no preview here.
         </p>
         {source.downloadHref ? (
-          <a
+          <DownloadLink
             href={source.downloadHref}
-            download={source.name}
+            name={source.name}
             className="rounded-lg border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-1.5 text-sm text-[var(--ink-heading)] transition hover:border-[var(--botanical)]"
           >
             Download
-          </a>
+          </DownloadLink>
         ) : null}
       </div>
     );
@@ -508,18 +536,17 @@ export default function AttachmentPreviewDialog({
               </button>
             ) : null}
             {source.downloadHref ? (
-              <a
+              <DownloadLink
                 href={source.downloadHref}
-                download={source.name}
+                name={source.name}
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
-                aria-label={`Download ${source.name}`}
-                title="Download"
+                label={`Download ${source.name}`}
               >
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <path d="M8 2v7.5M5.25 7 8 9.75 10.75 7" />
                   <path d="M3 11.5v1.25c0 .7.55 1.25 1.25 1.25h7.5c.7 0 1.25-.55 1.25-1.25V11.5" />
                 </svg>
-              </a>
+              </DownloadLink>
             ) : null}
             <DialogPrimitive.Close asChild>
               <button

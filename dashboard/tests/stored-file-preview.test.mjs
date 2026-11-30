@@ -160,6 +160,11 @@ test('in a room a shared picture opens in the popup, its card sits on the left, 
   assert.equal(await page.getByText('so it has no preview here').count(), 0);
   const download = page.locator('a[download]').first();
   assert.match(await download.getAttribute('href'), /download=1&name=imaglab\.png$/, 'and downloads under its own name');
+  // Pressing Download says where the file went: the desktop app saves it with nothing else on screen.
+  assert.equal(await page.locator('[data-testid="attachment-download-note"]').count(), 0);
+  await page.evaluate(() => document.querySelector('a[download]').addEventListener('click', event => event.preventDefault()));
+  await download.click();
+  assert.equal(await page.locator('[data-testid="attachment-download-note"]').innerText(), 'Saved to your Downloads folder as imaglab.png');
   if (process.env.STORED_FILE_SCREENSHOT) await page.screenshot({ path: process.env.STORED_FILE_SCREENSHOT });
   assert.deepEqual(errors, []);
 });
