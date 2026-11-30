@@ -18,7 +18,9 @@ import json
 import os
 import queue
 import re
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1563,6 +1565,47 @@ def _sse(frame: Dict[str, Any]) -> bytes:
     return f"data: {json.dumps(frame, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
 
 
+# How often the caller's connection is looked at while nothing is being sent.
+_CLIENT_POLL_SECONDS = 0.5
+
+
+def _caller_socket() -> Any:
+    """The connection of the HTTP request being served, when there is one.
+
+    Read in the request's own thread. Werkzeug's server puts the socket in the
+    WSGI environment; a test client or another server has none, and then the
+    caller is only known to be gone when a write to it fails.
+    """
+    try:
+        from flask import has_request_context, request
+
+        if has_request_context():
+            return request.environ.get("werkzeug.socket")
+    except Exception:  # noqa: BLE001 - no request, no socket
+        pass
+    return None
+
+
+def _caller_gone(connection: Any) -> bool:
+    """Whether the caller has closed (or reset) its side of ``connection``.
+
+    The request has been read in full, so the socket only becomes readable
+    again when the caller hangs up. A stopped turn does exactly that, and
+    while the model is still thinking nothing is written to the caller, so no
+    failed write would reveal it: the CLI kept generating, and billing, for up
+    to 45 seconds after Stop (live 2026-11-30).
+    """
+    if connection is None:
+        return False
+    try:
+        readable, _, _ = select.select([connection], [], [], 0)
+        if not readable:
+            return False
+        return connection.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 def _rest_of_answer(streamed: str, content: str) -> str:
     """What still has to be sent of ``content`` after ``streamed`` went out live.
 
@@ -1591,6 +1634,7 @@ def _live_stream(
     cancel: threading.Event,
     public_model: str,
     include_usage: bool,
+    connection: Any = None,
 ) -> Iterator[bytes]:
     """Relay a CLI call as it happens: answer text as it is written, then the rest.
 
@@ -1618,17 +1662,23 @@ def _live_stream(
     pending = list(first)
     try:
         yield chunk({"role": "assistant"})
+        last_sent = time.monotonic()
         while True:
             if pending:
                 piece = pending.pop(0)
             else:
                 try:
-                    piece = events.get(timeout=_KEEPALIVE_SECONDS)
+                    piece = events.get(timeout=min(_CLIENT_POLL_SECONDS, _KEEPALIVE_SECONDS))
                 except queue.Empty:
                     if done.is_set():
                         break
-                    yield _sse({**base, "choices": []})
+                    if _caller_gone(connection):
+                        return  # the ``finally`` below stops the CLI
+                    if time.monotonic() - last_sent >= _KEEPALIVE_SECONDS:
+                        last_sent = time.monotonic()
+                        yield _sse({**base, "choices": []})
                     continue
+            last_sent = time.monotonic()
             if piece is None:  # the call has finished
                 break
             streamed.append(piece)
@@ -1712,12 +1762,23 @@ def _request_stream(payload: Dict[str, Any], upstream_model: str) -> requests.Re
     # answered exactly as before, so quick refusals — rate limits, sign-in, a
     # bad proxy — still reach dispatch as real HTTP errors it can fall back on.
     first: List[Any] = []
-    try:
-        piece = events.get(timeout=_STREAM_COMMIT_SECONDS)
+    connection = _caller_socket()
+    commit_at = time.monotonic() + _STREAM_COMMIT_SECONDS
+    while True:
+        remaining = commit_at - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            piece = events.get(timeout=min(_CLIENT_POLL_SECONDS, remaining))
+        except queue.Empty:
+            if _caller_gone(connection):
+                # Nobody is waiting for this answer any more: stop paying for it.
+                cancel.set()
+                raise ProviderError("The request was cancelled before Claude Code finished.")
+            continue
         if piece is not None:
             first.append(piece)
-    except queue.Empty:
-        pass
+        break
     if not first and done.is_set():
         error = outcome.get("error")
         if error is not None:
@@ -1730,7 +1791,7 @@ def _request_stream(payload: Dict[str, Any], upstream_model: str) -> requests.Re
     response.headers["Content-Type"] = "text/event-stream"
     response.encoding = "utf-8"
     response.raw = _LiveBody(
-        _live_stream(events, first, done, outcome, cancel, upstream_model, include_usage),
+        _live_stream(events, first, done, outcome, cancel, upstream_model, include_usage, connection),
         on_close=lambda: None if done.is_set() else cancel.set(),
     )
     response.url = "claude-code://local"

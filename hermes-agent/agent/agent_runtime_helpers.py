@@ -3208,17 +3208,30 @@ def _iter_pool_sockets(client: Any):
         http_client = getattr(client, "_client", None)
         if http_client is None:
             return
-        transport = getattr(http_client, "_transport", None)
-        if transport is None:
-            return
-        pool = getattr(transport, "_pool", None)
-        if pool is None:
-            return
-        connections = (
-            getattr(pool, "_connections", None)
-            or getattr(pool, "_pool", None)
-            or []
-        )
+        # Every transport the client can send through, not only its default.
+        # The client Hermes builds mounts plain transports for http:// and
+        # https:// (so env proxy vars cannot override NO_PROXY), and httpx
+        # sends each request through the matching mount: the default transport
+        # then never carries a connection. Looking only there found no socket,
+        # so an interrupt shut nothing down and the provider kept generating —
+        # and billing — after Stop until the answer ended by itself (live
+        # 2026-11-30: ``tcp_force_closed=0`` on every interrupt).
+        transports = [getattr(http_client, "_transport", None)]
+        mounts = getattr(http_client, "_mounts", None)
+        if isinstance(mounts, dict):
+            transports.extend(mounts.values())
+        connections = []
+        seen_pools: set[int] = set()
+        for transport in transports:
+            pool = getattr(transport, "_pool", None)
+            if pool is None or id(pool) in seen_pools:
+                continue
+            seen_pools.add(id(pool))
+            connections.extend(
+                getattr(pool, "_connections", None)
+                or getattr(pool, "_pool", None)
+                or []
+            )
     except Exception:
         return
 

@@ -942,6 +942,65 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
             response.close()
         self.assertTrue(cancelled.wait(5))
 
+    def test_a_caller_that_hangs_up_before_any_text_stops_the_cli_at_once(self) -> None:
+        import socket as socket_module
+
+        server_side, client_side = socket_module.socketpair()
+        cancelled = threading.Event()
+
+        def thinking_cli(*_args, cancel=None, **_kwargs):
+            # Still thinking: no text for a long time.
+            cancel.wait(20)
+            cancelled.set()
+            raise ProviderError("The request was cancelled before Claude Code finished.")
+
+        self.assertFalse(claude_code._caller_gone(server_side))
+        threading.Timer(0.4, client_side.close).start()
+        started = time.monotonic()
+        with (
+            patch.object(claude_code, "_run_cli", side_effect=thinking_cli),
+            patch.object(claude_code, "_caller_socket", return_value=server_side),
+            patch.object(claude_code, "_CLIENT_POLL_SECONDS", 0.1),
+        ):
+            with self.assertRaises(ProviderError) as caught:
+                claude_code.request_chat(_credentials(), {"messages": []}, "claude-opus-5-5", stream=True)
+        self.assertIn("cancelled", str(caught.exception))
+        # Not the 45-second commit wait: within moments of the hang-up.
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(cancelled.wait(5))
+        self.assertTrue(claude_code._caller_gone(server_side))
+        server_side.close()
+        self.assertTrue(claude_code._caller_gone(server_side))
+        self.assertFalse(claude_code._caller_gone(None))
+
+    def test_a_caller_that_hangs_up_mid_answer_is_noticed_without_a_write(self) -> None:
+        import socket as socket_module
+
+        server_side, client_side = socket_module.socketpair()
+        cancelled = threading.Event()
+
+        def slow_cli(*_args, on_text=None, cancel=None, **_kwargs):
+            on_text("First words")
+            cancel.wait(20)
+            cancelled.set()
+            raise ProviderError("The request was cancelled before Claude Code finished.")
+
+        with (
+            patch.object(claude_code, "_run_cli", side_effect=slow_cli),
+            patch.object(claude_code, "_caller_socket", return_value=server_side),
+            patch.object(claude_code, "_CLIENT_POLL_SECONDS", 0.1),
+        ):
+            response = claude_code.request_chat(_credentials(), {"messages": []}, "claude-opus-5-5", stream=True)
+            stream = openai_compatible.relay_stream(response)
+            next(stream)
+            next(stream)
+            client_side.close()
+            # The relay simply ends; it is the hang-up, not a failed write, that stops the CLI.
+            rest = list(stream)
+        self.assertTrue(cancelled.wait(5))
+        self.assertNotIn(b"[DONE]", b"".join(rest))
+        server_side.close()
+
     def test_a_late_failure_is_reported_inside_the_stream(self) -> None:
         def failing_cli(*_args, **_kwargs):
             time.sleep(0.3)
