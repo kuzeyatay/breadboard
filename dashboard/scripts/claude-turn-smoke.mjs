@@ -105,10 +105,19 @@ try {
   fs.writeFileSync(path.join(home, "config.yaml"), [
     "model:", `  default: ${JSON.stringify(model)}`, "  provider: custom", `  base_url: ${modelBase}`, "  context_length: 256000",
     "plugins:", "  enabled: [breadboard]",
-    "toolsets: [breadboard]", "auxiliary:", "  title_generation:", "    enabled: false",
-    "compression:", "  threshold_tokens: 120000",
+    // The same tool sets and always-visible tools the desktop app generates
+    // (native/runtime-core/src/service_environment.rs), so the request this
+    // check measures is the size a real chat sends.
+    "toolsets: [breadboard, web, computer_use]",
+    "web:", "  search_backend: ddgs", "  extract_backend: fetch",
+    "auxiliary:", "  title_generation:", "    enabled: false",
+    "compression:", "  protect_first_n: 0", "  threshold_tokens: 120000",
     "memory:", "  memory_enabled: false", "  user_profile_enabled: false",
-    "tools:", "  tool_search:", "    enabled: on", "",
+    "tools:", "  tool_search:", "    enabled: on", "    always_visible:",
+    ...["garden_list", "garden_search", "garden_get_page", "garden_get_source_excerpt", "document_skill_read",
+      "chat_search", "browser_terminal", "weather_forecast", "garden_get_source_figure", "skill_open",
+      "terminal_execute_command", "artifact_import", "mcp_call"].map(name => `      - ${name}`),
+    "agent:", "  coding_context: off", "  tool_use_enforcement: false", "  api_max_retries: 3", "  image_input_mode: native", "",
   ].join("\n"));
   await startHermes(home, port, modelBase);
   step("Hermes ready; importing the actual Breadboard turn pipeline.");
