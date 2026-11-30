@@ -148,6 +148,15 @@ function uniqueSources(chunks: readonly RetrievalChunk[]): TerminalGardenSource[
   return [...sources.values()];
 }
 
+/** The work's result if it arrives within the time, otherwise the fallback; the work itself is left to finish unobserved. */
+export function withinTime<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 /** The longest a turn waits for the cross-Garden bridge, counted from the start of grounding. */
 export const GARDEN_BRIDGE_WAIT_MS = 10_000;
 
@@ -225,11 +234,7 @@ export async function retrieveTerminalGardenGrounding(input: {
   // 2026-11-30, with the provider's quota used up, it held two turns for 32
   // and 39 seconds before the answering model was even called, and the reader
   // stopped a turn that showed nothing. Late results are simply left out.
-  let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
-  const bridged = Promise.race([
-    bridgeWork,
-    new Promise<BridgeOutcome>((resolve) => { bridgeTimer = setTimeout(() => resolve({ context: "", candidates: [] }), GARDEN_BRIDGE_WAIT_MS); }),
-  ]).finally(() => clearTimeout(bridgeTimer));
+  const bridged = withinTime(bridgeWork, GARDEN_BRIDGE_WAIT_MS, { context: "", candidates: [] });
   if (!ground || authorized.length === 0) {
     const bridgeResult = await bridged;
     return { attempted: strict, sources: [], context: bridgeResult.context, connections: bridgeResult.candidates };
