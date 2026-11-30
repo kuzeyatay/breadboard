@@ -132,7 +132,18 @@ def check_tool():
 
 def check_stop():
     before = claude_processes()
-    result = stream(f"({RUN}) Write a 3000-word history of the transistor.", tools=False, stop_after=3)
+    # The check only means something if the stream was cut while the answer
+    # was still being written. A reply that arrives whole in one burst (the
+    # model wrote it straight into the structured answer) finishes on its own,
+    # so ask again, up to three times, until one is caught mid-answer.
+    for attempt in range(3):
+        result = stream(
+            f"({RUN}-{attempt}) Write a 3000-word history of the transistor, as plain prose.", stop_after=3
+        )
+        if result["finish"] is None:
+            break
+    else:
+        return False, {"error": "no answer was still being written when the stream was closed"}
     stopped_at = time.monotonic()
     remaining = None
     while time.monotonic() - stopped_at < 30:
