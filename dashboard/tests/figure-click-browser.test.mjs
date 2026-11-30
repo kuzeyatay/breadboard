@@ -48,7 +48,8 @@ test('a found picture is large, enlarges on click, and its caption opens its sou
   await page.goto('http://localhost:53160/');
   await page.addStyleTag({content: `${css}\n${libraryCss}`});
   // The one figure from the reader's own document, as the app attaches it.
-  await page.evaluate(program => { window.__program = program; }, photosProgram([
+  // Saved the old way (one picture in a 360 px carousel): answers already in a chat get the full size too.
+  await page.evaluate(program => { window.__program = program.replace('strip = Col([p0])', 'strip = Carousel([p0], 360)'); }, photosProgram([
     {name: 'Magnetic field lines around two parallel current loops', url: '/em-1/assets/loops.png', source: '5EPA0-2020-01-resit.pdf · EM 1', href: '/garden/em-1?note=sources%2Fresit', from: 'garden'},
   ]));
   await page.addScriptTag({content: script});
@@ -57,6 +58,9 @@ test('a found picture is large, enlarges on click, and its caption opens its sou
   await expect(figure).toHaveCount(1);
   // Big enough to read without opening it: it used to be 360 px wide.
   await expect.poll(async () => Math.round((await figure.boundingBox()).width)).toBeGreaterThanOrEqual(500);
+  // Centred in the answer, not pushed to the left edge.
+  const [box, column] = [await figure.boundingBox(), await page.locator('main').boundingBox()];
+  assert.ok(Math.abs((box.x + box.width / 2) - (column.x + column.width / 2)) <= 2, 'the picture is centred');
 
   // The words under it open the page it came from, in this app.
   const link = figure.getByRole('link');

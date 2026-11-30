@@ -142,12 +142,22 @@ function useFullRoundCorners(ref: RefObject<HTMLElement | null>, active: boolean
   }, [ref, active]);
 }
 
+/**
+ * A strip saved before single pictures got their full size put its one
+ * picture in a 360 px carousel. Answers already in a chat are shown the way
+ * new ones are.
+ */
+export function fullSizeSinglePicture(program: string): string {
+  if (!program.startsWith("root = Col([strip])")) return program;
+  return program.replace(/^strip = Carousel\(\[p0\], \d+\)$/m, "strip = Col([p0])");
+}
+
 function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
   const theme = usePageTheme();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [errors, setErrors] = useState<OpenUIError[]>([]);
   const [notice, setNotice] = useState("");
-  const program = useMemo(() => liftComputedState(resource.data.program), [resource.data.program]);
+  const program = useMemo(() => liftComputedState(fullSizeSinglePicture(resource.data.program)), [resource.data.program]);
   // A card being generated right now is on screen already; mount it at once.
   const ready = useNearViewport(rootRef, streaming);
   useFullRoundCorners(rootRef, ready);

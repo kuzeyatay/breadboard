@@ -23,7 +23,10 @@
 }
 
 /* Breadboard: Figure, a found picture with its caption and where it is from. */
-.bb-figure { margin: 0; min-width: 0; width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+/* A picture on its own sits in the middle of the answer, with its caption centred under it. */
+.bb-figure { margin: 0 auto; min-width: 0; width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 6px; }
+.bb-figure > figcaption { text-align: center; }
+.bb-figure .bb-figure-link { align-items: center; }
 .bb-figure-enlarge { appearance: none; border: 0; padding: 0; cursor: zoom-in; }
 .bb-figure-enlarge:focus-visible { outline: 2px solid var(--iui-focus); outline-offset: 2px; }
 .bb-figure-link { display: flex; flex-direction: column; gap: 1px; min-width: 0; color: inherit; text-decoration: none; border-radius: 4px; }
