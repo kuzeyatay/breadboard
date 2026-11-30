@@ -58,6 +58,20 @@ export const PlotPoint = defineComponent({
   component: () => null,
 });
 
+export const PlotCircle = defineComponent({
+  name: "PlotCircle",
+  props: z.object({ x: z.number(), y: z.number(), r: z.number(), label: z.string().optional(), color, dashed: z.boolean().optional() }),
+  description: "A circle on a Plot with centre (x, y) and radius r, in the plot's own units: an orbit, a field line around a wire, a wavefront, a range.",
+  component: () => null,
+});
+
+export const PlotCurve = defineComponent({
+  name: "PlotCurve",
+  props: z.object({ points: z.array(z.array(z.number())), label: z.string().optional(), color, dashed: z.boolean().optional() }),
+  description: "A smooth-looking curve on a Plot through the given [x, y] points, in order: the graph of a function, a trajectory, a wave. Compute the points with @Each over @Range.",
+  component: () => null,
+});
+
 type Element = { type?: string; typeName?: string; partial?: boolean; props?: Record<string, unknown> } | null;
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -87,17 +101,26 @@ function itemsOf(children: unknown): PlotItem[] {
         return finite(props.x) && finite(props.y)
           ? [{ kind: "point", x: props.x, y: props.y, label, color: tone, hollow: props.hollow === true }]
           : [];
+      case "PlotCircle":
+        return finite(props.x) && finite(props.y) && finite(props.r) && props.r !== 0
+          ? [{ kind: "circle", x: props.x, y: props.y, r: props.r, label, color: tone, dashed: props.dashed === true }]
+          : [];
+      case "PlotCurve": {
+        const points = (Array.isArray(props.points) ? props.points : []).flatMap((point): Array<[number, number]> =>
+          Array.isArray(point) && finite(point[0]) && finite(point[1]) ? [[point[0], point[1]]] : []);
+        return points.length >= 2 ? [{ kind: "curve", points, label, color: tone, dashed: props.dashed === true }] : [];
+      }
       default:
         return [];
     }
   });
 }
 
-interface PlotProps { children?: unknown; xMin?: number; xMax?: number; yMin?: number; yMax?: number; xLabel?: string; yLabel?: string; label?: string }
+interface PlotProps { children?: unknown; xMin?: number; xMax?: number; yMin?: number; yMax?: number; xLabel?: string; yLabel?: string; label?: string; stretch?: boolean }
 
 function PlotFigure({ props }: { props: PlotProps }) {
   const clip = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const g = geometry(itemsOf(props.children), { xMin: props.xMin, xMax: props.xMax, yMin: props.yMin, yMax: props.yMax });
+  const g = geometry(itemsOf(props.children), { xMin: props.xMin, xMax: props.xMax, yMin: props.yMin, yMax: props.yMax, stretch: props.stretch, xLabel: props.xLabel, yLabel: props.yLabel });
   const title = typeof props.label === "string" ? props.label.trim() : "";
   return (
     <svg
@@ -130,6 +153,12 @@ function PlotFigure({ props }: { props: PlotProps }) {
             return <line key={index} x1={shape.x1} y1={shape.y1} x2={shape.x2} y2={shape.y2} stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeDasharray={shape.dashed ? "6 5" : undefined} />;
           }
           if (shape.kind === "head") return <polygon key={index} points={shape.points} fill={stroke} />;
+          if (shape.kind === "ring") {
+            return <ellipse key={index} cx={shape.cx} cy={shape.cy} rx={shape.rx} ry={shape.ry} fill="none" stroke={stroke} strokeWidth={2.4} strokeDasharray={shape.dashed ? "6 5" : undefined} />;
+          }
+          if (shape.kind === "path") {
+            return <polyline key={index} points={shape.points} fill="none" stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={shape.dashed ? "6 5" : undefined} />;
+          }
           return <circle key={index} cx={shape.cx} cy={shape.cy} r={4.2} fill={shape.hollow ? "var(--openui-intelligent-canvas, #fff)" : stroke} stroke={stroke} strokeWidth={2} />;
         })}
       </g>
@@ -144,7 +173,7 @@ function PlotFigure({ props }: { props: PlotProps }) {
 export const Plot = defineComponent({
   name: "Plot",
   props: z.object({
-    children: z.array(z.union([PlotLine.ref, PlotSegment.ref, PlotVector.ref, PlotPoint.ref])),
+    children: z.array(z.union([PlotLine.ref, PlotSegment.ref, PlotVector.ref, PlotPoint.ref, PlotCircle.ref, PlotCurve.ref])),
     xMin: z.number().optional(),
     xMax: z.number().optional(),
     yMin: z.number().optional(),
@@ -152,6 +181,7 @@ export const Plot = defineComponent({
     xLabel: z.string().optional(),
     yLabel: z.string().optional(),
     label: z.string().optional(),
+    stretch: z.boolean().optional(),
   }),
   description:
     "A coordinate plane in the reader's own units (default −5 to 5 on both axes) with axes, grid and ticks drawn for you. Its children are stated as mathematics, never pixels, and take expressions, so controls move them. Use it for anything that lives in a plane: lines, boundaries, vectors, points, distances.",

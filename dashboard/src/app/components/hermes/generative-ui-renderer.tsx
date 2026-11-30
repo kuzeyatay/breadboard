@@ -15,6 +15,7 @@ import {
   type GenerativeUiAction,
   type GenerativeUiResource,
 } from "@/lib/generative-ui/contracts.ts";
+import { mergeProductCarousels } from "@/lib/generative-ui/product-merge.ts";
 
 interface Props {
   resources: GenerativeUiResource[];
@@ -27,6 +28,11 @@ interface Props {
     resourceId: string;
     productIds: readonly string[];
   } | null;
+  /**
+   * Draw only the product row, or everything but it. A surface that puts the
+   * products above the answer's text and the rest below renders this twice.
+   */
+  only?: "products" | "rest";
 }
 /** The only component registry. Resource payloads never choose an import. */
 function GenerativeUiRenderer({
@@ -36,8 +42,11 @@ function GenerativeUiRenderer({
   onAction,
   onFollowUp,
   activeProductComparison = null,
+  only,
 }: Props) {
-  return resources.map((resource) => {
+  // The products of one answer are one row, however many searches found them.
+  const { resources: shown, mergedIds } = mergeProductCarousels(resources);
+  return shown.filter((resource) => !only || (resource.renderer === "product-carousel") === (only === "products")).map((resource) => {
     switch (resource.renderer) {
       case "spotify-playlist-card":
         return (
@@ -67,7 +76,7 @@ function GenerativeUiRenderer({
             resource={resource}
             onAction={onAction}
             activeCompareProductIds={
-              activeProductComparison?.resourceId === resource.id
+              activeProductComparison && (mergedIds.get(resource.id) ?? [resource.id]).includes(activeProductComparison.resourceId)
                 ? activeProductComparison.productIds
                 : []
             }

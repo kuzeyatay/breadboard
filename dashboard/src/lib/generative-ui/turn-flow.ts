@@ -7,7 +7,7 @@ import type { PresentedArtifact } from "../hermes/artifact-types.ts";
 
 export interface InteractiveAnswerSnapshot {
   status: "routing" | "waiting" | "generating" | "ready" | "none" | "failed" | "unknown";
-  kind?: "view" | "gadget";
+  kind?: "view" | "gadget" | "photos";
   partial?: string;
   resource?: OpenUiAnswerResource;
   artifactId?: string;
@@ -65,10 +65,14 @@ export function interactiveAnswerActivity(
   // "unknown": the server never heard of this turn (an older one, or another
   // process); polling gives up on it, so it must not hold the row open.
   if (!snapshot || !answerComplete || settled(snapshot) || snapshot.status === "unknown") return null;
+  // A companion being made without a kind is one that was not announced: it
+  // may be withheld, so the row does not say anything is coming.
+  if (!snapshot.kind && snapshot.status !== "routing") return null;
   const label =
     snapshot.status === "routing" || !snapshot.kind ? "Thinking"
-      : snapshot.kind === "gadget" ? "Building a gadget…"
-        : snapshot.status === "generating" || snapshot.status === "waiting" ? "Building an interactive view…"
+      : snapshot.kind === "gadget" ? "Building a gadget"
+        : snapshot.kind === "photos" ? "Finding photos"
+        : snapshot.status === "generating" || snapshot.status === "waiting" ? "Building an interactive view"
           : null;
   if (!label) return null;
   return {

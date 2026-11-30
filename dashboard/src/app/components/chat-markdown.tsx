@@ -1,5 +1,6 @@
 'use client';
 
+import { isRuntimeHandleBlock } from '@/lib/chat-runtime-blocks';
 import {
   isValidElement,
   memo,
@@ -228,6 +229,11 @@ function MarkdownPre({ children, node, ...props }: MarkdownPreProps) {
   if (language === 'weather-results') {
     return <ChatWeatherResults code={getTextContent(children)} />;
   }
+  // The agent sometimes leaves the handle of a visual it built in its answer
+  // (```breadboard-visual {"artifactId":"art_…"}). Nothing in a chat runs such
+  // a block: the visual itself is shown under the answer as its artifact, and
+  // the handle was appearing above it as a code box of raw JSON.
+  if (isRuntimeHandleBlock(language, getTextContent(children))) return null;
   return (
     <CodeBlock node={node} {...props}>
       {children}

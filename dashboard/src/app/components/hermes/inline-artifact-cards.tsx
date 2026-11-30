@@ -1,5 +1,7 @@
 "use client";
 
+import { stillBuilding } from "@/lib/hermes/artifact-building";
+import CompanionPlaceholder from "./companion-placeholder";
 import {
   createContext,
   Fragment,
@@ -629,7 +631,7 @@ function ArtifactCardList({
   thinking,
 }: Pick<Props, "ownerMessageId" | "includeUnassigned" | "thinking">) {
   const context = useContext(ArtifactCardsContext);
-  if (!context || thinking) return null;
+  if (!context) return null;
   const artifacts = ownerMessageId === undefined
     ? context.artifacts
     : context.artifacts.filter(
@@ -638,10 +640,16 @@ function ArtifactCardList({
       );
   // In-progress and failed artifacts are represented by the response activity
   // UI. A file card appears only when there is a generated artifact to open.
-  const visibleArtifacts = artifacts.filter(
+  const visibleArtifacts = thinking ? [] : artifacts.filter(
     (artifact) => artifact.status === "ready",
   );
-  if (visibleArtifacts.length === 0) return null;
+  // An interactive visualizer takes a while to build. Its place is held from
+  // the moment it exists, also while the answer is still being written, so the
+  // answer does not look finished and then grow a visual a minute later.
+  const buildingVisualizers = artifacts.filter(
+    (artifact) => stillBuilding(artifact) && shouldRenderInteractiveVisualizerInline(artifact),
+  );
+  if (visibleArtifacts.length === 0 && buildingVisualizers.length === 0) return null;
 
   return (
     <section
@@ -654,6 +662,7 @@ function ArtifactCardList({
             : "Files created by this response"
       }
     >
+      {buildingVisualizers.map((artifact) => <CompanionPlaceholder key={`building:${artifactReplyKey(artifact)}`} kind="visualizer" />)}
       {visibleArtifacts.map((artifact) => {
         if (artifact.kind === "video" && artifact.previewAvailable) {
           return <InlineVideoArtifact key={artifactReplyKey(artifact)} artifact={artifact} context={context} />;

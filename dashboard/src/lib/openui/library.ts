@@ -7,10 +7,13 @@ import "./components/theme.css";
 import "./components/components.css";
 import "./components/map/map.css";
 import { MapMarker, MapView } from "./components/map/map";
-import { Plot, PlotLine, PlotPoint, PlotSegment, PlotVector } from "./components/plot";
+import { Plot, PlotCircle, PlotCurve, PlotLine, PlotPoint, PlotSegment, PlotVector } from "./components/plot";
+import { Figure } from "./components/figure";
 import { SearchImage } from "./components/search-image";
+import { mathFunctions } from "./math-functions";
 
 export const openUiLibrary = intelligentUiLibrary.extend({
-  components: { add: [SearchImage, MapView, MapMarker, Plot, PlotLine, PlotSegment, PlotVector, PlotPoint] },
+  components: { add: [SearchImage, Figure, MapView, MapMarker, Plot, PlotLine, PlotSegment, PlotVector, PlotPoint, PlotCircle, PlotCurve] },
+  functions: { add: mathFunctions },
   actions: { add: actions },
 });

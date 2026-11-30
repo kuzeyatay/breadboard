@@ -26,8 +26,8 @@ test("a saved answer is done even while the run state still says running", () =>
 test("a companion on its way keeps the row live; a settled or unknown one does not", () => {
   const at = saved.responseCompletedAt;
   assert.equal(flow.interactiveAnswerActivity({ status: "routing" }, true, at)?.label, "Thinking");
-  assert.equal(flow.interactiveAnswerActivity({ status: "waiting", kind: "view" }, true, at)?.label, "Building an interactive view…");
-  assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "gadget" }, true, at)?.label, "Building a gadget…");
+  assert.equal(flow.interactiveAnswerActivity({ status: "waiting", kind: "view" }, true, at)?.label, "Building an interactive view");
+  assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "gadget" }, true, at)?.label, "Building a gadget");
   assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "view" }, false, at), null, "not before the answer is in");
   for (const status of ["ready", "none", "failed", "unknown"]) {
     assert.equal(flow.interactiveAnswerActivity({ status }, true, at), null, status);
@@ -47,4 +47,12 @@ test("both chat surfaces use the shared turn flow, not their own copies", () => 
   // Held while the router is still choosing too: live QA saw the action row
   // flash in under "Thinking" and vanish when the view started building.
   assert.match(source("app/components/hermes/interactive-answer-watcher.tsx"), /building: Boolean\(activity\) \}/);
+});
+
+test("a companion that was not announced does not hold the thinking row open", () => {
+  const at = "2026-11-30T10:00:00.000Z";
+  // Being made without a kind: it may be withheld, so nothing is said to be coming.
+  assert.equal(flow.interactiveAnswerActivity({ status: "generating" }, true, at), null);
+  assert.equal(flow.interactiveAnswerActivity({ status: "waiting" }, true, at), null);
+  assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "view" }, true, at)?.label, "Building an interactive view");
 });

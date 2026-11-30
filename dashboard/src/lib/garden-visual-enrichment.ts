@@ -100,7 +100,24 @@ export async function describeGardenImageOnce(input: {
 }
 
 /** Resume from per-image receipts; a provider failure never discards the imported source. */
+/**
+ * Describes a newly added source's visuals, then asks for the Garden's figure
+ * index to be rebuilt, so a question asked right after an upload can already
+ * be answered with the new document's figures. The rebuild runs on its own:
+ * it never delays or fails the upload, and the index's content signature
+ * catches the change anyway if this process ends first.
+ */
 export async function enrichGardenSourceVisuals(input: VisualEnrichmentInput) {
+  try {
+    return await describeSourceVisuals(input);
+  } finally {
+    void import("./generative-ui/garden-figure-index.ts")
+      .then((index) => index.refreshGardenFigures({ contentPath: input.contentPath, garden: { slug: input.gardenSlug, name: input.gardenSlug } }))
+      .catch(() => undefined);
+  }
+}
+
+async function describeSourceVisuals(input: VisualEnrichmentInput) {
   return withGardenSystemPromptContext(input.gardenSlug, async () => {
   const result = { total: 0, described: 0, existing: 0, unavailable: 0, pending: 0, serviceUnavailable: false, warnings: [] as string[] };
   try {

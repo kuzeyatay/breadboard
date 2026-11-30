@@ -17,6 +17,9 @@ interface Props {
 
 function ProductImage({ product }: { product: ProductSearchItem }) {
   const [failedUrl, setFailedUrl] = useState<string>();
+  // A product with no picture is a card of text. The empty "Image
+  // unavailable" box doubled the card's height to say nothing.
+  if (!product.imageUrl || product.imageUrl === failedUrl) return null;
   return (
     <div className={styles.imageWell}>
       {product.imageUrl && product.imageUrl !== failedUrl ? (

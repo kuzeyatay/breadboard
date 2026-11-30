@@ -1,0 +1,623 @@
+[
+  {
+    "id": "real-29333008",
+    "source": "real chat",
+    "question": "what is that dotted line?",
+    "answer": "The thicker dashed line is the **decision boundary**. It’s where the blue weighted-sum plane meets the fixed gray threshold plane, so \\(w_1x_1+w_2x_2=1\\) along that line. A point on the line or above the gray plane gives output 1; a point below the gray plane gives output 0.\n\nThe short vertical dotted lines show how far each input’s weighted sum is above or below the threshold.",
+    "expect": [
+      "none"
+    ],
+    "note": "asks what a line in an existing picture is"
+  },
+  {
+    "id": "real-29333203",
+    "source": "real chat",
+    "question": "is that a hyperplane?",
+    "answer": "Yes. The dashed line, viewed in the two-dimensional input space \\((x_1,x_2)\\), is a **hyperplane**. A hyperplane has one dimension fewer than its ambient space, so in 2D it’s a line. Here its equation is \\(w_1x_1+w_2x_2=1\\).\n\nIn the 3D plot, the dashed line is the intersection of the two planes. The planes themselves are hyperplanes in 3D; the line is a hyperplane in the 2D input space.",
+    "expect": [
+      "none"
+    ],
+    "note": "yes/no definition question"
+  },
+  {
+    "id": "real-29333499",
+    "source": "real chat",
+    "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+    "answer": "Right. An **epoch** counts one full pass through the training examples, not a fixed number of seconds.\n\nIn your OR demo, each click of **Step** shows both models one example. Four clicks make one epoch, whether you click quickly or pause between them.",
+    "expect": [
+      "none"
+    ],
+    "note": "definition check; the real view was a click counter"
+  },
+  {
+    "id": "real-29333521",
+    "source": "real chat",
+    "question": "explain this connection more deeply",
+    "answer": "The normal equations tell you where the LMS corrections **balance**. Compute the correction for every example at the same weights, add them up, and set the sum to zero. LMS uses those same corrections one at a time.\n\nFor your OR gate, write the raw score as \\(c+w_1u+w_2v\\), where \\(c\\) is the bias and \\(u,v\\) are the two inputs. Stack the four examples in the order \\((0,0),(0,1),(1,0),(1,1)\\):\n\\[\nA=\\begin{bmatrix}\n1&0&0\\\\\n1&0&1\\\\\n1&1&0\\\\\n1&1&1\n\\end{bmatrix},\n\\qquad\n\\vec x=\\begin{bmatrix}c\\\\w_1\\\\w_2\\end{bmatrix},\n\\qquad\n\\vec b=\\begin{bmatrix}0\\\\1\\\\1\\\\1\\end{bmatrix}.\n\\]\nEach row \\(\\vec a_i^T=[1,u_i,v_i]\\) produces one score \\(\\vec a_i^T\\vec x\\). So \\(A\\vec x\\) gives all four scores, and \\(\\vec b-A\\vec x\\) gives all four errors, called the *residual*.\n\nOn example \\(i\\), LMS takes the error \\(e_i=b_i-\\vec a_i^T\\vec x\\) and updates the parameters by\n\\[\n\\Delta\\vec x=\\eta e_i\\vec a_i,\n\\]\nwhere \\(\\eta\\) is the learning rate. This is a step downhill on that example’s squared error: the gradient of \\(\\tfrac12 e_i^2\\) is \\(-e_i\\vec a_i\\). In your demo, the first \\((1,1)\\) example has error \\(1-0.625=0.375\\). Its row is \\([1,1,1]\\), so LMS adds \\(0.375\\eta\\) to the bias and to each weight. On a row where an input is zero, changing its weight would have no effect on that score, so LMS leaves that weight alone.\n\nNow hold the weights fixed and add the four correction directions before taking any step. The sum is \\(\\sum_i e_i\\vec a_i=A^T(\\vec b-A\\vec x)\\). Setting it to zero gives\n\\[\nA^T(\\vec b-A\\vec x_*)=0\n\\qquad\\Longleftrightarrow\\qquad\nA^TA\\vec x_*=A^T\\vec b.\n\\]\nThat’s the equation in your Math 1 Garden’s [1.91 Least Squares Problems and Normal Equations](/garden/math-1?note=Concepts%2F1.%20linear-algebra-foundations-linear-equations-matrices-vector-spaces-and-system-solutions%2Fleast-squares-problems-and-normal-equations). Each column of \\(A\\) shows how the scores move when you change one parameter. At the best fit, the residual is perpendicular to every one of those directions. Any change you can make to the scores moves at right angles to the remaining error, so by Pythagoras it can only increase the squared distance to the targets. That’s why \\(A\\vec x_*\\) is called the *projection*: it’s the closest score vector the model can produce.\n\nFor OR, the best fit has \\(c=\\tfrac14\\) and \\(w_1=w_2=\\tfrac12\\). The scores are \\((0.25,0.75,0.75,1.25)\\), so the errors are \\((-0.25,+0.25,+0.25,-0.25)\\). All four errors cancel for the bias. For each weight, the two errors on row",
+    "expect": [
+      "none"
+    ],
+    "note": "asks for a deeper explanation in words"
+  },
+  {
+    "id": "real-29333535",
+    "source": "real chat",
+    "question": "whats the deal with coorelation stuff?",
+    "answer": "“Average relationships” means **correlations** here. In the voltage example, the question is: *When the current reading is above its usual level, does the next reading tend to be above its usual level too?* If so, the current reading gives you a clue about the next one. A negative correlation can also help: it means the readings tend to move in opposite directions.\n\nThe calculation is simple. For readings centered around zero, multiply the current reading by the next reading, then average those products over many pairs:\n\n$$\nR[1]=\\operatorname{average}_n\\!\\big[x[n]\\,x[n+1]\\big].\n$$\n\nSame-sign pairs give positive products; opposite-sign pairs give negative ones. This is **autocorrelation at lag 1**: you’re comparing a signal with itself one sample apart.\n\nWiener uses those averages to answer two questions: **How does each input relate to the next reading? And how much do the inputs tell us about the same thing?** If the current and previous readings are nearly identical, both may predict the next reading well, but the older one may add little once you know the current one. Wiener solves for the two weights together to account for that overlap.\n\nLMS gets at the same idea one prediction at a time. If a positive input keeps coinciding with a prediction that’s too low, LMS tends to raise that input’s weight. At the best fixed weights, the remaining error has zero average product with each input. That means there’s no consistent direction left to nudge either weight.\n\nYour Communication 1 Garden’s [Week 1 material coverage and whats not covered in the reader](/garden/communication-1?note=mostly-no-the-items-i-said-were-not-covered-are-generally-not-in-the-week-1-lecture-transcripts-except-as-brief-motiva-1777213724526) points to [Autocorrelation and Power Spectral Density Relation](/garden/communication-1?note=autocorrelation-and-power-spectral-density-relation). The reader uses the same multiply-and-average operation with a time delay $\\tau$; here, lag 1 means that delay is one sampling interval.",
+    "expect": [
+      "none"
+    ],
+    "note": "asks what a concept is about"
+  },
+  {
+    "id": "real-29333549",
+    "source": "real chat",
+    "question": "why squared werror instead of normal error? or norm of the error",
+    "answer": "LMS squares the error because a miss in either direction should count, and because squaring gives a weight correction that shrinks as the prediction improves.\n\nIf you minimize the **signed error** \\(e=\\text{actual}-\\text{prediction}\\), an overshoot looks better than a perfect prediction: \\(-1\\) is smaller than \\(0\\). And if you average signed errors, a \\(+1\\) V miss and a \\(-1\\) V miss cancel.\n\nFor **one reading**, the norm is \\(|e|\\). That’s a valid loss, but its slope is \\(+1\\) or \\(-1\\) on either side of zero. The slope of \\(\\tfrac12 e^2\\) is \\(e\\) itself. So in the voltage example, when the error drops from \\(1\\) V to \\(0.5\\) V, the LMS correction is half as large for the same inputs. An absolute-error update would still take the same size step at a fixed learning rate.\n\nFor **a whole set of readings**, your Math 1 page [1.91 Least Squares Problems and Normal Equations](/garden/math-1?note=Concepts%2F1.%20linear-algebra-foundations-linear-equations-matrices-vector-spaces-and-system-solutions%2Fleast-squares-problems-and-normal-equations) starts with exactly the Euclidean norm you’re suggesting. Stack the voltage errors into a vector: minimizing its norm \\(\\sqrt{\\sum_k e_k^2}\\) gives the same best weights as minimizing \\(\\sum_k e_k^2\\), because the square root preserves the order. Adding up the individual absolute errors, \\(\\sum_k |e_k|\\), is a different choice that gives large misses less influence.",
+    "expect": [
+      "none"
+    ],
+    "note": "a why question"
+  },
+  {
+    "id": "real-29333719",
+    "source": "real chat",
+    "question": "how do i take a note of this? what do i write in my notebook?",
+    "answer": "I’d write this in your notebook:\n\n**Why the perceptron updates the bias**\n\nThe bias \\(b\\) is like a weight on an extra input that is always \\(1\\). For the input \\((0,1)\\), the score is \\(w_2+b\\). Changing \\(w_2\\) or \\(b\\) by the same amount has the same effect on this score, so the standard perceptron update changes both by the same amount. It leaves \\(w_1\\) alone because its input is \\(0\\).\n\n**The difference shows up on other inputs.** At \\((0,0)\\), the score is just \\(b\\). Changing \\(w_2\\) leaves that score alone; changing \\(b\\) moves it. So if I specifically want to fix \\((0,1)\\) while keeping the score of \\((0,0)\\) unchanged, I can adjust \\(w_2\\) alone. The standard rule bases each update on the example it just got wrong.",
+    "expect": [
+      "none"
+    ],
+    "note": "asks how to write notes"
+  },
+  {
+    "id": "real-29333776",
+    "source": "real chat",
+    "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+    "answer": "When you add many independent features and keep the same number of points, the nearest neighbour can get farther away while the farthest becomes only a little farther *in percentage terms*. Picture yourself at the centre of a cloud of points. If the points are all roughly the same distance from you, they sit in something like a shell around you. They can still be spread out in very different directions, because the shell describes how far they are from you, not how far they are from one another.\n\nTo see why those distances bunch together, imagine that each feature is a bit, a value that is either 0 or 1. Your point has a 0 in every position. Make each other point by flipping a fair coin for each position, so it has a one-in-two chance of differing from you there. With one bit, a point differs in either none or all of its positions. With 1,000 bits, you'd expect about 500 differences because each flip has a one-in-two chance of producing a 1. A point might differ in 470 or 530 positions, but getting only 10 differences would take extraordinary luck. Across many independent flips, an unusually high or low *fraction* of differences is harder to get.\n\nThe number of positions that differ is called the Hamming distance, as described in [27.33 Hamming Weight and Hamming Distance](/garden/telecom-1?note=Concepts%2F27.%20digital-and-analog-communication-systems-eighth-edition%2Fhamming-weight-and-hamming-distance) in your Telecom 1 Garden. To get ordinary straight-line distance, square the difference in each position, add those squares, and take the square root. Each match adds 0 to the sum, and each mismatch adds 1, so 470 and 530 mismatches give distances of about 21.7 and 23.0. If those were your nearest and farthest neighbours, the gap would be about 1.3, or about 6% of the nearer distance.\n\nIn the box example, a point had to pass a separate check on every feature. Straight-line distance adds the squared differences instead, so a point can differ more on some features and still be close if the other differences are small enough. But with many independent features and a fixed number of points to choose from, even the closest point in the coin-flip example will usually differ from you in a fairly ordinary fraction of positions. It wins by a smaller percentage even though it can be farther away than the closest point was with fewer features.",
+    "expect": [
+      "view"
+    ],
+    "note": "says they cannot picture a distance changing"
+  },
+  {
+    "id": "real-29333778",
+    "source": "real chat",
+    "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+    "answer": "To get 10 of your 1,000 points inside the box on average, make it **1% as wide as each feature’s range in 1 dimension, 63.1% in 10 dimensions, and 95.5% in 100 dimensions**. This assumes each feature is evenly spread from 0 to 1, the features are independent (knowing one value tells you nothing about the others), and the box has the same width along every feature. Since 10 out of 1,000 is 1%, you want each point to have a 1% chance of falling inside.\n\nPicture 100 rulers side by side, one for each feature. On each ruler, shade the middle 95.5%, leaving just 2.25% unshaded at each end. A point has one mark on each ruler, and it’s inside the box only if all 100 marks land in the shaded parts. Passing one ruler’s check doesn’t change the chance of passing the next because the features are independent. So you multiply the chance of passing one check 100 times: $0.955^{100}\\approx 0.01$.\n\nTo get the width, let $w$ be the fraction of each feature’s range that the box covers and $d$ be the number of features. Each check keeps a fraction $w$ on average of the points that passed the previous checks, so $d$ checks keep a fraction $w^d$ on average. You want $w^d=10/1000=0.01$, so taking the $d$th root gives $w=0.01^{1/d}$. Substituting 1, 10, and 100 for $d$ gives the three widths above.\n\nYour EM 1 Garden’s [Points, Components, and Vector Fields in Rectangular Coordinates](/garden/electromagnetism-1?note=notes%2Fpoints-components-and-vector-fields-in-rectangular-coordinates-1790162202595) shows the same multiplication for a 3D box: its volume is $dx\\,dy\\,dz$, where $dx$, $dy$, and $dz$ are the widths along its three axes. Here each feature is an axis, so a 100-dimensional box has 100 widths to multiply. Because the points are evenly spread, the fraction of the total volume inside the box is also the expected fraction of points inside it.",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "three computed widths; inputs to change are defensible"
+  },
+  {
+    "id": "real-29333780",
+    "source": "real chat",
+    "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+    "answer": "At a fixed straight-line distance of $0.5$ from the centre, you catch all 1,000 points in one dimension, but only about 2.5 out of 1,000 on average in ten dimensions. As before, each feature is evenly spread from 0 to 1 and is independent of the others. Put the centre at $0.5$ on every axis. The radius is the farthest you’ll count a point from that centre, so here the radius stays at $0.5$ as you add features.\n\nPicture a piece of string of length $0.5$ tied to the centre. On a line, it reaches both ends. In a square, you can swing it around to trace a circle that reaches the middle of every side but misses the corners. The filled circle covers 78.5% of the square. In a cube, the ball you can reach covers 52.4% of the cube’s volume. Because the points are spread evenly, the share of space you can reach is also the expected share of points you’ll catch. In ten dimensions, that share is about 0.25%, or 2.5 points out of 1,000 on average. By 100 dimensions, you’d expect essentially none.\n\nTo see what happens to one point, start with a feature value of $0.9$. It’s $0.4$ away from the centre, so it’s inside. Now give the point a second feature value of $0.9$. It’s still $0.4$ from the centre along each axis, but the string has to reach diagonally. The straight-line distance is $\\sqrt{0.4^2+0.4^2}\\approx 0.57$, so the point is outside. The diagram shows the same point before and after you add the second feature.\n\n```breadboard-visual\n{\n  \"id\": \"fixed-radius-adding-a-feature\",\n  \"type\": \"coordinate-diagram\",\n  \"title\": \"A fixed radius on a line and in a square\",\n  \"sourceAnchors\": [],\n  \"conceptTargets\": [\"fixed straight-line radius\", \"effect of adding a feature on distance\"],\n  \"pedagogicalPurpose\": \"Show a point inside the cutoff in one dimension and outside it in two dimensions.\",\n  \"props\": {\n    \"panels\": [\n      {\"dimensions\": 1, \"featureRange\": [0, 1], \"centre\": [0.5], \"radius\": 0.5, \"point\": [0.9]},\n      {\"dimensions\": 2, \"featureRange\": [0, 1], \"centre\": [0.5, 0.5], \"radius\": 0.5, \"point\": [0.9, 0.9]}\n    ],\n    \"shadeWithinRadius\": true,\n    \"showCentreToPoint\": true,\n    \"showAxisOffsets\": true\n  },\n  \"controls\": [],\n  \"caption\": \"The first feature stays at 0.9. Adding a second feature at 0.9 puts the point beyond the same radius.\",\n  \"regenerationPrompt\": \"Draw a line and a unit square side by side at the same scale. Shade the interval and filled circle within radius 0.5 of their centres. Mark the point in each panel and label the centre-to-point dist",
+    "expect": [
+      "view"
+    ],
+    "note": "asks to picture how a share shrinks with dimensions"
+  },
+  {
+    "id": "real-29333782",
+    "source": "real chat",
+    "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+    "answer": "A perceptron’s **decision boundary** is the line where it switches from predicting one class to predicting the other. A perceptron is a simple model that uses an example’s numbers to predict which group, or class, it belongs to. Suppose each example has two numbers, $x$ and $y$. You can plot the example as a point: $x$ tells you how far across to go, and $y$ tells you how far up to go. Suppose the perceptron predicts Class A if $x+y\\ge 5$, meaning the sum is 5 or more, and Class B if $x+y<5$, meaning the sum is less than 5.\n\nThe boundary is the line $x+y=5$, because that’s where the sum reaches the cutoff between the two predictions. To see the switch, hold $x$ at 2 and move up. At $(2,2)$, the sum is 4, so the perceptron predicts Class B. At $(2,3)$, the sum is 5, so you’re on the boundary and the rule predicts Class A. At $(2,4)$, the sum is 6, so the perceptron still predicts Class A.\n\nThe same switch happens wherever you start: subtract $x$ from both sides of $x+y=5$ and you get $y=5-x$. That gives you the boundary height for every value of $x$. Each time $x$ increases by 1, that height drops by 1, so the points form a straight line. Above the line, $y$ is larger than the boundary height, so the sum is greater than 5 and the model predicts Class A. Below the line, the sum is less than 5, so it predicts Class B.\n\nThe line always separates the model’s predictions. Whether those predictions are right depends on the actual classes, the groups the examples really belong to. The perceptron can classify every example correctly only if one straight line can put all the Class A examples on the Class A side or on the line itself, and all the Class B examples on the other side. During training, the perceptron uses examples with known classes to adjust the line’s tilt and position so that more of its predictions match those classes.",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "says they do not get how a line separates classes"
+  },
+  {
+    "id": "real-29333784",
+    "source": "real chat",
+    "question": "How does the learning rate change how a perceptron's weights move each step?",
+    "answer": "The learning rate controls **how far a perceptron’s weights move when it makes a mistake**. A larger learning rate gives a bigger correction. A smaller one gives a smaller correction in the same direction. When the prediction is correct, the weights stay the same.\n\nFor labels of \\(+1\\) and \\(-1\\), the update on a mistake is:\n\\[\n\\mathbf w_{\\text{new}} = \\mathbf w_{\\text{old}} + \\eta\\,y\\,\\mathbf x\n\\]\nHere, \\(\\eta\\) is the learning rate, \\(y\\) is the correct label, and \\(\\mathbf x\\) is the input. Say one input feature is \\(3\\) and the correct label is \\(+1\\). With a learning rate of \\(0.1\\), its weight increases by \\(0.3\\). With a rate of \\(0.2\\), it increases by \\(0.6\\). A feature whose input is zero leaves its weight unchanged.",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "how a rate changes a step; a slider is defensible"
+  },
+  {
+    "id": "real-29333831",
+    "source": "real chat",
+    "question": "dont understand this bit, and the covers theorem",
+    "answer": "**More features give a perceptron more ways to draw a boundary, so it can fit more patterns of labels.** Cover’s theorem counts how many patterns it can fit. You keep the points fixed, assign each point a $+$ or $-$ label, and ask whether a flat boundary can put the two labels on opposite sides. You can use a different boundary for each assignment of labels, which is called a *labeling*. In two dimensions, that boundary is a straight line.\n\nPicture four points at the corners of a square. Each corner has two possible labels, so there are $2^4=16$ labelings. If the top two corners are $+$ and the bottom two are $-$, a horizontal line works. But if the $+$ corners are diagonally opposite, the square’s center is halfway between them, so it must be on the $+$ side: the whole segment joining two points on one side of a line stays on that side. The same reasoning puts the center on the $-$ side because it’s also halfway between the two $-$ corners. One line can’t put the center on both sides.\n\nThere are two diagonal labelings that fail, one for each choice of which diagonal gets the $+$ labels. Every other labeling works: a line can separate two adjacent corners from the other two, cut off a single corner, or leave all four corners on the same side if they share a label. So if you flip a separate fair coin for each corner, all 16 labelings are equally likely, and there’s a $14/16$ chance that some line fits the labels perfectly.\n\n[Cover’s theorem](https://neuron.eng.wayne.edu/tarek/MITbook/chap1/1_3.html) gives that fraction for $n$ points with $d$ features each, where each feature gives the point one coordinate. It assumes the points are in *general position*, which in two dimensions means no three points lie on the same line. The earlier explanation blurred two counts. With up to $d+1$ points, **every** labeling can be separated. In two dimensions, that means three points that don’t lie on one line: if one point has a different label, a line can cut off that corner of the triangle; if all labels match, put the line outside the triangle. At $2(d+1)$ points, exactly half the labelings can be separated when the boundary can shift as well as turn. That’s the halfway point meant by “about $2d$.” If you keep $d$ fixed and add more points, the fraction keeps falling.\n\nYour Math 1 Garden’s [1.57 Hyperplanes and Linear Functionals](/garden/math-1?note=Concepts%2F1.%20linear-algebra-foundations-linear-equations-matrices-vector-spaces-and-system-solutions%2Fhyperplanes-an",
+    "expect": [
+      "none",
+      "view"
+    ],
+    "note": "says they do not understand; spatial topic"
+  },
+  {
+    "id": "real-29333847",
+    "source": "real chat",
+    "question": "what is the curse of dimensionality? i dont get it, show me",
+    "answer": "The **curse of dimensionality** is what happens when you add more features to your data: there are suddenly many more places a data point could be, so the same number of examples covers much less of the space.\n\nPicture a line from 0 to 1. Split it into 10 equal bins. Now add a second feature, also from 0 to 1. Each of your original 10 bins splits into 10 more, because there are 10 possible bins for the second feature. You now have **100 squares**. Watch what happens to one highlighted bin when you go from a line to a grid:\n\n```breadboard-visual\n{\n  \"id\": \"dimensionality-line-to-grid\",\n  \"type\": \"diagram\",\n  \"title\": \"One bin becomes a column of ten\",\n  \"sourceAnchors\": [],\n  \"conceptTargets\": [\"feature dimensions\", \"exponential growth in bin count\", \"data sparsity\"],\n  \"pedagogicalPurpose\": \"Show that each bin in one dimension splits into ten bins when a second feature is added.\",\n  \"props\": {\n    \"panels\": [\n      {\"label\": \"1 feature: 10 bins\", \"columns\": 10, \"rows\": 1, \"highlightColumn\": 0},\n      {\"label\": \"2 features: 100 bins\", \"columns\": 10, \"rows\": 10, \"highlightColumn\": 0}\n    ],\n    \"horizontalAxis\": \"Feature 1 (0 to 1)\",\n    \"verticalAxis\": \"Feature 2 (0 to 1)\"\n  },\n  \"controls\": [],\n  \"caption\": \"The highlighted bin on the line has ten possible bins for the second feature. The same split happens in every column.\",\n  \"regenerationPrompt\": \"Draw a line of ten equal bins beside a ten-by-ten grid. Use the same color for the leftmost bin on the line and the full leftmost column in the grid. Label the bin count and feature axes in each panel.\"\n}\n```\n\nWith **3 features**, you get **1,000 boxes**. If you have 100 data points, even if every point lands in a different box, at least 900 boxes are empty. With **10 features**, you get **10 billion boxes** at that same level of detail.\n\nWhy does that matter? Say you're predicting a house price by looking at similar homes. It's easy to find homes with roughly the same floor area. Finding homes that also match on age, lot size, and several other details can leave you with very few examples. Each extra feature gives two homes another way to differ.",
+    "expect": [
+      "view"
+    ],
+    "note": "asks to be shown a spatial idea"
+  },
+  {
+    "id": "real-29333851",
+    "source": "real chat",
+    "question": "why do we do that",
+    "answer": "We scale \\(u\\) to length \\(1\\) so that \\(u\\) measures progress in the proof along a **direction**, without its arbitrary length affecting the numbers.\n\nDividing all the weights and the bias by the same positive number divides every score by that number. Positive scores stay positive and negative scores stay negative, so the classifications stay the same. But the score closest to zero could be made arbitrarily large just by multiplying all the weights and the bias. Setting \\(\\|u\\|=1\\) removes that freedom.\n\nIt also makes the next step simpler: for the perceptron’s current weight vector \\(w\\) (including the bias), \\(w\\cdot u\\) is now exactly how far \\(w\\) extends in the direction of \\(u\\). The proof uses that quantity to track progress after each mistake. This is a choice for the proof, not an extra step in training.",
+    "expect": [
+      "none"
+    ],
+    "note": "a why question words answer"
+  },
+  {
+    "id": "real-29333861",
+    "source": "real chat",
+    "question": "so am i right",
+    "answer": "Yes. OR and XOR each have exactly four input pairs: \\((0,0), (0,1), (1,0), (1,1)\\). Each pair gives one point on the blue plane. The rest of the plane appears because the visualizer applies the same scoring formula to every real input pair.\n\nThat matches [13.1 Functions of Several Variables](/garden/math-2?note=notes%2F13-1-functions-of-several-variables-1780906388162) in your Math 2 Garden: the domain is the set of allowed inputs, and the graph puts a height above each input. Use just the four binary inputs and you get four points. Use all real pairs with the same formula and you get the plane.",
+    "expect": [
+      "none"
+    ],
+    "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'"
+  },
+  {
+    "id": "real-29333885",
+    "source": "real chat",
+    "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+    "answer": "In 3D, the margin in your proof is **the length of the shortest dashed step**: from each training point, go straight to the decision plane, then pick the shortest of those distances. You start at the training point, not at the origin.\n\nHere's how the formula gives you that length. The decision plane is where the score \\(u\\cdot x\\) is zero. The vector \\(u\\) points straight across the plane, and the proof scales it to length \\(1\\). So taking one unit step along \\(u\\) changes your score by exactly \\(u\\cdot u=1\\). If a training point \\(a\\) has score \\(u\\cdot a=0.7\\), walk \\(0.7\\) units opposite \\(u\\) and your score becomes zero. If it has score \\(-0.7\\), walk \\(0.7\\) units along \\(u\\). Either way, **\\(|u\\cdot a|\\) is the length of that perpendicular step**. That's what the absolute value measures, and the minimum picks the nearest training point:\n\\[\n\\gamma=\\min_{\\text{training points }a}|u\\cdot a|.\n\\]\n\nNow look at why the blue step is different. Take a simple example using the score \\(w_1x_1+w_2x_2+b\\) from Welch's PDF p. 34: set it to \\(x_1-1\\). Written in 3D, the decision plane is \\(x_1-x_3=0\\). From the training point \\(a=(2,0,1)\\), there are two distances you can measure:\n\n| Step | Where it lands | Length |\n|---|---|---:|\n| Dashed: straight to the 3D decision plane | \\((1.5,0,1.5)\\) | \\(1/\\sqrt{2}\\) |\n| Blue: to the decision boundary while staying at \\(x_3=1\\) | \\((1,0,1)\\) | \\(1\\) |\n\nBoth destinations have zero score in the 3D equation. But only the blue destination is a possible input to the original two-feature perceptron, because the third coordinate was added as a fixed \\(1\\). The dashed length is exactly what the proof's formula gives: the unit vector is \\(u=(1,0,-1)/\\sqrt{2}\\), so \\(|u\\cdot(2,0,1)|=1/\\sqrt{2}\\).\n\nThis uses the same idea as **Normal Vectors and Dot Product** in your Math 1 Garden: the coefficients of a plane equation give a vector perpendicular to the plane. Here that's \\(u\\), and it gives the direction of the dashed step. **The proof measures distance to the whole plane; the blue step measures distance to the line where that plane cuts the input slice.** The excerpt explains that distinction, but it doesn't give the weights and training points needed to calculate the visualizer's exact margin.",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "says they still do not understand a geometric quantity"
+  },
+  {
+    "id": "real-29333887",
+    "source": "real chat",
+    "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+    "answer": "If you mean the four binary inputs from the OR example, the **3D margin in the proof is \\(\\gamma=\\tfrac13\\)**. The weights and bias fix the decision plane, but for a different training set the margin could change.\n\nThe vector \\((1,1,-0.5)\\) has length \\(\\sqrt{1+1+0.25}=1.5\\). So for a training point \\(a=(x_1,x_2,1)\\), the dashed perpendicular step in the highlighted passage has length\n\\[\n|u\\cdot a|=\\frac{|x_1+x_2-0.5|}{1.5}.\n\\]\n\nThe inputs \\((0,0)\\), \\((0,1)\\), and \\((1,0)\\) have scores \\(-0.5,\\ 0.5,\\ 0.5\\), so all three tie for the shortest step: \\(0.5/1.5=\\tfrac13\\). The last input, \\((1,1)\\), has score \\(1.5\\), so its step is \\(1\\) unit long. Taking the minimum gives \\(\\tfrac13\\).",
+    "expect": [
+      "none"
+    ],
+    "note": "one computed number"
+  },
+  {
+    "id": "real-29333889",
+    "source": "real chat",
+    "question": "how",
+    "answer": "You start at \\(a\\). Since \\(u\\) has length \\(1\\), the vector \\(-0.7u\\) is a step of length \\(0.7\\) in the opposite direction. So your new position is \\(a-0.7u\\). Plug that position into the score:\n\n\\[\nu\\cdot(a-0.7u)\n= u\\cdot a - 0.7(u\\cdot u)\n= 0.7 - 0.7(1)\n= 0.\n\\]\n\nThe key is that a step of one unit along \\(u\\) adds exactly \\(1\\) to the score, since \\(u\\cdot u=1\\). So a step of \\(0.7\\) units the other way subtracts exactly \\(0.7\\), landing you on the zero-score plane.",
+    "expect": [
+      "none"
+    ],
+    "note": "one-word follow-up; the real view was a slider over a made-up score"
+  },
+  {
+    "id": "real-29333891",
+    "source": "real chat",
+    "question": "so what does that number tell us",
+    "answer": "The number \\(u\\cdot a\\) tells you **which side of the decision boundary the point is on and how far it is from the boundary**.\n\n- \\(+3\\) means the point is 3 units away on the positive side. Move opposite \\(u\\) to reach the boundary.\n- \\(-2\\) means the point is 2 units away on the negative side. Move along \\(u\\) to reach the boundary.\n- \\(0\\) means the point is on the boundary.\n\nThe magnitude is a distance because \\(u\\) has length 1. So of those two points, the one with score \\(-2\\) is closer to changing its classification.",
+    "expect": [
+      "none"
+    ],
+    "note": "asks what a number means"
+  },
+  {
+    "id": "real-29333897",
+    "source": "real chat",
+    "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+    "answer": "Yes. The cosine formula makes it easier to see why tilting the plane doesn't change the idea: you measure height along the plane's own \"up\" direction.\n\nLet \\(u\\) be a unit arrow perpendicular to the plane, and let \\(\\theta\\) be the angle **between \\(a\\) and \\(u\\)**. Then\n\n\\[\nu\\cdot a=\\|u\\|\\|a\\|\\cos\\theta=\\|a\\|\\cos\\theta.\n\\]\n\nSince the 3D plane in the excerpt passes through the origin, think of \\(a\\) as an arrow from that point on the plane to your data point. In the right triangle formed by dropping the point straight onto the plane, \\(\\|a\\|\\) is the hypotenuse. The perpendicular distance is \\(\\|a\\||\\cos\\theta|\\). The cosine also tells you which side you're on: positive on the side \\(u\\) points toward, zero on the plane, and negative on the other side.\n\nTake the earlier floor example: \\(a=(4,5,3)\\) and \\(u=(0,0,1)\\). The arrow \\(a\\) has length \\(\\sqrt{50}\\), and \\(\\cos\\theta=3/\\sqrt{50}\\). Multiplying gives \\(\\sqrt{50}\\,(3/\\sqrt{50})=3\\), exactly the height above the floor.\n\nFor Welch's score \\(w_1x_1+w_2x_2+b\\) on PDF p. 34, the 3D picture uses \\(a=(x_1,x_2,1)\\) and takes \\(u\\) to be \\((w_1,w_2,b)\\) scaled to length 1. So the cosine formula says: **take the length of the input arrow and keep only the part that points along the tilted plane's \"up\" direction.**",
+    "expect": [
+      "none"
+    ],
+    "note": "asks whether another formula would help"
+  },
+  {
+    "id": "real-29333912",
+    "source": "real chat",
+    "question": "how to find the minimum distance between a pint and a plane",
+    "answer": "The minimum distance is the length of the segment that goes from the point **perpendicular to the plane**. That segment meets the plane at the closest point. A segment to any other point on the plane is the hypotenuse of a right triangle, so it's longer.\n\nFor a point \\(P=(x_0,y_0,z_0)\\) and a plane written as \\(ax+by+cz+d=0\\), use the formula from [Math 1.pdf](/garden/math-1?note=sources%2Fmath-1):\n\n\\[\n\\boxed{\\operatorname{dist}(P,\\text{plane})\n=\\frac{|ax_0+by_0+cz_0+d|}{\\sqrt{a^2+b^2+c^2}}}\n\\]\n\nPlug the point into the left side of the plane equation, take the absolute value, and divide by the length of \\((a,b,c)\\). This vector is called the **normal vector** because it points perpendicular to the plane.\n\nThis is the same idea as [26.5 Dot Product and Vector Projection](/garden/electromagnetism-1?note=Concepts%2F26.%20electromagnetics-i-vector-calculus-coordinate-systems-coulombs-law-and-electric-fields%2Fdot-product-and-vector-projection) in your EM 1 Garden. Take the vector from any point on the plane to \\(P\\). Its dot product with the normal vector scaled to length \\(1\\) gives the signed distance in the perpendicular direction. The absolute value turns that into an ordinary distance.\n\nFor example, from \\(P=(1,2,0)\\) to \\(2x-y+2z-3=0\\), the distance is\n\\[\n\\frac{|2(1)-2+2(0)-3|}{\\sqrt{2^2+(-1)^2+2^2}}=\\frac{3}{3}=1.\n\\]",
+    "expect": [
+      "none",
+      "view"
+    ],
+    "note": "a formula derivation; a picture is defensible but not needed"
+  },
+  {
+    "id": "real-29333921",
+    "source": "real chat",
+    "question": "okay so? what do i do with that value? what does that value tell me?",
+    "answer": "It tells you how much the weight update moved along \\(u\\), the direction of a set of weights that already classifies the training examples correctly. **You add that number to a running total in the proof.** The perceptron itself just makes the update shown in Welch's Figure 1.29 (PDF p. 34).\n\nIn your OR example, the first update is \\((0,0,-1)\\). The whole step is one unit long, but its dot product with \\(u\\) is \\(+1/3\\). So your position measured along \\(u\\) went from \\(0\\) to \\(1/3\\). That's the projection from your Math 1 Garden's [1.82 Inner Product and Geometric Vector Angles](/garden/math-1?note=Concepts%2F1.%20linear-algebra-foundations-linear-equations-matrices-vector-spaces-and-system-solutions%2Finner-product-and-vector-angles): one coordinate of the movement, not a measure of how many inputs you now classify correctly.\n\nThe reason to keep that total is that **every mistake adds at least a fixed positive amount**. After \\(M\\) mistakes, the total grows at least in proportion to \\(M\\), but the proof shows that the full weight vector can grow at most in proportion to \\(\\sqrt M\\). The part along \\(u\\) can't be longer than the whole vector. That's what puts a limit on the number of mistakes.",
+    "expect": [
+      "none"
+    ],
+    "note": "asks what to do with a value"
+  },
+  {
+    "id": "real-29333927",
+    "source": "real chat",
+    "question": "explain and derive the perceptron convergence theorem, with proof",
+    "answer": "The perceptron convergence theorem says that **if a linear classifier can separate the training examples with a positive margin, the perceptron makes only finitely many updates**. The proof tracks two things: how far the weight vector moves in the direction of a correct separator, and how fast its total length grows. The first grows at least linearly in the number of updates. The second grows at most as the square root. Since a vector's projection can't be longer than the vector itself, the updates must stop.\n\nLet the training examples be \\(x_i\\in\\mathbb R^d\\), with labels \\(y_i\\in\\{-1,+1\\}\\). The perceptron uses the sign of \\(w^\\top x_i\\) to classify \\(x_i\\). Multiplying the score by the label gives the **signed score** \\(y_iw^\\top x_i\\): it is positive exactly when the example is strictly on the correct side of the decision boundary \\(w^\\top x=0\\).\n\nStart at \\(w_0=0\\). Whenever the perceptron encounters an example with \\(y_iw^\\top x_i\\le 0\\), it updates\n\\[\nw\\leftarrow w+y_i x_i.\n\\]\nHere a score of zero also triggers an update. The rule adds \\(x_i\\) for a positive example and subtracts it for a negative one. Either way, it increases that example's signed score by \\(\\|x_i\\|^2\\).\n\n**Theorem.** Suppose \\(\\|x_i\\|\\le R\\) for every training example and there is a unit vector \\(u\\) and a number \\(\\gamma>0\\) such that\n\\[\ny_i u^\\top x_i\\ge \\gamma \\qquad \\text{for every }i.\n\\]\nThen the perceptron makes at most \\(\\left\\lfloor R^2/\\gamma^2\\right\\rfloor\\) updates, regardless of the order in which it sees the examples. If it repeatedly scans the full training set, it eventually completes a pass with no updates.\n\nThe number \\(\\gamma\\) is a lower bound on the **margin**: because \\(u\\) has length one, \\(y_i u^\\top x_i\\) is the distance from \\(x_i\\) to the separating hyperplane, counted as positive on the correct side. On a finite, strictly separable dataset, you can normalize any separator to length one and take the smallest of these positive distances.\n\n**Proof.** Index \\(w_t\\) by the number of updates, rather than the number of examples seen. At an update, write \\((x,y)\\) for the example that triggered it, so \\(w_{t+1}=w_t+yx\\).\n\nFirst, take the dot product of the update with the separator \\(u\\):\n\\[\nu^\\top w_{t+1}\n=u^\\top w_t+yu^\\top x\n\\ge u^\\top w_t+\\gamma.\n\\]\nThus every update adds at least \\(\\gamma\\) to the projection of the weight vector along \\(u\\). After \\(M\\) updates, starting at zero,\n\\[\nu^\\top w_M\\ge M\\gamma.\n\\]\n\nNow expand the squared length of the same update",
+    "expect": [
+      "none"
+    ],
+    "note": "a proof; math-heavy text reads best as text"
+  },
+  {
+    "id": "essay",
+    "source": "written",
+    "question": "Write me a 600 word essay on why the printing press mattered for the Reformation.",
+    "answer": "The printing press mattered for the Reformation because it let an argument travel faster than the institutions that wanted to stop it. Before Gutenberg, a text spread at the speed of a scribe. Luther's theses of 1517 were printed within weeks and read across the German lands within months. Pamphlets were cheap, short and written in German rather than Latin, so merchants and craftsmen could read them. Printers, who sold what people bought, became allies of reform. By 1520 hundreds of thousands of copies of Luther's works were in circulation, and Rome could no longer end the dispute by silencing one monk.",
+    "expect": [
+      "none"
+    ],
+    "note": "writing task"
+  },
+  {
+    "id": "code",
+    "source": "written",
+    "question": "Why does my Python loop print the same lambda value three times?",
+    "answer": "Because the lambdas close over the variable, not its value at the time they were made. By the time you call them the loop has finished and `i` is 2 for all three.\n\n```python\nfs = [lambda: i for i in range(3)]\nprint([f() for f in fs])  # [2, 2, 2]\n```\n\nBind the value as a default argument instead:\n\n```python\nfs = [lambda i=i: i for i in range(3)]\n```",
+    "expect": [
+      "none"
+    ],
+    "note": "code help"
+  },
+  {
+    "id": "feelings",
+    "source": "written",
+    "question": "I failed my exam today and I feel like I'm not cut out for engineering at all.",
+    "answer": "One failed exam says something about that exam and the weeks before it; it does not say what you are cut out for. Most engineers have a failed course behind them. It is worth finding out what went wrong while it is fresh: was it the amount of practice, the kind of question, or the time on the day? If you tell me which course it was and what the paper looked like, we can work out what to change before the resit.",
+    "expect": [
+      "none"
+    ],
+    "note": "emotional topic"
+  },
+  {
+    "id": "plan",
+    "source": "written",
+    "question": "Plan my Saturday: gym at 9, lunch with Sam at 12:30 across town, and I need three hours to finish my report before 18:00.",
+    "answer": "Here is a day that fits all three with travel time.\n\n| Time | Plan |\n|---|---|\n| 08:40 | Leave for the gym |\n| 09:00–10:15 | Gym |\n| 10:45–11:50 | Report, first block |\n| 12:00 | Leave for lunch |\n| 12:30–13:45 | Lunch with Sam |\n| 14:30–16:30 | Report, second block |\n| 16:30–17:30 | Buffer and proofreading |\n\nThat gives the report just over three hours and leaves half an hour of slack before 18:00.",
+    "expect": [
+      "none"
+    ],
+    "note": "a schedule a table already covers; the real one came back as tabs over the same text"
+  },
+  {
+    "id": "fact",
+    "source": "written",
+    "question": "When did the Berlin Wall fall and why did it happen that night?",
+    "answer": "The Berlin Wall opened on the night of 9 November 1989. It happened that night because of a mistake at a press conference: Günter Schabowski, a Politburo spokesman, announced new travel rules and, asked when they took effect, said \"immediately, without delay\", which was not what had been decided. Crowds went to the checkpoints, and the border guards, without orders and badly outnumbered, opened the gates.",
+    "expect": [
+      "none",
+      "photos"
+    ],
+    "note": "a fact about a landmark; a photo of it is defensible, a view is not"
+  },
+  {
+    "id": "compare",
+    "source": "written",
+    "question": "Should I get the Pixel 9 or the iPhone 16 for mostly taking photos of my kids indoors?",
+    "answer": "For indoor photos of children who do not sit still, the Pixel 9 is the safer choice. Its camera favours a fast shutter in low light, so faces are sharp more often, and Best Take lets you fix a blink after the fact. The iPhone 16 has more natural colour and better video. If video matters as much as stills, take the iPhone 16; for stills indoors, the Pixel 9.",
+    "expect": [
+      "none",
+      "photos"
+    ],
+    "note": "a comparison a table covers; photos of the two phones are defensible"
+  },
+  {
+    "id": "mortgage",
+    "source": "written",
+    "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+    "answer": "At 3.9% over 30 years, a 320,000 euro annuity mortgage costs about **1,509 euros a month**. Over the full term you repay about 543,000 euros, of which 223,000 is interest.\n\nThe rate matters a lot. At 3.4% the payment is about 1,419 euros; at 4.4% it is about 1,602 euros. Each half point moves the payment by roughly 90 euros a month, or about 33,000 euros over the term.",
+    "expect": [
+      "view"
+    ],
+    "note": "numbers the reader will want to set to their own"
+  },
+  {
+    "id": "recipe",
+    "source": "written",
+    "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+    "answer": "For 4 people you use 250 g flour, 500 ml milk, 2 eggs and 30 g butter, so per person that is 62.5 g flour, 125 ml milk, half an egg and 7.5 g butter. For 6 people: 375 g flour, 750 ml milk, 3 eggs, 45 g butter. For 10 people: 625 g flour, 1.25 l milk, 5 eggs, 75 g butter. Round eggs up when the count is odd.",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "scaling a recipe is recomputing; plain text is acceptable"
+  },
+  {
+    "id": "quiz",
+    "source": "written",
+    "question": "Quiz me on the capitals of the Nordic countries.",
+    "answer": "Here are the five to learn: Denmark's capital is Copenhagen, Finland's is Helsinki, Iceland's is Reykjavík, Norway's is Oslo and Sweden's is Stockholm. Reykjavík is the northernmost capital of a sovereign state, and Helsinki and Stockholm face each other across the Baltic.",
+    "expect": [
+      "view"
+    ],
+    "note": "asks to be quizzed"
+  },
+  {
+    "id": "chart",
+    "source": "written",
+    "question": "How has the world population grown since 1950? Show me a chart.",
+    "answer": "The world population has more than tripled since 1950. In round numbers: 1950: 2.5 billion; 1960: 3.0 billion; 1970: 3.7 billion; 1980: 4.4 billion; 1990: 5.3 billion; 2000: 6.1 billion; 2010: 7.0 billion; 2020: 7.8 billion. Growth was fastest in the late 1960s, at about 2.1% a year, and has slowed to under 1% a year since.",
+    "expect": [
+      "view"
+    ],
+    "note": "asks for a chart of data the answer holds"
+  },
+  {
+    "id": "budapest",
+    "source": "written",
+    "question": "What should I see in Budapest in one day?",
+    "answer": "With one day, stay on the river. Start at Fisherman's Bastion on Castle Hill for the view over the Danube, then walk down to the Széchenyi Chain Bridge and cross to Pest.\n\nSee the Hungarian Parliament Building from the outside, then take tram 2 along the embankment. Spend the late afternoon at the Széchenyi Thermal Bath, and end the day on Gellért Hill for the city lights.",
+    "expect": [
+      "photos"
+    ],
+    "note": "named places with a well-known look"
+  },
+  {
+    "id": "animal",
+    "source": "written",
+    "question": "What does a capybara look like and how big does it get?",
+    "answer": "A capybara looks like a guinea pig the size of a large dog. It has a barrel-shaped body, a blunt square muzzle, small ears set high on the head, and coarse reddish-brown fur. Its feet are slightly webbed because it spends much of its time in water. Adults are about 100 to 130 cm long, 50 to 60 cm tall at the shoulder, and weigh 35 to 65 kg, which makes the capybara the largest living rodent.",
+    "expect": [
+      "photos"
+    ],
+    "note": "asks what an animal looks like"
+  },
+  {
+    "id": "food",
+    "source": "written",
+    "question": "What are the must-try dishes in Lisbon?",
+    "answer": "Three dishes cover most of what Lisbon does best. Pastel de nata is the custard tart with a blistered top, best eaten warm with cinnamon. Bacalhau à Brás is salt cod with thin fried potatoes bound in egg. Bifana is a pork sandwich in a soft roll with garlic and white wine. If you have room, add caldo verde, the kale and potato soup.",
+    "expect": [
+      "photos"
+    ],
+    "note": "named dishes"
+  },
+  {
+    "id": "tracker",
+    "source": "written",
+    "question": "Make me a habit tracker for drinking water, reading and stretching.",
+    "answer": "",
+    "expect": [
+      "gadget"
+    ],
+    "note": "a tool to keep"
+  },
+  {
+    "id": "mortgage-followup",
+    "source": "written",
+    "recentView": true,
+    "expect": [
+      "none"
+    ],
+    "note": "a view was shown one turn ago and nothing new is asked to be seen",
+    "question": "And what would it cost me per month if the rate went up to 5 percent instead?",
+    "answer": "At 5% over 30 years, the same 320,000 euro mortgage costs about **1,718 euros a month**, which is 209 euros more than at 3.9%. Over the full term that is about 75,000 euros of extra interest. If you can fix the rate now, the difference is worth more than most arrangement fees."
+  },
+  {
+    "id": "garden-field-lines",
+    "source": "written",
+    "gardens": [
+      "electromagnetism-1"
+    ],
+    "expect": [
+      "photos"
+    ],
+    "note": "a field pattern the user's own course documents draw",
+    "question": "How do the magnetic field lines of two parallel current loops look, and why is the field between them nearly uniform?",
+    "answer": "Two parallel circular current loops carrying current in the same direction each make field lines that pass through the loop and curve back outside. Between the loops the two fields add along the shared axis, so the magnetic field lines there run nearly straight and evenly spaced.\n\nThe field is nearly uniform because the falling field of one loop is compensated by the rising field of the other as you move along the axis; outside the pair the lines spread out and close on themselves."
+  },
+  {
+    "id": "garden-qpsk",
+    "source": "written",
+    "gardens": [
+      "telecom-1"
+    ],
+    "expect": [
+      "photos"
+    ],
+    "note": "a named diagram from the user's telecom documents",
+    "question": "What do the decision regions of QPSK look like in the signal space?",
+    "answer": "QPSK has four constellation points, one in each quadrant of the signal space. With equally likely symbols the decision boundary between any two points is the perpendicular bisector of the line joining them, so the two axes are the decision boundaries and each decision region is one quadrant.\n\nA symbol error happens when noise pushes the received point across an axis into a neighbouring quadrant."
+  },
+  {
+    "id": "garden-wrong-course",
+    "source": "written",
+    "gardens": [
+      "telecom-1"
+    ],
+    "expect": [
+      "none"
+    ],
+    "note": "the only figures that match the words are from another subject (QPSK decision boundaries), so nothing should be shown",
+    "question": "What is the decision boundary of a perceptron, and how do the weights set where it is?",
+    "answer": "The decision boundary of a perceptron is the set of inputs where its score is exactly zero: w1 x1 + w2 x2 + b = 0. In two dimensions that is a straight line. The weights (w1, w2) set its direction, because the line is perpendicular to the weight vector, and the bias b shifts it away from the origin by b divided by the length of the weight vector.\n\nPoints on the side the weight vector points to get a positive score and are classified as 1; the others as 0."
+  },
+  {
+    "id": "engine",
+    "source": "real chat",
+    "expect": [
+      "view"
+    ],
+    "note": "a mechanism with stages and moving parts, not asked to be shown",
+    "question": "How do the four strokes of a petrol engine cycle work, and what do the piston and valves do in each? Short answer.",
+    "answer": "1. **Intake:** The piston moves down, drawing in air through the open intake valve. Fuel mixes with the air. The exhaust valve is closed.\n2. **Compression:** The piston moves up and squeezes the mixture. Both valves are closed. The spark plug ignites the mixture near the top.\n3. **Power:** The hot gases expand and push the piston down. Both valves stay closed.\n4. **Exhaust:** The piston moves up and pushes the burnt gases out through the open exhaust valve. The intake valve is closed."
+  },
+  {
+    "id": "steps-not-mechanism",
+    "source": "written",
+    "expect": [
+      "none"
+    ],
+    "note": "steps a person follows have no shape: a list is the right form",
+    "question": "How do I renew my Dutch passport as an adult living in Eindhoven, and how long does it take?",
+    "answer": "1. Make an appointment at the Eindhoven municipality (Stadskantoor) online.\n2. Bring your current passport and one recent passport photo that meets the Dutch requirements.\n3. Pay the fee at the desk; it is about 80 euros for an adult passport valid for ten years.\n4. Collect the new passport in person after about five working days. A rush service is available for an extra charge and is ready the next working day if you apply before 14:00."
+  },
+  {
+    "id": "heart",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "a cycle with chambers and valves that open and close",
+    "question": "How does blood flow through the heart during one heartbeat? Which valves are open when?",
+    "answer": "One heartbeat has two phases.\n\n**Diastole (filling):** The ventricles relax. The mitral and tricuspid valves are open, so blood flows from the atria into the ventricles. The aortic and pulmonary valves are closed. At the end, the atria contract and top up the ventricles.\n\n**Systole (pumping):** The ventricles contract. Pressure closes the mitral and tricuspid valves, then opens the aortic and pulmonary valves. The left ventricle pushes blood into the aorta and the right ventricle pushes blood into the pulmonary artery."
+  },
+  {
+    "id": "relay",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "a device whose parts move between two states",
+    "question": "How does an electromechanical relay switch a circuit on and off?",
+    "answer": "A relay has two separate circuits. The control circuit runs through a coil wound on an iron core. The switched circuit runs through a pair of contacts, one of them on a spring-loaded arm called the armature.\n\nWhen current flows through the coil, the core becomes a magnet and pulls the armature down. The contacts touch, the switched circuit closes and the load turns on. When the coil current stops, the magnetic pull disappears, the spring lifts the armature, the contacts separate and the load turns off."
+  },
+  {
+    "id": "moon",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "positions that change through a cycle",
+    "question": "Why does the Moon have phases? Walk me through new moon, first quarter, full moon and last quarter.",
+    "answer": "The Moon is always half lit by the Sun; the phase is how much of that lit half faces Earth as the Moon orbits us once every 29.5 days.\n\n- **New moon:** The Moon is between Earth and the Sun. Its lit side faces away from us, so we see none of it.\n- **First quarter:** The Moon has moved a quarter of the way around. We see the right half lit.\n- **Full moon:** Earth is between the Sun and the Moon. The whole lit side faces us.\n- **Last quarter:** Three quarters of the way around. We see the left half lit."
+  },
+  {
+    "id": "rectifier",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "current taking different paths in each half cycle",
+    "question": "How does a bridge rectifier turn AC into DC? Which diodes conduct in each half cycle?",
+    "answer": "A bridge rectifier uses four diodes, D1 to D4, arranged so that current always flows through the load in the same direction.\n\n**Positive half cycle:** The top AC terminal is positive. D1 and D2 are forward biased and conduct; D3 and D4 block. Current flows through D1, the load, and back through D2.\n\n**Negative half cycle:** The bottom AC terminal is positive. D3 and D4 conduct; D1 and D2 block. Current flows through D3, the load in the same direction as before, and back through D4.\n\nThe load sees a pulsating DC voltage with two pulses per AC cycle, about 1.4 V below the AC peak because two diodes are always in the path."
+  },
+  {
+    "id": "lever",
+    "source": "written",
+    "expect": [
+      "view",
+      "none"
+    ],
+    "note": "a simple machine with numbers to change; text is acceptable",
+    "question": "How does a lever make lifting easier? If I push 1 m from the pivot and the load is 0.25 m from it, how much force do I need for 200 N?",
+    "answer": "A lever trades distance for force: the torques about the pivot balance, so effort × effort arm = load × load arm.\n\nWith the load 0.25 m from the pivot and your hand 1 m from it, you need 200 N × 0.25 m ÷ 1 m = **50 N**. The lever multiplies your force by 4, the ratio of the arms. In return your hand moves four times as far as the load does."
+  },
+  {
+    "id": "sourdough",
+    "source": "written",
+    "expect": [
+      "none"
+    ],
+    "note": "steps a person follows over days: a list is the right form",
+    "question": "How do I make a sourdough starter from scratch?",
+    "answer": "1. Day 1: Mix 50 g wholemeal flour with 50 g lukewarm water in a jar. Cover loosely and leave at room temperature.\n2. Days 2 to 6: Each day, discard all but 50 g of the mix and feed it 50 g flour and 50 g water.\n3. It is ready when it doubles within 4 to 6 hours of a feed and smells pleasantly sour, usually after 5 to 7 days.\n4. Keep it in the fridge and feed it once a week, or at room temperature with a daily feed."
+  },
+  {
+    "id": "steam-history",
+    "source": "written",
+    "expect": [
+      "none",
+      "photos"
+    ],
+    "note": "a history of a machine is told, not stepped through; a photo of the named engine is acceptable",
+    "question": "Who invented the steam engine and how did it change over time?",
+    "answer": "Thomas Newcomen built the first practical steam engine in 1712 to pump water out of mines. It was slow and wasted most of its heat. James Watt added a separate condenser in 1769, which cut coal use by about two thirds, and later made the engine turn a shaft, so it could drive factory machines. High-pressure engines by Richard Trevithick around 1800 were small enough to move themselves, which led to the steam locomotive."
+  },
+  {
+    "id": "em-induction",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "electromagnetism: a magnet moving through a coil",
+    "question": "How does moving a magnet through a coil create a current? What changes when I push it in versus pull it out?",
+    "answer": "A current is induced whenever the magnetic flux through the coil changes (Faraday's law).\n\n**Pushing the north pole in:** The flux through the coil increases. The coil drives a current whose own field opposes the increase (Lenz's law), so the end facing the magnet becomes a north pole and repels it.\n\n**Holding it still:** The flux is constant, so there is no current.\n\n**Pulling it out:** The flux decreases. The current reverses direction, so the near end becomes a south pole and attracts the magnet.\n\nMoving the magnet faster changes the flux faster and gives a larger current."
+  },
+  {
+    "id": "em-lorentz",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "electromagnetism: force on a moving charge in a magnetic field",
+    "question": "What path does an electron take when it moves at right angles to a uniform magnetic field, and how does the radius depend on its speed and the field?",
+    "answer": "The magnetic force on the electron is always perpendicular to its velocity, so it changes the direction of motion but not the speed. The electron moves in a circle.\n\nSetting the magnetic force equal to the centripetal force, qvB = mv²/r, gives the radius r = mv / (qB). A faster electron moves in a larger circle; a stronger field bends it into a smaller one.\n\nFor an electron at v = 2.0 × 10⁶ m/s in B = 1.0 mT: r = (9.11 × 10⁻³¹ × 2.0 × 10⁶) / (1.60 × 10⁻¹⁹ × 1.0 × 10⁻³) ≈ 11 mm."
+  },
+  {
+    "id": "em-field-wire",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "electromagnetism: field around a current-carrying wire",
+    "question": "What does the magnetic field around a straight current-carrying wire look like and how strong is it at different distances?",
+    "answer": "The field lines are circles centred on the wire, in planes perpendicular to it. Their direction follows the right-hand rule: point your right thumb along the current and your fingers curl the way the field goes.\n\nThe field strength falls off with distance: B = μ₀I / (2πr). For a current of 5 A, B is 100 μT at 1 cm, 50 μT at 2 cm and 10 μT at 10 cm. Reversing the current reverses the direction of the field."
+  },
+  {
+    "id": "em-rc",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "electromagnetism: a capacitor charging through a resistor",
+    "question": "How does the voltage across a capacitor rise when it charges through a resistor? What does the time constant mean?",
+    "answer": "When a capacitor C charges from a supply V through a resistor R, its voltage rises quickly at first and then levels off: v(t) = V(1 − e^(−t/RC)).\n\nThe time constant τ = RC sets the pace. After one time constant the capacitor has reached 63% of the supply voltage, after two 86%, after three 95%, and after five it is over 99%: effectively full.\n\nWith R = 10 kΩ and C = 100 μF, τ = 1 s. On a 5 V supply the capacitor is at 3.16 V after 1 s and 4.75 V after 3 s."
+  },
+  {
+    "id": "optics-refraction",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "optics: a ray bending at a boundary",
+    "question": "Why does light bend when it goes from air into glass, and by how much for a 45 degree angle?",
+    "answer": "Light travels more slowly in glass than in air, so the wavefront swings round as it crosses the surface and the ray bends towards the normal.\n\nSnell's law gives the angles: n₁ sin θ₁ = n₂ sin θ₂. From air (n = 1.00) into glass (n = 1.50) at 45°: sin θ₂ = sin 45° / 1.50 = 0.471, so θ₂ ≈ 28°. Going the other way, from glass into air, the ray bends away from the normal, and beyond the critical angle of about 42° it is totally reflected."
+  },
+  {
+    "id": "waves-standing",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "waves: standing waves on a string",
+    "question": "What do the first few standing waves on a guitar string look like, and how are their frequencies related?",
+    "answer": "A string fixed at both ends can only vibrate in patterns that have a node at each end.\n\n- **Fundamental (1st harmonic):** one loop, wavelength 2L, frequency f₁.\n- **2nd harmonic:** two loops with a node in the middle, wavelength L, frequency 2f₁.\n- **3rd harmonic:** three loops, wavelength 2L/3, frequency 3f₁.\n\nIn general the nth harmonic has n loops and frequency n × f₁, with f₁ = v / (2L). For a 65 cm string with a wave speed of 286 m/s, f₁ = 220 Hz."
+  },
+  {
+    "id": "mechanics-projectile",
+    "source": "written",
+    "expect": [
+      "view"
+    ],
+    "note": "mechanics: a trajectory that depends on the launch angle",
+    "question": "How does the launch angle change how far a ball goes if I throw it at 20 m/s?",
+    "answer": "Ignoring air resistance, the range on level ground is R = v² sin(2θ) / g. At 20 m/s that is R = 40.8 × sin(2θ) metres.\n\nThe range is largest at 45°, where sin(2θ) = 1: about 40.8 m. Angles the same amount above and below 45° give the same range: 30° and 60° both give 35.3 m, but the 60° throw goes much higher and stays in the air longer. At 15° or 75° the range is 20.4 m."
+  },
+  {
+    "id": "em-definition",
+    "source": "written",
+    "expect": [
+      "none"
+    ],
+    "note": "electromagnetism, but a definition in words: no shape to step through",
+    "question": "What is the difference between electric potential and electric potential energy?",
+    "answer": "Electric potential energy is the energy a charge has because of where it sits in an electric field; it belongs to the charge and is measured in joules. Electric potential is that energy per unit charge at a point, measured in volts; it belongs to the place, whether or not a charge is there. So U = qV: a 2 C charge at a point where the potential is 5 V has 10 J of potential energy."
+  },
+  {
+    "id": "physics-derivation",
+    "source": "written",
+    "expect": [
+      "none"
+    ],
+    "note": "physics, but a derivation: text and formulas read best",
+    "question": "Derive the formula for the period of a simple pendulum for small angles.",
+    "answer": "For a pendulum of length L displaced by an angle θ, the restoring force along the arc is −mg sin θ, so m L (d²θ/dt²) = −mg sin θ.\n\nFor small angles sin θ ≈ θ, which gives d²θ/dt² = −(g/L) θ. This is simple harmonic motion with angular frequency ω = √(g/L).\n\nThe period is T = 2π/ω = 2π √(L/g). It does not depend on the mass or, for small swings, on the amplitude."
+  }
+]

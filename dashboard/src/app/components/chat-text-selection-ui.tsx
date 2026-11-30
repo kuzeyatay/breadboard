@@ -53,6 +53,12 @@ import {
 import type { ChatTokenUsage } from "@/lib/chat-token-usage";
 import { attachmentOnlyMessageText, extractChatAttachments, imageFilesFromClipboard, type ChatAttachment } from "@/lib/chat-attachments";
 
+// A card holding a widget (an interactive view, a visualizer, a diagram, a
+// gadget) gets more room than a text card, but stays a card beside the text it
+// was asked about: at 960 px and full height it covered the page it explains.
+export const ASK_HERE_WIDGET_WIDTH = 620;
+export const ASK_HERE_WIDGET_MAX_HEIGHT = 640;
+
 export interface FloatingAnchorRect {
   left: number;
   right: number;
@@ -854,11 +860,11 @@ export function InlineSelectionAnswerPopover({
       let frame = 0; let lastSize = "";
       const measure = () => {
         frame = 0;
-        const expanded = Boolean(popover.querySelector(".bb-inline-artifact-list, .bb-viz-renderer, .bb-viz-placeholder, [data-chat-diagram]"));
+        const expanded = Boolean(popover.querySelector(".bb-inline-artifact-list, .bb-viz-renderer, .bb-viz-placeholder, [data-chat-diagram], [data-openui-answer], [data-inline-gadget]"));
         const left = embedded.left ?? 16, top = embedded.top ?? 16;
         // Cards move freely over the webpage, so their size is bounded by the page, not their offset.
-        const width = Math.max(1, Math.min(expanded ? 960 : 400, embedded.width - 32));
-        const maxHeight = Math.max(1, Math.min(expanded ? embedded.height - 32 : 520, embedded.height - 32));
+        const width = Math.max(1, Math.min(expanded ? ASK_HERE_WIDGET_WIDTH : 400, embedded.width - 32));
+        const maxHeight = Math.max(1, Math.min(expanded ? ASK_HERE_WIDGET_MAX_HEIGHT : 520, embedded.height - 32));
         // The native view already positions the card over the website. Keep
         // its local geometry independent of the application document's flow.
         Object.assign(popover.style, { position: "fixed", left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px`, visibility: "visible" });
@@ -970,8 +976,8 @@ export function InlineSelectionAnswerPopover({
         const drawer = document.querySelector<HTMLElement>(".browser-terminal-drawer[data-open='true']")?.getBoundingClientRect();
         const boundaryLeft = Math.max(0, drawer?.left ?? 0);
         const boundaryRight = drawer ? boundaryLeft + drawer.width : window.innerWidth;
-        const width = Math.min(Math.min(expanded ? 960 : 400, window.innerWidth - 32), boundaryRight - boundaryLeft - 32);
-        const maxHeight = Math.min(expanded ? availableHeight : 520, availableHeight);
+        const width = Math.min(Math.min(expanded ? ASK_HERE_WIDGET_WIDTH : 400, window.innerWidth - 32), boundaryRight - boundaryLeft - 32);
+        const maxHeight = Math.min(expanded ? ASK_HERE_WIDGET_MAX_HEIGHT : 520, availableHeight);
         const left = Math.max(boundaryLeft + 16, Math.min(boundaryRight - width - 16, rect.left - 24));
         const below = Math.max(0, maxBottom - rect.bottom - 14);
         const above = Math.max(0, rect.top - minTop - 14);
@@ -991,7 +997,7 @@ export function InlineSelectionAnswerPopover({
           const placement = placeNestedInlineAnswer({ anchor: rect,
             bounds: { left: boundaryLeft + 16, top: minTop, right: boundaryRight - 16, bottom: maxBottom },
             occupied, desiredHeight: popover.scrollHeight + 2,
-            desiredWidth: width, maxHeight, minimumWidth: expanded ? 640 : 340 });
+            desiredWidth: width, maxHeight, minimumWidth: expanded ? 480 : 340 });
           setStyle("width", `${placement.width}px`);
           setStyle("maxHeight", `${placement.maxHeight}px`);
           setStyle("left", `${placement.left}px`);

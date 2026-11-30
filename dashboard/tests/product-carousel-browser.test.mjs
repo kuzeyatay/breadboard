@@ -53,7 +53,9 @@ test("product cards preserve scrolling and actions across themes and mobile widt
   const cards = page.locator("article");
   await expect(cards).toHaveCount(5);
   await expect(page.getByText("Product picks")).toHaveCount(0);
-  await expect(cards.nth(1).getByText("Image unavailable")).toBeVisible();
+  // A product without a picture is a card of text, not a box saying a picture is missing.
+  await expect(page.getByText("Image unavailable")).toHaveCount(0);
+  await expect(cards.nth(1).locator("img")).toHaveCount(0);
   const track = page.locator(".grid-flow-col");
   const original = await track.evaluate(element => ({ width: element.clientWidth, behavior: getComputedStyle(element).scrollBehavior, snap: getComputedStyle(element).scrollSnapType, touch: getComputedStyle(element).touchAction }));
   assert.equal(original.behavior, "smooth");

@@ -5,6 +5,7 @@
 import { createParser } from "@openuidev/lang-core";
 import { OPENUI_LIBRARY_SCHEMA, OPENUI_ROOT } from "../openui/generated/library-schema.ts";
 import { withPlotSchema } from "../openui/plot-schema.ts";
+import { withMathSchema } from "../openui/math-functions.ts";
 import { MAX_OPENUI_PROGRAM } from "./contracts.ts";
 import { isLiteralDefault, liftComputedState, STATE_DECLARATION } from "./openui-state-lift.ts";
 
@@ -37,7 +38,7 @@ export function interactiveGate(question: string, answer: string): { ok: boolean
 let parser: ReturnType<typeof createParser> | null = null;
 
 function openUiParser() {
-  parser ??= createParser(withPlotSchema(OPENUI_LIBRARY_SCHEMA), Array.isArray(OPENUI_ROOT) ? OPENUI_ROOT[0] : OPENUI_ROOT);
+  parser ??= createParser(withMathSchema(withPlotSchema(OPENUI_LIBRARY_SCHEMA)), Array.isArray(OPENUI_ROOT) ? OPENUI_ROOT[0] : OPENUI_ROOT);
   return parser;
 }
 

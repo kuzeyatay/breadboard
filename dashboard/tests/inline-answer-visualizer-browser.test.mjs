@@ -106,7 +106,7 @@ test('floating answers recover their own interactive artifacts and expand within
     await page.evaluate(content => window.controls.answer(content), gameTree);
     const tree = card.locator('figure svg');
     await expect(tree).toBeVisible();
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await expect(tree.locator('path')).toHaveCount(3);
     await expect(tree.locator('rect')).toHaveCount(8);
     await expect(tree.locator('text').filter({ hasText: 'Black chooses MIN' })).toHaveCount(2);
@@ -132,7 +132,7 @@ test('floating answers recover their own interactive artifacts and expand within
     published = true;
     await page.evaluate(()=>dispatchEvent(new CustomEvent('artifact-test-refresh',{detail:{conversationId:'pdf-chat',gardenId:'vectors'}})));
     await expect(card.locator('iframe')).toHaveCount(1);
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await expect(card.locator('iframe')).toHaveAttribute('sandbox','allow-scripts');
     const fits = () => page.waitForFunction(()=>{
       const card=document.querySelector('.bb-inline-answer').getBoundingClientRect();
@@ -151,14 +151,14 @@ test('floating answers recover their own interactive artifacts and expand within
     // Reflow and moving the enlarged card preserve the running frame.
     await card.getByRole('button',{name:'Move answer'}).focus();
     await card.getByRole('button',{name:'Move answer'}).press('ArrowLeft');
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await expect(range).toHaveValue('4');
     await page.setViewportSize({width:390,height:740});
     await fits();
     await expect.poll(width).toBe(358);
     await expect(range).toHaveValue('4');
     await page.setViewportSize({width:1073,height:862});
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await fits();
     // An artifact-only answer must not say that the highlight has no answer.
     await page.evaluate(()=>window.controls.answer(''));
@@ -172,10 +172,10 @@ test('floating answers recover their own interactive artifacts and expand within
     await expect(card).toHaveCount(0);
     await page.evaluate(()=>window.controls.reopen());
     await expect(card.locator('iframe')).toHaveCount(1);
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await mount();
     await expect(card.locator('iframe')).toHaveCount(1);
-    await expect.poll(width).toBe(960);
+    await expect.poll(width).toBe(620);
     await fits();
     assert.deepEqual(errors,[]);
     await page.close();

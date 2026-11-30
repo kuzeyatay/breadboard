@@ -3843,6 +3843,18 @@ const ChatTranscript = memo(function ChatTranscript({
                               onCancel={() => setEditingAssistantIndex(null)}
                             />
                           ) : (
+                            <>
+                            {/* Recommended products lead the answer, as they do in the Terminal: the reader sees what is being discussed before the reasoning about it. */}
+                            {msg.uiResources?.length ? (
+                              <GenerativeUiRenderer
+                                only="products"
+                                resources={msg.uiResources}
+                                legacyChatSessionId={chatSessionId}
+                                onAction={onGenerativeUiAction}
+                                onFollowUp={onGenerativeUiFollowUp}
+                                activeProductComparison={activeProductComparison}
+                              />
+                            ) : null}
                             <ReplyText className="w-full text-sm leading-relaxed text-gray-200">
                               {visibleAssistantContent ? <SelectableAssistantMarkdown
                                 content={visibleAssistantContent}
@@ -3859,9 +3871,11 @@ const ChatTranscript = memo(function ChatTranscript({
                                 onOpenAnnotation={onOpenAnnotation}
                               /> : null}
                             </ReplyText>
+                            </>
                           )}
                           {msg.uiResources?.length ? (
                             <GenerativeUiRenderer
+                              only={editingAssistantIndex === i ? undefined : "rest"}
                               resources={msg.uiResources}
                               legacyChatSessionId={chatSessionId}
                               onAction={onGenerativeUiAction}

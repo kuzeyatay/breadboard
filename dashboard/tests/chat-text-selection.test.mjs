@@ -239,7 +239,11 @@ test("inline answers use Breadboard's pastel-yellow theme token", () => {
   assert.match(css, /--selection-yellow: #f4e7ad/);
   assert.match(css, /\.bb-chat-text-highlight[\s\S]*background: var\(--selection-yellow\)/);
   assert.match(css, /\.bb-inline-answer[\s\S]*var\(--neu-shadow-strong\)/);
-  assert.match(popover, /Math\.min\(expanded \? 960 : 400, window\.innerWidth - 32\)/);
+  // A card holding a widget is wider than a text card but stays a card: not page-sized.
+  assert.match(popover, /Math\.min\(expanded \? ASK_HERE_WIDGET_WIDTH : 400, window\.innerWidth - 32\)/);
+  assert.match(ui, /export const ASK_HERE_WIDGET_WIDTH = 620;/);
+  assert.match(ui, /export const ASK_HERE_WIDGET_MAX_HEIGHT = 640;/);
+  assert.match(popover, /Math\.min\(expanded \? ASK_HERE_WIDGET_MAX_HEIGHT : 520, availableHeight\)/);
   assert.match(popover, /aria-label="More highlight actions"/);
   assert.match(popover, /neu-button-accent[^"]*bg-\[var\(--botanical\)\]/);
   assert.match(popover, /ActivityPanel/);

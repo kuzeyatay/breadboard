@@ -46,8 +46,9 @@ export default function SettingsInteractiveAnswers() {
         <div className="min-w-0">
           <p className="text-xs font-medium text-[var(--ink)]">Interactive answers</p>
           <p className="mt-0.5 text-[10px] leading-4 text-[var(--ink-muted)]">
-            After a reply, your fallback model can add a view you can use (a calculator, chart, checklist or
-            comparison) or a gadget you can keep, when it would help more than text alone.
+            Most replies stay text. When you ask to see or try something, or a reply has numbers worth changing or
+            charting, your fallback model adds a view you can use. Replies about places, dishes or other things with
+            a look get photos, and a tool you ask for becomes a gadget you can keep.
           </p>
         </div>
         <button

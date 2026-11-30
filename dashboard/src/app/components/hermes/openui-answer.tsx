@@ -6,6 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import type { OpenUiAnswerResource } from "@/lib/generative-ui/contracts";
 import { liftComputedState } from "@/lib/generative-ui/openui-state-lift";
 import { useClippedScrollGuard } from "./use-clipped-scroll-guard";
+import { useSeparatedSvgLabels } from "./use-separated-svg-labels";
 import { runLibraryAction } from "@/lib/openui/actions";
 import { webUrl } from "@/lib/openui/components/style";
 import { demoTools } from "@/lib/openui/demo-data";
@@ -23,6 +24,7 @@ interface Props {
 // rows below never jump while a card waits for its turn to mount.
 const cardHeights = new Map<string, number>();
 const ESTIMATED_HEIGHT = 520;
+const PHOTO_STRIP_HEIGHT = 230;
 
 function pageTheme(): "light" | "dark" {
   const root = document.documentElement;
@@ -149,6 +151,8 @@ function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
   // A card being generated right now is on screen already; mount it at once.
   const ready = useNearViewport(rootRef, streaming);
   useFullRoundCorners(rootRef, ready);
+  // Whatever the program says, labels of a drawn figure never print over each other.
+  useSeparatedSvgLabels(rootRef, ready);
   // Dragging a slider focuses its thumb; that must not scroll the app shell.
   useClippedScrollGuard(rootRef, ready);
 
@@ -195,7 +199,8 @@ function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
         ref={rootRef}
         className="bb-openui bb-openui-placeholder mb-4 min-w-0"
         data-openui-answer={resource.id}
-        style={{ height: cardHeights.get(resource.id) ?? ESTIMATED_HEIGHT }}
+        // A photo strip is one row of pictures, far shorter than a view.
+        style={{ height: cardHeights.get(resource.id) ?? (resource.data.program.startsWith("root = Col([strip])") ? PHOTO_STRIP_HEIGHT : ESTIMATED_HEIGHT) }}
         aria-label={resource.title}
       />
     );

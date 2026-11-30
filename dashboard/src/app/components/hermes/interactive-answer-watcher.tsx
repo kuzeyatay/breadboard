@@ -1,5 +1,6 @@
 "use client";
 
+import CompanionPlaceholder from "./companion-placeholder";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import type { OpenUiAnswerResource } from "@/lib/generative-ui/contracts";
@@ -31,7 +32,7 @@ const MAX_POLL_MS = 6 * 60_000;
  * (an interactive view or a gadget) that continues the turn after the text.
  *
  * The turn is not over until its companion settles: the thinking row keeps
- * its live label ("Building an interactive view…") and the answer's action
+ * its live label ("Building an interactive view") and the answer's action
  * row waits, instead of the row flipping to "Thought" and then coming back.
  */
 export function useTurnCompanion(input: {
@@ -201,28 +202,6 @@ export function InteractiveAnswerContent({
     return <CompanionPlaceholder kind={snapshot.kind} />;
   }
   return null;
-}
-
-/**
- * Where the companion will appear, shown from the moment it is known to be
- * coming until its first statements stream in, so the answer does not look
- * finished and then grow a card a minute later.
- */
-function CompanionPlaceholder({ kind }: { kind: "view" | "gadget" }) {
-  return (
-    <div
-      data-companion-placeholder={kind}
-      role="status"
-      aria-live="polite"
-      className="my-3 flex h-28 w-full flex-col justify-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--paper-strong)] px-4"
-    >
-      <span className="thinking-shimmer text-sm text-[var(--ink-muted)]">
-        {kind === "gadget" ? "Building a gadget for this…" : "Building an interactive view for this answer…"}
-      </span>
-      <span aria-hidden className="h-2 w-2/3 rounded-full bg-[var(--line)] motion-safe:animate-pulse" />
-      <span aria-hidden className="h-2 w-1/2 rounded-full bg-[var(--line)] motion-safe:animate-pulse" />
-    </div>
-  );
 }
 
 /** Self-contained watcher for surfaces without a thinking row (Ask here popups). */

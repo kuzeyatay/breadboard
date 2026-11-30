@@ -91,14 +91,16 @@ test("a drawing beside controls has to move with them", () => {
 });
 
 test("a review keeps, corrects or drops a view", () => {
-  assert.deepEqual(answers.reviewOutcome("OK", BOUNDARY, []), { program: BOUNDARY });
-  assert.deepEqual(answers.reviewOutcome(" ok. ", BOUNDARY, []), { program: BOUNDARY });
-  assert.deepEqual(answers.reviewOutcome("DROP: the two states show the same labelling.", BOUNDARY, []), { dropped: "the two states show the same labelling." });
+  assert.deepEqual(answers.reviewOutcome("USEFUL: HELPFUL\nOK", BOUNDARY, []), { program: BOUNDARY, usefulness: "HELPFUL" });
+  assert.deepEqual(answers.reviewOutcome("USEFUL: ESSENTIAL\n ok. ", BOUNDARY, []), { program: BOUNDARY, usefulness: "ESSENTIAL" });
+  assert.deepEqual(answers.reviewOutcome("USEFUL: HELPFUL\nDROP: the two states show the same labelling.", BOUNDARY, []), { dropped: "the two states show the same labelling.", usefulness: "HELPFUL" });
+  // A reply without a grade is an unchecked view, and an unchecked view is not shown.
+  assert.deepEqual(answers.reviewOutcome("OK", BOUNDARY, []), { dropped: "the review gave no usefulness grade" });
   const corrected = BOUNDARY.replace('"(w₁, w₂)"', '"w"');
-  assert.deepEqual(answers.reviewOutcome(corrected, BOUNDARY, []), { program: corrected });
+  assert.deepEqual(answers.reviewOutcome(`USEFUL: HELPFUL\n${corrected}`, BOUNDARY, []), { program: corrected, usefulness: "HELPFUL" });
   // A correction that breaks a rule leaves nothing to show: the first program was judged wrong.
   const worse = BOUNDARY.replace("root = Col([title, controls, plane])", "root = Col([title, controls, plane, ref])") + '\nref = SearchImage("perceptron diagram")';
-  assert.ok("dropped" in answers.reviewOutcome(worse, BOUNDARY, []));
+  assert.match(answers.reviewOutcome(`USEFUL: HELPFUL\n${worse}`, BOUNDARY, []).dropped, /corrected program was not usable/);
   assert.ok("dropped" in answers.reviewOutcome("Looks mostly fine to me.", BOUNDARY, []));
 });
 
@@ -149,4 +151,111 @@ test("Plot shades a half-plane, draws vectors with heads, and survives bad input
   assert.ok(Number.isFinite(fallback.height) && fallback.grid.length > 0);
   assert.equal(plot.tickStep(10), 1);
   assert.equal(plot.tickStep(4), 0.5);
+});
+
+test("a physics view can state real formulas: sines, exponentials, whole circles and curves", async () => {
+  const { validateOpenUiProgram } = await import(src("generative-ui/openui-program.ts"));
+  const math = await import(src("openui/math-functions.ts"));
+  const call = (name, args) => math.mathFunctions.find((definition) => definition.name === name).fn(args);
+  assert.ok(Math.abs(call("Sin", { x: call("Rad", { x: 30 }) }) - 0.5) < 1e-12);
+  assert.ok(Math.abs(call("Cos", { x: Math.PI }) + 1) < 1e-12);
+  assert.ok(Math.abs(call("Exp", { x: 1 }) - Math.E) < 1e-12);
+  assert.ok(Math.abs(call("Deg", { x: call("Atan2", { y: 1, x: 1 }) }) - 45) < 1e-9);
+  // Undefined results are null, not NaN on the page.
+  assert.equal(call("Ln", { x: -1 }), null);
+  assert.equal(call("Asin", { x: 2 }), null);
+  assert.match(math.MATH_PROMPT, /@Sin\(x: number\)/);
+
+  // An electron's orbit, a charging curve and a standing wave, as a view would write them.
+  const program = `root = Col([speed, orbit, tau, charging, wave])
+$v = 2
+$rc = 1
+speed = Slider($v, 0.5, 5, 0.1, "Electron speed")
+r = 5.69 * $v
+orbit = Plot([PlotCircle(0, 0, r, "r = mv / qB", "chart1"), PlotVector(0, 6, "v", "chart2", r, 0)], -40, 40, -40, 40, "x (mm)", "y (mm)", "Electron orbit")
+tau = Slider($rc, 0.2, 3, 0.1, "RC")
+charging = Plot([PlotCurve(@Each(@Range(0, 61), "i", [i / 12, 5 * (1 - @Exp(-(i / 12) / $rc))]), "v(t)", "chart1"), PlotSegment($rc, 0, $rc, 3.16, "τ", "chart4", true)], 0, 5, 0, 5.5, "t (s)", "v (V)", "Capacitor voltage", true)
+wave = Plot([PlotCurve(@Each(@Range(0, 66), "i", [i, @Sin(3.14159265 * i / 65)]), "fundamental", "chart1")], 0, 65, -1.5, 1.5, "x (cm)", "y", "Standing wave", true)`;
+  assert.deepEqual(validateOpenUiProgram(program).errors, []);
+  assert.deepEqual(answers.viewProblems(program, []), []);
+  // A function the language does not have is still an error.
+  assert.ok(validateOpenUiProgram(program.replace("@Exp(", "@Sinh(")).errors.length > 0);
+});
+
+test("circles are round, curves are lines, and a graph of two quantities is not a strip", () => {
+  const circle = plot.geometry([{ kind: "circle", x: 0, y: 0, r: 2, label: "orbit", dashed: false }], { xMin: -5, xMax: 5, yMin: -5, yMax: 5 });
+  const ring = circle.shapes.find((shape) => shape.kind === "ring");
+  assert.ok(ring && Math.abs(ring.rx - ring.ry) < 1e-9, "one scale for both axes keeps a circle round");
+  assert.ok(Math.abs(ring.rx - 2 * circle.frame.width / 10) < 1e-6);
+  assert.equal(circle.labels[0].text, "orbit");
+
+  const points = Array.from({ length: 66 }, (_, i) => [i, Math.sin(Math.PI * i / 65)]);
+  const flat = plot.geometry([{ kind: "curve", points, label: "wave", dashed: false }], { xMin: 0, xMax: 65, yMin: -1.5, yMax: 1.5 });
+  const graph = plot.geometry([{ kind: "curve", points, label: "wave", dashed: false }], { xMin: 0, xMax: 65, yMin: -1.5, yMax: 1.5, stretch: true });
+  // 65 cm against a displacement of 3 units: with one scale the frame is a few pixels high.
+  assert.ok(flat.frame.height < 20);
+  assert.equal(Math.round(graph.frame.height), 210);
+  const path = graph.shapes.find((shape) => shape.kind === "path");
+  assert.equal(path.points.split(" ").length, 66);
+  // A curve of one point, or none, draws nothing rather than throwing.
+  assert.equal(plot.geometry([{ kind: "curve", points: [[1, 1]], label: "", dashed: false }], {}).shapes.length, 0);
+});
+
+test("labels on a plot do not print over each other or over the axis names", () => {
+  // The wire and the probe sit almost on the same spot; their labels must not.
+  const g = plot.geometry([
+    { kind: "point", x: 0, y: 0, label: "Wire", hollow: false },
+    { kind: "point", x: 0.2, y: 0, label: "At r", hollow: true },
+    { kind: "point", x: 0.1, y: 0.1, label: "Probe", hollow: true },
+  ], { xMin: -12, xMax: 12, yMin: -12, yMax: 12, xLabel: "x (cm)", yLabel: "y (cm)" });
+  const boxes = g.labels.map((label) => ({ left: label.anchor === "end" ? label.x - label.text.length * 6.2 : label.x, right: (label.anchor === "end" ? label.x : label.x + label.text.length * 6.2), top: label.y - 10, bottom: label.y + 3 }));
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i], b = boxes[j];
+      assert.ok(!(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top), `${g.labels[i].text} and ${g.labels[j].text} overlap`);
+    }
+  }
+  assert.equal(g.labels.length, 3, "every label is still shown");
+  // A label asked for where the x axis is named moves off that name.
+  const named = plot.geometry([{ kind: "point", x: 4.2, y: 0.3, label: "end", hollow: false }], { xMin: -5, xMax: 5, yMin: -5, yMax: 5, xLabel: "position along the string (cm)" });
+  const free = plot.geometry([{ kind: "point", x: 4.2, y: 0.3, label: "end", hollow: false }], { xMin: -5, xMax: 5, yMin: -5, yMax: 5 });
+  assert.notEqual(named.labels[0].y, free.labels[0].y);
+});
+
+test("labels of a drawn figure that print over each other send it back to be fixed", () => {
+  // The engine drawing as it came out in the app: three labels at the same height, a few units apart.
+  const crowded = `root = Col([d])
+d = Svg([Rect(64, 20, 112, 126, "surface", "ink", 2), SvgText("Intake valve", 93, 3, 10, "ink", "middle"), SvgText("Exhaust valve", 147, 3, 10, "ink", "middle"), SvgText("Spark plug", 120, 3, 10, "ink", "middle"), SvgText("Piston", 120, 107, 10, "ink", "middle")], "0 0 240 200", "Engine")`;
+  const problems = answers.overlappingSvgLabels(crowded);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /"Intake valve" and "Spark plug"/);
+  assert.match(problems[0], /"Exhaust valve" and "Spark plug"/);
+  assert.doesNotMatch(problems[0], /Piston/);
+  assert.ok(answers.viewProblems(crowded, []).some((problem) => /print on top of each other/.test(problem)));
+  // Staggered, they are fine; so is a label whose position is computed (it moves with a control).
+  const staggered = crowded.replace('SvgText("Spark plug", 120, 3,', 'SvgText("Spark plug", 120, 16,').replace('SvgText("Intake valve", 93, 3,', 'SvgText("Intake valve", 60, 3,').replace('SvgText("Exhaust valve", 147, 3,', 'SvgText("Exhaust valve", 185, 3,');
+  assert.deepEqual(answers.overlappingSvgLabels(staggered), []);
+  assert.deepEqual(answers.overlappingSvgLabels('d = Svg([SvgText("Piston", 120, pistonY + 12, 10), SvgText("Piston rod", 120, pistonY + 12, 10)], "0 0 240 200", "x")'), []);
+});
+
+test("axis numbers stay readable when the quantities are tiny or huge", () => {
+  assert.equal(plot.tidy(0.000006), "6×10⁻⁶");
+  assert.equal(plot.tidy(-0.000004), "−4×10⁻⁶");
+  assert.equal(plot.tidy(2000000), "2×10⁶");
+  assert.equal(plot.tidy(100000), "10⁵");
+  assert.equal(plot.tidy(0.5), "0.5");
+  assert.equal(plot.tidy(-20), "−20");
+  assert.equal(plot.tidy(0), "0");
+  // The electron orbit drawn in raw metres: eight seven-character numbers along one axis ran into each other.
+  const g = plot.geometry([{ kind: "circle", x: 0, y: 0, r: 0.0000057, label: "electron path", dashed: false }], { xMin: -0.0000075, xMax: 0.0000075, yMin: -0.0000075, yMax: 0.0000075 });
+  const along = g.ticks.filter((tick) => tick.anchor === "middle").sort((a, b) => a.x - b.x);
+  assert.ok(along.length >= 2, "the axis is still numbered");
+  for (let i = 1; i < along.length; i += 1) {
+    const room = along[i].x - along[i - 1].x;
+    const need = (along[i].text.length + along[i - 1].text.length) / 2 * 5.4;
+    assert.ok(room >= need, `${along[i - 1].text} and ${along[i].text} have room (${room.toFixed(0)} px for ${need.toFixed(0)})`);
+  }
+  // Ordinary ranges keep every tick.
+  const plain = plot.geometry([], { xMin: -5, xMax: 5, yMin: -5, yMax: 5 });
+  assert.equal(plain.ticks.filter((tick) => tick.anchor === "middle").length, 10);
 });

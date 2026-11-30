@@ -59,3 +59,13 @@ export function extractPlacement(raw: string): string | undefined {
 export function withoutPlacementLine(raw: string): string {
   return raw.replace(/^\s*PLACE AFTER:.*$/gim, "").trim();
 }
+
+/**
+ * The answer's opening prose paragraph as an anchor, for a companion that
+ * belongs right under it (a photo strip). Undefined when the answer is one
+ * paragraph: after it is where the companion goes anyway.
+ */
+export function firstParagraphAnchor(answer: string): string | undefined {
+  const first = paragraphs(answer)[0];
+  return first ? paragraphAnchor(answer, first) : undefined;
+}

@@ -1033,6 +1033,82 @@ async function projectDiscoveredCandidate(
   }];
 }
 
+// ---------------------------------------------------------------------------
+// A picture for a product whose shop page gave none
+// ---------------------------------------------------------------------------
+
+/** Brand and model: the product's name up to its first comma, bracket or dash, at most five words. */
+export function productImageQuery(title: string): string {
+  return title.split(/[,(\[|]| - | – /)[0].trim().split(/\s+/).slice(0, 5).join(" ");
+}
+
+const productTokens = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * Whether an image result is of this product: its title carries every word of
+ * the brand and model, short ones included ("C3", "8K"), because a keyboard
+ * one model number away is a different keyboard.
+ */
+export function imageResultMatchesProduct(productTitle: string, resultTitle: string): boolean {
+  const wanted = productTokens(productImageQuery(productTitle));
+  const inResult = new Set(productTokens(resultTitle));
+  return wanted.length >= 2 && wanted.every((token) => inResult.has(token));
+}
+
+/** The first image result that is of the product and large enough to show; its search thumbnail loads everywhere. */
+export function pickProductImage(productTitle: string, results: unknown[]): string {
+  for (const entry of results) {
+    const candidate = record(entry);
+    if (!candidate || !imageResultMatchesProduct(productTitle, stringValue(candidate.title, 300))) continue;
+    const width = Number(candidate.width), height = Number(candidate.height);
+    if (Number.isFinite(width) && Number.isFinite(height) && Math.min(width, height) < 240) continue;
+    const url = safeProductUrl(candidate.thumbnail) || safeProductUrl(candidate.image);
+    if (url) return url;
+  }
+  return "";
+}
+
+async function findProductImage(product: ProductSearchItem, country: string, signal?: AbortSignal): Promise<string> {
+  const query = productImageQuery(product.title);
+  const token = await duckDuckGoToken(query, signal);
+  const params = new URLSearchParams({ l: country, o: "json", q: query, vqd: token, f: ",,,", p: "1" });
+  const response = await fetch(`https://duckduckgo.com/i.js?${params.toString()}`, {
+    headers: BROWSER_HEADERS, cache: "no-store", signal: combinedSignal(signal, SEARCH_TIMEOUT_MS),
+  });
+  if (!response.ok) return "";
+  const payload = (await response.json()) as { results?: unknown };
+  const url = pickProductImage(product.title, Array.isArray(payload.results) ? payload.results : []);
+  if (!url) return "";
+  await assertPublicHost(new URL(url).hostname);
+  return url;
+}
+
+/**
+ * Shops that refuse to be read (bol.com does) leave a recommended product
+ * without a picture, and a row of "Image unavailable" boxes is worse than the
+ * table above it. For those products a picture is looked up by brand and
+ * model and kept only when the result's own title names that exact model. A
+ * lookup that fails leaves the product as it was.
+ */
+export async function withProductImages(
+  products: ProductSearchItem[],
+  country: string,
+  options: { signal?: AbortSignal; find?: (product: ProductSearchItem) => Promise<string> } = {},
+): Promise<ProductSearchItem[]> {
+  const find = options.find ?? ((product: ProductSearchItem) => findProductImage(product, country, options.signal));
+  let lookups = 0;
+  return Promise.all(products.map(async (product) => {
+    if (product.imageUrl || lookups >= 6) return product;
+    lookups += 1;
+    try {
+      const imageUrl = await find(product);
+      return imageUrl ? { ...product, imageUrl } : product;
+    } catch {
+      return product;
+    }
+  }));
+}
+
 export async function searchProducts(
   rawInput: ProductSearchInput,
   options: { userId?: number | null; signal?: AbortSignal; baseUrl?: string; userRequest?: string } = {},
@@ -1090,6 +1166,7 @@ export async function searchProducts(
   let products: ProductSearchItem[];
   try {
     products = (await reviewProductRecommendations(input.query, uniqueProducts, options)).slice(0, input.count);
+    products = await withProductImages(products, input.country, { signal: options.signal });
   } catch {
     if (options.signal?.aborted) throw new ProductSearchError("product_search_aborted", "Product search was cancelled.");
     throw new ProductSearchError("product_search_review_failed", "Product matches could not be verified. Try the search again.");
