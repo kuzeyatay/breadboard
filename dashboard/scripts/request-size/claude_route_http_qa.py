@@ -6,13 +6,14 @@ Streams real requests from a running ChatMock with the OpenAI Python client
   essay   a long answer starts appearing early, arrives whole, is billed once
   tool    a step that needs a function comes back as a streamed tool call
   stop    closing the stream mid-answer stops the Claude CLI
+  image   an attached picture is actually seen (three coloured stripes, named in order)
 
 Run it with the hermes-agent Python (it has the openai package):
 
     node scripts/request-size/measure-request-size.mjs --dump-payload payload.json
     <hermes-agent>/.venv/Scripts/python scripts/request-size/claude_route_http_qa.py \
         --payload payload.json --base-url http://127.0.0.1:<port>/v1 \
-        [--model cliproxy/claude-opus-5-5] [--effort high] [--only essay,tool,stop]
+        [--model cliproxy/claude-opus-5-5] [--effort high] [--only essay,tool,stop,image]
 
 Spends real quota (about one full-size request and 4k output tokens). Exit
 code 1 when a check fails.
@@ -20,10 +21,13 @@ code 1 when a check fails.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 from openai import OpenAI
@@ -33,7 +37,7 @@ parser.add_argument("--payload", required=True)
 parser.add_argument("--base-url", required=True)
 parser.add_argument("--model", default="cliproxy/claude-opus-5-5")
 parser.add_argument("--effort", default="high")
-parser.add_argument("--only", default="essay,tool,stop")
+parser.add_argument("--only", default="essay,tool,stop,image")
 args = parser.parse_args()
 
 payload = json.loads(Path(args.payload).read_text(encoding="utf-8"))
@@ -41,7 +45,7 @@ client = OpenAI(base_url=args.base_url, api_key="local", timeout=900, max_retrie
 RUN = f"http-qa-{int(time.time())}"
 
 
-def stream(user: str, *, tools: bool = True, stop_after: float | None = None):
+def stream(user, *, tools: bool = True, stop_after: float | None = None):
     started = time.monotonic()
     response = client.chat.completions.create(
         model=args.model,
@@ -157,7 +161,37 @@ def check_stop():
                 "cliProcessesBefore": before, "cliProcessesAfter": remaining}
 
 
-CHECKS = {"essay": check_essay, "tool": check_tool, "stop": check_stop}
+def _png(width: int, height: int, colour_at) -> bytes:
+    rows = b"".join(bytes([0]) + b"".join(bytes(colour_at(x, y)) for x in range(width)) for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (
+        bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])  # the PNG signature
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def check_image():
+    # An order nobody would guess, so a right answer means the picture was seen.
+    stripes = [(0, 160, 60), (220, 0, 200), (250, 220, 0)]
+    picture = _png(300, 180, lambda x, y: stripes[min(2, x // 100)])
+    result = stream([
+        {"type": "text", "text": f"({RUN}) The attached picture has three vertical stripes. "
+                                 "Name their colours from left to right, in one short sentence."},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(picture).decode("ascii")}},
+    ])
+    low = result["content"].lower()
+    middle = max(low.find(word) for word in ("magenta", "pink", "purple", "fuchsia"))
+    positions = [low.find("green"), middle, low.find("yellow")]
+    ok = result["finish"] == "stop" and not result["calls"] and min(positions) >= 0 and positions == sorted(positions)
+    return ok, {"seconds": result["seconds"], "answer": result["content"][:160]}
+
+
+CHECKS = {"essay": check_essay, "tool": check_tool, "stop": check_stop, "image": check_image}
 failed = False
 for name in [n.strip() for n in args.only.split(",") if n.strip()]:
     try:
