@@ -1085,14 +1085,16 @@ export function checkModelForUser(userId: number, buildModel: string): string {
 }
 
 /**
- * Which model draws a view. Background work uses the fallback model, and for
- * a view of numbers (sliders, a chart, a quiz) that is enough. A drawing of a
- * physical system is not: with a small fallback every engine, heart, relay
- * and induction drawing in the labelled QA was built and then rejected by the
- * check (2026-12-01), so the reader got nothing. Those, and anything the user
- * asked to see, are drawn by the model that checks them.
+ * Which model writes a view: the user's main model, for every view (the
+ * user's choice, 2026-12-01). The fallback model was tried for views of
+ * numbers and for drawings: its drawings were rejected by the check, and its
+ * view of a learning-rate what-if came out invalid twice in the app, so in
+ * both cases the reader got nothing. `asked` and `value` stay in the
+ * signature for the QA scripts; BREADBOARD_VIEW_BUILD_MODEL=fallback restores
+ * the fallback for views of numbers.
  */
 export function builderFor(value: ViewValue | undefined, asked: boolean, fallback: string, main: string): string {
+  if (process.env.BREADBOARD_VIEW_BUILD_MODEL?.trim().toLowerCase() !== "fallback") return main;
   return asked || value === "mechanism" || value === "figure" ? main : fallback;
 }
 

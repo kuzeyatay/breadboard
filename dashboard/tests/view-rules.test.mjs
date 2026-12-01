@@ -272,10 +272,16 @@ test("the review checks that nothing leaves the plot at either end of a control"
   assert.match(answers.VIEW_REVIEW_PROMPT, /each control at its lowest and at its highest value, everything drawn is still inside the plot/);
 });
 
-test("drawings and asked-for views are built by the main model, the rest by the fallback", () => {
-  assert.equal(answers.builderFor("mechanism", false, "small", "main"), "main");
-  assert.equal(answers.builderFor("figure", false, "small", "main"), "main");
-  assert.equal(answers.builderFor("explore", true, "small", "main"), "main");
-  assert.equal(answers.builderFor("explore", false, "small", "main"), "small");
-  assert.equal(answers.builderFor("data", false, "small", "main"), "small");
+test("every view is written by the main model unless the fallback is asked for", () => {
+  for (const value of ["mechanism", "figure", "explore", "data", "practice", "picture"]) {
+    assert.equal(answers.builderFor(value, false, "small", "main"), "main", value);
+  }
+  process.env.BREADBOARD_VIEW_BUILD_MODEL = "fallback";
+  try {
+    assert.equal(answers.builderFor("explore", false, "small", "main"), "small");
+    assert.equal(answers.builderFor("mechanism", false, "small", "main"), "main");
+    assert.equal(answers.builderFor("explore", true, "small", "main"), "main");
+  } finally {
+    delete process.env.BREADBOARD_VIEW_BUILD_MODEL;
+  }
 });
