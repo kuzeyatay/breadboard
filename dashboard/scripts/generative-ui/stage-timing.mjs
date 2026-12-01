@@ -15,7 +15,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => (argv.indexOf(name) >= 0 ? argv[argv.indexOf(name) + 1] : fallback);
 const baseUrl = flag("--base-url");
+// --model builds (the app uses the user's fallback model); --check-model reviews and reads (the app uses their main model).
 const model = flag("--model", "gpt-6.2-sol");
+const checkModel = flag("--check-model", model);
+// The judge is never the builder's model: it stands in for an independent reader.
+const judgeModel = flag("--judge-model", "gpt-6.2-sol");
 const ids = new Set(flag("--ids", "").split(",").filter(Boolean).map(Number));
 const gardenSlug = flag("--garden", "");
 process.env.OPENAI_LOCAL_BASE_URL = baseUrl;
@@ -59,7 +63,7 @@ for (const turn of turns) {
     console.log(`  -> ${candidates.length} candidates, ${found.length} kept`);
   }
   if (decision.kind === "view") {
-    const built = await timed("build + review (+ second reader)", () => answers.generateView({
+    const built = await timed("build + review (+ second reader)", () => answers.generateView({ checkModel,
       key: `timing:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
       ...(rules.asksToSee(turn.question) ? { askedReader: { question: turn.question, answer: turn.answer } } : { secondOpinion: { question: turn.question, answer: turn.answer } }),
     }));

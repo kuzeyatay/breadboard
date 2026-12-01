@@ -43,7 +43,11 @@ if (!baseUrl) {
   console.error("Usage: usefulness-eval.mjs --base-url <ChatMock /v1 URL> [--model id] [--only id,id] [--skip-build] [--baseline file] [--out dir]");
   process.exit(2);
 }
+// --model builds (the app uses the user's fallback model); --check-model reviews and reads (the app uses their main model).
 const model = flag("--model", "gpt-6.2-sol");
+const checkModel = flag("--check-model", model);
+// The judge is never the builder's model: it stands in for an independent reader.
+const judgeModel = flag("--judge-model", "gpt-6.2-sol");
 const only = flag("--only", "").split(",").filter(Boolean);
 const skipBuild = argv.includes("--skip-build");
 const baselineFile = flag("--baseline", "");
@@ -66,7 +70,7 @@ async function chat(messages, effort = "low") {
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer local" },
-    body: JSON.stringify({ model, messages, stream: false, reasoning_effort: effort }),
+    body: JSON.stringify({ model: judgeModel, messages, stream: false, reasoning_effort: effort }),
     signal: AbortSignal.timeout(180_000),
   });
   if (!response.ok) throw new Error(`http_${response.status}`);
@@ -139,7 +143,7 @@ async function runCase(testCase) {
     if (decision.kind === "view") {
       const brief = answers.briefFor("", testCase.question, testCase.answer, [], decision);
       const buildStarted = Date.now();
-      const built = await answers.generateView({
+      const built = await answers.generateView({ checkModel,
         key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value,
         // As in a chat: a view nobody asked for also has to pass a second reader.
         ...(rules.asksToSee(testCase.question) ? { askedReader: { question: testCase.question, answer: testCase.answer } } : { secondOpinion: { question: testCase.question, answer: testCase.answer } }),

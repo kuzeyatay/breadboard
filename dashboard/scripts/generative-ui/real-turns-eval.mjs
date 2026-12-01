@@ -32,7 +32,11 @@ if (!baseUrl || !turnsFile) {
   console.error("Usage: real-turns-eval.mjs --base-url <ChatMock /v1 URL> --turns <export.json> [--model id] [--out dir] [--limit N]");
   process.exit(2);
 }
+// --model builds (the app uses the user's fallback model); --check-model reviews and reads (the app uses their main model).
 const model = flag("--model", "gpt-6.2-sol");
+const checkModel = flag("--check-model", model);
+// The judge is never the builder's model: it stands in for an independent reader.
+const judgeModel = flag("--judge-model", "gpt-6.2-sol");
 const limit = Number(flag("--limit", "0"));
 const outDir = path.resolve(flag("--out", path.join(here, "..", "..", "..", "qa", "generative-ui")));
 fs.mkdirSync(outDir, { recursive: true });
@@ -49,7 +53,7 @@ async function chat(messages, effort = "medium") {
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer local" },
-      body: JSON.stringify({ model, messages, stream: false, reasoning_effort: effort }), signal: AbortSignal.timeout(180_000),
+      body: JSON.stringify({ model: judgeModel, messages, stream: false, reasoning_effort: effort }), signal: AbortSignal.timeout(180_000),
     });
     if (response.ok) return (await response.json()).choices?.[0]?.message?.content ?? "";
     // The provider's rate limit: wait and go on rather than lose the run.
@@ -94,7 +98,7 @@ async function runTurn(turn, recent) {
       decision = { kind: "view", value: "figure", does: `see this drawn: ${decision.figures.join("; ")}` };
     }
     if (decision.kind === "view") {
-      const built = await withRetry(() => answers.generateView({ key: `real:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
+      const built = await withRetry(() => answers.generateView({ checkModel, key: `real:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
         ...(rules.asksToSee(turn.question) ? { askedReader: { question: turn.question, answer: turn.answer } } : { secondOpinion: { question: turn.question, answer: turn.answer } }) }));
       if (built && "program" in built) {
         row.now = "view"; row.value = decision.value; row.review = built.usefulness; row.program = built.program;

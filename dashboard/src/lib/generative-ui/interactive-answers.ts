@@ -19,7 +19,7 @@ import {
   INTERACTIVE_VISUALIZER_IN_CHAT_SKILL,
   INTERACTIVE_VISUALIZER_SKILL,
 } from "../hermes/interactive-visualizer-skills.ts";
-import { DEFAULT_MODEL } from "../ai-models.ts";
+import { DEFAULT_MODEL, normalizeAssistantModelId } from "../ai-models.ts";
 import { localChatmockBaseUrl, normalizeChatmockBaseUrl } from "../chatmock-server.ts";
 import { selectedModelForUser } from "../selected-model.ts";
 import { getHermesUserSettings } from "../hermes/runtime-store.ts";
@@ -685,12 +685,12 @@ type BuiltView = { program: string; placeAfter?: string; usefulness?: Usefulness
 /** A view nobody asked for is shown only if a second, independent reader also finds it useful. */
 async function secondLook(
   view: BuiltView,
-  input: { model: string; secondOpinion?: { question: string; answer: string } },
+  input: { model: string; checkModel?: string; secondOpinion?: { question: string; answer: string } },
 ): Promise<BuiltView | { dropped: string; usefulness?: Usefulness }> {
   if (!input.secondOpinion) return view;
   let grade: Awaited<ReturnType<typeof gradeAsReader>>;
   try {
-    grade = await gradeAsReader({ model: input.model, ...input.secondOpinion, program: view.program });
+    grade = await gradeAsReader({ model: input.checkModel ?? input.model, ...input.secondOpinion, program: view.program });
   } catch {
     // Unchecked is not shown: no view is better than a doubtful one nobody asked for.
     return { dropped: "the second reader could not be asked" };
@@ -728,6 +728,15 @@ export async function generateView(input: {
    * corrects; the reader only catches a page that is confusing as it stands.
    */
   askedReader?: { question: string; answer: string };
+  /**
+   * The model that checks the page (review and readers); the builder's own
+   * model when not given. A page drawn by a small, fast model and then graded
+   * by that same model let wrong drawings through: of five views shown in the
+   * app (2026-12-01, fallback model gpt-6-luna), the main model found all five
+   * confusing on every read, each for one specific error (a disconnected
+   * inductor, a field arrow pointing the wrong way, peaks a wavelength apart).
+   */
+  checkModel?: string;
   /** Called as each step ends: "built" (a draft exists), "checked" (its review or readers answered). */
   onStep?: (step: "built" | "checked") => void;
   /** True once something else became this answer's companion: the build may finish, but it no longer reports progress. */
@@ -739,6 +748,7 @@ export async function generateView(input: {
   ];
   let last = "";
   let placeAfter: string | undefined;
+  const checker = input.checkModel ?? input.model;
   // Two tries to get a valid program, and one more when a valid one was
   // reviewed and found confusing: the reviewer's reason goes back to the
   // builder instead of the reader getting nothing (seen in the app: a
@@ -776,7 +786,7 @@ export async function generateView(input: {
       // 2026-12-01), and asking twice in parallel costs no extra wait.
       let grade: Awaited<ReturnType<typeof gradeAsReader>>;
       try {
-        const ask = () => gradeAsReader({ model: input.model, ...input.secondOpinion!, program, unasked: true });
+        const ask = () => gradeAsReader({ model: checker, ...input.secondOpinion!, program, unasked: true });
         const [one, two] = await Promise.all([ask(), ask()]);
         input.onStep?.("checked");
         const doubt = (read: typeof one) => (read.usefulness ? USEFULNESS_CLASSES.indexOf(read.usefulness) : USEFULNESS_CLASSES.length);
@@ -800,10 +810,18 @@ export async function generateView(input: {
       // runs, so it adds no wait. The review alone let a confusing page
       // through twice in QA (2026-12-01: a chart with unlabeled negative bars).
       const alongside = input.askedReader && !input.secondOpinion
-        ? gradeAsReader({ model: input.model, ...input.askedReader, program }).catch(() => null)
+        ? gradeAsReader({ model: checker, ...input.askedReader, program }).catch(() => null)
         : null;
-      const reviewed = await reviewView({ model: input.model, brief: input.brief, program, pictureUrls: input.pictureUrls });
+      let reviewed = await reviewView({ model: checker, brief: input.brief, program, pictureUrls: input.pictureUrls });
       input.onStep?.("checked");
+      // A page the review rewrote has been read by nobody: the dipole drawing
+      // shown in the app with its field arrow pointing the wrong way was such
+      // a rewrite. One reader reads it before it is shown.
+      if ("program" in reviewed && input.askedReader && !input.secondOpinion && reviewed.program !== program) {
+        const read = await gradeAsReader({ model: checker, ...input.askedReader, program: reviewed.program }).catch(() => null);
+        input.onStep?.("checked");
+        if (read?.usefulness === "CONFUSING") reviewed = { dropped: `not useful: confusing (reader of the corrected page: ${read.why})`, usefulness: "CONFUSING" };
+      }
       if ("program" in reviewed && alongside && reviewed.program === program) {
         // The review kept the draft as it was: the reader's objection, if any, stands.
         const read = await alongside;
@@ -840,7 +858,7 @@ export async function generateView(input: {
   if (!last || !openUiProgramRenders(last) || viewProblems(last, input.pictureUrls).length > 0) return null;
   const useless = viewUselessness(last, input.value);
   if (useless) return { dropped: `not useful: ${useless}` };
-  const reviewed = await reviewView({ model: input.model, brief: input.brief, program: last, pictureUrls: input.pictureUrls });
+  const reviewed = await reviewView({ model: checker, brief: input.brief, program: last, pictureUrls: input.pictureUrls });
   return "program" in reviewed ? secondLook({ ...reviewed, placeAfter }, input) : reviewed;
 }
 
@@ -1045,6 +1063,23 @@ function storedStatus(progress: Omit<InteractiveProgress, "updatedAt">): Record<
   };
 }
 
+/**
+ * The model that checks a companion before it is shown: the one the user
+ * answers with (their main model), which is the strongest they have chosen.
+ * Companions are built with the fallback model, as background work is; the
+ * check is where a wrong drawing has to be caught. BREADBOARD_VIEW_CHECK_MODEL
+ * names another model, or "same" to check with the builder's model.
+ */
+export function checkModelForUser(userId: number, buildModel: string): string {
+  const override = process.env.BREADBOARD_VIEW_CHECK_MODEL?.trim();
+  if (override) return override.toLowerCase() === "same" ? buildModel : override;
+  try {
+    return normalizeAssistantModelId(getHermesUserSettings(userId).defaultModel) ?? buildModel;
+  } catch {
+    return buildModel;
+  }
+}
+
 async function runJob(conversationId: number, clientMessageId: string, job: Job): Promise<void> {
   const key = progressKey(conversationId, clientMessageId);
   const conversation = db.prepare(`
@@ -1071,6 +1106,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   };
   if (!conversation || !first) return finish("none", { reason: "missing" });
   const model = selectedModelForUser(conversation.user_id) || DEFAULT_MODEL;
+  const checkModel = checkModelForUser(conversation.user_id, model);
   const { question, transcript } = conversationContext(conversationId, first.order_index);
 
   const recent = recentCompanionBefore(conversationId, first.order_index);
@@ -1265,7 +1301,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     mark("build_started");
     let figureChosen = false;
     const building = withGenerationSlot(() => generateView({
-      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
+      key, model, checkModel, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
       ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
     if (documentFigure) {
