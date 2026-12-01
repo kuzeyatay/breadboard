@@ -397,6 +397,9 @@ class FakePage:
         self.surface = "desktop"
         self.evaluated: List[str] = []
 
+    def close(self) -> None:
+        pass
+
     def start(self, turn_id: str) -> None:
         for event in self._scripted:
             self.events.put({**event, "turn": turn_id})
@@ -988,6 +991,51 @@ class TurnTests(IsolatedHome):
         self.assertEqual(lanes, [chatgpt_web.BATCH_LANE])
         self.assertTrue(interactive.lock.locked())
         self.assertFalse(chatgpt_web._lane(chatgpt_web.BATCH_LANE).lock.locked())
+
+    def test_idle_extra_pages_are_closed_and_the_first_chat_page_is_kept(self) -> None:
+        # Four idle pages held 2.3 GB (2026-11-30). Extra pages go back to the
+        # shell once unused; a busy one and the first chat page stay.
+        chatgpt_web.note_agent_seen(45678)
+        now = time.time()
+        pages = {name: FakePage([]) for name in ("interactive", "interactive-2", "interactive-3", "batch")}
+        for name, page in pages.items():
+            slot = chatgpt_web._lane(name)
+            slot.page = page
+            slot.idle_since = now - chatgpt_web.IDLE_CLOSE_SECONDS - 1
+        busy = chatgpt_web._lane("interactive-3")
+        busy.lock.acquire()
+        self.addCleanup(busy.lock.release)
+        asked: List[Dict[str, Any]] = []
+
+        def open_tab(bridge: Any, **kwargs: Any):
+            asked.append(kwargs)
+            return 45678, "closed"
+
+        with patch.object(chatgpt_web, "_bridge_open_tab", side_effect=open_tab):
+            closed = chatgpt_web.close_idle_pages(now)
+            self.assertEqual(sorted(closed), ["batch", "interactive-2"])
+            self.assertTrue(all(call["close"] is True and call["foreground"] is False for call in asked))
+            self.assertIsNone(chatgpt_web._lane("batch").page)
+            self.assertIsNone(chatgpt_web._lane("interactive-2").page)
+            self.assertIs(chatgpt_web._lane("interactive").page, pages["interactive"])
+            self.assertIs(busy.page, pages["interactive-3"])
+            self.assertFalse(chatgpt_web._lane("batch").lock.locked())
+            # Used a moment ago: not idle, so not closed.
+            fresh = chatgpt_web._lane("batch")
+            fresh.page = FakePage([])
+            fresh.idle_since = now
+            self.assertEqual(chatgpt_web.close_idle_pages(now + 5), [])
+
+    def test_a_page_the_shell_would_not_close_stays_attached(self) -> None:
+        chatgpt_web.note_agent_seen(45678)
+        slot = chatgpt_web._lane("batch")
+        slot.page = FakePage([])
+        slot.idle_since = time.time() - chatgpt_web.IDLE_CLOSE_SECONDS - 1
+        refusal = chatgpt_web.ProviderError("the page is in front of the person", status_code=503)
+        with patch.object(chatgpt_web, "_bridge_open_tab", side_effect=refusal):
+            self.assertEqual(chatgpt_web.close_idle_pages(), [])
+        self.assertIsNotNone(slot.page)
+        self.assertFalse(slot.lock.locked())
 
     def test_batch_work_shares_the_page_when_the_shell_has_only_one(self) -> None:
         # An older shell (or dashboard relay) hands out one page whatever the

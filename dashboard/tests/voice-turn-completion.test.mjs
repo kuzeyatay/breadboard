@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isUsageLimitFailure, planUsageLimitWait } from '../src/lib/hermes/usage-limit-wait.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +58,7 @@ test('only persisted completed answers suppress an intermediate lookup-error rer
     db:{prepare:()=>({get:(session,id)=>{assert.equal(session,17);assert.equal(id,'turn');return delivered?{1:1}:undefined;}})},
     taskRecoveryCheckpoint:input=>{decision=input;return taskRecoveryCheckpoint(input);},
     sourceRepairOutcome:(_id,state)=>state,saveState:()=>{},recordAuditEvent:()=>{},
+    isUsageLimitFailure,planUsageLimitWait,
   });
   const run=()=>record({runId:'run',status:failure?'failed':'idle',failure,tools:[failedTool,alternative]});
   assert.equal(run().pending,false);assert.equal(decision.completedVoiceAnswer,true);

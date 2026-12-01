@@ -142,6 +142,21 @@
 .sessionStateComplete { color: var(--notch-complete); }
 .sessionStateIdle { color: var(--notch-muted); }
 .moreSessions { margin: 0; color: var(--notch-muted); }
+.anchor { position: relative; }
+.resetBadge { position: absolute; right: -5px; bottom: -4px; display: grid; place-items: center; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; corner-shape: round; background: var(--notch-complete); color: #000; font-size: 9px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--notch-surface); }
+.resets { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--notch-track); }
+.resetsTitle { margin: 0; color: var(--notch-muted); font: inherit; }
+.reset { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.resetHeading, .resetDetail { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.resetHeading > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resetHeading > span:last-child { flex-shrink: 0; color: var(--notch-muted); }
+.resetDetail > span:first-child { min-width: 0; color: var(--notch-muted); overflow-wrap: anywhere; }
+.resetActions { display: inline-flex; flex-shrink: 0; gap: 5px; }
+.resetButton { flex-shrink: 0; padding: 3px 8px; border: 1px solid var(--notch-control-border); border-radius: 7px; background: var(--notch-control); color: var(--notch-ink); font: inherit; cursor: pointer; transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease; }
+.resetButton:disabled { opacity: 0.55; cursor: default; }
+.resetButton:not(:disabled):active { transform: scale(0.96); }
+.resetButton:focus-visible { outline: 2px solid var(--notch-ink); outline-offset: 2px; }
+.resetConfirm { border-color: var(--notch-ink); background: var(--notch-ink); color: var(--notch-surface); }
 .tail { fill: var(--notch-surface); }
 .retry { margin-top: 10px; padding: 5px 9px; border: 1px solid var(--notch-control-border); border-radius: 7px; background: var(--notch-control); color: var(--notch-ink); font: inherit; cursor: pointer; }
 

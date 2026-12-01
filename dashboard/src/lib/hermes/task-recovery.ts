@@ -13,6 +13,9 @@ import type { StartConversationTurnInput, StartConversationTurnResult } from "..
 import { sourceRepairOutcome, cancelConversationSourceRepairs } from "../source-repair/checkpoint.ts";
 import { livePendingReplySql } from "../conversations/live-pending.ts";
 import { interruptedTurnNote } from "./interrupted-turn.ts";
+import { isUsageLimitFailure, planUsageLimitWait, unknownResetWaitMs, usageLimitNotice,
+  USAGE_LIMIT_CONTINUATION_NOTE, usageLimitResumeAt, type UsageLimitWait } from "./usage-limit-wait.ts";
+import type { UsageLimitMeter } from "./usage-limit-meter.ts";
 
 export interface TaskRecoveryState {
   request: string;
@@ -42,6 +45,8 @@ function saveState(runId: string, state: TaskRecoveryState): void {
 export function recordTaskRecoveryOutcome(input: {
   runId: string; status: string; failure?: RecoveryFailure;
   tools: readonly RecoveryToolResult[]; artifacts?: unknown[]; now?: number;
+  /** Already decided by the pump, which could also read the provider's meter. */
+  usageLimitWait?: UsageLimitWait;
 }): TaskRecoveryState | null {
   const run = getRuntimeRun(input.runId);
   if (!run) return null;
@@ -57,7 +62,13 @@ export function recordTaskRecoveryOutcome(input: {
     `).get(run.runtime_session_id, dispatch.clientMessageId ?? ''));
   const completedVoiceAnswer = dispatch.voice === true && completedAnswer;
   const completedTextAnswer = dispatch.voice !== true && completedAnswer;
-  const decision = taskRecoveryCheckpoint({ ...input, completedVoiceAnswer, completedTextAnswer, turn: state.turn, previous: state.checkpoint });
+  // Every path that fails a turn lands here, so a spent allowance is waited
+  // out wherever it was noticed, not only where the pump saw it.
+  const usageLimitWait = input.usageLimitWait ?? (input.failure && isUsageLimitFailure(input.failure)
+    ? planUsageLimitWait({ modelId: dispatch.modelIdentity?.modelID ?? dispatch.model?.modelID,
+        failureText: input.failure.message, previousWaits: state.checkpoint?.usageLimit?.waits, now: input.now })
+    : undefined);
+  const decision = taskRecoveryCheckpoint({ ...input, usageLimitWait, completedVoiceAnswer, completedTextAnswer, turn: state.turn, previous: state.checkpoint });
   const next = sourceRepairOutcome(run.id, { ...state, checkpoint: decision.checkpoint ?? state.checkpoint,
     pending: Boolean(decision.checkpoint), stopped: decision.stopped, outcomeRecorded: true },
     !decision.checkpoint && !decision.stopped && (input.status === "idle" || input.status === "completed"));
@@ -88,7 +99,8 @@ export function taskRecoveryCurrent(conversationId: number, sourceRunId: string,
   if (owner?.conversation_id !== conversationId) return false;
   const dispatch = parseRuntimeRunDispatch(run);
   if (!dispatch.taskRecovery?.pending || dispatch.taskRecovery.stopped || dispatch.goalMode?.enabled) return false;
-  if (dispatch.taskRecovery.checkpoint && !taskFailureCanRecover(dispatch.taskRecovery.checkpoint)) return false;
+  if (dispatch.taskRecovery.checkpoint && !dispatch.taskRecovery.checkpoint.usageLimit &&
+      !taskFailureCanRecover(dispatch.taskRecovery.checkpoint)) return false;
   const goal = readGoalModeState(conversation.public_id);
   if (goal && goal.status !== "complete") return false;
   const latest = db.prepare(`SELECT r.id FROM hermes_runs r JOIN hermes_runtime_sessions s ON s.id=r.runtime_session_id
@@ -115,7 +127,9 @@ export function taskRecoveryForContinuation(sourceRunId: string): TaskRecoverySt
   const run = getRuntimeRun(sourceRunId);
   const previous = run && parseRuntimeRunDispatch(run).taskRecovery;
   if (!previous?.pending || !previous.checkpoint) throw new Error("Task recovery is no longer pending.");
-  return { ...previous, turn: previous.turn + (previous.checkpoint.providerWaitStartedAt === undefined ? 1 : 0), pending: false, stopped: undefined,
+  // Waiting out an outage or a spent allowance is not an attempt at the task.
+  const waited = previous.checkpoint.providerWaitStartedAt !== undefined || previous.checkpoint.usageLimit !== undefined;
+  return { ...previous, turn: previous.turn + (waited ? 0 : 1), pending: false, stopped: undefined,
     outcomeRecorded: false, claim: undefined, previousRunIds: [...(previous.previousRunIds ?? []), sourceRunId] };
 }
 
@@ -145,7 +159,10 @@ export function prepareTaskRecovery(conversationId: number, sourceRunId: string)
   return {
     conversation, clientMessageId, text: state.request, surface: conversation.surface,
     surfaceContext: { ...state.context, authorizedContext: [state.context?.authorizedContext,
-      systemPromptText("task-recovery-instructions", conversation.user_id), JSON.stringify({ error: state.checkpoint, previousRunId: sourceRunId }),
+      ...(state.checkpoint?.usageLimit
+        // Nothing went wrong with the task itself, so there is nothing to diagnose.
+        ? [USAGE_LIMIT_CONTINUATION_NOTE]
+        : [systemPromptText("task-recovery-instructions", conversation.user_id), JSON.stringify({ error: state.checkpoint, previousRunId: sourceRunId })]),
       deliveredAnswerNote(conversationId, dispatch.clientMessageId), interruptedTurnNote(run, dispatch.clientMessageId, conversationId)].filter(Boolean).join("\n\n") },
     attachments: reusableChatAttachments(normalizeChatMessageAttachments(hydratePdfViewCaptureAttachments(db, metadata.attachments))),
     model: dispatch.modelIdentity?.modelID ?? dispatch.model?.modelID,
@@ -220,20 +237,73 @@ export async function continueTaskRecovery(conversationId: number, sourceRunId: 
 type RecoveryGlobal = typeof globalThis & { __breadboardTaskRecoveryPromises?: Map<string, Promise<void>> };
 const pending = (globalThis as RecoveryGlobal).__breadboardTaskRecoveryPromises ??= new Map<string, Promise<void>>();
 
-export function scheduleTaskRecovery(conversationId: number, sourceRunId: string): void {
+/** While a spent allowance is waited out, look at the clock this often. */
+const USAGE_LIMIT_TIMER_CAP_MS = 5 * 60_000;
+
+/**
+ * May a task waiting on a provider's allowance continue now?
+ *
+ * Two checks. The reset time must have passed, which is also what makes a
+ * launch after the reset continue at once. Then, where the provider has a
+ * meter, it must show room: a refusal can name the five-hour window while the
+ * weekly one is also spent, and dispatching into that would only fail again
+ * and put a second notice in the chat. A still-spent meter moves the wait to
+ * its reset and corrects the time the person was told.
+ */
+export async function usageLimitWaitElapsed(sourceRunId: string, meter?: UsageLimitMeter, now = Date.now()): Promise<boolean> {
+  const run = getRuntimeRun(sourceRunId);
+  const dispatch = run && parseRuntimeRunDispatch(run);
+  const state = dispatch?.taskRecovery;
+  const wait = state?.checkpoint?.usageLimit;
+  if (!run || !dispatch || !state?.checkpoint || !wait) return true;
+  if (now < state.checkpoint.notBefore) return false;
+  const read = meter ?? (await import("./usage-limit-meter.ts")).readUsageLimitMeter;
+  const reading = await read(wait.providerId, now);
+  if (reading.spent !== true) return true;
+  const resumeAt = reading.resetAt !== null ? usageLimitResumeAt(reading.resetAt, now) : now + unknownResetWaitMs(wait.waits);
+  const notice = usageLimitNotice({ providerLabel: wait.providerLabel, resumeAt: reading.resetAt ?? resumeAt,
+    resetKnown: reading.resetAt !== null, now });
+  // Re-read: Stop or a newer message may have ended the wait during the meter call.
+  const latest = getRuntimeRun(sourceRunId);
+  const current = latest && parseRuntimeRunDispatch(latest).taskRecovery;
+  if (!current?.pending || current.stopped || !current.checkpoint?.usageLimit) return false;
+  saveState(sourceRunId, { ...current, checkpoint: { ...current.checkpoint, message: notice, notBefore: resumeAt,
+    usageLimit: { ...current.checkpoint.usageLimit, ...(reading.resetAt !== null ? { resetAt: reading.resetAt } : {}), resumeAt, notice } } });
+  if (dispatch.clientMessageId) {
+    db.prepare(`UPDATE conversation_messages SET metadata=json_set(metadata, '$.error', ?)
+      WHERE conversation_id=(SELECT conversation_id FROM hermes_runtime_sessions WHERE id=?)
+        AND client_message_id=? AND role='assistant' AND status='failed' AND json_valid(metadata)`)
+      .run(notice, run.runtime_session_id, dispatch.clientMessageId);
+  }
+  recordAuditEvent({ eventType: "task.usage_limit_wait_extended", runtimeSessionId: run.runtime_session_id,
+    payload: { runId: sourceRunId, provider: wait.providerId, resumeAt } });
+  return false;
+}
+
+/** `seams` replaces the model dispatch and the usage meter, for tests of the real timer. */
+export function scheduleTaskRecovery(conversationId: number, sourceRunId: string,
+  seams: { dispatchTurn?: DispatchTurn; meter?: UsageLimitMeter } = {}): void {
   if (pending.has(sourceRunId)) return;
   const run = getRuntimeRun(sourceRunId);
   const state = run && parseRuntimeRunDispatch(run).taskRecovery;
   if (!state?.pending || state.stopped) return;
   const due = Math.max(state.checkpoint?.notBefore ?? 0, state.claim?.expiresAt ?? 0);
-  const delay = Math.max(100, Math.min(30_000, due - Date.now()));
-  const work = new Promise<void>(resolve => setTimeout(resolve, delay))
-    .then(async () => { await continueTaskRecovery(conversationId, sourceRunId); })
+  const waitsOnLimit = state.checkpoint?.usageLimit !== undefined;
+  const delay = Math.max(100, Math.min(waitsOnLimit ? USAGE_LIMIT_TIMER_CAP_MS : 30_000, due - Date.now()));
+  const work = new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, delay);
+    // A wait of hours must not keep a finished process (a test, a worker) alive.
+    if (waitsOnLimit) timer.unref?.();
+  })
+    // The timer is capped, so an early wake only looks at the clock and re-arms below.
+    .then(async () => {
+      if (await usageLimitWaitElapsed(sourceRunId, seams.meter)) await continueTaskRecovery(conversationId, sourceRunId, seams.dispatchTurn);
+    })
     .catch(error => { recordAuditEvent({ eventType: "task.recovery_dispatch_failed",
       payload: { sourceRunId, message: error instanceof Error ? error.message : String(error) } }); })
     .finally(() => {
       pending.delete(sourceRunId);
-      if (taskRecoveryCurrent(conversationId, sourceRunId, `recovery:${sourceRunId}`)) scheduleTaskRecovery(conversationId, sourceRunId);
+      if (taskRecoveryCurrent(conversationId, sourceRunId, `recovery:${sourceRunId}`)) scheduleTaskRecovery(conversationId, sourceRunId, seams);
     });
   pending.set(sourceRunId, work);
 }
@@ -243,16 +313,17 @@ export function scheduleTaskRecovery(conversationId: number, sourceRunId: string
  * The pending test is written exactly as in idx_hermes_runs_task_recovery_pending_safe
  * (db.ts) so SQLite answers from that small index instead of reading every run.
  */
-export function resumePendingTaskRecoveries(): number {
+export function listPendingTaskRecoveries(): Array<{ id: string; conversation_id: number }> {
   const rows = db.prepare(`SELECT r.id, s.conversation_id FROM hermes_runs r
     JOIN hermes_runtime_sessions s ON s.id=r.runtime_session_id
     WHERE json_extract(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json END, '$.taskRecovery.pending') = 1
       AND r.status IN ('completed','error') AND s.conversation_id IS NOT NULL`).all() as Array<{ id: string; conversation_id: number }>;
-  let resumed = 0;
-  for (const row of rows) {
-    if (!taskRecoveryCurrent(row.conversation_id, row.id, `recovery:${row.id}`)) continue;
-    scheduleTaskRecovery(row.conversation_id, row.id);
-    resumed++;
-  }
-  return resumed;
+  return rows.filter(row => taskRecoveryCurrent(row.conversation_id, row.id, `recovery:${row.id}`));
+}
+
+/** Runs at launch and every minute after: this is what continues a wait that ended while Breadboard was closed. */
+export function resumePendingTaskRecoveries(seams: Parameters<typeof scheduleTaskRecovery>[2] = {}): number {
+  const rows = listPendingTaskRecoveries();
+  for (const row of rows) scheduleTaskRecovery(row.conversation_id, row.id, seams);
+  return rows.length;
 }

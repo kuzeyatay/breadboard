@@ -322,6 +322,8 @@ export interface ChatgptWebTabRequestRow {
   lane?: string;
   /** ChatGPT voice: lend the page the microphone (true) or take it back. */
   microphone?: boolean;
+  /** Close this lane's page (it sat idle) instead of opening it. */
+  close?: boolean;
   requestedAt: string;
 }
 
@@ -346,7 +348,7 @@ export async function pollChatgptWebTabRequests(
   return {
     requests: rows.flatMap((row): ChatgptWebTabRequestRow[] => {
       if (!row || typeof row !== "object") return [];
-      const { nonce, foreground, reset, lane, microphone, requestedAt } = row as Record<string, unknown>;
+      const { nonce, foreground, reset, lane, microphone, close, requestedAt } = row as Record<string, unknown>;
       if (typeof nonce !== "string" || !/^[0-9a-f]{32}$/.test(nonce)) return [];
       return [{
         nonce,
@@ -354,6 +356,7 @@ export async function pollChatgptWebTabRequests(
         reset: reset === true,
         ...(typeof lane === "string" && CHATGPT_WEB_LANE.test(lane) ? { lane } : {}),
         ...(typeof microphone === "boolean" ? { microphone } : {}),
+        ...(close === true ? { close: true } : {}),
         requestedAt: typeof requestedAt === "string" ? requestedAt : "",
       }];
     }),

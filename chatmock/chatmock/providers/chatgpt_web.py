@@ -152,6 +152,13 @@ LANES = (INTERACTIVE_LANE, BATCH_LANE)
 CHAT_PAGES = max(1, int(_env_seconds("CHATMOCK_CHATGPT_WEB_CHAT_PAGES", 3)))
 CHAT_LANE_POLL_SECONDS = 0.25
 
+# How long an extra page (a second or third chat page, or the batch page) may
+# sit unused before the shell is asked to close it. Each is a whole renderer,
+# about half a gigabyte, and four of them idle held 2.3 GB (2026-11-30). The
+# first chat page is never closed: it is the one a person's next message and
+# a voice reading reach for, and reopening it would cost them a page load.
+IDLE_CLOSE_SECONDS = _env_seconds("CHATMOCK_CHATGPT_WEB_IDLE_CLOSE", 10 * 60)
+
 # Reasoning depths the site's own picker understands, as chat-on-steroids
 # forwards them in the URL. Anything else is dropped rather than guessed.
 WEB_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "pro")
@@ -424,6 +431,7 @@ def _bridge_open_tab(
     lane: str = INTERACTIVE_LANE,
     microphone: bool | None = None,
     label: str = "ChatGPT",
+    close: bool = False,
 ) -> tuple[int, str]:
     """Ask the shell for its ChatGPT tab: ``(cdp port, CDP target id)``.
 
@@ -439,6 +447,9 @@ def _bridge_open_tab(
     two) answers with its only page, and that silence is recorded so every
     lane shares that page as before - two lanes on one composer would be
     two turns typed over each other.
+
+    ``close`` asks the shell to close the lane's page instead of opening it
+    (see ``close_idle_pages``); the answer then only says that it was heard.
     """
     del bridge
     global _lanes_supported
@@ -452,6 +463,7 @@ def _bridge_open_tab(
             # Only ChatGPT voice asks: the page may use the microphone while
             # True, and the shell takes the grant back on False.
             **({"microphone": bool(microphone)} if microphone is not None else {}),
+            **({"close": True} if close else {}),
             "requestedAt": _now_iso(),
         }
         _bridge_lock.notify_all()
@@ -476,7 +488,7 @@ def _bridge_open_tab(
             phase="prepare",
             replay_safe=True,
         )
-    if label == "ChatGPT":  # Gemini's lanes say nothing about ChatGPT's
+    if label == "ChatGPT" and not close:  # Gemini's lanes say nothing about ChatGPT's
         with _lifecycle_lock:
             _lanes_supported = answer.get("lane") == lane
     return int(answer["cdpPort"]), str(answer["targetId"])
@@ -1809,6 +1821,8 @@ class _Lane:
     lock: threading.Lock = field(default_factory=threading.Lock)
     page: _Page | None = None
     holder: Dict[str, Any] | None = None
+    # When the page was last attached or handed back by a turn.
+    idle_since: float = 0.0
 
 
 _lanes: Dict[str, _Lane] = {name: _Lane(name) for name in LANES}
@@ -1861,6 +1875,62 @@ def _drop_page(lane: str = INTERACTIVE_LANE) -> None:
         if slot.page is not None:
             slot.page.close()
         slot.page = None
+
+
+_idle_reaper: threading.Thread | None = None
+
+
+def close_idle_pages(now: float | None = None) -> List[str]:
+    """Close the extra pages nobody has used for ``IDLE_CLOSE_SECONDS``.
+
+    Returns the lanes closed. The lane's turn lock is held across the close,
+    so a page is never taken from under a turn and no turn starts on a page
+    that is on its way out. The next request for the lane opens a fresh page,
+    exactly as it does after a crashed one.
+    """
+    closed: List[str] = []
+    for name, slot in list(_lanes.items()):
+        if name == INTERACTIVE_LANE or slot.page is None:
+            continue
+        if not slot.lock.acquire(blocking=False):
+            continue  # answering right now
+        try:
+            page = slot.page
+            current = time.time() if now is None else now
+            if page is None or page.surface != "desktop" or current - slot.idle_since < IDLE_CLOSE_SECONDS:
+                continue
+            bridge = _live_bridge()
+            if bridge is None:
+                continue  # nobody to ask; try again on a later pass
+            try:
+                _bridge_open_tab(bridge, foreground=False, lane=name, close=True)
+            except ProviderError:
+                # The shell did not close it, so it is still ours to use.
+                slot.idle_since = time.time()
+                continue
+            _drop_page(name)
+            closed.append(name)
+        finally:
+            slot.lock.release()
+    return closed
+
+
+def _start_idle_reaper() -> None:
+    global _idle_reaper
+    with _lifecycle_lock:
+        if _idle_reaper is not None and _idle_reaper.is_alive():
+            return
+
+        def run() -> None:
+            while True:
+                time.sleep(max(5.0, min(60.0, IDLE_CLOSE_SECONDS / 4)))
+                try:
+                    close_idle_pages()
+                except Exception:  # noqa: BLE001 - housekeeping must not die
+                    pass
+
+        _idle_reaper = threading.Thread(target=run, name="chatgpt-web-idle-close", daemon=True)
+        _idle_reaper.start()
 
 
 def _page_lane(page: _Page) -> str:
@@ -1998,6 +2068,9 @@ def _ensure_page(*, foreground: bool = False, lane: str = INTERACTIVE_LANE) -> _
                 page.close()
                 raise
             slot.page = page
+            slot.idle_since = time.time()
+            if lane != INTERACTIVE_LANE and page.surface == "desktop":
+                _start_idle_reaper()
             return page
         raise _unresponsive_error("desktop")
 
@@ -3365,6 +3438,7 @@ def request_chat(
                 return
             released = True
         _lane(lane).holder = None
+        _lane(lane).idle_since = time.time()
         turn_lock.release()
 
     try:
@@ -3621,6 +3695,7 @@ def reset_for_tests() -> None:
                 slot.page.close()
             slot.page = None
             slot.holder = None
+            slot.idle_since = 0.0
             slot.lock = threading.Lock()
         for name in [n for n in _lanes if n not in LANES]:
             del _lanes[name]

@@ -49,7 +49,14 @@ if (!binaryMetadata?.isFile() || binaryMetadata.isSymbolicLink()) {
   fail("The reviewed packaged CLIProxyAPI executable is unavailable.");
 }
 
-const dataRootValue = process.env.BREADBOARD_DATA_DIR?.trim();
+// A runtime that predates BREADBOARD_DATA_DIR in this service's environment
+// still names the proxy's own directory, which is always <data root>/cliproxy.
+const proxyHome = process.env.CLIPROXY_HOME?.trim();
+const dataRootValue = process.env.BREADBOARD_DATA_DIR?.trim() || (
+  proxyHome && path.isAbsolute(proxyHome) && path.basename(path.resolve(proxyHome)).toLowerCase() === "cliproxy"
+    ? path.dirname(path.resolve(proxyHome))
+    : undefined
+);
 if (!dataRootValue || !path.isAbsolute(dataRootValue)) fail("BREADBOARD_DATA_DIR is unavailable.");
 const dataRoot = path.resolve(dataRootValue);
 const home = path.join(dataRoot, "cliproxy");

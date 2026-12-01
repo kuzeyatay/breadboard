@@ -159,10 +159,21 @@ test('Stop, new input, an archive and active delegated work prevent a queued rec
 });
 
 test('permission and usage errors are never retried; an HTTP 500 or a missing deliverable is repairable', () => {
-  for(const message of ['permission_denied','HTTP 401','HTTP 429','quota exhausted','BREADBOARD_RESOURCE_EXHAUSTED','cancelled by user','ENOSPC']) {
+  for(const message of ['permission_denied','HTTP 401','BREADBOARD_RESOURCE_EXHAUSTED','cancelled by user','ENOSPC']) {
     assert.equal(taskFailureCanRecover({message}),false,message);
     const s=setup({message});
     assert.equal(taskRecoveryCurrent(s.conversation.id,s.run.id),false,message);
+  }
+  // A spent provider allowance is still not retried, but it is waited out:
+  // the task stays queued until the reset (usage-limit-continuation.test.mjs).
+  for(const message of ['HTTP 429','quota exhausted']) {
+    assert.equal(taskFailureCanRecover({message}),false,message);
+    const s=setup({message});
+    const state=parseRuntimeRunDispatch(getRuntimeRun(s.run.id)).taskRecovery;
+    assert.equal(state.checkpoint.code,'usage_limit_wait',message);
+    assert.ok(state.checkpoint.notBefore-Date.now()>30*60_000,message);
+    assert.equal(taskRecoveryCurrent(s.conversation.id,s.run.id),true,message);
+    cancelTaskRecovery(s.conversation.id);
   }
   for(const code of ['required_artifact_missing','hermes_turn_failed','runtime_dispatch_failed','interactive_visualizer_failed'])
     assert.equal(taskFailureCanRecover({code,message:'HTTP 500'}),true);

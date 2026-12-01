@@ -1,4 +1,5 @@
 import { isBareProviderError } from "../provider-error.ts";
+import { isUsageLimitFailure, usageLimitNotice, usageLimitProvider, usageLimitResetFromText } from "../hermes/usage-limit-wait.ts";
 // The turn pipeline used when Agent mode is off: the message goes straight to
 // the provider.
 //
@@ -865,6 +866,12 @@ export async function startDirectProviderTurn(
         emit({ type: "delta", text: held });
       }
       if (!failure && isBareProviderError(answer)) failure = answer.trim();
+      // A direct reply has no task to continue later, so a spent allowance is
+      // named the same way as elsewhere without promising an automatic retry.
+      if (failure && isUsageLimitFailure(failure)) {
+        const resetAt = usageLimitResetFromText(failure) ?? undefined;
+        failure = usageLimitNotice({ providerLabel: usageLimitProvider(model, failure).label, resumeAt: resetAt, resetKnown: resetAt !== undefined, automatic: false });
+      }
       if (usage) {
         emit({
           type: "usage",

@@ -48,6 +48,8 @@ export interface GoalModeState {
   runtime_failure_fingerprint?: string;
   /** A short explanation from the turn that stopped this goal. */
   status_reason?: string;
+  /** Epoch ms after which a usage-limited goal resumes by itself. */
+  usage_limit_resume_at?: number;
   /** Cumulative per-run receipts make streaming and final accounting idempotent. */
   accounting: Record<string, { tokens: number; seconds: number; ended: boolean }>;
   turns_used: number;
@@ -139,6 +141,8 @@ function parseState(value: unknown): GoalModeState | null {
     ...(typeof state.runtime_failure_fingerprint === "string"
       ? { runtime_failure_fingerprint: state.runtime_failure_fingerprint } : {}),
     ...(typeof state.status_reason === "string" ? { status_reason: state.status_reason } : {}),
+    ...(state.status === "usage_limited" && typeof state.usage_limit_resume_at === "number" && Number.isFinite(state.usage_limit_resume_at)
+      ? { usage_limit_resume_at: state.usage_limit_resume_at } : {}),
     accounting: state.accounting && typeof state.accounting === "object"
       ? state.accounting as GoalModeState["accounting"] : {},
     turns_used: turnsUsed,
@@ -329,6 +333,23 @@ export function setGoalModeStatus(input: {
   };
   delete next.runtime_failure_fingerprint;
   delete next.status_reason;
+  delete next.usage_limit_resume_at;
+  writeRaw(paths, next);
+  return next;
+}
+
+/**
+ * A goal stopped by a spent provider allowance, moved to a new resume time
+ * (the meter showed another window still closed) with the corrected notice.
+ */
+export function deferUsageLimitedGoal(input: {
+  conversationPublicId: string; goalId: string; resumeAt: number; reason?: string; env?: NodeJS.ProcessEnv; now?: Date;
+}): GoalModeState | null {
+  const paths = goalModePaths(input.conversationPublicId, input.env);
+  const state = readRaw(paths);
+  if (!state || state.goal_id !== input.goalId || state.status !== "usage_limited") return state;
+  const next: GoalModeState = { ...state, usage_limit_resume_at: input.resumeAt,
+    ...(input.reason ? { status_reason: input.reason.slice(0, 400) } : {}), updated_at: nowIso(input.now) };
   writeRaw(paths, next);
   return next;
 }
@@ -444,6 +465,8 @@ export function accountGoalModeTurn(input: {
   outcome?: "completed" | "cancelled" | "error" | "usage_limited";
   failureCode?: string;
   failureMessage?: string;
+  /** When the spent allowance returns; the goal resumes by itself after it. */
+  usageLimitResumeAt?: number;
   env?: NodeJS.ProcessEnv;
   now?: Date;
 }): GoalModeState | null {
@@ -491,6 +514,7 @@ export function accountGoalModeTurn(input: {
   if (state.status === "active" && (status === "blocked" || status === "usage_limited")) {
     const reason = input.failureMessage?.trim().slice(0, 400);
     if (reason) next.status_reason = reason;
+    if (status === "usage_limited" && input.usageLimitResumeAt !== undefined) next.usage_limit_resume_at = input.usageLimitResumeAt;
   }
   if (next.runtime_failure_fingerprint === undefined) delete next.runtime_failure_fingerprint;
   writeRaw(paths, next);

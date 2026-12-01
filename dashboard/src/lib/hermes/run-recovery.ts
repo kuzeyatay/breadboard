@@ -125,5 +125,13 @@ export function resumeAbandonedRuntimeRuns(now = Date.now()): number {
   } catch {
     // A busy database gets the next recovery pass.
   }
+  // Goals waiting out a provider's usage limit. Reading a usage meter is
+  // asynchronous, so this pass starts them and the next one counts nothing.
+  void import("../goal-usage-limit.ts")
+    .then(({ resumeUsageLimitedGoals }) => resumeUsageLimitedGoals())
+    .catch((error: unknown) => {
+      recordAuditEvent({ eventType: "goal_mode.usage_limit_resume_failed",
+        payload: { message: error instanceof Error ? error.message : String(error) } });
+    });
   return resumed + settled + resumePendingTaskRecoveries();
 }

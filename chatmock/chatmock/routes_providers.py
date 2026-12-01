@@ -350,6 +350,117 @@ def chatgpt_usage() -> Response:
     return _json(usage)
 
 
+@providers_bp.get("/v1/settings/resets")
+def chatgpt_resets() -> Response:
+    """Every signed-in account's banked rate-limit resets, beside its usage.
+
+    A reset belongs to one account, and the account holding one is often not
+    the one currently serving — it is the spent sibling that failover stepped
+    over. So this reports all of them, each with the plan windows a reset
+    would restore, and one account failing to answer does not hide the rest.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+
+    from .accounts import list_accounts, select_account
+    from .codex_usage import CodexUsageError, fetch_codex_usage, fetch_reset_credits
+
+    accounts = list_accounts()
+    serving = select_account()
+
+    def read(account: Any) -> Dict[str, Any]:
+        row: Dict[str, Any] = {
+            "key": account.key,
+            "account": account.label,
+            "plan": account.plan,
+            "primary_account": account.primary,
+            "serving": serving is not None and serving.key == account.key,
+            "available": 0,
+            "credits": [],
+            "primary": None,
+            "secondary": None,
+        }
+        try:
+            usage = fetch_codex_usage(account.auth, account.path)
+        except CodexUsageError as exc:
+            row["error"] = str(exc)
+            return row
+        row["primary"] = usage.get("primary")
+        row["secondary"] = usage.get("secondary")
+        row["plan"] = usage.get("plan") or account.plan
+        summary = usage.get("resets")
+        # The usage report already carries the count; only an account that
+        # holds a reset costs a second request for the rows it can spend.
+        if summary is not None and not summary["available"]:
+            return row
+        try:
+            row.update(fetch_reset_credits(account.auth, account.path))
+        except CodexUsageError as exc:
+            if summary is not None:
+                row["available"] = summary["available"]
+            row["error"] = str(exc)
+        return row
+
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(accounts)))) as pool:
+        rows = list(pool.map(read, accounts))
+    return _json(
+        {
+            "captured_at": datetime.now(timezone.utc).isoformat(),
+            "accounts": rows,
+        }
+    )
+
+
+@providers_bp.post("/v1/accounts/<path:key>/resets/consume")
+def consume_chatgpt_reset(key: str) -> Response:
+    """Spend one banked reset on one account.
+
+    `credit_id` picks the credit (default: the one expiring soonest) and
+    `request_id` is the caller's idempotency key — reuse it when retrying the
+    same attempt. A spent reset reopens the plan window, so the account's
+    quota cooldown is cleared and it serves requests again straight away.
+    """
+    import uuid
+
+    from . import failover
+    from .accounts import COOLDOWN_PREFIX, list_accounts
+    from .codex_usage import CodexUsageError, consume_reset_credit, fetch_reset_credits
+
+    wanted = key.strip().lower()
+    account = next(
+        (
+            row for row in list_accounts()
+            if row.key.lower() == wanted or (row.email or "").lower() == wanted
+        ),
+        None,
+    )
+    if account is None:
+        return _json({"error": {"message": "That account is not signed in."}}, 404)
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    credit_id = body.get("credit_id") if isinstance(body.get("credit_id"), str) else ""
+    request_id = body.get("request_id") if isinstance(body.get("request_id"), str) else ""
+    try:
+        if not credit_id.strip():
+            credits = fetch_reset_credits(account.auth, account.path)["credits"]
+            if not credits:
+                return _json(
+                    {"error": {"message": "That account has no reset to use."}}, 409
+                )
+            credit_id = credits[0]["id"]
+        result = consume_reset_credit(
+            account.auth,
+            account.path,
+            credit_id.strip(),
+            request_id.strip() or str(uuid.uuid4()),
+        )
+    except CodexUsageError as exc:
+        return _json({"error": {"message": str(exc)}, "account": account.label}, 502)
+    if result["consumed"]:
+        failover.clear(f"{COOLDOWN_PREFIX}{account.key}")
+    return _json({**result, "account": account.label, "key": account.key})
+
+
 @providers_bp.get("/v1/usage/ledger")
 def usage_ledger_report() -> Response:
     """Who spent what: the usage ledger, newest first, with aggregates.

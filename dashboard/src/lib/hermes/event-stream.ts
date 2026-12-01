@@ -70,6 +70,10 @@ import { scheduleLoopxTickForConversation } from "../loopx/conversation-tick.ts"
 import { accountGoalModeTurn, goalCanContinue, readGoalModeState, goalModeSection, goalTokensForUsage } from "../goal-mode.ts";
 import { scheduleGoalContinuation } from "../goal-continuation.ts";
 import { recordTaskRecoveryOutcome, scheduleTaskRecovery } from "./task-recovery.ts";
+import { isUsageLimitFailure, isUsageLimitNotice, planUsageLimitWait, usageLimitNotice, usageLimitProvider,
+  type UsageLimitWait } from "./usage-limit-wait.ts";
+import { readUsageLimitMeter } from "./usage-limit-meter.ts";
+import { recordGoalUsageLimitWait } from "../goal-usage-limit.ts";
 import { recoveryToolFailure, toolOperation } from "./task-recovery-policy.ts";
 import { missingRunArtifact } from "./artifact-completion.ts";
 import { scheduleDurableExtractionForConversation } from "../mem0/conversation-extraction.ts";
@@ -544,6 +548,30 @@ function driveSessionEventPump(
     dispatchDeadline.unref?.();
   };
 
+  // A spent provider allowance: the wait decided for this turn, and whether
+  // anything will continue it (a plain chat's recovery queue or a goal).
+  let usageLimitWait: UsageLimitWait | undefined;
+  const usageLimitContext = () => {
+    streamRun ??= getActiveRuntimeRun(session.row.id);
+    const dispatch = streamRun ? parseRuntimeRunDispatch(streamRun) : undefined;
+    return {
+      modelId: dispatch?.modelIdentity?.modelID ?? dispatch?.model?.modelID,
+      previousWaits: dispatch?.taskRecovery?.checkpoint?.usageLimit?.waits,
+      continues: Boolean(dispatch?.taskRecovery) || (dispatch?.goalMode?.enabled === true && !dispatch.goalMode.readOnly),
+    };
+  };
+  /** Decide the wait and return the sentence the person reads. */
+  const usageLimitMessage = (raw: string, meterResetAt?: number | null): string => {
+    const context = usageLimitContext();
+    const wait = planUsageLimitWait({ modelId: context.modelId, failureText: raw, meterResetAt, previousWaits: context.previousWaits });
+    if (!context.continues) {
+      usageLimitWait = undefined;
+      return usageLimitNotice({ providerLabel: wait.providerLabel, resumeAt: wait.resetAt, resetKnown: wait.resetAt !== undefined, automatic: false });
+    }
+    usageLimitWait = wait;
+    return wait.notice;
+  };
+
   return (async () => {
     let goalContinues = false;
     const emit = (
@@ -908,6 +936,16 @@ function driveSessionEventPump(
         // Keep persistence byte-for-byte aligned with the one stable answer the
         // client receives, including the answerless/interrupted fallback.
         promoteNarrationFallback();
+        // A usage limit reported by a path the event loop did not see (a lost
+        // stream, a dispatch error) still gets the same notice and wait, from
+        // the failure text alone.
+        if (status !== "idle" && status !== "aborted" && failure && isUsageLimitFailure(failure)) {
+          if (!isUsageLimitNotice(failure.message) || (usageLimitWait && usageLimitWait.notice !== failure.message)) {
+            failure = { ...failure, message: usageLimitMessage(failure.message) };
+          }
+        } else {
+          usageLimitWait = undefined;
+        }
         // An unmet web obligation is carried by the verification summary
         // below, never by rewriting the answer. See `reportWebGrounding`.
         // Read from the launch store rather than from what the stream managed
@@ -1014,8 +1052,12 @@ function driveSessionEventPump(
                   toolCalls: toolCalls.length,
                   failureCode: failure?.code,
                   failureMessage: failure?.message,
-                  outcome: status === "idle" ? "completed" : status === "aborted" ? "cancelled" : "error",
+                  ...(usageLimitWait ? { usageLimitResumeAt: usageLimitWait.resumeAt } : {}),
+                  outcome: status === "idle" ? "completed" : status === "aborted" ? "cancelled" : usageLimitWait ? "usage_limited" : "error",
                 });
+                if (usageLimitWait && accounted?.goal_id === goalId && accounted.status === "usage_limited") {
+                  recordGoalUsageLimitWait(streamRun.id, goalId, usageLimitWait);
+                }
                 goalContinues = accounted?.goal_id === goalId && goalCanContinue(accounted);
               } catch {
                 recordAuditEvent({
@@ -1035,7 +1077,7 @@ function driveSessionEventPump(
             const artifacts = [...new Set(lineage.flatMap(runId => listArtifactEventsAfter({ runId, afterId: 0 }))
               .filter(event => event.status === "ready")
               .map(event => `${event.artifactId}:${event.version}`))].sort();
-            recordTaskRecoveryOutcome({ runId: streamRun.id, status, failure, tools: toolCalls, artifacts });
+            recordTaskRecoveryOutcome({ runId: streamRun.id, status, failure, tools: toolCalls, artifacts, usageLimitWait });
           } catch {
             // Recovery bookkeeping must not leave the original runtime active.
             recordAuditEvent({ eventType: "task.recovery_accounting_failed",
@@ -1244,6 +1286,17 @@ function driveSessionEventPump(
         for await (const event of subscribeAcrossRebinds()) {
           sawRuntimeEvent = true;
           lastRuntimeEventAt = Date.now();
+          // A spent allowance is reported the same way for every provider, with
+          // the time Breadboard continues. The provider's meter is read here,
+          // before the error is shown, because the finalizer cannot wait for it.
+          if (event.type === "error") {
+            const payload = event.payload as { code?: string; message?: string };
+            if (typeof payload.message === "string" && !isUsageLimitNotice(payload.message) && isUsageLimitFailure(payload)) {
+              const provider = usageLimitProvider(usageLimitContext().modelId, payload.message);
+              const reading = await readUsageLimitMeter(provider.id);
+              payload.message = usageLimitMessage(payload.message, reading.resetAt);
+            }
+          }
           // A question answered elsewhere (the notification, another window)
           // is closed. A reopened chat replays the runtime's buffered events,
           // and that replay must not show the answered question again.

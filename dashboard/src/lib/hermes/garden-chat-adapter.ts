@@ -59,6 +59,10 @@ import {
 import { composeHermesSystemPrompt } from "./system-prompts.ts";
 import { GOAL_MODE_CONNECTION, GOAL_MODE_SKILL, accountGoalModeTurn, clearGoalContinuationDeferral, goalCanContinue, goalTokensForUsage, readGoalModeState } from "../goal-mode.ts";
 import { scheduleGoalContinuation } from "../goal-continuation.ts";
+import { recordGoalUsageLimitWait } from "../goal-usage-limit.ts";
+import { recordTaskRecoveryOutcome, scheduleTaskRecovery } from "./task-recovery.ts";
+import { isUsageLimitFailure, planUsageLimitWait, usageLimitNotice, usageLimitProvider, type UsageLimitWait } from "./usage-limit-wait.ts";
+import { readUsageLimitMeter } from "./usage-limit-meter.ts";
 import { goalCommandText, shouldAutoSelectGoal } from "./goal-intent.ts";
 import { botTurnPersona } from "../bots/team.ts";
 import { suppliedEvidenceText } from "./evidence-calibration.ts";
@@ -1676,7 +1680,7 @@ function legacyGardenEventStream(
       const toolCalls: Array<Record<string, unknown>> = [];
       const uiResources: GenerativeUiResource[] = [];
       let tokenUsage: unknown;
-      function settleGoal(outcome: "completed" | "error", failureMessage?: string) {
+      function settleGoal(outcome: "completed" | "error", failureMessage?: string, usageLimitWait?: UsageLimitWait) {
         const run = getRuntimeRun(runId);
         if (!run || session.row.conversation_id === null) return;
         const dispatch = parseRuntimeRunDispatch(run);
@@ -1689,7 +1693,10 @@ function legacyGardenEventStream(
           const goalId = dispatch.goalMode.goalId ?? readGoalModeState(dispatch.conversationPublicId)?.goal_id;
           if (!goalId) return;
           const state = accountGoalModeTurn({ conversationPublicId: dispatch.conversationPublicId,
-            goalId, runId, startedAt: run.started_at, outcome, failureMessage, tokensUsed: goalTokensForUsage(tokenUsage) });
+            goalId, runId, startedAt: run.started_at, outcome: usageLimitWait ? "usage_limited" : outcome, failureMessage,
+            ...(usageLimitWait ? { usageLimitResumeAt: usageLimitWait.resumeAt } : {}), tokensUsed: goalTokensForUsage(tokenUsage) });
+          // The recovery sweep resumes the goal once the provider's allowance is back.
+          if (usageLimitWait && state?.goal_id === goalId && state.status === "usage_limited") recordGoalUsageLimitWait(runId, goalId, usageLimitWait);
           if (state?.goal_id === goalId && goalCanContinue(state)) scheduleGoalContinuation(session.row.conversation_id, runId);
         } catch {
           recordAuditEvent({ eventType: "goal_mode.accounting_failed", runtimeSessionId: session.row.id, payload: { runId } });
@@ -2278,8 +2285,34 @@ function legacyGardenEventStream(
         markStatus(session, "failed");
         finishRuntimeRun(runId, "error");
         revokeCapabilityDecision(session.row.id, "abandoned");
-        const failureMessage = explainFailure(error, "Agent stream failed.");
-        settleGoal("error", failureMessage);
+        let failureMessage = explainFailure(error, "Agent stream failed.");
+        // A spent provider allowance: same notice and the same wait as the
+        // Terminal, so the Garden chat also continues by itself at the reset.
+        let usageLimitWait: UsageLimitWait | undefined;
+        if (isUsageLimitFailure(failureMessage)) {
+          const failedRun = getRuntimeRun(runId);
+          const failedDispatch = failedRun ? parseRuntimeRunDispatch(failedRun) : undefined;
+          const modelId = failedDispatch?.modelIdentity?.modelID ?? failedDispatch?.model?.modelID;
+          const reading = await readUsageLimitMeter(usageLimitProvider(modelId, failureMessage).id);
+          const wait = planUsageLimitWait({ modelId, failureText: failureMessage, meterResetAt: reading.resetAt,
+            previousWaits: failedDispatch?.taskRecovery?.checkpoint?.usageLimit?.waits });
+          const continues = Boolean(failedDispatch?.taskRecovery) ||
+            (failedDispatch?.goalMode?.enabled === true && !failedDispatch.goalMode.readOnly);
+          if (continues) usageLimitWait = wait;
+          failureMessage = continues ? wait.notice
+            : usageLimitNotice({ providerLabel: wait.providerLabel, resumeAt: wait.resetAt, resetKnown: wait.resetAt !== undefined, automatic: false });
+        }
+        settleGoal("error", failureMessage, usageLimitWait);
+        if (usageLimitWait && session.row.conversation_id !== null) {
+          try {
+            if (recordTaskRecoveryOutcome({ runId, status: "failed", tools: [], usageLimitWait,
+              failure: { code: "hermes_turn_failed", message: failureMessage } })?.pending) {
+              scheduleTaskRecovery(session.row.conversation_id, runId);
+            }
+          } catch {
+            recordAuditEvent({ eventType: "task.recovery_accounting_failed", runtimeSessionId: session.row.id, payload: { runId } });
+          }
+        }
         const verification = assessVerification("", evidence, { answerModel: null });
         emit({ type: "verification", verification });
         if (session.row.conversation_id !== null) {

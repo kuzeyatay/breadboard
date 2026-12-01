@@ -108,6 +108,11 @@ async function fetchReport(baseURL: string): Promise<UsageLimitsPayload | null> 
   }
 }
 
+/** Drop the cached report so the next read asks OpenAI again (after a reset is used). */
+export function forgetCodexUsageReport(baseURL: string): void {
+  reports.delete(baseURL);
+}
+
 /**
  * The report for ChatMock's primary account, or null when it cannot be read —
  * the caller then falls back to the header snapshot. Concurrent readers share

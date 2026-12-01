@@ -1,6 +1,8 @@
 // Recovery is a new reasoning turn, not a blind replay of the failed command.
 // Keep this policy shared with explicit Goal mode and delegated workers.
 
+import { MAX_USAGE_LIMIT_WAITS, type UsageLimitWait } from "./usage-limit-wait.ts";
+
 export const MAX_TASK_RECOVERY_TURNS = 12;
 export const MAX_IDENTICAL_TASK_FAILURES = 3;
 export const MAX_PROVIDER_RECOVERY_WAIT_MS = 2 * 60 * 60_000;
@@ -107,6 +109,12 @@ export interface TaskRecoveryCheckpoint {
   notBefore: number;
   /** One durable outage window; retry wording and process restarts cannot reset it. */
   providerWaitStartedAt?: number;
+  /**
+   * The provider's allowance ran out. Unlike every other failure this one is
+   * waited out: `notBefore` is the reset time, hours or days away, and the
+   * task continues by itself once it passes, across restarts.
+   */
+  usageLimit?: UsageLimitWait;
 }
 
 export function taskRecoveryCheckpoint(input: {
@@ -122,8 +130,18 @@ export function taskRecoveryCheckpoint(input: {
   turn: number;
   previous?: TaskRecoveryCheckpoint;
   now?: number;
+  /** The failed turn ran out of provider allowance; wait for it instead of stopping. */
+  usageLimitWait?: UsageLimitWait;
 }): { checkpoint?: TaskRecoveryCheckpoint; stopped?: string } {
   if (input.status === "aborted" || input.status === "cancelled") return { stopped: "cancelled" };
+  if (input.usageLimitWait && input.failure && input.status !== "idle" && input.status !== "completed") {
+    const wait = input.usageLimitWait;
+    if (wait.waits > MAX_USAGE_LIMIT_WAITS) return { stopped: "usage_limit_wait_exhausted" };
+    return { checkpoint: { code: "usage_limit_wait", message: wait.notice,
+      fingerprint: recoveryFingerprint(["usage_limit_wait", wait.providerId]),
+      progress: recoveryFingerprint(input.artifacts ?? []), repeated: wait.waits,
+      notBefore: wait.resumeAt, usageLimit: wait } };
+  }
   // A finished answer whose run published an artifact after its last failed
   // call already worked around that failure (office_run failing, then
   // office_export succeeding). Re-running it only repeats the delivered answer.

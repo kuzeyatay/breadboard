@@ -6,6 +6,7 @@ import {
   type DisplayUsageLimitReserve,
   type DisplayUsageLimitWindow,
 } from "./usage-limit-display.ts";
+import type { ChatgptResetAccount, ChatgptResetResult, ChatgptResetsPayload } from "./chatgpt-resets.ts";
 
 export type NotchProviderId = "anthropic" | "chatgpt" | "google";
 export interface NotchProvider { id: NotchProviderId; label: string; models: string[] }
@@ -143,6 +144,46 @@ export function notchHeadlineRow(provider: NotchProviderId, rows: NotchUsageRow[
 
 export function notchHeadline(provider: NotchProviderId, rows: NotchUsageRow[]): number | null {
   return notchHeadlineRow(provider, rows)?.used ?? null;
+}
+
+/** Accounts holding a banked reset, the one answering requests first. */
+export function notchResetAccounts(payload?: ChatgptResetsPayload | null): ChatgptResetAccount[] {
+  return (payload?.accounts ?? []).filter((row) => row.available > 0)
+    .sort((a, b) => Number(b.serving) - Number(a.serving));
+}
+
+/** "kurtulusmesli" reads better in a 240px card than the whole address. */
+export function notchResetAccountName(row: Pick<ChatgptResetAccount, "account">): string {
+  return row.account.includes("@") ? row.account.slice(0, row.account.indexOf("@")) || row.account : row.account;
+}
+
+export function notchResetCountCopy(row: ChatgptResetAccount, now: number): string {
+  const count = `${row.available} ${row.available === 1 ? "reset" : "resets"}`;
+  const expiry = Date.parse(row.credits[0]?.expires_at ?? "");
+  if (!Number.isFinite(expiry)) return count;
+  const hours = (expiry - now) / 3_600_000;
+  const when = hours <= 0 ? "expiring" : hours < 24 ? "expires today"
+    : `expires ${new Date(expiry).toLocaleDateString([], { day: "numeric", month: "short" })}`;
+  return `${count} · ${row.available > 1 ? "first " : ""}${when}`;
+}
+
+/** What a reset would restore: how much of each plan window this account has left. */
+export function notchResetWindowsCopy(row: ChatgptResetAccount): string {
+  const parts = [row.primary, row.secondary].flatMap((window) => {
+    const remaining = notchRemaining(window?.used_percent);
+    if (!window || remaining === null) return [];
+    const label = window.window_minutes === 300 ? "Session" : window.window_minutes === 10080 ? "Weekly" : "Limit";
+    return [`${label} ${Math.round(remaining)}% left`];
+  });
+  return parts.join(" · ") || row.error || "Usage not reported";
+}
+
+export function notchResetOutcomeCopy(result: ChatgptResetResult, name: string): string {
+  if (result.consumed) return `Reset used — ${name}’s limits are restored.`;
+  const outcome = result.outcome.toLowerCase().replace(/_/g, "");
+  if (outcome === "nothingtoreset") return `${name} doesn’t need a reset right now. The reset was kept.`;
+  if (outcome === "nocredit") return `${name} has no reset left to use.`;
+  return result.error ?? "Couldn’t use the reset. Nothing was spent.";
 }
 
 /** Codenotch's screenshot uses green <50%, yellow <70%, then orange. */

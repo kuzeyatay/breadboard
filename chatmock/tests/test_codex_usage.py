@@ -282,5 +282,171 @@ class UsageRouteTests(unittest.TestCase):
         self.assertEqual(response.get_json()["error"]["message"], "nope")
 
 
+def _credits(*, count: int = 2) -> dict:
+    """A `wham/rate-limit-reset-credits` payload shaped like OpenAI's."""
+    return {
+        "available_count": count,
+        "credits": [
+            {
+                "id": "RateLimitResetCredit_late",
+                "reset_type": "codex_rate_limits",
+                "status": "available",
+                "granted_at": "2026-11-20T01:33:14Z",
+                "expires_at": "2026-12-20T01:33:14Z",
+                "title": "One free rate limit reset",
+            },
+            {
+                "id": "RateLimitResetCredit_soon",
+                "status": "available",
+                "granted_at": 1795000000,
+                "expires_at": 1796000000,
+            },
+            {"id": "RateLimitResetCredit_used", "status": "redeemed"},
+        ],
+    }
+
+
+class ResetCreditTests(unittest.TestCase):
+    def test_usage_report_carries_the_banked_reset_count(self) -> None:
+        report = _report(spent=True)
+        self.assertIsNone(codex_usage.normalize_codex_usage(report)["resets"])
+        report["rate_limit_reset_credits"] = {"available_count": 2}
+        self.assertEqual(codex_usage.normalize_codex_usage(report)["resets"], {"available": 2})
+
+    def test_only_spendable_credits_are_listed_soonest_expiry_first(self) -> None:
+        resets = codex_usage.normalize_reset_credits(_credits())
+        self.assertEqual(resets["available"], 2)
+        self.assertEqual(
+            [credit["id"] for credit in resets["credits"]],
+            ["RateLimitResetCredit_soon", "RateLimitResetCredit_late"],
+        )
+        self.assertEqual(resets["credits"][1]["expires_at"], "2026-12-20T01:33:14Z")
+        self.assertEqual(resets["credits"][1]["title"], "One free rate limit reset")
+        self.assertTrue(resets["credits"][0]["expires_at"].endswith("Z"))
+
+    def test_openais_count_wins_over_capped_detail_rows(self) -> None:
+        self.assertEqual(codex_usage.normalize_reset_credits(_credits(count=5))["available"], 5)
+        self.assertEqual(
+            codex_usage.normalize_reset_credits({"credits": _credits()["credits"]})["available"], 2
+        )
+
+    def test_consume_posts_the_credit_with_an_idempotency_key(self) -> None:
+        seen: dict = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            seen.update({"url": url, "headers": headers, "json": json})
+            return _FakeResponse(200, {"code": "reset", "windows_reset": 1})
+
+        with patch.object(
+            codex_usage, "load_chatgpt_tokens", return_value=("tok", "acct-1", None)
+        ), patch.object(codex_usage.requests, "post", fake_post):
+            result = codex_usage.consume_reset_credit({"tokens": {}}, "/auth.json", "credit-1", "req-1")
+        self.assertEqual(seen["url"], codex_usage.RESET_CONSUME_URL)
+        self.assertEqual(seen["json"], {"credit_id": "credit-1", "redeem_request_id": "req-1"})
+        self.assertEqual(seen["headers"]["ChatGPT-Account-Id"], "acct-1")
+        self.assertEqual(result, {"outcome": "reset", "consumed": True, "windows_reset": 1})
+
+    def test_a_reset_that_restores_nothing_is_not_reported_as_spent(self) -> None:
+        with patch.object(
+            codex_usage, "load_chatgpt_tokens", return_value=("tok", "acct-1", None)
+        ), patch.object(
+            codex_usage.requests,
+            "post",
+            return_value=_FakeResponse(200, {"code": "nothing_to_reset", "windows_reset": 0}),
+        ):
+            result = codex_usage.consume_reset_credit({"tokens": {}}, "/auth.json", "c", "r")
+        self.assertFalse(result["consumed"])
+        self.assertEqual(result["outcome"], "nothing_to_reset")
+
+    def test_a_refusal_keeps_openais_reason(self) -> None:
+        with patch.object(
+            codex_usage, "load_chatgpt_tokens", return_value=("tok", "acct-1", None)
+        ), patch.object(
+            codex_usage.requests,
+            "post",
+            return_value=_FakeResponse(403, {"detail": "Usage does not need a reset"}),
+        ):
+            with self.assertRaisesRegex(codex_usage.CodexUsageError, "does not need a reset"):
+                codex_usage.consume_reset_credit({"tokens": {}}, "/auth.json", "c", "r")
+
+
+class ResetRouteTests(unittest.TestCase):
+    setUp = UsageRouteTests.setUp
+
+    def _usage(self, auth, path, **_):
+        holder = auth["tokens"]["account_id"] == "acct-plus"
+        report = _report(spent=holder)
+        report["rate_limit_reset_credits"] = {"available_count": 2 if holder else 0}
+        return codex_usage.normalize_codex_usage(report)
+
+    def test_every_account_is_listed_with_its_resets(self) -> None:
+        with patch.object(codex_usage, "fetch_codex_usage", side_effect=self._usage), patch.object(
+            codex_usage,
+            "fetch_reset_credits",
+            return_value=codex_usage.normalize_reset_credits(_credits()),
+        ) as credits:
+            response = self.client.get("/v1/settings/resets")
+        self.assertEqual(response.status_code, 200)
+        rows = {row["account"]: row for row in response.get_json()["accounts"]}
+        self.assertEqual(rows["pro@example.com"]["available"], 0)
+        self.assertEqual(rows["plus@example.com"]["available"], 2)
+        self.assertEqual(rows["plus@example.com"]["primary"]["used_percent"], 100)
+        # Only the account holding a reset costs the second request.
+        self.assertEqual(credits.call_count, 1)
+        self.assertNotIn("secret-access-token", response.get_data(as_text=True))
+
+    def test_one_failing_account_does_not_hide_the_others(self) -> None:
+        def usage(auth, path, **_):
+            if auth["tokens"]["account_id"] == "acct-pro":
+                raise codex_usage.CodexUsageError("sign in again")
+            return self._usage(auth, path)
+
+        with patch.object(codex_usage, "fetch_codex_usage", side_effect=usage), patch.object(
+            codex_usage,
+            "fetch_reset_credits",
+            return_value=codex_usage.normalize_reset_credits(_credits()),
+        ):
+            rows = {
+                row["account"]: row
+                for row in self.client.get("/v1/settings/resets").get_json()["accounts"]
+            }
+        self.assertEqual(rows["pro@example.com"]["error"], "sign in again")
+        self.assertEqual(rows["plus@example.com"]["available"], 2)
+
+    def test_consuming_spends_the_soonest_credit_and_wakes_the_account(self) -> None:
+        from chatmock import failover
+
+        failover.note_exhausted("chatgpt-account:acct-plus", reason="weekly limit", seconds=3600)
+        self.addCleanup(failover.clear, "chatgpt-account:acct-plus")
+        with patch.object(
+            codex_usage,
+            "fetch_reset_credits",
+            return_value=codex_usage.normalize_reset_credits(_credits()),
+        ), patch.object(
+            codex_usage,
+            "consume_reset_credit",
+            return_value={"outcome": "reset", "consumed": True, "windows_reset": 1},
+        ) as consume:
+            response = self.client.post(
+                "/v1/accounts/plus@example.com/resets/consume", json={"request_id": "req-9"}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(consume.call_args.args[0]["tokens"]["account_id"], "acct-plus")
+        self.assertEqual(consume.call_args.args[2:], ("RateLimitResetCredit_soon", "req-9"))
+        self.assertTrue(response.get_json()["consumed"])
+        self.assertFalse(failover.is_cooling("chatgpt-account:acct-plus"))
+
+    def test_consuming_for_an_unknown_account_or_empty_balance_is_refused(self) -> None:
+        self.assertEqual(
+            self.client.post("/v1/accounts/nobody@example.com/resets/consume").status_code, 404
+        )
+        with patch.object(
+            codex_usage, "fetch_reset_credits", return_value={"available": 0, "credits": []}
+        ), patch.object(codex_usage, "consume_reset_credit") as consume:
+            response = self.client.post("/v1/accounts/acct-pro/resets/consume")
+        self.assertEqual(response.status_code, 409)
+        consume.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

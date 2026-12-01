@@ -238,6 +238,13 @@ export function normalizeHermesEvent(
   };
 
   switch (raw.type) {
+    case "session.redirected":
+      // Synthesized by the adapter when a steer was accepted. Hermes cancels
+      // the model request and answers again from the correction, so whatever
+      // was streamed before it is a superseded draft, not the start of the
+      // answer. Seal it as a progress note; the reply to the steer starts clean.
+      return sealStreamedSegment();
+
     case "message.start":
       state.assistantText = "";
       state.emDash = createEmDashFilter();

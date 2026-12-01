@@ -95,6 +95,9 @@ interface HermesSessionCreateResult {
   stored_session_id: string;
 }
 
+/** Waits between asking Hermes again for a steer it momentarily rejected. */
+const STEER_RETRY_DELAYS_MS = [150, 250, 400, 600];
+
 interface HermesSessionState extends RuntimeSession {
   liveSessionId: string;
   model?: string;
@@ -117,6 +120,11 @@ interface HermesSessionState extends RuntimeSession {
   activeTurnText?: string;
   /** Exact turn acknowledged by prompt.submit and therefore safe to recover. */
   submittedTurnId?: string;
+  /**
+   * Counts accepted steers. Every open event stream compares it with the count
+   * it last saw and seals its streamed draft when a steer has landed since.
+   */
+  redirectGeneration?: number;
   serviceLease?: SupervisorLease | null;
   serviceLeaseAcquisition?: Promise<SupervisorLease | null>;
   /** A prepared artifact context may never start a model turn or event stream. */
@@ -852,20 +860,30 @@ export class HermesRuntimeAdapter implements AgentRuntime {
         ? [{ content_base64: imageBase64(attachment.dataUrl), filename: attachment.name }]
         : [],
     );
-    const result = await this.client.request<{ status?: string }>(
-      "session.redirect",
-      {
-        session_id: session.liveSessionId,
-        text: hermesPromptText(input.text, input.attachments),
-        ...(images.length ? { images } : {}),
-        // Breadboard owns the follow-up queue and its run identities. Hermes
-        // must not start a hidden successor during its agent-build window.
-        queue_if_unavailable: false,
-        ...(input.messageId ? { expected_turn_id: input.messageId } : {}),
-      },
-    );
-    if (result?.status === "redirected") return true;
-    if (result?.status === "rejected") return false;
+    const params = {
+      session_id: session.liveSessionId,
+      text: hermesPromptText(input.text, input.attachments),
+      ...(images.length ? { images } : {}),
+      // Breadboard owns the follow-up queue and its run identities. Hermes
+      // must not start a hidden successor during its agent-build window.
+      queue_if_unavailable: false,
+      ...(input.messageId ? { expected_turn_id: input.messageId } : {}),
+    };
+    // Hermes takes a steer only while a model request or a tool batch is in
+    // flight. Between the two (a tool batch just returned, context is being
+    // compressed, the agent is still being built) it answers "rejected" for a
+    // moment, with every provider. Ask again briefly before giving the
+    // message up to the follow-up queue, where it waits for the whole turn.
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await this.client.request<{ status?: string }>("session.redirect", params);
+      if (result?.status === "redirected") {
+        session.redirectGeneration = (session.redirectGeneration ?? 0) + 1;
+        return true;
+      }
+      if (result?.status !== "rejected") break;
+      if (attempt >= STEER_RETRY_DELAYS_MS.length) return false;
+      await new Promise((resolve) => setTimeout(resolve, STEER_RETRY_DELAYS_MS[attempt]));
+    }
     throw new Error("Hermes did not acknowledge the course correction.");
   }
 
@@ -901,11 +919,25 @@ export class HermesRuntimeAdapter implements AgentRuntime {
     let streamTurnId = input.messageId ?? (input.resolveActiveTurn ? undefined : session.activeTurnId);
     let streamTurnText = input.instruction ?? (input.resolveActiveTurn ? undefined : session.activeTurnText);
     const completedToolCallIds = new Set<string>();
+    let seenRedirectGeneration = session.redirectGeneration ?? 0;
     const normalizeWithRecoveredTools = (
       raw: RawHermesEvent,
     ): NormalizedAgentEvent[] => {
       const rawEvents: RawHermesEvent[] = [];
       const payload = isRecord(raw.payload) ? raw.payload : {};
+      const redirectGeneration = session.redirectGeneration ?? 0;
+      if (redirectGeneration !== seenRedirectGeneration) {
+        seenRedirectGeneration = redirectGeneration;
+        // The draft streamed before an accepted steer was superseded by it.
+        // A completed turn already carries its own final text.
+        if (raw.type !== "message.complete") {
+          rawEvents.push({
+            type: "session.redirected",
+            session_id: session.liveSessionId,
+            payload: typeof payload.turn_id === "string" ? { turn_id: payload.turn_id } : {},
+          });
+        }
+      }
       if (raw.type === "message.complete" && Array.isArray(payload.completed_tools)) {
         for (const value of payload.completed_tools.slice(0, 256)) {
           if (!isRecord(value)) continue;

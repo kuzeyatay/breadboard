@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { UsageLimitProviderId } from "./usage-limit-wait.ts";
 import db from "../db.ts";
 import { isRuntimeRunAbandoned } from "./run-liveness.ts";
 import { releaseBreadboardRun } from "./breadboard-use.ts";
@@ -38,6 +39,8 @@ export interface RuntimeRunDispatch {
   swarmWorker?: { runId: string; taskKey: string; workflowId?: string };
   /** Durable recovery of this request, also available outside explicit Goal mode. */
   taskRecovery?: TaskRecoveryState;
+  /** A goal run that stopped on a spent provider allowance and resumes after it. */
+  goalUsageLimitWait?: { pending: boolean; goalId: string; providerId: UsageLimitProviderId; providerLabel: string; resumeAt: number; waits: number };
   /** Authenticated workflow selection, retained for specialist launch checks. */
   workflowSelection?: UnifiedWorkflowSelection;
   /** Server-derived completed jobs in this workflow, never a client grant. */

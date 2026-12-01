@@ -14,13 +14,19 @@ import {
   notchHeadlineRow,
   notchRemaining,
   notchReserveCopy,
+  notchResetAccountName,
+  notchResetAccounts,
   notchResetCopy,
+  notchResetCountCopy,
+  notchResetOutcomeCopy,
+  notchResetWindowsCopy,
   notchUsageRows,
   type NotchActivitySession,
   type NotchActivityState,
   type NotchProviderId,
 } from "@/lib/usage-notch";
 import { useAgentActivity } from "./use-agent-activity";
+import { useChatgptResets } from "./use-chatgpt-resets";
 import { useProviderUsage } from "./use-provider-usage";
 import glyphs from "./usage-notch-glyphs.json";
 import styles from "./provider-usage-notch.module.css";
@@ -91,6 +97,48 @@ function ActivitySessions({ sessions, now }: { sessions: readonly NotchActivityS
   </section>;
 }
 
+/**
+ * Banked resets, one row per account that holds any. Using one spends a credit
+ * that does not come back, so the button asks once more before it does.
+ */
+function ResetAccounts({ resets, now, onUsed }: { resets: ReturnType<typeof useChatgptResets>; now: number; onUsed: () => void }) {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
+  const accounts = notchResetAccounts(resets.payload);
+  if (!accounts.length && !notice) return null;
+  return <section className={styles.resets} aria-label="Usage limit resets">
+    {accounts.length > 0 && <h3 className={styles.resetsTitle}>Resets</h3>}
+    {accounts.map((account) => {
+      const name = notchResetAccountName(account);
+      const busy = resets.using === account.key;
+      const asking = confirming === account.key;
+      return <div key={account.key} className={styles.reset} data-reset-account={account.account}>
+        <div className={styles.resetHeading}>
+          <span title={account.account}>{name}{account.serving ? " · in use" : ""}</span>
+          <span>{notchResetCountCopy(account, now)}</span>
+        </div>
+        <div className={styles.resetDetail}>
+          <span>{asking ? `Restore ${name}’s limits now? This spends 1 reset.` : notchResetWindowsCopy(account)}</span>
+          {asking ? <span className={styles.resetActions}>
+            <button type="button" className={styles.resetButton} onClick={() => setConfirming(null)}>Cancel</button>
+            <button type="button" className={`${styles.resetButton} ${styles.resetConfirm}`} autoFocus onClick={async () => {
+              setConfirming(null);
+              setNotice(null);
+              const result = await resets.use(account);
+              setNotice({ text: notchResetOutcomeCopy(result, name), failed: !result.consumed });
+              if (result.consumed) onUsed();
+            }}>Use reset</button>
+          </span> : <button type="button" className={styles.resetButton} disabled={resets.using !== null}
+            aria-label={`Use a reset on ${account.account}`} onClick={() => { setNotice(null); setConfirming(account.key); }}>
+            {busy ? "Using…" : "Use"}
+          </button>}
+        </div>
+      </div>;
+    })}
+    {notice && <p className={styles.status} role="status" data-reset-result={notice.failed ? "kept" : "used"}>{notice.text}</p>}
+  </section>;
+}
+
 function UsageNumber({ remaining }: { remaining: number | null }) {
   const reduced = useReducedMotion();
   const value = remaining === null ? "—" : `${Math.round(remaining)}%`;
@@ -114,6 +162,8 @@ export default function ProviderUsageNotch() {
   const activity = useAgentActivity();
   const [open, setOpen] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
+  const resets = useChatgptResets(usage.providers.some((provider) => provider.id === "chatgpt"), open === "chatgpt");
+  const resetCount = notchResetAccounts(resets.payload).reduce((total, account) => total + account.available, 0);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const returnFocus = useRef(false);
   const reduced = useReducedMotion();
@@ -169,9 +219,9 @@ export default function ProviderUsageNotch() {
                     returnFocus.current = true;
                     if (pinned === provider.id) dismiss(); else { setOpen(provider.id); setPinned(provider.id); }
                   }}
-                  aria-label={`${provider.label} usage: ${remaining === null ? "not reported" : `${Math.round(remaining)}% remaining`}${weekly ? ", weekly limit" : ""}${reserveCopy ? ", reserve pool" : ""}${availabilityCopy ? ", selected model temporarily unavailable" : ""}${stale ? ", last known reading" : ""}${sessions.length ? `, agent ${notchActivityLabel(activityState)}` : ""}`}
+                  aria-label={`${provider.label} usage: ${remaining === null ? "not reported" : `${Math.round(remaining)}% remaining`}${weekly ? ", weekly limit" : ""}${reserveCopy ? ", reserve pool" : ""}${availabilityCopy ? ", selected model temporarily unavailable" : ""}${stale ? ", last known reading" : ""}${provider.id === "chatgpt" && resetCount ? `, ${resetCount} ${resetCount === 1 ? "reset" : "resets"} available` : ""}${sessions.length ? `, agent ${notchActivityLabel(activityState)}` : ""}`}
                   data-provider={provider.id} data-open={expanded}>
-                  <Popover.Anchor asChild><span className={styles.anchor}><UsageRing provider={provider.id} used={used} loading={reading?.loading ?? true} stale={stale} activity={activityState} /></span></Popover.Anchor>
+                  <Popover.Anchor asChild><span className={styles.anchor}><UsageRing provider={provider.id} used={used} loading={reading?.loading ?? true} stale={stale} activity={activityState} />{provider.id === "chatgpt" && resetCount > 0 && <span className={styles.resetBadge} aria-hidden="true">{resetCount}</span>}</span></Popover.Anchor>
                   <UsageNumber remaining={remaining} />
                 </button>
               </Popover.Trigger>
@@ -214,6 +264,7 @@ export default function ProviderUsageNotch() {
                   {reserveCopy && <p className={styles.status} data-usage-reserve="active">{reserveCopy}</p>}
                   {weekly && <p className={styles.status}>Ring shows the remaining weekly allowance.</p>}
                   {provider.id === "google" && rows.length > 1 && <p className={styles.status}>Ring shows the account with the least remaining allowance.</p>}
+                  {provider.id === "chatgpt" && <ResetAccounts resets={resets} now={usage.now} onUsed={() => void usage.refresh(provider, model, true)} />}
                   <ActivitySessions sessions={sessions} now={usage.now} />
                   <Popover.Arrow asChild><svg width="30" height="24" viewBox="0 0 30 24" className={styles.tail} aria-hidden="true"><path d="M0 0 C9 2 12 8 15 24 C18 8 21 2 30 0Z" /></svg></Popover.Arrow>
                   </motion.div>
