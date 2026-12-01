@@ -656,6 +656,10 @@ test("by default an unasked view is checked by the reader alone, with one rebuil
       content: "A 1800 loan costs less in total than a 2800 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
     });
     const ready = await until(() => progress(quick)?.status === "ready" && progress(quick), "shown on the reader's word");
+    // The wait a reader had is kept with the message, step by step.
+    const kept = metadata(quick.assistantId).interactiveAnswer.timings;
+    assert.deepEqual(Object.keys(kept).filter((step) => ["build_started", "built", "checked", "shown"].includes(step)), ["build_started", "built", "checked", "shown"]);
+    assert.ok(kept.shown >= kept.built && kept.built >= kept.build_started);
     assert.equal(ready.usefulness, "HELPFUL");
     assert.equal(count("review"), before.review, "no review call");
     // Two readers, asked at the same time.

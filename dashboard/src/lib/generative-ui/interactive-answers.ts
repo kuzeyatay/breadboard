@@ -77,6 +77,12 @@ export interface InteractiveProgress {
   reason?: string;
   /** How the review classified a built view (see USEFULNESS_RUBRIC). */
   usefulness?: Usefulness;
+  /**
+   * Seconds after the answer was saved at which each step of the companion
+   * finished ("decided", "pictures", "built", "checked"…). Kept with the
+   * message so the wait a reader had can be read back from a real chat.
+   */
+  timings?: Record<string, number>;
   updatedAt: number;
 }
 
@@ -714,6 +720,8 @@ export async function generateView(input: {
    * corrects; the reader only catches a page that is confusing as it stands.
    */
   askedReader?: { question: string; answer: string };
+  /** Called as each step ends: "built" (a draft exists), "checked" (its review or readers answered). */
+  onStep?: (step: "built" | "checked") => void;
 }): Promise<{ program: string; placeAfter?: string; usefulness?: Usefulness } | { dropped: string; usefulness?: Usefulness } | null> {
   const messages: ChatMessage[] = [
     { role: "system", content: viewSystemPrompt() },
@@ -740,6 +748,7 @@ export async function generateView(input: {
       // confusion the review exists to prevent. The placeholder holds its place.
       onDelta: () => setProgress(input.key, input.announce === false ? { status: "generating" } : { status: "generating", kind: "view" }),
     });
+    input.onStep?.("built");
     const program = extractProgram(raw);
     const parsed = validateOpenUiProgram(program);
     const useless = parsed.errors.length === 0 ? viewUselessness(program, input.value) : null;
@@ -759,6 +768,7 @@ export async function generateView(input: {
       try {
         const ask = () => gradeAsReader({ model: input.model, ...input.secondOpinion!, program, unasked: true });
         const [one, two] = await Promise.all([ask(), ask()]);
+        input.onStep?.("checked");
         const doubt = (read: typeof one) => (read.usefulness ? USEFULNESS_CLASSES.indexOf(read.usefulness) : USEFULNESS_CLASSES.length);
         grade = doubt(two) > doubt(one) ? two : one;
       } catch {
@@ -783,6 +793,7 @@ export async function generateView(input: {
         ? gradeAsReader({ model: input.model, ...input.askedReader, program }).catch(() => null)
         : null;
       const reviewed = await reviewView({ model: input.model, brief: input.brief, program, pictureUrls: input.pictureUrls });
+      input.onStep?.("checked");
       if ("program" in reviewed && alongside && reviewed.program === program) {
         // The review kept the draft as it was: the reader's objection, if any, stands.
         const read = await alongside;
@@ -1020,6 +1031,7 @@ function storedStatus(progress: Omit<InteractiveProgress, "updatedAt">): Record<
     ...(progress.resourceId ? { resourceId: progress.resourceId } : {}),
     ...(progress.artifactId ? { artifactId: progress.artifactId } : {}),
     ...(progress.usefulness ? { usefulness: progress.usefulness } : {}),
+    ...(progress.timings && Object.keys(progress.timings).length ? { timings: progress.timings } : {}),
   };
 }
 
@@ -1029,11 +1041,20 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     SELECT id, public_id, user_id, surface, default_garden_id, hook_id FROM conversations WHERE id = ?
   `).get(conversationId) as ConversationRow | undefined;
   const first = messageRow(conversationId, clientMessageId);
+  // When the answer was there to work from, and when each later step ended.
+  let answerReadyAt = 0;
+  const timings: Record<string, number> = {};
+  const mark = (step: string) => {
+    if (!answerReadyAt) return;
+    let name = step;
+    for (let n = 2; name in timings; n += 1) name = `${step}_${n}`;
+    timings[name] = Math.round((Date.now() - answerReadyAt) / 100) / 10;
+  };
   const finish = (status: InteractiveStatus, extra: Partial<InteractiveProgress> = {}) => {
     setProgress(key, { status, ...extra });
     if (!first) return;
     try {
-      patchMetadata(first.id, { interactiveAnswer: storedStatus({ status, ...extra }) });
+      patchMetadata(first.id, { interactiveAnswer: storedStatus({ status, ...extra, timings }) });
     } catch {
       // The progress record still answers the chat for this session.
     }
@@ -1117,6 +1138,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   if (!job.answered) setProgress(key, announce ? { status: "waiting", kind } : { status: "waiting" });
   const answered = await Promise.race([job.answer.then(() => true), delay(15 * 60_000).then(() => false)]);
   if (!answered) return finish("none", { reason: "answer_never_finished" });
+  answerReadyAt = Date.now();
   const message = messageRow(conversationId, clientMessageId);
   if (!message || message.status !== "complete") return finish("none", { reason: "answer_failed" });
   // The agent already drew this answer's picture with its own in-chat
@@ -1139,7 +1161,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
       actions: [],
       data: { program, ...(placeAfter ? { placeAfter } : {}) },
     };
-    attachResource(message.id, resource, storedStatus({ status: "ready", kind, resourceId: resource.id, ...extra }));
+    mark("shown");
+    attachResource(message.id, resource, storedStatus({ status: "ready", kind, resourceId: resource.id, ...extra, timings }));
     setProgress(key, { status: "ready", kind, resourceId: resource.id, ...extra });
   };
 
@@ -1159,6 +1182,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
         // Having read the answer, the router may find nothing worth a picture after all.
         const again = await decide(message.content);
         subjects = again.kind === "photos" ? again : { kind: "none" };
+        mark("decided");
       }
       const names = photoNames(subjects.photos ?? [], question, message.content);
       const figures = subjects.figures ?? [];
@@ -1168,7 +1192,9 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
         gardenSearch: gardenSearchFor(conversation, `${question}\n${message.content}\n${message.sources ?? ""}`),
         webSearch: photoSearchFor(conversation),
       });
+      mark("pictures_found");
       const found = candidates.length ? await relevantPhotos(model, question, message.content, candidates) : [];
+      mark("pictures_picked");
       if (found.length) {
         // Pictures sit under the opening paragraph, where the reader meets the subject.
         attach(photosProgram(found), firstParagraphAnchor(message.content));
@@ -1197,7 +1223,9 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
       const gardenSearch = gardenSearchFor(conversation, `${question}\n${message.content}\n${message.sources ?? ""}`);
       if (subjects.length && gardenSearch) {
         const candidates = await findPhotos({ names: [], figures: subjects, gardenSearch });
+        mark("figures_found");
         const found = candidates.length ? await relevantPhotos(model, question, message.content, candidates) : [];
+        mark("figures_picked");
         if (found.length) {
           kind = "photos";
           attach(photosProgram(found), firstParagraphAnchor(message.content));
@@ -1220,8 +1248,9 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   try {
     const brief = briefFor(transcript, question, message.content, sources, decision);
     const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
+    mark("build_started");
     const generated = await withGenerationSlot(() => generateView({
-      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback,
+      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark,
       ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
     if (!generated) return finish("failed", { kind: "view", reason: "invalid_program" });
