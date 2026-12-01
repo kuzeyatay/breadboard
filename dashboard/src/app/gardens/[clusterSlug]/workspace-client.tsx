@@ -2264,9 +2264,15 @@ const ChatTranscript = memo(function ChatTranscript({
     confirm: confirmMessageDeletion,
     confirmDialog: messageDeleteDialog,
   } = useConfirmDialog();
+  // An "Ask here" answer lives in this list too but is read in its highlight's
+  // popover, so it is never the transcript's current answer. Counting it made
+  // a question asked on a highlight while the main turn was still running take
+  // that turn's live state away: its row fell back to a finished-looking
+  // "Thought" with no timer, and the visualizer it then built never appeared
+  // under it (seen 2026-12-01).
   const lastAssistantIndex = messages.reduce(
     (lastIndex, message, index) =>
-      message.role === "assistant" ? index : lastIndex,
+      message.role === "assistant" && message.textSelection?.mode !== "inline" ? index : lastIndex,
     -1,
   );
   // Private worker cards remain mounted as runtime observers, but they are not
@@ -2274,6 +2280,7 @@ const ChatTranscript = memo(function ChatTranscript({
   const lastVisibleAssistantIndex = messages.reduce(
     (lastIndex, message, index) =>
       message.role === "assistant" &&
+      message.textSelection?.mode !== "inline" &&
       !(
         message.delegatedAgentRun === true &&
         !message.godsEyeRun
@@ -2284,6 +2291,15 @@ const ChatTranscript = memo(function ChatTranscript({
   );
   const newestAssistant =
     lastAssistantIndex >= 0 ? messages[lastAssistantIndex] : undefined;
+  // The files of a turn are announced over that turn's own event stream. When
+  // those events are missed (the page was reopened mid-turn, the stream was
+  // interrupted), a finished visualizer stayed invisible until the chat was
+  // reopened. A saved answer is a second, certain moment to look.
+  const newestAnswerSavedAt = newestAssistant?.responseCompletedAt;
+  useEffect(() => {
+    if (!newestAnswerSavedAt) return;
+    window.dispatchEvent(new CustomEvent(ARTIFACT_BROWSER_EVENT, { detail: { type: "artifact.completed", gardenId: clusterSlug } }));
+  }, [newestAnswerSavedAt, clusterSlug]);
   // The fallback model's companion for the newest turn (an interactive view
   // or a gadget), followed live like the Terminal does: it continues the
   // thinking row and appears under the answer the moment it is ready, rather

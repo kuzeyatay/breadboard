@@ -123,3 +123,14 @@ test('Ask here starts while the main answer runs, stays at its mark through scro
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
 });
+
+test("an Ask here answer never becomes the transcript's current answer", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url), "utf8");
+  // Asking on a highlight while the main turn was still running took that turn's live state away:
+  // the row showed a finished "Thought" and the visualizer it built never appeared.
+  const lastAssistant = source.slice(source.indexOf("const lastAssistantIndex = messages.reduce("), source.indexOf("const newestAssistant ="));
+  assert.equal(lastAssistant.match(/message\.textSelection\?\.mode !== "inline"/g)?.length, 2, "both the current and the current visible answer skip Ask here messages");
+  // A saved answer makes the chat look for that turn's files again, in case the turn's own events were missed.
+  assert.match(source, /newestAnswerSavedAt[\s\S]{0,400}ARTIFACT_BROWSER_EVENT/);
+});
