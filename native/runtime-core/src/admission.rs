@@ -164,7 +164,7 @@ impl AdmissionDenial {
     /// This exact semantic marker prevents the shutdown exception from
     /// swallowing an unrelated permanent denial that merely names the runtime
     /// as its resource.
-    pub(crate) fn is_runtime_shutdown_gate(&self) -> bool {
+    pub fn is_runtime_shutdown_gate(&self) -> bool {
         self.code == "BREADBOARD_RUNTIME_SHUTTING_DOWN"
             && self.resource == "runtime"
             && !self.retryable

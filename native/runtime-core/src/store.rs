@@ -39,6 +39,7 @@ const ADMISSION_RESOURCE_EXHAUSTED_FAILURE_CODE: &str = "BREADBOARD_RESOURCE_EXH
 const ADMISSION_RESOURCE_EXHAUSTED_FAILURE_MESSAGE: &str =
     "Runtime resource admission was permanently denied";
 pub const MAX_DISPATCH_CANDIDATES: usize = 32;
+const DOCUMENT_MEMORY_RECHECK_MS: i64 = 15_000;
 pub const JOB_IDEMPOTENCY_CANCELLATION_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const MAX_IDEMPOTENCY_CANCELLATIONS_PER_OWNER: u64 = 128;
 pub const MAX_IDEMPOTENCY_CANCELLATIONS_GLOBAL: u64 = 4_096;
@@ -949,6 +950,7 @@ pub enum WorkerClaimOutcome {
 #[derive(Debug)]
 pub enum WorkerServiceDependencyFailureDisposition {
     Finalized(Box<JobRecord>),
+    WaitingForMemory,
     OwnerAlreadySettled,
 }
 
@@ -1549,9 +1551,18 @@ impl JobStore {
             .iter()
             .filter(|definition| definition.as_str() == admission.definition_key.as_str())
             .count();
+        let retry_commit_mb: Option<u64> = if current.stage.as_deref() == Some("waiting-memory") {
+            transaction.query_row(
+                "SELECT MAX(json_extract(payload_json,'$.retryCommitMb')) FROM runtime_job_events
+                 WHERE job_id=?1 AND event_type='queued'",
+                params![job_id], |row| row.get(0),
+            )?
+        } else {
+            None
+        };
         let request = AdmissionRequest {
             resource_class: admission.resource_class,
-            estimated_cold_start_commit_mb: admission.estimated_cold_start_commit_mb,
+            estimated_cold_start_commit_mb: admission.estimated_cold_start_commit_mb.max(retry_commit_mb.unwrap_or(0)),
             reserve_floor_mb: None,
         };
         let evaluation = evaluate_global_admission(
@@ -1571,7 +1582,7 @@ impl JobStore {
                 code: "BREADBOARD_RESOURCE_EXHAUSTED".into(),
                 resource: "worker_concurrency".into(),
                 required_headroom_mb: reserve
-                    .saturating_add(admission.estimated_cold_start_commit_mb),
+                    .saturating_add(request.estimated_cold_start_commit_mb),
                 available_headroom_mb: evaluation.effective_commit.free_mb(),
                 retryable: false,
                 reason: format!(
@@ -1593,14 +1604,14 @@ impl JobStore {
                 admission.definition_key,
                 admission.resource_class.as_str(),
                 u64_to_i64(
-                    admission.estimated_cold_start_commit_mb,
+                    request.estimated_cold_start_commit_mb,
                     "pending admission commit"
                 )?,
                 now,
             ],
         )?;
         let changed = transaction.execute(
-            "UPDATE runtime_jobs SET state='admitted', updated_at=?2 WHERE job_id=?1 AND state='queued'",
+            "UPDATE runtime_jobs SET state='admitted', stage=NULL, updated_at=?2 WHERE job_id=?1 AND state='queued'",
             params![job_id, now],
         )?;
         if changed != 1 {
@@ -1617,7 +1628,7 @@ impl JobStore {
             &serde_json::json!({
                 "state": "admitted",
                 "reservationState": "pending",
-                "estimatedPendingCommitMb": admission.estimated_cold_start_commit_mb,
+                "estimatedPendingCommitMb": request.estimated_cold_start_commit_mb,
             }),
             now,
         )?;
@@ -1634,6 +1645,14 @@ impl JobStore {
         &self,
         limit: usize,
     ) -> Result<Vec<QueuedAdmissionCandidate>, StoreError> {
+        self.queued_admission_candidates_at(limit, now_ms())
+    }
+
+    fn queued_admission_candidates_at(
+        &self,
+        limit: usize,
+        now: i64,
+    ) -> Result<Vec<QueuedAdmissionCandidate>, StoreError> {
         if !(1..=MAX_DISPATCH_CANDIDATES).contains(&limit) {
             return Err(StoreError::InvalidInput(format!(
                 "queued admission candidate limit must be between 1 and {MAX_DISPATCH_CANDIDATES}"
@@ -1645,11 +1664,12 @@ impl JobStore {
                     jobs.created_at
              FROM runtime_jobs AS jobs INDEXED BY runtime_jobs_queued_fifo_idx
              WHERE jobs.state='queued'
+               AND (jobs.stage IS NOT 'waiting-memory' OR jobs.updated_at <= ?2)
              ORDER BY CASE WHEN jobs.user_id IS NOT NULL THEN 0 ELSE 1 END ASC,
                       jobs.created_at ASC, jobs.job_id ASC
              LIMIT ?1",
         )?;
-        let rows = statement.query_map(params![limit as i64], |row| {
+        let rows = statement.query_map(params![limit as i64, now - DOCUMENT_MEMORY_RECHECK_MS], |row| {
             Ok(QueuedAdmissionCandidate {
                 job_id: row.get(0)?,
                 job_type: row.get(1)?,
@@ -1737,7 +1757,18 @@ impl JobStore {
         }
         validate_transition(current.state, JobState::Starting)?;
         require_pending_job_reservation_tx(&transaction, &current)?;
-        let attempt = current.attempt.checked_add(1).ok_or_else(|| {
+        // A pressure-paused document can return to the unclaimed queue. Its
+        // previous worker events remain fenced to their original attempt.
+        let previous_attempt: u32 = if current.job_type == "document-ingestion" {
+            transaction.query_row(
+                "SELECT COALESCE((SELECT attempt FROM runtime_job_events WHERE job_id=?1
+                 AND event_type='worker-assigned' ORDER BY sequence DESC LIMIT 1),0)",
+                params![job_id], |row| row.get(0),
+            )?
+        } else {
+            current.attempt
+        };
+        let attempt = previous_attempt.checked_add(1).ok_or_else(|| {
             StoreError::InvalidInput(format!("job {job_id} exhausted its attempt counter"))
         })?;
         let identity = WorkerIdentity {
@@ -2862,9 +2893,14 @@ impl JobStore {
                 "job {job_id} already has a worker identity"
             )));
         }
-        validate_transition(current.state, target)?;
         require_pending_job_reservation_tx(&transaction, &current)?;
         let now = now_ms();
+        if resource_exhausted && current.job_type == "document-ingestion" {
+            requeue_document_for_memory_tx(&transaction, &current, None, now)?;
+            transaction.commit()?;
+            return Ok(WorkerServiceDependencyFailureDisposition::WaitingForMemory);
+        }
+        validate_transition(current.state, target)?;
         transaction.execute(
             "UPDATE runtime_jobs SET state=?2, failure_code=?3, failure_message=?4,
              updated_at=?5, finished_at=?5 WHERE job_id=?1",
@@ -3219,6 +3255,14 @@ impl JobStore {
         }
 
         let cancellation_wins = current.state == JobState::Cancelling;
+        if !cancellation_wins && current.job_type == "document-ingestion" {
+            if let Some(retry_commit_mb) = tree_exit.memory_pressure_retry_mb() {
+                requeue_document_for_memory_tx(&transaction, &current, Some(retry_commit_mb), now_ms())?;
+                let updated = query_job(&transaction, &current.job_id)?;
+                transaction.commit()?;
+                return Ok(updated);
+            }
+        }
         let (target, code, message) = if cancellation_wins {
             (
                 JobState::Cancelled,
@@ -3830,6 +3874,14 @@ impl JobStore {
         }
         validate_transition(current.state, target)?;
         let now = now_ms();
+        if current.job_type == "document-ingestion" && target == JobState::ResourceExhausted {
+            if let Some(retry_commit_mb) = tree_exit.memory_pressure_retry_mb() {
+                requeue_document_for_memory_tx(&transaction, &current, Some(retry_commit_mb), now)?;
+                let updated = query_job(&transaction, &current.job_id)?;
+                transaction.commit()?;
+                return Ok(updated);
+            }
+        }
         transaction.execute(
             "UPDATE runtime_jobs SET state=?2, failure_code=?3, failure_message=?4,
              updated_at=?5, finished_at=?5 WHERE job_id=?1",
@@ -4075,8 +4127,20 @@ pub(crate) fn evaluate_global_admission(
 fn finish_admission_denial_tx(
     transaction: Transaction<'_>,
     current: &JobRecord,
-    denial: AdmissionDenial,
+    mut denial: AdmissionDenial,
 ) -> Result<JobAdmissionResult, StoreError> {
+    if current.job_type == "document-ingestion"
+        && matches!(denial.resource.as_str(), "windows_commit" | "windows_commit_critical")
+    {
+        transaction.execute(
+            "UPDATE runtime_jobs SET stage='waiting-memory', updated_at=?2 WHERE job_id=?1",
+            params![current.job_id, now_ms()],
+        )?;
+        denial.retryable = true;
+    }
+    if current.job_type == "document-ingestion" && denial.resource == "worker_concurrency" {
+        denial.retryable = true;
+    }
     if denial.is_runtime_shutdown_gate() || denial.retryable {
         transaction.commit()?;
         return Ok(JobAdmissionResult::Denied(denial));
@@ -4234,16 +4298,44 @@ fn request_job_cancellation_tx(
     )
 }
 
+/// The caller owns either the unassigned dependency reservation or a verified
+/// zero-resident exit receipt. Keep the input and OCR checkpoints for the next worker.
+fn requeue_document_for_memory_tx(
+    transaction: &Transaction<'_>,
+    current: &JobRecord,
+    retry_commit_mb: Option<u64>,
+    now: i64,
+) -> Result<(), StoreError> {
+    let job_id = &current.job_id;
+    if !release_active_job_reservation_tx(transaction, job_id, now)? {
+        return Err(StoreError::MissingAdmissionReservation(job_id.clone()));
+    }
+    transaction.execute(
+        "UPDATE runtime_jobs SET state='queued', stage='waiting-memory', attempt=0,
+         worker_instance_id=NULL, started_at=NULL, last_heartbeat_at=NULL, last_worker_sequence=0,
+         progress_current=0, progress_total=0, workspace_path=?2, updated_at=?3 WHERE job_id=?1",
+        params![job_id, format!("runtime/jobs/{job_id}/workspace"), now],
+    )?;
+    append_event_tx(transaction, job_id, current.attempt, current.worker_instance_id.as_deref(),
+        "reservation-released", &serde_json::json!({ "reservationState": "released" }), now)?;
+    append_event_tx(transaction, job_id, 0, None, "queued",
+        &serde_json::json!({ "state": "queued", "retryCommitMb": retry_commit_mb }), now)?;
+    Ok(())
+}
+
 fn cancel_unstarted_job_tx(
     transaction: &Transaction<'_>,
     current: &JobRecord,
 ) -> Result<(), StoreError> {
+    let waiting_for_memory = current.state == JobState::Queued
+        && current.job_type == "document-ingestion"
+        && current.stage.as_deref() == Some("waiting-memory");
     if current.attempt != 0
         || current.worker_instance_id.is_some()
         || current.started_at.is_some()
         || current.last_heartbeat_at.is_some()
         || current.last_worker_sequence != 0
-        || current.stage.is_some()
+        || (current.stage.is_some() && !waiting_for_memory)
         || current.progress_current != 0
         || current.progress_total != 0
         || current.failure_code.is_some()
@@ -4254,8 +4346,10 @@ fn cancel_unstarted_job_tx(
 
     let release_pending_reservation = match current.state {
         JobState::Queued => {
+            let last_reservation = latest_job_reservation_state_tx(transaction, &current.job_id)?;
             if current.cancellation_requested
-                || latest_job_reservation_state_tx(transaction, &current.job_id)?.is_some()
+                || !(last_reservation.is_none()
+                    || (waiting_for_memory && last_reservation.as_deref() == Some("released")))
             {
                 return Err(StoreError::CorruptState(current.job_id.clone()));
             }
@@ -9894,6 +9988,73 @@ mod tests {
                 .unwrap(),
             JobAdmissionResult::Admitted(_)
         ));
+    }
+
+    #[test]
+    fn document_ingestion_waits_for_memory_and_can_resume_or_cancel() {
+        let (_directory, store) = store();
+        let mut job = input("job_document", "request_document");
+        job.job_type = "document-ingestion".into();
+        job.worker_kind = "document-ingestion-node".into();
+        job.resource_class = "document-processing".into();
+        job.request_digest = compute_submission_digest(
+            &job.owner, &job.job_type, job.garden_id.as_deref(), None,
+            &job.canonical_request_payload, &job.input_blobs,
+        ).unwrap();
+        store.submit_raw(&job).unwrap();
+        let admission = RegisteredJobAdmission::new(
+            &job.job_type, &job.worker_kind, ResourceClass::DocumentProcessing, 2048, 1,
+        );
+        let low_memory = || Ok(SystemCommit { total_mb: 15_000, limit_mb: 16_000 });
+        let denied = store.try_admit_job(
+            &job.job_id, &admission, AdmissionPolicy::default(), low_memory,
+        ).unwrap();
+        assert!(matches!(denied, JobAdmissionResult::Denied(denial) if denial.retryable));
+        let waiting = store.get(&context(1), &job.job_id).unwrap();
+        assert_eq!(waiting.state, JobState::Queued);
+        assert_eq!(waiting.stage.as_deref(), Some("waiting-memory"));
+        assert_eq!(active_reservation_count(&store), 0);
+        assert!(store.queued_admission_candidates(1).unwrap().is_empty());
+        let eligible = store.queued_admission_candidates_at(1, waiting.updated_at + DOCUMENT_MEMORY_RECHECK_MS).unwrap();
+        assert_eq!(eligible[0].job_id(), job.job_id);
+        let admitted = admit(&store, &job.job_id, &admission);
+        assert_eq!(admitted.stage, None);
+        // A stopped resident worker releases its hold. Its next attempt must
+        // have enough room for the previous working set and a fresh identity.
+        let first = claim_and_settle(&store, &job.job_id, "worker_first");
+        let exit = resident_tree_exit(&store, first.clone()).with_memory_pressure_for_test();
+        let paused = store.worker_exited_without_terminal(&exit).unwrap();
+        assert_eq!(paused.state, JobState::Queued);
+        let insufficient = store.try_admit_job(
+            &job.job_id, &admission, AdmissionPolicy::default(),
+            || Ok(SystemCommit { total_mb: 0, limit_mb: 12_000 }),
+        ).unwrap();
+        assert!(matches!(insufficient, JobAdmissionResult::Denied(denial) if denial.retryable));
+        admit(&store, &job.job_id, &admission);
+        let second = claim_and_settle(&store, &job.job_id, "worker_second");
+        assert_eq!(second.attempt, first.attempt + 1);
+        assert!(store.worker_dispatch_snapshot(&first).is_err());
+        let exit = resident_tree_exit(&store, second).with_memory_pressure_for_test();
+        store.worker_exited_without_terminal(&exit).unwrap();
+        admit(&store, &job.job_id, &admission);
+        // OCR can still require more headroom than the worker itself.
+        let deferred = store.worker_service_dependency_unavailable_before_assignment(
+            &job.job_id, WorkerServiceDependencyFailure::ResourceExhausted {
+                required_headroom_mb: 8192, available_headroom_mb: 4096,
+            },
+        ).unwrap();
+        assert!(matches!(deferred, WorkerServiceDependencyFailureDisposition::WaitingForMemory));
+        assert_eq!(active_reservation_count(&store), 0);
+        // Waiting for OCR must preserve the peak recorded by the worker.
+        let still_too_small = store.try_admit_job(
+            &job.job_id, &admission, AdmissionPolicy::default(),
+            || Ok(SystemCommit { total_mb: 0, limit_mb: 12_000 }),
+        ).unwrap();
+        assert!(matches!(still_too_small, JobAdmissionResult::Denied(denial) if denial.retryable));
+        let cancelled = store.request_cancellation(&context(1), &job.job_id).unwrap();
+        assert_eq!(cancelled.state, JobState::Cancelled);
+        assert_eq!(cancelled.attempt, 0);
+        assert!(store.queued_admission_candidates(1).unwrap().is_empty());
     }
 
     #[test]

@@ -173,6 +173,7 @@ pub enum RuntimePublicStage {
     Working,
     Generating,
     WaitingExternal,
+    WaitingMemory,
     Processing,
     Persisting,
     Finalizing,
@@ -186,6 +187,7 @@ impl RuntimePublicStage {
             Self::Working => "working",
             Self::Generating => "generating",
             Self::WaitingExternal => "waiting-external",
+            Self::WaitingMemory => "waiting-memory",
             Self::Processing => "processing",
             Self::Persisting => "persisting",
             Self::Finalizing => "finalizing",
@@ -1166,9 +1168,9 @@ impl RuntimeJobEventType {
             | Self::JobRunning
             | Self::JobCheckpointing
             | Self::JobSucceeded
-            | Self::JobFailed
             | Self::JobUncertain => RuntimeJobEventFenceKind::RuntimeAttempt,
             Self::ReservationReleased
+            | Self::JobFailed
             | Self::CancellationRequested
             | Self::JobCancelling
             | Self::JobCancelled
@@ -4649,7 +4651,7 @@ mod tests {
             assert!(wrong_fence.validate().is_err(), "{}", event_type.as_str());
         }
 
-        for current in [Event::ReservationReleased, Event::CancellationRequested] {
+        for current in [Event::ReservationReleased, Event::CancellationRequested, Event::JobFailed] {
             let mut zero_fence = RuntimeJobEventRecord {
                 sequence: 1,
                 job_id: "job_1".into(),
@@ -4662,6 +4664,8 @@ mod tests {
             };
             if current == Event::CancellationRequested {
                 zero_fence.payload.state = Some(JobState::Cancelling);
+            } else if current == Event::JobFailed {
+                zero_fence.payload.state = Some(JobState::Failed);
             }
             assert!(zero_fence.validate().is_ok());
         }

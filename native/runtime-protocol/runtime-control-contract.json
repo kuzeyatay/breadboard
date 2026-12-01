@@ -304,6 +304,7 @@
       "working",
       "generating",
       "waiting-external",
+      "waiting-memory",
       "processing",
       "persisting",
       "finalizing",
@@ -672,7 +673,7 @@
       },
       "job-failed": {
         "origin": "runtime",
-        "fence": "runtime-attempt",
+        "fence": "runtime-current",
         "payload": { "exactFields": ["state"], "fixed": { "state": "failed" } }
       },
       "job-resource-exhausted": {

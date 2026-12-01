@@ -19,6 +19,7 @@ fn public_stage(internal_stage: Option<&str>) -> Option<RuntimePublicStage> {
         "work" | "working" => RuntimePublicStage::Working,
         "generate" | "generating" => RuntimePublicStage::Generating,
         "provider-call" | "waiting-external" => RuntimePublicStage::WaitingExternal,
+        "waiting-memory" => RuntimePublicStage::WaitingMemory,
         "process" | "processing" => RuntimePublicStage::Processing,
         "checkpoint" | "checkpointing" | "persist" | "persisting" => RuntimePublicStage::Persisting,
         "finalize" | "finalizing" => RuntimePublicStage::Finalizing,

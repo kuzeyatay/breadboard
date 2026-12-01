@@ -14,7 +14,7 @@ use breadboard_runtime_core::{
     WorkerServiceDependencyFailure, WorkerServiceDependencyFailureDisposition,
     WorkerTreeExitAuthority, MAX_DISPATCH_CANDIDATES,
 };
-use breadboard_runtime_protocol::{RuntimeMode, WorkerDefinition, WorkerEvent, WorkerIdentity};
+use breadboard_runtime_protocol::{JobState, RuntimeMode, WorkerDefinition, WorkerEvent, WorkerIdentity};
 use std::io;
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
@@ -429,32 +429,34 @@ fn admit_one(
     let candidates = store
         .queued_admission_candidates(MAX_DISPATCH_CANDIDATES)
         .map_err(WorkerDispatcherError::Store)?;
-    let mut selected = None;
     for candidate in candidates {
         let admission = registry
             .admission_for_job_type(candidate.job_type())
             .map_err(WorkerDispatcherError::Registry)?;
-        if definition_has_capacity(
+        if !definition_has_capacity(
             active_lanes.iter().map(|lane| lane.definition_key.as_str()),
             admission.definition_key(),
             admission.maximum_concurrency(),
         ) {
-            selected = Some((candidate, admission));
-            break;
+            continue;
         }
-    }
-    let Some((candidate, admission)) = selected else {
-        return Ok(false);
-    };
-    let result = AdmissionGovernor::for_runtime_mode(store, mode)
-        .try_admit_job(candidate.job_id(), &admission)
-        .map_err(WorkerDispatcherError::Store)?;
-    if matches!(result, JobAdmissionResult::Denied(ref denial) if !denial.retryable) {
-        store
-            .cleanup_unstarted_terminal_job_inputs(paths, candidate.job_id())
+        let result = AdmissionGovernor::for_runtime_mode(store, mode)
+            .try_admit_job(candidate.job_id(), &admission)
             .map_err(WorkerDispatcherError::Store)?;
+        if let JobAdmissionResult::Denied(denial) = result {
+            if denial.is_runtime_shutdown_gate() {
+                return Ok(false);
+            }
+            if denial.retryable {
+                continue;
+            }
+            store
+                .cleanup_unstarted_terminal_job_inputs(paths, candidate.job_id())
+                .map_err(WorkerDispatcherError::Store)?;
+        }
+        return Ok(true);
     }
-    Ok(true)
+    Ok(false)
 }
 
 fn definition_has_capacity<'a>(
@@ -1022,6 +1024,7 @@ fn drive_claimed_process(
                     }
                 };
                 return match store.finish_worker_before_started(exit) {
+                    Ok((job, _)) if job.state == JobState::Queued => Ok(()),
                     Ok((_job, tree_exit)) => cleanup_terminal_job_inputs(store, paths, tree_exit),
                     Err(error) => {
                         let (authority, source) = error.into_parts();
@@ -1243,12 +1246,13 @@ fn finish_resident_attempt(
         }
     };
     let Some(intent) = completion_intent else {
-        if store.worker_exited_without_terminal(&tree_exit).is_err() {
-            return Err(DispatchLoopError::Authority(
+        return match store.worker_exited_without_terminal(&tree_exit) {
+            Ok(job) if job.state == JobState::Queued => Ok(()),
+            Ok(_) => cleanup_terminal_job_inputs(store, paths, tree_exit),
+            Err(_) => Err(DispatchLoopError::Authority(
                 FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
-            ));
-        }
-        return cleanup_terminal_job_inputs(store, paths, tree_exit);
+            )),
+        };
     };
 
     match tree_exit.into_completion_authority() {

@@ -4298,6 +4298,23 @@ impl ProcessTreeExit {
         self.system_commit_guard
     }
 
+    /// Headroom to recheck when Windows commit pressure stopped a document worker.
+    /// Reaching the configured per-process cap is a different, terminal outcome.
+    pub(crate) fn memory_pressure_retry_mb(&self) -> Option<u64> {
+        use ProcessSystemCommitGuardTerminationReason::*;
+        let guard = self.system_commit_guard?;
+        if self.classification != ProcessExitClassification::ResourceExhausted {
+            return None;
+        }
+        match guard.termination_reason? {
+            SystemCommitReserve | ExpectedCommitDoesNotFit => {}
+            EffectiveJobLimit if guard.effective_hard_limit_bytes < guard.configured_hard_limit_bytes => {}
+            _ => return None,
+        }
+        let peak = self.accounting.peak_private_commit_bytes.unwrap_or(0);
+        Some(peak.max(guard.expected_commit_bytes).div_ceil(1024 * 1024))
+    }
+
     pub fn worker_protocol_fault(&self) -> Option<WorkerProtocolFault> {
         self.worker_protocol_fault
     }
@@ -4620,6 +4637,16 @@ mod tests {
             target.extend(overrides.clone());
         }
         value
+    }
+
+    impl ProcessTreeExit {
+        pub(crate) fn with_memory_pressure_for_test(mut self) -> Self {
+            let evidence = system_commit_guard_evidence(13_000, 4_000, Some("system-commit-reserve"));
+            self.system_commit_guard = parse_system_commit_guard_evidence(Some(&evidence)).unwrap();
+            self.classification = ProcessExitClassification::ResourceExhausted;
+            self.accounting.peak_private_commit_bytes = Some(8192 * MEBIBYTE_BYTES);
+            self
+        }
     }
 
     fn system_commit_guard_evidence(

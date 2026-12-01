@@ -1492,6 +1492,15 @@ impl ServiceController {
                     required_headroom_mb: denial.required_headroom_mb,
                     available_headroom_mb: denial.available_headroom_mb,
                 };
+                // Return the unstarted document to its durable queue immediately so
+                // the scheduler can use its reservation for other work while it waits.
+                if matches!(&authority, OwnedServiceAcquireAuthority::WorkerDependency(_))
+                    && service_id == "vlm-ocr"
+                    && matches!(denial.resource.as_str(), "windows_commit" | "windows_commit_critical")
+                {
+                    let _ = reply.send_control(Err(deadline_error));
+                    return Ok(());
+                }
                 if matches!(
                     denial.resource.as_str(),
                     "windows_commit" | "windows_commit_critical" | "heavyweight_concurrency"

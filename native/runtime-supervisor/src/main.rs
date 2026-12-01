@@ -1151,6 +1151,7 @@ const BAMBU_ENVIRONMENT_NAMES: &[&str] = &[
     "BREADBOARD_BAMBU_DASHBOARD_ORIGIN",
 ];
 const CLIPROXY_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_DATA_DIR",
     "WRITABLE_PATH",
     "CLIPROXY_HOME",
     "CLIPROXY_PORT",
@@ -7420,6 +7421,7 @@ mod tests {
         assert_eq!(
             literal_names,
             [
+                "BREADBOARD_DATA_DIR",
                 "WRITABLE_PATH",
                 "CLIPROXY_HOME",
                 "CLIPROXY_PORT",
