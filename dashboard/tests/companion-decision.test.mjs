@@ -351,6 +351,7 @@ test("a short question that opens a chat is not a follow-up", () => {
   const question = "How does a suspension bridge carry its load?";
   assert.equal(decision.viewRuledOut(question), "short_followup");
   assert.equal(decision.viewRuledOut(question, true), null);
+  assert.equal(decision.viewRuledOut("How do tides work?", true), null);
   const routed = decision.parseDecision('{"kind":"VIEW","value":"mechanism","does":"follow the load from deck to towers"}');
   const answer = "The deck hangs from vertical hangers; they pull on the main cables, which carry the load in tension to the towers and anchorages.";
   assert.equal(decision.settleDecision(routed, { question, answer, opening: true }).kind, "view");

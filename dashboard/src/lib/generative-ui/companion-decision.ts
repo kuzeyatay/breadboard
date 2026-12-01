@@ -83,14 +83,15 @@ export function shortFollowUp(question: string): boolean {
  * these turns are routed once, after the answer, instead of twice.
  */
 /**
- * A short question that can open a chat by itself: at least five words, not
+ * A short question that can open a chat by itself: at least four words, not
  * about a highlighted passage ("what is this?" in an Ask here card stays
  * quiet), and not opening with a word that leans on something said before.
  */
 function standsAlone(question: string): boolean {
   if (/\(Asked about this highlighted passage:/.test(question)) return false;
   if (/^\s*(?:so|and|but|then|ok|okay|right|wait|hmm|also|yes|no)\b/i.test(question)) return false;
-  return wordCount(question) >= 5;
+  // Four words is already a whole question ("How do tides work?", refused in the app); three is "what is this?".
+  return wordCount(question) >= 4;
 }
 
 export function viewRuledOut(question: string, opening = false): string | null {
