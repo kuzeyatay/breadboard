@@ -271,3 +271,11 @@ test("the review checks that nothing leaves the plot at either end of a control"
   // Seen in the replay of real turns: at 20 features the far point fell outside a plot fixed at 95 to 130.
   assert.match(answers.VIEW_REVIEW_PROMPT, /each control at its lowest and at its highest value, everything drawn is still inside the plot/);
 });
+
+test("drawings and asked-for views are built by the main model, the rest by the fallback", () => {
+  assert.equal(answers.builderFor("mechanism", false, "small", "main"), "main");
+  assert.equal(answers.builderFor("figure", false, "small", "main"), "main");
+  assert.equal(answers.builderFor("explore", true, "small", "main"), "main");
+  assert.equal(answers.builderFor("explore", false, "small", "main"), "small");
+  assert.equal(answers.builderFor("data", false, "small", "main"), "small");
+});

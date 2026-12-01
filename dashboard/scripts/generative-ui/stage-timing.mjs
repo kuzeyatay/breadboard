@@ -63,8 +63,8 @@ for (const turn of turns) {
     console.log(`  -> ${candidates.length} candidates, ${found.length} kept`);
   }
   if (decision.kind === "view") {
-    const built = await timed("build + review (+ second reader)", () => answers.generateView({ checkModel,
-      key: `timing:${turn.id}`, model, brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
+    const built = await timed("build + review (+ second reader)", () => answers.generateView({ checkModel, model: answers.builderFor(decision.value, rules.asksToSee(turn.question), model, checkModel),
+      key: `timing:${turn.id}`,  brief: answers.briefFor(turn.transcript, turn.question, turn.answer, [], decision), pictureUrls: [], value: decision.value, announce: false,
       ...(rules.asksToSee(turn.question) ? { askedReader: { question: turn.question, answer: turn.answer } } : { secondOpinion: { question: turn.question, answer: turn.answer } }),
     }));
     console.log(`  -> ${built && "program" in built ? "shown" : "withheld"}`);

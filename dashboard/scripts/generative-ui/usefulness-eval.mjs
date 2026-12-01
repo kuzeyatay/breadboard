@@ -143,8 +143,8 @@ async function runCase(testCase) {
     if (decision.kind === "view") {
       const brief = answers.briefFor("", testCase.question, testCase.answer, [], decision);
       const buildStarted = Date.now();
-      const built = await answers.generateView({ checkModel,
-        key: `eval:${testCase.id}`, model, brief, pictureUrls: [], value: decision.value,
+      const built = await answers.generateView({ checkModel, model: answers.builderFor(decision.value, rules.asksToSee(testCase.question), model, checkModel),
+        key: `eval:${testCase.id}`,  brief, pictureUrls: [], value: decision.value,
         // As in a chat: a view nobody asked for also has to pass a second reader.
         ...(rules.asksToSee(testCase.question) ? { askedReader: { question: testCase.question, answer: testCase.answer } } : { secondOpinion: { question: testCase.question, answer: testCase.answer } }),
       });
@@ -171,7 +171,9 @@ const testset = JSON.parse(fs.readFileSync(path.join(here, "usefulness-testset.j
   .filter((testCase) => !only.length || only.includes(testCase.id))
   .filter((testCase) => !testCase.gardens || (contentPath && testCase.gardens.every((slug) => fs.existsSync(path.join(contentPath, slug)))));
 console.log(`Replaying ${testset.length} turns with ${model}…`);
-const fresh = await pool(testset, 3, async (testCase) => {
+// --parallel 1 keeps the load on a gateway that someone else is using to a single call at a time.
+const parallel = Math.max(1, Number(flag("--parallel", "3")) || 3);
+const fresh = await pool(testset, parallel, async (testCase) => {
   const row = await runCase(testCase);
   const shown = row.error ? `ERROR ${row.error}` : row.kind + (row.decision?.kind !== row.kind ? ` (decided ${row.decision.kind})` : "");
   console.log(`  ${row.error || !row.expect.includes(row.kind) ? "✗" : "✓"} ${row.id.padEnd(18)} want ${row.expect.join("|").padEnd(11)} got ${shown}${row.judged ? ` · judged ${row.judged.usefulness}` : ""}${row.buildSeconds !== undefined ? ` · built in ${row.buildSeconds}s` : ""}`);

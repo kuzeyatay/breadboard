@@ -1080,6 +1080,18 @@ export function checkModelForUser(userId: number, buildModel: string): string {
   }
 }
 
+/**
+ * Which model draws a view. Background work uses the fallback model, and for
+ * a view of numbers (sliders, a chart, a quiz) that is enough. A drawing of a
+ * physical system is not: with a small fallback every engine, heart, relay
+ * and induction drawing in the labelled QA was built and then rejected by the
+ * check (2026-12-01), so the reader got nothing. Those, and anything the user
+ * asked to see, are drawn by the model that checks them.
+ */
+export function builderFor(value: ViewValue | undefined, asked: boolean, fallback: string, main: string): string {
+  return asked || value === "mechanism" || value === "figure" ? main : fallback;
+}
+
 async function runJob(conversationId: number, clientMessageId: string, job: Job): Promise<void> {
   const key = progressKey(conversationId, clientMessageId);
   const conversation = db.prepare(`
@@ -1301,7 +1313,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     mark("build_started");
     let figureChosen = false;
     const building = withGenerationSlot(() => generateView({
-      key, model, checkModel, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
+      key, model: builderFor(decision.value, asksToSee(question), model, checkModel), checkModel, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
       ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
     if (documentFigure) {
