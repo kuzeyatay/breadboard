@@ -82,11 +82,24 @@ export function shortFollowUp(question: string): boolean {
  * are still possible for them ("best sights in Lisbon" is four words), so
  * these turns are routed once, after the answer, instead of twice.
  */
-export function viewRuledOut(question: string): string | null {
+/**
+ * A short question that can open a chat by itself: at least five words, not
+ * about a highlighted passage ("what is this?" in an Ask here card stays
+ * quiet), and not opening with a word that leans on something said before.
+ */
+function standsAlone(question: string): boolean {
+  if (/\(Asked about this highlighted passage:/.test(question)) return false;
+  if (/^\s*(?:so|and|but|then|ok|okay|right|wait|hmm|also|yes|no)\b/i.test(question)) return false;
+  return wordCount(question) >= 5;
+}
+
+export function viewRuledOut(question: string, opening = false): string | null {
   if (asksToSee(question)) return null;
   if (WRITING_TASK.test(question)) return "writing_task";
   if (DERIVATION.test(question)) return "derivation";
-  if (shortFollowUp(question)) return "short_followup";
+  // A short question that opens a chat follows nothing: "How does a suspension
+  // bridge carry its load?" was refused as a follow-up in the app.
+  if (shortFollowUp(question) && !(opening && standsAlone(question))) return "short_followup";
   return null;
 }
 
@@ -161,6 +174,8 @@ export function settleDecision(
     answer?: string;
     recentView?: boolean;
     recentPhotos?: boolean;
+    /** True when nothing was said in the chat before this question. */
+    opening?: boolean;
     /** Whether this chat has Garden documents to look in. Without them a figure subject can still be drawn (see the "figure" purpose). */
     gardens?: boolean;
   },
@@ -175,7 +190,7 @@ export function settleDecision(
   // Whatever rules a view out for this question (a short follow-up, a writing
   // task) rules a figure out too: a 1200-word essay request came back with a
   // drawn figure because only the follow-up half was checked here.
-  const figuresAllowed = asked || (!viewRuledOut(question) && !context.recentView && !context.recentPhotos);
+  const figuresAllowed = asked || (!viewRuledOut(question, context.opening) && !context.recentView && !context.recentPhotos);
   const figures = context.answer !== undefined && figuresAllowed ? figureSubjects(decision.figures ?? [], question, context.answer) : [];
   const refused = (reason: string): CompanionDecision => (figures.length ? { kind: "photos", photos: [], figures } : none(reason));
 
@@ -190,7 +205,7 @@ export function settleDecision(
   }
   if (!decision.value) return refused("no_purpose");
   if (!decision.does) return refused("no_interaction");
-  const ruledOut = viewRuledOut(question);
+  const ruledOut = viewRuledOut(question, context.opening);
   if (ruledOut) return refused(ruledOut);
   if (decision.value === "picture" && !asked && !saysConfused(question)) return refused("picture_not_asked");
   if (decision.value === "practice" && !asked) return refused("practice_not_asked");

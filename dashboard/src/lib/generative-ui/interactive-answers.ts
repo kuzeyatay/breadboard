@@ -419,7 +419,7 @@ export async function decideCompanion(input: {
   gardens?: boolean;
 }): Promise<CompanionDecision> {
   const routed = await route(input.model, input.question, input.transcript, input.answer);
-  return settleDecision(routed, { question: input.question, answer: input.answer, recentView: input.recentView, recentPhotos: input.recentPhotos, gardens: input.gardens });
+  return settleDecision(routed, { question: input.question, answer: input.answer, recentView: input.recentView, recentPhotos: input.recentPhotos, gardens: input.gardens, opening: !input.transcript.trim() });
 }
 
 const YOUTUBE_ID = /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s)]*&)?v=|shorts\/|embed\/|live\/))([\w-]{11})/g;
@@ -1141,7 +1141,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   let sawAnswer = job.answered;
   // A turn whose question rules a view out can still earn photos, which need
   // the answer's names anyway: it is routed once, after the answer.
-  const early = job.answered ? null : viewRuledOut(question);
+  const early = job.answered ? null : viewRuledOut(question, !transcript.trim());
   if (early) {
     decision = { kind: "none", reason: early };
   } else {

@@ -346,3 +346,18 @@ test("a writing task that opens with a linking word is still a writing task", ()
   // A question that merely opens the same way is not one.
   assert.equal(decision.viewRuledOut("now how does a lithium-ion battery charge, and what limits how fast it can be charged safely?"), null);
 });
+
+test("a short question that opens a chat is not a follow-up", () => {
+  const question = "How does a suspension bridge carry its load?";
+  assert.equal(decision.viewRuledOut(question), "short_followup");
+  assert.equal(decision.viewRuledOut(question, true), null);
+  const routed = decision.parseDecision('{"kind":"VIEW","value":"mechanism","does":"follow the load from deck to towers"}');
+  const answer = "The deck hangs from vertical hangers; they pull on the main cables, which carry the load in tension to the towers and anchorages.";
+  assert.equal(decision.settleDecision(routed, { question, answer, opening: true }).kind, "view");
+  // What leans on something said before, or points at a highlighted passage, stays a follow-up even as a first message.
+  for (const leaning of ["so am i right", "what is this?", "and the other one?", "what is this? i dont get it\n\n(Asked about this highlighted passage: the margin is the distance)"]) {
+    assert.equal(decision.viewRuledOut(leaning, true), "short_followup", leaning);
+  }
+  // The same words after an earlier exchange are still a follow-up.
+  assert.equal(decision.settleDecision(routed, { question, answer }).kind, "none");
+});
