@@ -1126,8 +1126,13 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   const { question, transcript } = conversationContext(conversationId, first.order_index);
 
   const recent = recentCompanionBefore(conversationId, first.order_index);
+  // The decision is made by the user's main model. It is a small call, and the
+  // small fallback model made it badly: asked three times each, it gave "none"
+  // for a learning-rate what-if and for refraction every time and found a
+  // portrait of a named person once in three, where the main model chose the
+  // view or the photo all nine times (2026-12-01).
   const decide = (answer?: string) => decideCompanion({
-    model, question, transcript, answer, recentView: recent.view, recentPhotos: recent.photos,
+    model: checkModel, question, transcript, answer, recentView: recent.view, recentPhotos: recent.photos,
     // Figure subjects are only worth keeping when there are documents to find them in.
     gardens: Boolean(process.env.QUARTZ_CONTENT_PATH) && gardensInScope(conversation, `${question}\n${answer ?? ""}`).length > 0,
   });

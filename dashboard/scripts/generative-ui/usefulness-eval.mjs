@@ -109,7 +109,7 @@ async function runCase(testCase) {
     // As in a chat: a question that rules a view out is routed once, with the
     // answer; otherwise from the question first and again with the answer if
     // the first look said none.
-    const input = { model, question: testCase.question, transcript: "", recentView: testCase.recentView === true, gardens: Boolean(contentPath && testCase.gardens) };
+    const input = { model: checkModel, question: testCase.question, transcript: "", recentView: testCase.recentView === true, gardens: Boolean(contentPath && testCase.gardens) };
     let decision = rules.viewRuledOut(testCase.question)
       ? { kind: "none", reason: rules.viewRuledOut(testCase.question) }
       : await answers.decideCompanion(input);

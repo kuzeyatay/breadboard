@@ -88,7 +88,7 @@ async function runTurn(turn, recent) {
     if (turn.was.reason === "agent_visual") { row.now = "none"; row.reason = "agent_visual"; return row; }
     // The answer already carried its own cards: they are its companion.
     if (turn.hadCards) { row.now = "none"; row.reason = "answer_has_cards"; return row; }
-    const input = { model, question: turn.question, transcript: turn.transcript, recentView: recent.view, recentPhotos: recent.photos, gardens: false };
+    const input = { model: checkModel, question: turn.question, transcript: turn.transcript, recentView: recent.view, recentPhotos: recent.photos, gardens: false };
     let decision = rules.viewRuledOut(turn.question) ? { kind: "none", reason: rules.viewRuledOut(turn.question) } : await withRetry(() => answers.decideCompanion(input));
     if (decision.kind === "none" || decision.kind === "photos") decision = await withRetry(() => answers.decideCompanion({ ...input, answer: turn.answer }));
     row.decided = decision.kind;

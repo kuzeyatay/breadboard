@@ -51,7 +51,7 @@ for (const turn of turns) {
   calls.length = 0;
   console.log(`turn ${turn.id}`);
   const started = performance.now();
-  const input = { model, question: turn.question, transcript: turn.transcript, recentView: false, recentPhotos: false, gardens: Boolean(gardenSlug) };
+  const input = { model: checkModel, question: turn.question, transcript: turn.transcript, recentView: false, recentPhotos: false, gardens: Boolean(gardenSlug) };
   let decision = await timed("decide (question only)", () => answers.decideCompanion(input));
   if (decision.kind === "none" || decision.kind === "photos") decision = await timed("decide (with the answer)", () => answers.decideCompanion({ ...input, answer: turn.answer }));
   console.log(`  -> ${decision.kind}${decision.value ? ` (${decision.value})` : ""}`);
