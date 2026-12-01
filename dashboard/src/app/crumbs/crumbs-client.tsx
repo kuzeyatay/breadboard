@@ -65,7 +65,7 @@ function Problem({ text, retry }: { text: string; retry?: () => void }) {
 }
 
 /** A handle field that suggests accounts, with their photos, as you type. */
-function HandleField({ value, onChange, placeholder, label }: { value: string; onChange: (value: string) => void; placeholder: string; label: string }) {
+function HandleField({ value, onChange, placeholder, label, scope = "crumbs" }: { value: string; onChange: (value: string) => void; placeholder: string; label: string; /** Whose accounts to suggest: Crumbs accounts, or any account when signing in with one. */ scope?: "crumbs" | "network" }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -73,9 +73,9 @@ function HandleField({ value, onChange, placeholder, label }: { value: string; o
   useEffect(() => {
     if (query.length < 2) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => void view<{ people: Person[] }>(`view=typeahead&q=${encodeURIComponent(query)}`, controller.signal).then(data => { setPeople(data.people); setActive(-1); }).catch(() => {}), 160);
+    const timer = setTimeout(() => void view<{ people: Person[] }>(`view=typeahead&scope=${scope}&q=${encodeURIComponent(query)}`, controller.signal).then(data => { setPeople(data.people); setActive(-1); }).catch(() => {}), 160);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query]);
+  }, [query, scope]);
   const shown = open && query.length >= 2 && people.length > 0 && !people.some(person => person.handle === value.trim());
   const pick = (person: Person) => { onChange(person.handle ?? ""); setOpen(false); };
   return <div className={styles.handleField}>
@@ -544,7 +544,7 @@ function SignIn({ status, refresh }: { status: Status; refresh: () => Promise<St
     <h2 id="crumbs-sign-in-title">Sign in to Crumbs</h2>
     <p>Use your Bluesky account.</p>
     <form onSubmit={event => void start(event)}>
-      <HandleField value={handle} onChange={setHandle} label="Your handle" placeholder="name.bsky.social" />
+      <HandleField value={handle} onChange={setHandle} label="Your handle" placeholder="name.bsky.social" scope="network" />
       <button type="submit" className={styles.primary} disabled={busy || handle.trim().length < 3}>Continue</button>
     </form>
     {error && <Problem text={error} />}

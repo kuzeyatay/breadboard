@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { aiFlagSite, annotationPageUrl, annotationTargetKey, normalizeAnnotationTarget, passageLink } from "../browser-annotations.ts";
 import type { AnnotationMessage, AnnotationResponse, AnnotationThread, BrowserAnnotationTarget } from "../browser-annotations.ts";
-import { OAuthError, dpopFetch, finishAuthorization, isDid, normalizeHandle, refreshTokens, resolveHandle, resolveIdentity, revokeTokens, startAuthorization } from "./atproto-oauth.ts";
+import { OAuthError, dpopFetch, finishAuthorization, isDid, normalizeHandle, refreshTokens, resolveHandle, resolveIdentity, revokeTokens, signupServer, startAuthorization } from "./atproto-oauth.ts";
 import type { Fetcher } from "./atproto-oauth.ts";
 import * as crypto from "./crypto.ts";
 import * as store from "./store.ts";
@@ -211,15 +211,42 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     return match[3]!;
   }
 
-  async function typeahead(query: unknown): Promise<CrumbsPerson[]> {
-    const q = String(query ?? "").trim().replace(/^@/, "").slice(0, 100);
-    if (q.length < 2) return [];
+  /** Every account on the network, as Bluesky's search knows them. It misses accounts that never set up a Bluesky profile. */
+  async function networkSearch(q: string): Promise<CrumbsPerson[]> {
     try {
       const response = await fetcher(`${appview()}/xrpc/app.bsky.actor.searchActorsTypeahead?q=${encodeURIComponent(q)}&limit=6`, { signal: AbortSignal.timeout(6000) });
       if (!response.ok) return [];
       const data = await response.json() as { actors?: Array<{ did: string; handle: string; displayName?: string; avatar?: string }> };
       return (data.actors ?? []).map(actor => ({ did: actor.did, handle: actor.handle, displayName: actor.displayName || null, avatar: actor.avatar ?? null }));
     } catch { return []; }
+  }
+  /** The account a typed handle names, found by the handle itself, so an account no search lists yet still comes up. */
+  function byHandle(handle: string): Promise<CrumbsPerson | null> {
+    return cached(`handle:${handle}`, 60_000, async () => {
+      try {
+        const response = await fetcher(`${appview()}/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`, { signal: AbortSignal.timeout(4000) });
+        const did = response.ok ? (await response.json() as { did?: string }).did : null;
+        if (!isDid(did)) return null;
+        const person = (await profiles([did])).get(did);
+        return person?.handle?.toLowerCase() === handle ? person : null;
+      } catch { return null; }
+    });
+  }
+  /**
+   * People to pick from as a handle is typed. `crumbs` lists Crumbs accounts (the indexer knows them), `network`
+   * every AT Protocol account, for signing in with one. Both add the account the typed handle names exactly.
+   */
+  async function typeahead(query: unknown, scope: "crumbs" | "network" = "crumbs"): Promise<CrumbsPerson[]> {
+    const q = String(query ?? "").trim().replace(/^@/, "").slice(0, 100);
+    if (q.length < 2) return [];
+    // A name typed without a domain is tried as a handle on the server new accounts are made on.
+    const handle = normalizeHandle(q.includes(".") ? q : `${q}.${new URL(signupServer()).hostname}`);
+    const [found, exact] = await Promise.all([
+      // An indexer from before people search answers 404: fall back to the whole network.
+      scope === "network" ? networkSearch(q) : indexer<{ people: CrumbsPerson[] }>(`/search?q=${encodeURIComponent(q)}&limit=6`).then(data => data.people, () => networkSearch(q)),
+      handle ? byHandle(handle) : null,
+    ]);
+    return exact && !found.some(person => person.did === exact.did) ? [...found, exact].slice(-6) : found;
   }
 
   // ---- Public crumbs -----------------------------------------------------

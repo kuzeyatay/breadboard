@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     switch (query.get("view")) {
       case "status": return json(crumbs.status(userId));
       case "ai-flags": return json(await crumbs.aiFlags(userId, query.get("url")));
-      case "typeahead": return json({ people: await crumbs.typeahead(query.get("q")) });
+      case "typeahead": return json({ people: await crumbs.typeahead(query.get("q"), query.get("scope") === "network" ? "network" : "crumbs") });
       case "feed": {
         const scope = query.get("scope") ?? "following";
         const page = await crumbs.feed(userId, scope, query.get("before"));

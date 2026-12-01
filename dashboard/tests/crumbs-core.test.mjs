@@ -201,6 +201,21 @@ test('the feed: people you follow on Crumbs and on Bluesky, newest first, with a
   await assert.rejects(people.alice.crumbs.follow(1, 'alice.test', true), { status: 400 });
 });
 
+test('adding someone by handle suggests Crumbs accounts, and the account a typed handle names', async () => {
+  const D = did(31), E = did(32);
+  net.account(D, 'dora.test'); net.account(E, 'eve.test');
+  const { crumbs } = people.alice;
+  const handles = async (q, scope) => (await crumbs.typeahead(q, scope)).map(found => found.handle);
+  assert.deepEqual(await handles('dor'), [], 'on the network, but not a Crumbs account yet');
+  await signIn(person('dora'), 'dora.test');
+  // Signing in tells the indexer in the background.
+  for (let i = 0; i < 100 && !(await handles('dor')).length; i++) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(await crumbs.typeahead('@Dor'), [{ did: D, handle: 'dora.test', displayName: 'dora', avatar: 'https://cdn.test/dora.test.jpg' }]);
+  assert.deepEqual(await handles('ev'), [], 'never opened Crumbs');
+  assert.deepEqual(await handles('eve.test'), ['eve.test'], 'a whole handle still finds its account');
+  assert.deepEqual(await handles('ev', 'network'), ['eve.test'], 'signing in suggests any account');
+});
+
 test('a Breadboard handle is reserved in the account and applied when the server allows it', async () => {
   await assert.rejects(people.alice.crumbs.claimHandle(1, 'x'), { status: 400 });
   net.state.rejectHandleUpdate = true;

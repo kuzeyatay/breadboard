@@ -209,3 +209,18 @@ test("AI flags count one per person per site, and the address outline turns yell
   await until(async () => (await flags(dave)).mine === true, "flag indexed");
   assert.deepEqual(await flags(), { site: "slop.example", count: 1, mine: false, level: null });
 });
+
+test("people search lists Crumbs accounts: whoever signed in or published, and nobody who did neither", async () => {
+  const erin = did(6), frank = did(7);
+  net.account(erin, "erin.test"); net.account(frank, "frank.test");
+  const handles = async q => (await get(`/search?q=${encodeURIComponent(q)}`)).people.map(person => person.handle);
+  assert.deepEqual(await handles("erin"), []);
+  await post("/backfill", { did: erin }); // what Breadboard sends at sign-in, before the account has published anything
+  await get(`/actor?did=${frank}`);       // someone only looked at
+  assert.deepEqual((await get("/search?q=@ERI")).people, [{ did: erin, handle: "erin.test", displayName: "erin", avatar: "https://cdn.test/erin.test.jpg" }]);
+  assert.deepEqual(await handles("frank"), []);
+  assert.deepEqual(await handles("e"), [], "one letter is not a search");
+  assert.deepEqual(await handles("%%"), [], "wildcards are plain characters");
+  await indexer.handleEvent({ did: erin, kind: "account", account: { active: false, status: "deleted" } });
+  assert.deepEqual(await handles("erin"), []);
+});

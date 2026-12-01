@@ -34,10 +34,12 @@ CREATE TABLE IF NOT EXISTS accounts (
   labels TEXT NOT NULL DEFAULT '[]', hidden INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS members (did TEXT PRIMARY KEY, joined_at TEXT NOT NULL);
 `;
 
 const HANDLE_NAME = /^[a-z0-9](?:[a-z0-9-]{1,18})[a-z0-9]$/;
 const RESERVED = new Set(["www", "api", "admin", "crumbs", "breadboard", "support", "abuse", "help", "mail", "indexer", "store", "status", "about", "terms", "privacy"]);
+const RECORD_TABLES = ["highlights", "reports", "follows", "handles", "notes", "ratings", "aiflags"];
 const now = () => new Date().toISOString();
 
 export function settings(env = process.env) {
@@ -63,6 +65,8 @@ export function settings(env = process.env) {
 
 export async function createIndexer({ db, config = settings(), gate = text => moderate(text, { apiKey: config.openaiKey }) }) {
   await db.exec(SCHEMA);
+  // Crumbs accounts: everyone who signed in to Crumbs or published one of its records. People search answers from these.
+  await db.run(`INSERT INTO members(did,joined_at) SELECT did, ? FROM (${RECORD_TABLES.map(table => `SELECT did FROM ${table}`).join(" UNION ")}) AS authors WHERE true ON CONFLICT(did) DO NOTHING`, [now()]);
   const visible = `(h.admin_state='approved' OR (h.admin_state='' AND h.status='visible'
     AND (SELECT count(DISTINCT r.did) FROM reports r WHERE r.subject=h.uri AND r.did<>h.did) < ${config.reportThreshold}))
     AND a.active=1 AND a.hidden=0`;
@@ -105,8 +109,15 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
     return db.get("SELECT * FROM accounts WHERE did=?", [did]);
   }
 
+  /** Count an account as a Crumbs account, with the display details people search needs. */
+  async function join(did) {
+    await db.run("INSERT INTO members(did,joined_at) VALUES(?,?) ON CONFLICT(did) DO NOTHING", [did, now()]);
+    return ensureAccount(did);
+  }
+
   async function indexRecord(did, collection, rkey, record, cid = "") {
     const uri = `at://${did}/${collection}/${rkey}`;
+    await join(did);
     if (collection === COLLECTIONS.highlight) {
       const parsed = parseHighlightRecord(record);
       if (!parsed) { await db.run("DELETE FROM highlights WHERE uri=?", [uri]); return; }
@@ -178,7 +189,7 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
       const known = await db.get("SELECT did FROM accounts WHERE did=?", [event.did]);
       const status = event.account.status ?? "";
       if (status === "deleted" || status === "takendown") {
-        for (const table of ["highlights", "reports", "follows", "handles", "notes", "ratings", "aiflags"]) await db.run(`DELETE FROM ${table} WHERE did=?`, [event.did]);
+        for (const table of [...RECORD_TABLES, "members"]) await db.run(`DELETE FROM ${table} WHERE did=?`, [event.did]);
         if (known) await db.run("UPDATE accounts SET active=0 WHERE did=?", [event.did]);
       } else if (known) await db.run("UPDATE accounts SET active=? WHERE did=?", [event.account.active === false ? 0 : 1, event.did]);
     } else if (event.kind === "identity") {
@@ -235,6 +246,7 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
   async function refreshAccounts() {
     const stale = new Date(Date.now() - 6 * 3600_000).toISOString();
     for (const row of await db.all("SELECT did FROM accounts WHERE checked_at<? ORDER BY checked_at LIMIT 200", [stale])) await ensureAccount(row.did, true).catch(() => {});
+    for (const row of await db.all("SELECT m.did FROM members m LEFT JOIN accounts a ON a.did=m.did WHERE a.did IS NULL LIMIT 200")) await ensureAccount(row.did).catch(() => {});
   }
 
   const select = `SELECT h.*, h.rowid AS feed_row, a.handle, a.display_name, a.avatar FROM highlights h JOIN accounts a ON a.did=h.did`;
@@ -297,8 +309,9 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
       const did = query.get("did");
       if (!isDid(did)) throw new HttpError(400, "Pass a did.");
       if (query.get("view") === "follows") return { follows: await db.all("SELECT subject AS did FROM follows WHERE did=? LIMIT 2000", [did]) };
-      const account = await ensureAccount(did);
       const mine = query.get("all") === "1";
+      // Only an account's own Breadboard asks for everything it wrote.
+      const account = mine ? await join(did) : await ensureAccount(did);
       const rows = await db.all(`${select} WHERE h.did=? ${mine ? "" : `AND ${visible}`} ORDER BY h.created_at DESC, h.rowid DESC LIMIT 200`, [did]);
       const items = [];
       for (const row of rows) {
@@ -311,6 +324,17 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
       const handle = await db.get("SELECT name FROM handles WHERE did=?", [did]);
       return { did, handle: account?.handle ?? null, displayName: account?.display_name ?? null, avatar: account?.avatar ?? null,
         crumbsHandle: handle && config.handleDomain ? `${handle.name}.${config.handleDomain}` : null, items, follows, followers: Number(followers.n) };
+    }
+    if (method === "GET" && path === "/search") {
+      rateLimit(`search:${ip}`, 300);
+      const q = String(query.get("q") ?? "").trim().replace(/^@/, "").toLowerCase().slice(0, 100);
+      if (q.length < 2) return { people: [] };
+      const like = q.replace(/[!%_]/g, "!$&");
+      const limit = Math.min(20, Math.max(1, Number(query.get("limit")) || 6));
+      const people = await db.all(`SELECT a.did, a.handle, a.display_name AS "displayName", a.avatar FROM members m JOIN accounts a ON a.did=m.did
+        WHERE a.active=1 AND a.hidden=0 AND a.handle IS NOT NULL AND (lower(a.handle) LIKE ? ESCAPE '!' OR lower(a.display_name) LIKE ? ESCAPE '!')
+        ORDER BY CASE WHEN lower(a.handle) LIKE ? ESCAPE '!' THEN 0 ELSE 1 END, a.handle LIMIT ${limit}`, [`${like}%`, `%${like}%`, `${like}%`]);
+      return { people };
     }
     if (method === "GET" && path === "/aiflags") {
       const site = aiFlagSite(query.get("url") ?? "");
@@ -350,8 +374,10 @@ export async function createIndexer({ db, config = settings(), gate = text => mo
       return { indexed: true, status: row?.status ?? null, reason: row?.status === "rejected" ? row.reason : null };
     }
     if (method === "POST" && path === "/backfill") {
-      rateLimit(`backfill:${ip}`, 6);
       if (!isDid(body.did)) throw new HttpError(400, "Pass a did.");
+      // Breadboard asks for this at sign-in, so a new account can be found before it publishes anything.
+      await join(body.did);
+      rateLimit(`backfill:${ip}`, 6);
       return { records: await backfill(body.did) };
     }
     if (path.startsWith("/admin/")) {
