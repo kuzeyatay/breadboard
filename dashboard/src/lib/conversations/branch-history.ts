@@ -1,7 +1,7 @@
 import { ApiError } from "../hermes/route-core.ts";
 import { conversationMessageText, type AttachmentLocator } from "./message-context.ts";
 import {
-  listConversationMessages,
+  listConversationTranscript,
   type ConversationMessageRow,
 } from "./store.ts";
 
@@ -11,7 +11,9 @@ export interface ConversationBranchHistoryReference {
   messageId?: string;
 }
 
-const MAX_BRANCH_HISTORY_MESSAGES = 200;
+// Regenerating in a long chat sends the whole visible path, so this bound is
+// only a sanity cap against abusive payloads, not a conversation-length limit.
+const MAX_BRANCH_HISTORY_MESSAGES = 20_000;
 
 function conversationMessageBranchGroupId(
   message: Pick<ConversationMessageRow, "metadata">,
@@ -126,10 +128,9 @@ export function resolveConversationBranchHistory(
   conversationId: number,
   references: readonly ConversationBranchHistoryReference[],
 ): ConversationMessageRow[] {
-  const messages = listConversationMessages(conversationId, {
-    limit: 500,
-    includePending: false,
-  });
+  // The whole transcript: a paged read would miss the newest rows of a long
+  // chat and report its branch as stale. Pending rows are rejected below.
+  const messages = listConversationTranscript(conversationId);
   return selectConversationBranchHistory(messages, references);
 }
 

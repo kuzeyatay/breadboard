@@ -6559,7 +6559,10 @@ def _handle_busy_submit(
             if agent.steer(plain_text):
                 with session["history_lock"]:
                     session["last_active"] = time.time()
-                return _ok(rid, {"status": "steered"})
+                    active_turn_id = session.get("active_client_turn_id")
+                # The prompt joined the live turn. Name that turn so a host that
+                # manages turn ids can follow it instead of one that never starts.
+                return _ok(rid, {"status": "steered", "active_turn_id": active_turn_id})
         except Exception:
             pass  # fall through to queue
     # Text-only corrections redirect the live turn in place when the runtime
@@ -6578,7 +6581,8 @@ def _handle_busy_submit(
                 with session["history_lock"]:
                     _replace_inflight_user(session, plain_text)
                     session["last_active"] = time.time()
-                return _ok(rid, {"status": "redirected"})
+                    active_turn_id = session.get("active_client_turn_id")
+                return _ok(rid, {"status": "redirected", "active_turn_id": active_turn_id})
         except Exception:
             pass  # preserve the proven interrupt + queue fallback below
     # Queue before asking the live turn to stop. In particular, never call a

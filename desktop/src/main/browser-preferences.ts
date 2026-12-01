@@ -79,6 +79,7 @@ export class BrowserPreferenceStore {
     if (this.readError) return false;
     const next = this.snapshot();
     if (command.type === "browser-organization-enabled") next.organizationSidebarEnabled = command.enabled;
+    else if (command.type === "browser-rail-hidden") next.railHidden = command.hidden;
     else if (command.type === "browser-notifications-enabled") next.notificationsEnabled = command.enabled;
     else if (command.type === "browser-translation-language") {
       if (!isTranslationLanguage(command.language)) return false;

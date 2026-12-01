@@ -120,6 +120,10 @@ test("browser selection messages and trusted rail bounds are narrow and validate
   assert.match(browserSelectionBootstrapScript(), /window\.getSelection\(\)/);
   assert.equal(browserContentLeft(1_280, false), BROWSER_RAIL_WIDTH);
   assert.equal(browserContentLeft(1_280, true), BROWSER_TERMINAL_WIDTH);
+  // The sidebar button closes the rail; an open panel still keeps its edge.
+  assert.equal(browserContentLeft(1_280, false, 640, 1, true), 0);
+  assert.equal(browserContentLeft(1_280, false, 640, 1.25, true), 0);
+  assert.equal(browserContentLeft(1_280, true, 640, 1, true), BROWSER_TERMINAL_WIDTH);
   assert.equal(browserTerminalMaxWidth(1_920), 960);
   assert.equal(browserContentLeft(1_920, true, 1_200), 960);
   assert.equal(browserContentLeft(1_280, true, 700), 640);

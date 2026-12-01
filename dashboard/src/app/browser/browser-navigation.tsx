@@ -108,6 +108,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
   const browser = pageTab?.browser;
   const privateBrowsing = browser?.private === true;
   const isActive = pageTab?.id === tabs?.activeId;
+  const railShown = tabs?.browserPreferences?.railHidden !== true || browser?.terminalOpen === true;
   function sendDesktopTabsCommand(command: DesktopTabsCommand) {
     return sendTabsCommand({ targetTabId: pageTab?.id, generation: pageTab?.generation, presentationRevision: tabs?.presentationRevision, ...command });
   }
@@ -227,6 +228,21 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
       <div className="browser-toolbar" role="toolbar" aria-label="Browser navigation">
         <NavbarFlowerWind showFlowers={showFlowers} />
         <div className="browser-navigation-controls">
+          {/* Closes and reopens the rail down the left edge. An open panel
+              keeps the rail, so closing the rail closes that panel with it. */}
+          <button type="button" className="browser-toolbar-button browser-rail-toggle" aria-label={railShown ? "Hide sidebar" : "Show sidebar"} title={railShown ? "Hide sidebar" : "Show sidebar"} aria-pressed={railShown} disabled={!browser}
+            onClick={() => {
+              if (railShown && browser?.terminalOpen) void sendDesktopTabsCommand({ type: "browser-terminal", open: false, width: browser.terminalWidth });
+              void sendDesktopTabsCommand({ type: "browser-rail-hidden", hidden: railShown });
+            }}>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2.5" y="4" width="15" height="12" rx="3" {...STROKE} />
+              {/* The filled column is the rail: it slides out when the rail
+                  is closed and leaves only the divider behind. */}
+              <path d="M8 4v12" {...STROKE} />
+              <rect className="browser-rail-toggle-panel" x="4.3" y="5.8" width="2.4" height="8.4" rx="1.1" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
           <button type="button" className="browser-toolbar-button" aria-label={browser?.backToTerminal ? "Back to Terminal" : "Back"} title={browser?.backToTerminal ? "Back to Terminal (Alt+Left)" : "Back (Alt+Left)"} disabled={!browser?.canGoBack} onClick={() => void sendDesktopTabsCommand({ type: "back" })}>
             <svg viewBox="0 0 20 20" aria-hidden="true">{browser?.backToTerminal ? <>
               <path d="m5 7-3 3 3 3m-3-3h6" {...STROKE} />

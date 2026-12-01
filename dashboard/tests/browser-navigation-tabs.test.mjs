@@ -95,9 +95,10 @@ test("the Profile page carries the browser navigation switch, on by default, des
 test("a tab is named after the place it shows, not the product", async () => {
   const { tabLabel, describeTabUrl } = await import("../src/lib/desktop-browser-tabs.ts");
   const at = (path) => `http://127.0.0.1:3000${path}`;
-  assert.equal(tabLabel("breadboard", at("/dashboard")), "Dashboard");
-  assert.equal(tabLabel("", at("/dashboard?theme=light")), "Dashboard");
-  assert.equal(tabLabel("breadboard", at("/")), "Dashboard");
+  assert.equal(tabLabel("breadboard", at("/dashboard")), "Terminal");
+  assert.equal(tabLabel("", at("/dashboard?theme=light")), "Terminal");
+  assert.equal(tabLabel("breadboard", at("/")), "Terminal");
+  assert.equal(describeTabUrl(at("/dashboard?terminalChat=abc")).kind, "new");
   assert.equal(tabLabel("Plan — breadboard", at("/plan")), "Plan");
   assert.equal(tabLabel("Profile — breadboard", at("/profile")), "Settings");
   assert.equal(tabLabel("Organization — breadboard", at("/buzz")), "Organization");

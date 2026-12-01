@@ -130,6 +130,31 @@ test("Hermes desktop steering redirects the active response and requires a posit
   assert.match(calls.at(-1).params.text, /breadboard_attachment/);
 });
 
+test("a prompt Hermes folds into a running turn is followed and steered under that turn's id", async () => {
+  const adapter = new HermesRuntimeAdapter({ baseUrl: "http://127.0.0.1:9119", sessionToken: "test", requestTimeoutMs: 5_000 });
+  const calls = [];
+  adapter.client = {
+    request: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "session.create") return { session_id: "live", stored_session_id: "stored" };
+      // Hermes was still running a stopped goal turn and absorbed the prompt.
+      if (method === "prompt.submit") return { status: "redirected", active_turn_id: "zombie-goal-turn" };
+      return { status: "redirected" };
+    }, clearSession() {},
+  };
+  const session = await adapter.createSession({ surface: "dashboard_terminal", sessionKey: "steering-test" });
+  await adapter.startRun({ ...session, text: "what did you do all night", messageId: "new-turn" });
+  assert.equal(await adapter.steerRun({ ...session, text: "why mendix?", messageId: "new-turn", clientRequestId: "request-02" }), true);
+  assert.equal(calls.at(-1).method, "session.redirect");
+  assert.equal(calls.at(-1).params.expected_turn_id, "zombie-goal-turn",
+    "the steer names the turn Hermes is actually running");
+
+  // A run stopped while its runtime was being prepared never reaches Hermes.
+  const before = calls.filter(call => call.method === "prompt.submit").length;
+  await assert.rejects(adapter.startRun({ ...session, text: "Continue the goal", messageId: "stopped-turn", isCurrent: () => false }), /Aborted/);
+  assert.equal(calls.filter(call => call.method === "prompt.submit").length, before);
+});
+
 test("a file-only correction reads its stored document, stages the original, and persists its attachment", async () => {
   const zip = new AdmZip();
   zip.addFile("word/document.xml", Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hemoglobin: 8.5</w:t></w:r></w:p></w:body></w:document>'));

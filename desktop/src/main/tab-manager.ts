@@ -396,6 +396,15 @@ const PRIVATE_BROWSER_PERMISSIONS = new Set([
   "fullscreen", "clipboard-sanitized-write", "display-capture", "hid", "serial", "usb", "pointerLock", "keyboardLock", "fileSystem",
 ]);
 
+/**
+ * A website is a page in a tab, never part of the window's frame. Sites built
+ * to also run as desktop apps (ChatGPT) mark their header as a window drag
+ * region; in Breadboard's frameless window that region swallowed clicks on the
+ * site's own buttons. A user-origin rule outranks anything the page declares.
+ */
+export const BROWSER_NO_DRAG_CSS =
+  "*, *::before, *::after { -webkit-app-region: no-drag !important; app-region: no-drag !important; }";
+
 const BROWSER_WEB_PREFERENCES = {
   preload: path.join(__dirname, "../preload/browser-preload.js"),
   contextIsolation: true,
@@ -747,7 +756,11 @@ export function browserContentLeft(
   terminalOpen: boolean,
   terminalWidth = BROWSER_TERMINAL_WIDTH,
   chromeZoom = 1,
+  railHidden = false,
 ): number {
+  // The person closed the rail: the website takes its column. An open panel
+  // still brings the rail back with it, since the rail is that panel's edge.
+  if (railHidden && !terminalOpen) return 0;
   // Terminal widths and the rail are CSS pixels; native view bounds are DIPs.
   // Trusted pages share origin zoom, including zoom changed in another tab.
   if (chromeZoom !== 1) {
@@ -1617,7 +1630,7 @@ export class TabManager {
       if (view && attachedForPreparation) {
         const [width = 1, height = 1] = host.window.getContentSize();
         const browser = contents === tab.browser?.contents ? tab.browser : null;
-        const x = browser ? browserContentLeft(width, browser.terminalOpen, browser.terminalWidth, tab.contents.getZoomFactor()) : 0;
+        const x = browser ? browserContentLeft(width, browser.terminalOpen, browser.terminalWidth, tab.contents.getZoomFactor(), this.browserRailHidden()) : 0;
         const y = browser ? browserContentTop(height) : 0;
         setViewBounds(view, { x, y, width: Math.max(1, width - x), height: Math.max(1, height - y) });
         host.window.contentView.addChildView(view);
@@ -2208,7 +2221,9 @@ export class TabManager {
     if (!isTabStripCommand(command)) {
       const allowed = ["back", "forward", "reload", "browser-navigate", "browser-stop", "browser-menu", "browser-open-settings",
         "browser-translation-menu", "browser-translate", "browser-translation-restore", "browser-downloads-popover",
-        "browser-downloads-close", "browser-extensions-popover", "browser-extensions-close", "browser-address-suggestions", "browser-toolbar-error", "browser-organization"].includes(command.type);
+        "browser-downloads-close", "browser-extensions-popover", "browser-extensions-close", "browser-address-suggestions", "browser-toolbar-error", "browser-organization",
+        // The sidebar button: closing the rail also closes the panel it edges.
+        "browser-rail-hidden", "browser-terminal"].includes(command.type);
       const target = tabById(host, request.targetId ?? -1);
       if (!allowed || !target || (target !== active && !splitMembers(host).includes(target) && target !== this.toolbarTab(host)) ||
           request.generation !== target.generation || request.revision !== host.presentationRevision) return false;
@@ -2330,6 +2345,14 @@ export class TabManager {
         else this.syncBrowser(host);
         this.layoutNotificationOverlay(host);
         if (command.open) tab.contents.focus();
+        return true;
+      }
+      case "browser-rail-hidden": {
+        if (!this.browserPreferences.update(command)) return false;
+        // Every window's website moves into, or out of, the rail's column.
+        for (const owner of this.hosts.values()) {
+          this.layout(owner); this.syncBrowser(owner); this.broadcast(owner);
+        }
         return true;
       }
       case "browser-organization-enabled": {
@@ -5773,6 +5796,8 @@ export class TabManager {
         return;
       }
       browser.documentCommitted = true;
+      // Inserted styles belong to one document, so every new one needs its own.
+      void contents.insertCSS(BROWSER_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
       const owner = current();
       if (owner) this.prepareBrowserDocument(owner, tab);
       remember(url);
@@ -5830,6 +5855,8 @@ export class TabManager {
     });
     contents.on("dom-ready", () => {
       browser.documentCommitted = true;
+      // Again here: a restored or adopted page may never report a navigation.
+      void contents.insertCSS(BROWSER_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
       const readyOwner = current();
       if (readyOwner) {
         // A navigation can replace Chromium's render widget after this view
@@ -7224,6 +7251,7 @@ export class TabManager {
           browser.terminalOpen,
           browser.terminalWidth,
           tab.contents.getZoomFactor(),
+          this.browserRailHidden(),
         );
         const y = fullscreen ? 0 : browserContentTop(height);
         const pageHeight = Math.max(1, height - y);
@@ -7365,6 +7393,11 @@ export class TabManager {
     this.refreshSelectedSurfaces(host);
   }
 
+  /** The left rail is one choice for every browser tab, kept across restarts. */
+  private browserRailHidden(): boolean {
+    return this.browserPreferences.snapshot().railHidden === true;
+  }
+
   private browserPageBounds(host: Host, browser: LiveBrowserPage) {
     const [width, height] = host.window.getContentSize();
     if (typeof width !== "number" || typeof height !== "number") return null;
@@ -7373,7 +7406,7 @@ export class TabManager {
     const index = pair.findIndex(tab => tab.browser === browser);
     const pane = index < 0 ? null : splitPaneBounds(width, height, browserContentTop(height), index);
     const owner = host.tabs.find(tab => tab.browser === browser);
-    const x = fullscreen ? 0 : (pane?.x ?? 0) + browserContentLeft(pane?.width ?? width, browser.terminalOpen, browser.terminalWidth, owner?.contents.getZoomFactor() ?? 1);
+    const x = fullscreen ? 0 : (pane?.x ?? 0) + browserContentLeft(pane?.width ?? width, browser.terminalOpen, browser.terminalWidth, owner?.contents.getZoomFactor() ?? 1, this.browserRailHidden());
     const y = fullscreen ? 0 : browserContentTop(height);
     return { x, y, width: Math.max(1, (pane ? pane.x + pane.width : width) - x - (!fullscreen && browser.organizationOpen ? browserOrganizationWidth(pane?.width ?? width, browser.organizationWidth, owner?.contents.getZoomFactor() ?? 1) : 0)), height: Math.max(1, height - y) };
   }

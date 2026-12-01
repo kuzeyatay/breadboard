@@ -2597,6 +2597,33 @@ html[data-breadboard-desktop="true"] body > .browser-shell {
   height: 19px;
 }
 
+/* The sidebar button draws the rail's own state: its left column is filled
+   while the rail is open and slides away when it is closed. */
+.browser-rail-toggle-panel {
+  opacity: 0;
+  transform: scaleX(0);
+  transform-box: fill-box;
+  transform-origin: left center;
+  transition:
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 160ms ease;
+}
+
+.browser-rail-toggle[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.browser-rail-toggle[aria-pressed="true"] .browser-rail-toggle-panel {
+  opacity: 0.85;
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-rail-toggle-panel {
+    transition: none;
+  }
+}
+
 .browser-toolbar-button:not(:disabled):active {
   transform: scale(0.96);
 }

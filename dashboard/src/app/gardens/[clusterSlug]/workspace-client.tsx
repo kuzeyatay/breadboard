@@ -123,6 +123,7 @@ import AttachmentPreviewDialog, {
   type AttachmentPreviewSource,
 } from "@/app/components/attachment-preview-dialog";
 import ChatVideoLinkEmbeds from "@/app/components/chat-video-link-embed";
+import { ComposerDocumentCard } from "@/app/components/document-attachment-card";
 import { useAssistantIntelligence } from "@/app/components/use-assistant-intelligence";
 import { useChatModelChanges } from "@/app/components/use-chat-model-changes";
 import { ChatModelChangeSeparators } from "@/app/components/chat-model-change-separator";
@@ -19778,54 +19779,6 @@ if (careerOpsAgent) {
                 />
               </div>
             ) : null}
-            {/* Chat attachment preview strip */}
-            {selectedChatDocuments.length > 0 && (
-              <div className="mx-auto mb-2 flex max-w-5xl flex-wrap items-center gap-1.5">
-                {selectedChatDocuments.map((doc) => {
-                  const preview = gardenChatSourceAttachment(clusterSlug, doc);
-                  const label = doc.title ?? doc.name;
-                  return (
-                    <span
-                      key={doc.slug}
-                      className="flex max-w-[220px] items-center gap-1.5 rounded-lg border border-cyan-900/60 bg-cyan-950/20 px-2.5 py-1 text-xs text-cyan-100"
-                    >
-                      {preview ? (
-                        <AttachmentPreviewDialog
-                          source={{ ...preview, name: label }}
-                          className="min-w-0 flex-1 truncate text-left transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
-                          title={`Open ${label}`}
-                        >
-                          {label}
-                        </AttachmentPreviewDialog>
-                      ) : (
-                        <span className="truncate">{label}</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectedDocument(doc.slug)}
-                        className="shrink-0 text-cyan-600 transition-colors hover:text-white"
-                        aria-label="Remove document from chat focus"
-                      >
-                        <svg
-                          className="h-3 w-3"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M6 18 18 6M6 6l12 12"
-                          />
-                        </svg>
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
             {/* The chat picker offers what a chat accepts — including 3D
                 files — not what the Garden's document ingest accepts. */}
             <input
@@ -19889,6 +19842,31 @@ if (careerOpsAgent) {
               isAddingDocuments={extractingAttachments}
               attachmentUploadError={attachmentUploadError}
               attachments={chatAttachments}
+              // A checked source sits in the composer as the same card an
+              // uploaded file gets. It stays through every message until its
+              // marker is unchecked, here or in the sources list.
+              pinnedAttachments={
+                selectedChatDocuments.length > 0
+                  ? selectedChatDocuments.map((doc) => {
+                      const preview = gardenChatSourceAttachment(clusterSlug, doc);
+                      const label = doc.title ?? doc.name;
+                      return (
+                        <ComposerDocumentCard
+                          key={doc.slug}
+                          name={label}
+                          kind={
+                            preview?.kind === "pdf" || preview?.kind === "video"
+                              ? preview.kind
+                              : undefined
+                          }
+                          source={preview ? { ...preview, name: label } : null}
+                          title={`Open ${label}`}
+                          onRemove={() => toggleSelectedDocument(doc.slug)}
+                        />
+                      );
+                    })
+                  : undefined
+              }
               onRemoveAttachment={removeChatAttachment}
               onReplaceAttachment={(index, attachment) =>
                 setChatAttachments((prev) => prev.map((item, i) => (i === index ? attachment : item)))

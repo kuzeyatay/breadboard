@@ -233,6 +233,13 @@ interface Props {
   /** A failed upload cancels automatic sending and leaves the draft intact. */
   attachmentUploadError?: string;
   attachments?: ComposerAttachment[];
+  /**
+   * Cards for files the host keeps in the chat itself, such as a Garden source
+   * the person checked. They sit in the attachment row ahead of the uploads and
+   * look the same, but they are not part of the message being written: sending
+   * does not clear them and they do not make an empty message sendable.
+   */
+  pinnedAttachments?: ReactNode;
   onRemoveAttachment?: (index: number) => void;
   /** Swaps one attachment in place; enables editing in the image preview. */
   onReplaceAttachment?: (index: number, attachment: ComposerAttachment) => void;
@@ -533,6 +540,7 @@ export default function AssistantComposer({
   attachmentUploadError = '',
   statusMessage = '',
   attachments = [],
+  pinnedAttachments,
   onRemoveAttachment,
   onReplaceAttachment,
   utilityActions,
@@ -1685,8 +1693,9 @@ export default function AssistantComposer({
             </span>
           </div>
         ) : null}
-        {attachments.length > 0 ? (
+        {attachments.length > 0 || pinnedAttachments ? (
           <div className="flex flex-wrap items-start gap-1.5 px-2 pb-1.5 pt-1">
+            {pinnedAttachments}
             {attachments.map((attachment, index) =>
               attachment.type === 'image' && attachment.dataUrl ? (
                 <div

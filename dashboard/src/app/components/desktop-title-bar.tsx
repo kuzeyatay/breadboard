@@ -630,15 +630,6 @@ function TabGlyph({ kind, privateBrowsing = false }: { kind: DesktopTabKind; pri
     );
   }
   switch (kind) {
-    case "dashboard":
-      return (
-        <svg viewBox="0 0 14 14">
-          <rect x="1.5" y="1.5" width="4.5" height="4.5" rx="1" {...STROKE} />
-          <rect x="8" y="1.5" width="4.5" height="4.5" rx="1" {...STROKE} />
-          <rect x="1.5" y="8" width="4.5" height="4.5" rx="1" {...STROKE} />
-          <rect x="8" y="8" width="4.5" height="4.5" rx="1" {...STROKE} />
-        </svg>
-      );
     case "plan":
       return (
         <svg viewBox="0 0 14 14">

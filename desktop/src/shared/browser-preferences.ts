@@ -14,6 +14,8 @@ export function isBrowserMediaPermissionList(value: unknown): value is BrowserMe
 export interface BrowserPreferences {
   notificationsEnabled: boolean;
   organizationSidebarEnabled?: boolean;
+  /** true once the person closed the browser's left rail with its toolbar button. */
+  railHidden?: boolean;
   /** false once the person ticked "Don't show this again" on the flag-as-AI question. */
   aiFlagConfirm?: boolean;
   sites: Record<string, "granted" | "denied">;
@@ -58,6 +60,7 @@ export function notificationOrigin(value: unknown): string | null {
 
 export type BrowserPreferenceCommand =
   | { type: "browser-organization-enabled"; enabled: boolean }
+  | { type: "browser-rail-hidden"; hidden: boolean }
   | { type: "browser-notifications-enabled"; enabled: boolean }
   | { type: "browser-notification-permission"; origin: string; permission: "default" | "granted" | "denied" }
   | { type: "browser-media-permission"; origin: string; media: BrowserMediaPermission[]; permission: "default" | "granted" | "denied" }

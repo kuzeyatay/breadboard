@@ -96,6 +96,11 @@ export interface StartRuntimeRunInput {
   tools?: Record<string, boolean>;
   messageId?: string;
   /**
+   * False once the run this prompt belongs to was stopped or replaced. Asked
+   * immediately before the prompt is submitted, after all preparation.
+   */
+  isCurrent?: () => boolean;
+  /**
    * Per-turn approval bypass selected by the user. The runtime applies this to
    * its live session before submitting the prompt; Breadboard capability and
    * filesystem policy still run independently.

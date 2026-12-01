@@ -367,6 +367,8 @@ interface Props {
   onClarificationAnswer?: (answer: string) => void;
   onRetryMessage?: (userMessageIndex: number, branchGroupId: string) => void;
   placeholder?: string;
+  /** Clamp the model picker to the window (the PDF panel sits at the window's right edge). */
+  viewportBoundedIntelligence?: boolean;
   emptyState?: React.ReactNode;
   /** The transcript is still being restored; show a loader, not the empty state. */
   loadingTranscript?: boolean;
@@ -768,6 +770,7 @@ export default function AgentRuntimePanel({
   onClarificationAnswer,
   onRetryMessage,
   placeholder,
+  viewportBoundedIntelligence = false,
   emptyState,
   loadingTranscript = false,
   model,
@@ -4494,6 +4497,7 @@ export default function AgentRuntimePanel({
               ? "Follow up."
               : (placeholder ?? "Ask the agent…")
           }
+          viewportBoundedIntelligence={viewportBoundedIntelligence}
           disabled={conversationLocked}
           loading={conversationLoading}
           queueDisabled={Boolean(disabled)}

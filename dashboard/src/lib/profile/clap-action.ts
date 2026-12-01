@@ -5,7 +5,7 @@ import type { GestureControl } from '../speech/clap/preferences.ts';
 export const CLAP_PAGES = {
   calendar: { label: 'Calendar', href: '/plan?view=calendar' },
   plan: { label: 'Plan', href: '/plan' },
-  dashboard: { label: 'Dashboard', href: '/dashboard' },
+  dashboard: { label: 'Terminal', href: '/new-tab' },
   profile: { label: 'Settings', href: '/settings' },
   timer: { label: 'Work timer', href: '/pomodoro' },
   workflows: { label: 'Workflows', href: '/workflows' },
@@ -38,7 +38,8 @@ export function actionForGesturePrompt(prompt: string): ClapAction {
   if (/^(?:open|start|launch)(?: the| my)? voice(?: assistant| mode)?$/.test(normalized)) return { kind: 'voice' };
   if (/^(?:start|open)(?: the)? dictation$/.test(normalized)) return { kind: 'dictation' };
   for (const [page, { label }] of Object.entries(CLAP_PAGES)) {
-    if ([`open ${label.toLowerCase()}`, `open my ${label.toLowerCase()}`, `open the ${label.toLowerCase()}`].includes(normalized))
+    // The page's older name still opens it: "open dashboard" is the Terminal.
+    if ([label.toLowerCase(), page].some((name) => [`open ${name}`, `open my ${name}`, `open the ${name}`].includes(normalized)))
       return { kind: 'page', page: page as keyof typeof CLAP_PAGES };
   }
   if (/^play snap by manifest(?: on spotify)?$/.test(normalized)) return { ...DEFAULT_SNAP_ACTION.action };

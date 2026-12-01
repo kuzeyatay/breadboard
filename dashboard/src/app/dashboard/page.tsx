@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
 import DashboardPageShell from "./dashboard-page-shell";
+
+// This address now opens the Terminal, so the tab is named for it.
+export const metadata: Metadata = { title: "Terminal — breadboard" };
 
 export default async function DashboardPage({
   searchParams,

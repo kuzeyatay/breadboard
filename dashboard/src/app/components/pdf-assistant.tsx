@@ -1097,6 +1097,7 @@ export default function PdfAssistant({
           disabled={disabled}
           loadingTranscript={session.loadingSession}
           placeholder="Ask about this PDF…"
+          viewportBoundedIntelligence
           beforeComposer={
             <>
               {error && (

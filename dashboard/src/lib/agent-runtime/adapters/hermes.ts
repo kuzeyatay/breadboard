@@ -95,6 +95,18 @@ interface HermesSessionCreateResult {
   stored_session_id: string;
 }
 
+/** The id Hermes knows a Breadboard turn by: its own, unless it was folded into another. */
+function runtimeTurnIdFor(session: HermesSessionState, turnId: string): string {
+  return session.turnAlias?.turnId === turnId ? session.turnAlias.runtimeTurnId : turnId;
+}
+
+/** Re-stamps frames of a turn that absorbed a Breadboard prompt with that prompt's id. */
+function withAliasedTurn(session: HermesSessionState, raw: RawHermesEvent): RawHermesEvent {
+  const alias = session.turnAlias;
+  if (!alias || !isRecord(raw.payload) || raw.payload.turn_id !== alias.runtimeTurnId) return raw;
+  return { ...raw, payload: { ...raw.payload, turn_id: alias.turnId } };
+}
+
 /** Waits between asking Hermes again for a steer it momentarily rejected. */
 const STEER_RETRY_DELAYS_MS = [150, 250, 400, 600];
 
@@ -125,6 +137,13 @@ interface HermesSessionState extends RuntimeSession {
    * it last saw and seals its streamed draft when a steer has landed since.
    */
   redirectGeneration?: number;
+  /**
+   * Set when Hermes was still running another turn as this prompt arrived and
+   * folded the prompt into that turn instead of starting a new one. Hermes
+   * keeps stamping the old turn's id on everything; `turnId` is the id
+   * Breadboard gave the run that now owns the answer.
+   */
+  turnAlias?: { runtimeTurnId: string; turnId: string };
   serviceLease?: SupervisorLease | null;
   serviceLeaseAcquisition?: Promise<SupervisorLease | null>;
   /** A prepared artifact context may never start a model turn or event stream. */
@@ -813,6 +832,7 @@ export class HermesRuntimeAdapter implements AgentRuntime {
     // background model would overwrite the choice with its own substitute.
     session.selectedModel = selectedModel;
     session.modelIdentity = modelIdentity;
+    const previousTurnId = session.activeTurnId;
     session.activeTurnId = turnId;
     session.activeTurnText = runtimeText;
     // The event stream is intentionally connected before prompt.submit so no
@@ -820,8 +840,14 @@ export class HermesRuntimeAdapter implements AgentRuntime {
     // recovery must not inspect the new run: identical consecutive prompts
     // otherwise match the previous user turn and replay its assistant answer.
     session.submittedTurnId = undefined;
+    session.turnAlias = undefined;
     try {
-      await this.client.request("prompt.submit", {
+      // Preparation above can take half a minute (a recreated runtime, MCP
+      // servers, a model switch). A run stopped in that time must not reach
+      // the agent: its turn would run with nobody listening, and the person's
+      // next message would be folded into it.
+      if (input.isCurrent && !input.isCurrent()) throw new DOMException("Aborted", "AbortError");
+      const acknowledged = await this.client.request<{ status?: string; active_turn_id?: string }>("prompt.submit", {
         session_id: session.liveSessionId,
         text: runtimeText,
         system_prompt: this.systemPrompt(modelIdentity, input.system, input.userId),
@@ -835,6 +861,16 @@ export class HermesRuntimeAdapter implements AgentRuntime {
         },
         ...(turnId ? { client_turn_id: turnId } : {}),
       });
+      // Hermes was busy and folded this prompt into the turn already running.
+      // That turn answers it under its own id, so follow that id as this run:
+      // otherwise every event is dropped as another turn's and every steer is
+      // refused for naming a turn Hermes never started.
+      if (turnId && (acknowledged?.status === "redirected" || acknowledged?.status === "steered")) {
+        const runtimeTurnId = typeof acknowledged.active_turn_id === "string" && acknowledged.active_turn_id
+          ? acknowledged.active_turn_id
+          : previousTurnId;
+        if (runtimeTurnId && runtimeTurnId !== turnId) session.turnAlias = { runtimeTurnId, turnId };
+      }
       session.submittedTurnId = turnId;
       input.onPreparationPhase?.('submit');
     } catch (error) {
@@ -867,7 +903,7 @@ export class HermesRuntimeAdapter implements AgentRuntime {
       // Breadboard owns the follow-up queue and its run identities. Hermes
       // must not start a hidden successor during its agent-build window.
       queue_if_unavailable: false,
-      ...(input.messageId ? { expected_turn_id: input.messageId } : {}),
+      ...(input.messageId ? { expected_turn_id: runtimeTurnIdFor(session, input.messageId) } : {}),
     };
     // Hermes takes a steer only while a model request or a tool batch is in
     // flight. Between the two (a tool batch just returned, context is being
@@ -1070,8 +1106,8 @@ export class HermesRuntimeAdapter implements AgentRuntime {
 
         if (next.kind === "event") {
           if (next.result.done) return;
-          const raw = next.result.value;
           nextRaw = rawIterator.next();
+          const raw = withAliasedTurn(session, next.result.value);
           const payload = isRecord(raw.payload) ? raw.payload : {};
           const eventTurnId =
             typeof payload.turn_id === "string"
@@ -1118,6 +1154,7 @@ export class HermesRuntimeAdapter implements AgentRuntime {
               session.activeTurnId = undefined;
               session.activeTurnText = undefined;
               session.submittedTurnId = undefined;
+              if (session.turnAlias?.turnId === completedTurnId) session.turnAlias = undefined;
             }
           }
           for (const event of normalized) yield event;
@@ -1140,11 +1177,12 @@ export class HermesRuntimeAdapter implements AgentRuntime {
             {
               session_id: session.liveSessionId,
               stored_session_id: session.externalSessionId,
-              turn_id: turnId,
+              turn_id: runtimeTurnIdFor(session, turnId),
               expected_user_text: text,
             },
             streamAbort.signal,
           );
+          if (recovered.turn_id === runtimeTurnIdFor(session, turnId)) recovered.turn_id = turnId;
           if (recovered.state === "unknown") {
             // session.redirect replaces Hermes's inflight user text without
             // changing the turn id. After a viewer/process reconnect, the
@@ -1157,11 +1195,13 @@ export class HermesRuntimeAdapter implements AgentRuntime {
               {
                 session_id: session.liveSessionId,
                 stored_session_id: session.externalSessionId,
-                turn_id: turnId,
+                turn_id: runtimeTurnIdFor(session, turnId),
               },
               streamAbort.signal,
             );
-            if (correlated.turn_id === turnId) recovered = correlated;
+            if (correlated.turn_id === runtimeTurnIdFor(session, turnId)) {
+              recovered = { ...correlated, turn_id: turnId };
+            }
           }
         } catch (error) {
           // Older Hermes gateways do not expose durable turn recovery. Keep

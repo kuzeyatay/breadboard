@@ -112,7 +112,7 @@ export interface DesktopTabsState {
   preparingNewTab?: boolean;
   tabs: DesktopTabView[];
   extensions: DesktopBrowserExtension[];
-  browserPreferences?: { organizationSidebarEnabled?: boolean; aiFlagConfirm?: boolean; notificationsEnabled: boolean; sites: Record<string, "granted" | "denied">; mediaSites?: Record<string, Partial<Record<"microphone" | "camera" | "location", "granted" | "denied">>>; translationLanguage: string; appLinks?: Record<string, string[]> };
+  browserPreferences?: { organizationSidebarEnabled?: boolean; railHidden?: boolean; aiFlagConfirm?: boolean; notificationsEnabled: boolean; sites: Record<string, "granted" | "denied">; mediaSites?: Record<string, Partial<Record<"microphone" | "camera" | "location", "granted" | "denied">>>; translationLanguage: string; appLinks?: Record<string, string[]> };
   /** Saved website sign-ins: origin and username only, never the password. */
   savedPasswords?: Array<{ origin: string; username: string }>;
 }
@@ -160,6 +160,7 @@ type DesktopTabsAction =
   | { type: "voice-open"; conversationKey?: string }
   | { type: "browser-notifications-enabled"; enabled: boolean }
   | { type: "browser-organization-enabled"; enabled: boolean }
+  | { type: "browser-rail-hidden"; hidden: boolean }
   | { type: "browser-notification-permission"; origin: string; permission: "default" | "granted" | "denied" }
   | { type: "browser-media-permission"; origin: string; media: ("microphone" | "camera" | "location")[]; permission: "default" | "granted" | "denied" }
   | { type: "browser-app-link"; origin: string; scheme: string; allowed: boolean }
@@ -730,7 +731,6 @@ export function browserShortcutsControl(ownerKey: string): BrowserBookmarksContr
 
 /** What kind of place a tab is showing, for the glyph beside its name. */
 export type DesktopTabKind =
-  | "dashboard"
   | "plan"
   | "organization"
   | "profile"
@@ -753,8 +753,9 @@ export type DesktopTabKind =
   | "page";
 
 const ROUTE_LABELS: Record<string, { label: string; kind: DesktopTabKind }> = {
-  "": { label: "Dashboard", kind: "dashboard" },
-  dashboard: { label: "Dashboard", kind: "dashboard" },
+  // The dashboard became the Terminal; its old address still opens it.
+  "": { label: "Terminal", kind: "new" },
+  dashboard: { label: "Terminal", kind: "new" },
   "new-tab": { label: "Terminal", kind: "new" },
   "ai-tabs": { label: "AI tabs", kind: "page" },
   plan: { label: "Plan", kind: "plan" },

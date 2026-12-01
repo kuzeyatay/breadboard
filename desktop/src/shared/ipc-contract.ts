@@ -742,6 +742,7 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
         typeof command.conversationId === "string" && /^conv_[A-Za-z0-9_-]{1,120}$/.test(command.conversationId);
     case "browser-organization": return typeof command.open === "boolean" && (command.width === undefined || (typeof command.width === "number" && Number.isFinite(command.width)));
     case "browser-organization-enabled": return typeof command.enabled === "boolean";
+    case "browser-rail-hidden": return typeof command.hidden === "boolean";
     case "browser-ai-flags": return (command.site === null || (typeof command.site === "string" && /^[a-z0-9.-]{1,253}$/.test(command.site))) && (command.level === null || command.level === "yellow" || command.level === "red");
     case "browser-ai-flag-confirm": return typeof command.site === "string" && /^[a-z0-9.-]{1,253}$/.test(command.site);
     case "browser-organization-selection": return true;

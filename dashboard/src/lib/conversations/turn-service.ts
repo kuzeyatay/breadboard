@@ -2375,6 +2375,8 @@ export async function startConversationTurn(
       variant: engine.variant,
       system: runtimeSystem,
       messageId: hermesMessageId(input.clientMessageId),
+      // Stopped while its runtime was still being prepared: do not submit.
+      isCurrent: () => getRuntimeRun(run.id)?.status === "active",
       yoloMode: approvalPolicy.yoloMode,
       // A delivery-channel turn has no card to answer a mid-turn question on;
       // the runtime answers `clarify` itself rather than waiting on no one.
@@ -2385,6 +2387,10 @@ export async function startConversationTurn(
   try {
     await dispatch(session);
   } catch (firstError) {
+    // The run was stopped before its prompt went out. There is nothing to
+    // retry on a fresh runtime and nothing to mark failed: whoever stopped it
+    // already settled the run and its message.
+    if (getRuntimeRun(run.id)?.status !== "active") throw firstError;
     try {
       const previousRuntimeSessionId = session.row.id;
       session = await resolveConversationRuntime({

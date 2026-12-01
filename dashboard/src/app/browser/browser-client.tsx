@@ -713,6 +713,9 @@ export function BrowserContent({
   // website. Do not briefly mount the terminal home as its hydration fallback.
   const showingHome = Boolean(home && browser && !hasNativePage && !privateBrowsing);
   const privateHome = privateBrowsing && !hasNativePage;
+  // The toolbar's sidebar button closes the rail; the website (placed by the
+  // desktop shell) then starts at the window's edge. An open panel keeps it.
+  const railHidden = tabs?.browserPreferences?.railHidden === true && !terminalOpen;
   const browserTools = (
     <nav className={privateHome ? homeControls.places : "browser-side-rail"} aria-label="Browser tools" data-open={terminalOpen} data-panel={activePanel}>
       <div className={privateHome ? privateStyles.actions : "browser-rail-actions"}>
@@ -804,7 +807,7 @@ export function BrowserContent({
       ) : browser?.pdfViewer ? (
         <BrowserPdfFrame key={browser.pdfViewer} viewer={browser.pdfViewer} title={pageTab?.title || "PDF"} active={isActive} temporary={privateBrowsing}
           style={{
-            left: terminalOpen ? `min(${terminalWidth}px, max(40px, 100% - 320px))` : undefined,
+            left: terminalOpen ? `min(${terminalWidth}px, max(40px, 100% - 320px))` : railHidden ? 0 : undefined,
             right: browser.organizationOpen ? `min(${browser.organizationWidth ?? 360}px, 100% - 49px)` : undefined,
           }} />
       ) : <main
@@ -849,7 +852,7 @@ export function BrowserContent({
       </main>}
       </>}
 
-      {!showingHome && !privateHome && browserTools}
+      {!showingHome && !privateHome && !railHidden && browserTools}
 
       {browser?.organizationOpen && !browser.private && tabs?.browserPreferences?.organizationSidebarEnabled !== false && <BrowserOrganizationPanel
         key={pageTab?.id} url={browser.address} title={pageTab?.title ?? ""} target={browser.annotationTarget} width={browser.organizationWidth}
