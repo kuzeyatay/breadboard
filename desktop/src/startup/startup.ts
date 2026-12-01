@@ -100,6 +100,8 @@ const WELCOME_REVEAL_DELAY_MS = 420;
  *  starts first and the word lands into it. It costs nothing in real
  *  time-to-app: the screen is waiting on a click either way. */
 const INTRO_WELCOME_REVEAL_DELAY_MS = 1_200;
+/** The longest the handoff waits for the chime to finish after the click. */
+const INTRO_TAIL_MAX_WAIT_MS = 2_400;
 const DISSOLVE_MS = 860;
 const REDUCED_DISSOLVE_MS = 240;
 
@@ -199,6 +201,13 @@ function stopIntro(): void {
   introSound.currentTime = 0;
 }
 
+/** How much of the chime is still to sound, or 0 when none is playing. */
+function introRemainingMs(): number {
+  if (!introPlaying || introSound.paused || introSound.ended) return 0;
+  const remaining = (introSound.duration - introSound.currentTime) * 1_000;
+  return Number.isFinite(remaining) && remaining > 0 ? remaining + 60 : 0;
+}
+
 function stopGreetings(): void {
   if (greetingTimer !== null) {
     window.clearInterval(greetingTimer);
@@ -294,9 +303,9 @@ function dissolve(viewportX: number | null, viewportY: number | null): void {
   if (stage !== "welcome") return;
   stage = "dissolving";
   stopGreetings();
-  // Silence it on the click: a chime still inside its three seconds would
-  // otherwise carry on over the dashboard it was announcing.
-  introSound.pause();
+  // The chime is not silenced on the click. Pausing it here cut it off
+  // mid-note for anyone who clicked as soon as the greeting appeared; it now
+  // plays on through the dissolve, and the handoff below waits out its tail.
   welcomeContinue.disabled = true;
   const bounds = dissolveBloom.getBoundingClientRect();
   const originX = viewportX === null ? bounds.width / 2 : viewportX - bounds.left;
@@ -304,9 +313,14 @@ function dissolve(viewportX: number | null, viewportY: number | null): void {
   dissolveBloom.style.setProperty("--bloom-x", `${originX}px`);
   dissolveBloom.style.setProperty("--bloom-y", `${originY}px`);
   document.body.dataset["stage"] = "dissolving";
+  // The handoff destroys this window and the sound with it, so it waits for
+  // whatever the chime has left. The greeting only appears 1.2s into a 3.3s
+  // sound, so the wait past the dissolve is about a second for the fastest
+  // click and nothing at all for anyone who read the greeting first.
+  const dissolveMs = prefersReducedMotion() ? REDUCED_DISSOLVE_MS : DISSOLVE_MS;
   window.setTimeout(
     () => void api.continueToDashboard(),
-    prefersReducedMotion() ? REDUCED_DISSOLVE_MS : DISSOLVE_MS,
+    Math.max(dissolveMs, Math.min(introRemainingMs(), INTRO_TAIL_MAX_WAIT_MS)),
   );
 }
 

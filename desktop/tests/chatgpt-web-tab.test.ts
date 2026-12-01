@@ -86,6 +86,11 @@ test("a tab request may switch ChatGPT voice's microphone with a boolean", () =>
   assert.equal(isChatgptWebTabRequest({ foreground: false, microphone: "on" }), false);
 });
 
+test("a tab request may ask for an idle lane's page to be closed", () => {
+  assert.equal(isChatgptWebTabRequest({ foreground: false, lane: "batch", close: true }), true);
+  assert.equal(isChatgptWebTabRequest({ foreground: false, close: "yes" }), false);
+});
+
 test("the ChatGPT page's lent microphone is audio-only, chatgpt.com-only and taken back", async () => {
   const { BrowserNotifications } = await import("../src/main/browser-notifications");
   const preferences = { mediaPermission: () => "default", permission: () => "default" };

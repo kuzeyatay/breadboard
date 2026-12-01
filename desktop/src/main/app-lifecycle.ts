@@ -1605,6 +1605,7 @@ export class AppLifecycle {
         reset: request.reset === true,
         lane: request.lane,
         microphone: request.microphone,
+        close: request.close === true,
         cdpPort: this.browserAgentDebuggingPort,
       });
     });

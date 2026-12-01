@@ -207,7 +207,7 @@ export async function waitForFirstPaint(
   let ceiling: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      contents.executeJavaScript(FIRST_PAINT_PROBE, true),
+      contents.executeJavaScript(FIRST_PAINT_PROBE),
       new Promise((resolve) => {
         ceiling = setTimeout(resolve, maxWaitMs);
       }),
@@ -248,7 +248,7 @@ export async function waitForRevealFrame(
     signal?.addEventListener("abort", cancel, { once: true });
     if (maxWaitMs !== null) ceiling = setTimeout(cancel, maxWaitMs);
     try {
-      void runInDocument(contents, REVEAL_FRAME_PROBE, true).then(
+      void runInDocument(contents, REVEAL_FRAME_PROBE).then(
         () => finish(!contents.isDestroyed() && !signal?.aborted),
         cancel,
       );
@@ -277,7 +277,7 @@ export async function waitForViewportFrame(
         const matched = matches();
         requestAnimationFrame(() => resolve(matched && matches()));
       });
-    })`, true).then(result => { painted = result === true; }), maxWaitMs);
+    })`).then(result => { painted = result === true; }), maxWaitMs);
     return painted;
   } catch {
     // A closing or unavailable renderer must not strand the startup screen.

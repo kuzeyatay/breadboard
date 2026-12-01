@@ -15,6 +15,7 @@ import {
   screen,
   session,
   webContents,
+  webFrameMain,
   type BrowserWindowConstructorOptions,
   type ContextMenuParams,
   type Event as ElectronEvent,
@@ -41,7 +42,7 @@ import { installBrowserPdfHandoff, type BrowserPdfOpen } from "./browser-web-pdf
 import { BrowserVpn } from "./browser-vpn";
 import { BrowserNotifications } from "./browser-notifications";
 import { BrowserNotificationPages } from "./browser-notification-pages";
-import { browserUserAgent } from "./browser-user-agent";
+import { browserUserAgent, identifyToGoogleSignIn } from "./browser-user-agent";
 import { attachGoogleSignInHandoff, googleSignInDestination } from "./browser-google-signin";
 import { toggleBrowserPictureInPicture } from "./browser-picture-in-picture";
 import { GooglePipExtension, GOOGLE_PIP_EXTENSION_ID } from "./google-pip-extension";
@@ -115,6 +116,9 @@ import {
   resolveDebuggingTargetId,
 } from "./browser-agent-session";
 import { browserPageBackgroundColor } from "./browser-theme";
+import {
+  BROWSER_CRASH_PAGE_PREFIX, BROWSER_ERROR_PAGE_CSS, browserCrashPage, browserErrorPageScript, browserHttpErrorCopy, browserLoadErrorCopy,
+} from "./browser-error-page";
 import { browserNavigationTargetIndex } from "./browser-navigation-history";
 import { BrowserVisitedLinks } from "./browser-visited-links";
 import { BrowserHistory } from "./browser-history";
@@ -1300,6 +1304,7 @@ export class TabManager {
       host.groups = [];
       host.savedGroups = [];
       host.baseRetired = false;
+      if (!host.base.contents.isDestroyed()) host.base.contents.setAudioMuted(false);
       host.base.anchored = false;
       host.base.highlighted = false;
       host.base.groupId = undefined;
@@ -4960,6 +4965,7 @@ export class TabManager {
     const browserSession = session.fromPartition(browser.privatePartition ?? BROWSER_SESSION_PARTITION);
     const userAgent = browserUserAgent(browserSession.getUserAgent());
     browserSession.setUserAgent(userAgent);
+    identifyToGoogleSignIn(browserSession, app.getVersion());
     // Chromium-owned window.open navigations ignore per-page overrides in
     // Electron 33 (electron/electron#45897). They use the process fallback.
     // Pin the product session's identity before changing that fallback.
@@ -5101,7 +5107,9 @@ export class TabManager {
    * a person can do - in a window of its own; a `background` request, or the
    * person closing that window, puts the page back out of sight with its
    * session intact. `reset` is ChatMock saying the page it holds has stopped
-   * answering: the page is replaced, target id and all.
+   * answering: the page is replaced, target id and all. `close` is ChatMock
+   * saying the page has sat idle: it is closed, and nothing replaces it until
+   * the lane is asked for again.
    */
   async openChatgptWebTab(options: {
     foreground: boolean;
@@ -5109,6 +5117,7 @@ export class TabManager {
     reset?: boolean;
     lane?: string;
     microphone?: boolean;
+    close?: boolean;
   }): Promise<{ ok: true; cdpPort: number; targetId: string; lane: string } | { ok: false; error: string }> {
     if (!this.enabled) return { ok: false, error: "browser navigation is turned off" };
     if (!options.cdpPort) return { ok: false, error: "the built-in browser has no DevTools port" };
@@ -5120,6 +5129,19 @@ export class TabManager {
     if (page && page.contents.isDestroyed()) {
       this.chatgptWeb.delete(lane);
       page = null;
+    }
+    // ChatMock found this lane's page idle and holds the lane's turn lock
+    // while it asks, so nothing is being typed into it. Each page is a whole
+    // renderer (about half a gigabyte); the next request builds a fresh one.
+    if (options.close === true) {
+      // In front of the person means they are signing in; that is not idle.
+      if (page && !page.hidden) return { ok: false, error: "the page is in front of the person" };
+      const targetId = page?.targetId ?? "closed";
+      if (page) {
+        this.log(`chatgpt-web ${lane} page closed (idle)`);
+        this.destroyChatgptWebPage(lane);
+      }
+      return { ok: true, cdpPort, targetId, lane };
     }
     // A crashed renderer keeps its WebContents and its DevTools target, so
     // handing this page back would hand back one that answers nothing. The
@@ -5195,6 +5217,7 @@ export class TabManager {
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
     const userAgent = browserUserAgent(browserSession.getUserAgent());
     browserSession.setUserAgent(userAgent);
+    identifyToGoogleSignIn(browserSession, app.getVersion());
     const view = new WebContentsView({
       webPreferences: {
         ...BROWSER_WEB_PREFERENCES,
@@ -5559,7 +5582,9 @@ export class TabManager {
     // Repeated crashes before a document can load stop automatic recovery.
     // Only record the event here: native renderer startup must happen later.
     let consecutiveCrashes = 0;
-    contents.on("did-finish-load", () => { consecutiveCrashes = 0; });
+    // True from asking for the crash page until any document finishes loading.
+    let crashPageRequested = false;
+    contents.on("did-finish-load", () => { consecutiveCrashes = 0; crashPageRequested = false; });
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit" || contents.isDestroyed()) return;
       consecutiveCrashes++;
@@ -5927,10 +5952,39 @@ export class TabManager {
       if (!owner) return;
       this.askAboutBrowserSelection(owner, tab, browser, text);
     });
-    contents.on("did-fail-load", (_event, errorCode, _description, failedUrl, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3 || browser.pdfTransfer || browser.pdfViewer) return;
+    // A server can answer with an error status and no page at all. Chromium
+    // treats that as a successful, empty document; say what happened instead.
+    let failedStatus = 0;
+    contents.on("did-navigate", (_event, _url, httpResponseCode) => {
+      failedStatus = httpResponseCode >= 400 ? httpResponseCode : 0;
+    });
+    contents.on("did-finish-load", () => {
+      const status = failedStatus;
+      failedStatus = 0;
+      if (!status || browser.showingHome || browser.pdfTransfer || browser.pdfViewer) return;
+      const script = browserErrorPageScript(browserHttpErrorCopy(status, contents.getURL()), { theme: this.options.theme(), only: "blank-document" });
+      void contents.mainFrame.executeJavaScript(script).then(drawn => {
+        // The site's own content policy may refuse the inline stylesheet.
+        if (drawn === true && !contents.isDestroyed()) return contents.insertCSS(BROWSER_ERROR_PAGE_CSS);
+      }).catch(() => undefined);
+    });
+    contents.on("did-fail-load", (_event, errorCode, description, failedUrl, isMainFrame, frameProcessId, frameRoutingId) => {
+      // -3 is an intentional aborted navigation, normally a redirect or download.
+      if (errorCode === -3 || browser.pdfTransfer || browser.pdfViewer) return;
+      if (!isMainFrame) {
+        // A blocked advert is the ad blocker working, not a page to apologise for.
+        if (errorCode === -20 || !isSafeBrowserUrl(failedUrl)) return;
+        const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+        void frame?.executeJavaScript(browserErrorPageScript(browserLoadErrorCopy(errorCode, description, failedUrl),
+          { theme: this.options.theme(), frame: true, only: "error-document" })).catch(() => undefined);
+        return;
+      }
       remember(failedUrl);
       this.setTabLoading(tab, false);
+      // Chromium committed an empty error document for this address; draw the
+      // explanation into it so the address, Back and Reload stay as they are.
+      if (!browser.showingHome) void contents.mainFrame.executeJavaScript(browserErrorPageScript(
+        browserLoadErrorCopy(errorCode, description, failedUrl), { theme: this.options.theme(), only: "error-document" })).catch(() => undefined);
       const owner = current();
       if (owner) this.broadcast(owner);
     });
@@ -5944,6 +5998,15 @@ export class TabManager {
       const owner = current();
       if (owner?.browserFullscreen?.contents === contents) this.exitBrowserFullscreen(owner, false);
       if (!owner || !tab.url || contents.isDestroyed()) return;
+      if (consecutiveCrashes > 1 && !crashPageRequested && isSafeBrowserUrl(tab.url)) {
+        // Explain in the page itself. If even that cannot be drawn, the next
+        // crash falls through to the plain notice below.
+        crashPageRequested = true;
+        this.setTabLoading(tab, true);
+        this.broadcast(owner);
+        void contents.loadURL(browserCrashPage(tab.url, this.options.theme())).catch(() => undefined);
+        return;
+      }
       if (consecutiveCrashes > 1) {
         if (owner.pending === tab) this.cancelReveal(owner);
         this.detachBrowser(owner.window, tab);
@@ -6060,6 +6123,13 @@ export class TabManager {
     // The tab is already closed even if its old pixels must remain until the
     // replacement paints. Permission prompts must not wait for that handoff.
     if (!retained && tab.browser?.contents) this.browserNotifications.clearForPage(tab.browser.contents);
+    // Its pixels may outlive the close until the replacement paints (seconds,
+    // when that tab still has to load); its sound must not.
+    if (!retained) {
+      for (const contents of [tab.browser?.contents, tab.sharedChrome ? undefined : tab.contents]) {
+        if (contents && !contents.isDestroyed()) contents.setAudioMuted(true);
+      }
+    }
     if (tab.view && tab !== host.base) this.whenRevealed(host, () => {
       // An alert or Ctrl+Shift+T can restore the site before this reveal settles.
       if (host.tabs.includes(tab)) return;
@@ -6259,6 +6329,7 @@ export class TabManager {
         // The window's own page is blank; give it the page that was in front
         // rather than send that one away and leave the window empty.
         host.baseRetired = false;
+        host.base.contents.setAudioMuted(false);
         host.base.url = tab.url;
         this.hostByContents.set(host.base.contents.id, host);
         void host.base.contents.loadURL(tab.url).catch(() => undefined);
@@ -7439,7 +7510,15 @@ export class TabManager {
       return;
     }
     const contents = this.navigationContents(tab);
-    if (!contents.isDestroyed()) contents.reload();
+    if (contents.isDestroyed()) return;
+    // Reloading the crash notice would only show it again; go back to the
+    // entry that crashed, which loads it afresh.
+    if (tab.browser && contents.getURL().startsWith(BROWSER_CRASH_PAGE_PREFIX)) {
+      if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+      else if (isSafeBrowserUrl(tab.url)) this.navigateBrowser(host, tab, tab.url);
+      return;
+    }
+    contents.reload();
   }
 
   private browserNavigationTarget(

@@ -253,6 +253,11 @@ export interface ChatgptWebTabRequest {
    * only) until a later request says false. Absent leaves it as it is.
    */
   microphone?: boolean;
+  /**
+   * Close this lane's page instead of opening it: ChatMock found it idle. The
+   * next ordinary request for the lane builds a fresh page.
+   */
+  close?: boolean;
 }
 
 /**
@@ -266,13 +271,14 @@ export type ChatgptWebTabResult =
 
 export function isChatgptWebTabRequest(value: unknown): value is ChatgptWebTabRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { foreground, reset, lane, microphone } = value as {
-    foreground?: unknown; reset?: unknown; lane?: unknown; microphone?: unknown;
+  const { foreground, reset, lane, microphone, close } = value as {
+    foreground?: unknown; reset?: unknown; lane?: unknown; microphone?: unknown; close?: unknown;
   };
   return (
     typeof foreground === "boolean" &&
     (reset === undefined || typeof reset === "boolean") &&
     (microphone === undefined || typeof microphone === "boolean") &&
+    (close === undefined || typeof close === "boolean") &&
     (lane === undefined || (typeof lane === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(lane)))
   );
 }

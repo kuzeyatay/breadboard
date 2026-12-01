@@ -203,10 +203,11 @@ test("a startup chime leads the greeting in without putting anything on screen",
   // The greeting then holds back a beat so the sound leads it in.
   assert.match(script, /introPlaying \? INTRO_WELCOME_REVEAL_DELAY_MS : WELCOME_REVEAL_DELAY_MS/);
 
-  // A dead service outranks it, and the click has to silence it: the chime runs
-  // for three seconds and would otherwise be heard over the dashboard.
+  // A dead service outranks it. The click does not silence it: the chime
+  // plays to its end and the handoff waits for what is left of it.
   assert.match(script, /function abandonWelcome\(\): void \{[\s\S]{0,400}stopIntro\(\)/);
-  assert.match(script, /stage = "dissolving";[\s\S]{0,220}introSound\.pause\(\)/);
+  assert.doesNotMatch(script, /stage = "dissolving";[\s\S]{0,400}introSound\.pause\(\)/);
+  assert.match(script, /continueToDashboard\(\),\s*Math\.max\(dissolveMs, Math\.min\(introRemainingMs\(\), INTRO_TAIL_MAX_WAIT_MS\)\)/);
 
   // A refused autoplay is a complete outcome, not a reason to retry silently.
   assert.match(script, /introSound\.play\(\)\.catch\(\(\) => \{\s*introPlaying = false;/);

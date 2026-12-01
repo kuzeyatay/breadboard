@@ -1,49 +1,53 @@
 import type { WebContents } from "electron";
 
-const OAUTH_PATH = /^\/(?:o\/oauth2\/(?:v2\/)?auth|signin\/oauth\/[^/]+)\/?$/;
-const SIGN_IN_PATH = /^\/(?:v3\/signin\/|signin\/v2\/|ServiceLogin$|AccountChooser$|AddSession$)/;
+const REFUSAL_PATH = /^\/(?:v3\/)?signin\/rejected\/?$/;
 
 /**
- * Interactive sign-in pages. Any `passive` value (true, or a max age such as
- * 1209600 that docs.google.com and Forms send) is Google's silent session check,
- * which bounces straight back and stays in the tab; stopping it blanks the page.
+ * Google signs people in inside Breadboard's own tabs: that is the only place a
+ * sign-in can give those tabs a session. Sending it to the system browser left
+ * Breadboard signed out while Chrome, already signed in, just opened the site.
+ * Only Google's own "this browser may not be secure" refusal is handed off.
  */
-export function isGoogleSignInPage(url: string): boolean {
+export function isGoogleSignInRefusal(url: string): boolean {
   try {
     const parsed = new URL(url);
-    const passive = parsed.searchParams.get("passive");
     return parsed.origin === "https://accounts.google.com" && !parsed.username && !parsed.password
-      && (SIGN_IN_PATH.test(parsed.pathname) || OAUTH_PATH.test(parsed.pathname))
-      && (passive === null || passive === "false") && parsed.searchParams.get("prompt") !== "none";
+      && REFUSAL_PATH.test(parsed.pathname);
   } catch { return false; }
 }
 
-/** Third-party OAuth needs the initiating site's session and redirect state in
- * the external browser as well. Start there so it can initiate its own login. */
-export function googleSignInDestination(url: string, currentPage?: string): string | null {
-  if (!isGoogleSignInPage(url)) return null;
-  if (currentPage && OAUTH_PATH.test(new URL(url).pathname)) {
-    try {
-      const site = new URL(currentPage);
-      if (site.protocol === "https:" && !site.username && !site.password && site.hostname !== "accounts.google.com") return site.href;
-    } catch { /* No committed website yet. */ }
-  }
-  return url;
+function safeSite(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const site = new URL(value);
+    return site.protocol === "https:" && !site.username && !site.password && site.hostname !== "accounts.google.com"
+      ? site.href : null;
+  } catch { return null; }
 }
 
-/** Cancel at Electron's cancellable navigation boundary. The system browser
- * owns the sign-in, its redirects, and the resulting session. */
+/** Where the system browser should start after a refusal: the site the person
+ * was signing in to, so it can begin its own sign-in there. */
+export function googleSignInDestination(url: string, currentPage?: string): string | null {
+  if (!isGoogleSignInRefusal(url)) return null;
+  return safeSite(new URL(url).searchParams.get("continue")) ?? safeSite(currentPage) ?? "https://accounts.google.com/";
+}
+
+/** Leave Google's refusal page for the system browser. A refusal Google shows
+ * without a cancellable navigation is still handed off, once per page. */
 export function attachGoogleSignInHandoff(contents: WebContents, open: (url: string) => void,
   currentPage: () => string = () => contents.getURL()): void {
-  const handoff = (event: Electron.Event, url: string) => {
-    if (event.defaultPrevented || contents.isDestroyed()) return;
+  const handoff = (event: Electron.Event | null, url: string) => {
+    if (event?.defaultPrevented || contents.isDestroyed()) return;
     const target = googleSignInDestination(url, currentPage());
     if (!target) return;
-    event.preventDefault();
+    event?.preventDefault();
     open(target);
   };
   contents.on("will-navigate", handoff);
   contents.on("will-redirect", (event, url, _inPlace, mainFrame) => {
     if (mainFrame) handoff(event, url);
+  });
+  contents.on("did-navigate-in-page", (_event, url, mainFrame) => {
+    if (mainFrame) handoff(null, url);
   });
 }

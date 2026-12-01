@@ -67,7 +67,9 @@ app.whenReady().then(async () => {
     } }],
   });
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).text;
-  const googleLogin = 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F';
+  // Sign-in itself stays in the tab; only Google's refusal page leaves for the system browser.
+  const googleLogin = 'https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fwww.youtube.com%2F';
+  const handedOff = 'https://www.youtube.com/';
   let releaseImage;
   const server = http.createServer((req, res) => {
     if (req.url === '/sign-in-redirect') { res.writeHead(302, {location:googleLogin}); return res.end(); }
@@ -298,7 +300,7 @@ app.whenReady().then(async () => {
   manager.tabs.options.openExternal = url => systemUrls.push(url);
   const tabCount = host.tabs.length;
   assert.equal(manager.tabs.handleCommand(terminal.contents, {type:'browser',url:googleLogin,replaceCurrent:true}), true);
-  assert.deepEqual(systemUrls, [googleLogin]);
+  assert.deepEqual(systemUrls, [handedOff]);
   assert.equal(host.tabs.length, tabCount);
   assert.equal(host.activeId, terminal.id);
   manager.tabs.openExternalTab(terminal.contents, origin + '/website?separate');
@@ -311,11 +313,11 @@ app.whenReady().then(async () => {
   await until(() => host.activeId === separate.id && !host.pending, 'Forward selects the same separate website');
   await separate.browser.contents.executeJavaScript(`location.assign(${JSON.stringify(googleLogin)})`);
   await until(() => systemUrls.length === 2, 'website sign-in link handed off to system browser');
-  assert.equal(systemUrls[1], googleLogin);
+  assert.equal(systemUrls[1], handedOff);
   assert.equal(separate.browser.contents.getURL(), origin + '/website?separate');
   await separate.browser.contents.executeJavaScript(`location.assign('/sign-in-redirect')`);
   await until(() => systemUrls.length === 3 && !separate.loading, 'server sign-in redirect handed off');
-  assert.equal(systemUrls[2], googleLogin);
+  assert.equal(systemUrls[2], handedOff);
   assert.equal(separate.browser.contents.getURL(), origin + '/website?separate');
   await until(() => separate.browser.ready && buttonEnabled('Back to Terminal'), 'original page remains usable after sign-in redirect');
   await clickButton('Back to Terminal');
