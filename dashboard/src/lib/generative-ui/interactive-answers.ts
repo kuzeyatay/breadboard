@@ -786,8 +786,12 @@ export async function generateView(input: {
       // 2026-12-01), and asking twice in parallel costs no extra wait.
       let grade: Awaited<ReturnType<typeof gradeAsReader>>;
       try {
-        const ask = () => gradeAsReader({ model: checker, ...input.secondOpinion!, program, unasked: true });
-        const [one, two] = await Promise.all([ask(), ask()]);
+        // One reader is told nobody asked for this; the other reads it plainly,
+        // exactly as the QA judge does. With both told the same thing, a fixed
+        // sketch that only repeated the text was passed twice in the app while
+        // the plain reading called it decorative three times out of three.
+        const ask = (unasked: boolean) => gradeAsReader({ model: checker, ...input.secondOpinion!, program, unasked });
+        const [one, two] = await Promise.all([ask(true), ask(false)]);
         input.onStep?.("checked");
         const doubt = (read: typeof one) => (read.usefulness ? USEFULNESS_CLASSES.indexOf(read.usefulness) : USEFULNESS_CLASSES.length);
         grade = doubt(two) > doubt(one) ? two : one;
