@@ -176,7 +176,7 @@ test("the Quartz garden routes its back control through the trail", () => {
   assert.match(layout, /<NavigationTrail \/>/);
 });
 
-test("garden chat leaves to the dashboard with a single native navigation", () => {
+test("garden chat returns to Terminal with a single native navigation", () => {
   // Two surfaces that link to each other cannot both defer to the trail without
   // becoming each other's back target, so garden chat is the fixed end. This
   // exit also bypasses a client transition: the workspace has enough live
@@ -187,9 +187,10 @@ test("garden chat leaves to the dashboard with a single native navigation", () =
     "utf8",
   );
 
-  assert.doesNotMatch(gardenChat, /BackLink/);
-  assert.match(gardenChat, /<a\s+href="\/dashboard"[\s\S]{0,900}Back to dashboard[\s\S]{0,50}<\/a>/);
-  assert.doesNotMatch(gardenChat, /<Link\s+href="\/dashboard"/);
+  const homeLink = gardenChat.match(/<Link\s+href="\/new-tab"[\s\S]*?<\/Link>/)?.[0];
+  assert.ok(homeLink, "expected a fixed link to Terminal");
+  assert.match(homeLink, /Back to home\s*<\/Link>/);
+  assert.match(homeLink, /onNavigate=\{\(event\) => \{\s*event\.preventDefault\(\);\s*window\.location\.assign\("\/new-tab"\);\s*\}\}/);
 });
 
 test("Profile returns to its source page, including the Terminal launcher", () => {
@@ -296,10 +297,10 @@ test("embedded gardens retry a temporary unpublished Quartz response", () => {
 
   assert.match(gardenClient, /quartzDocumentReadyRef/);
   assert.match(gardenClient, /quartzLastMessageAtRef\.current = Date\.now\(\)/);
-  assert.match(gardenClient, /quartzRetryTimerRef\.current = window\.setTimeout/);
-  assert.match(gardenClient, /quartzDocumentReadyRef\.current \|\| iframe\.src !== loadedSource/);
-  assert.match(gardenClient, /quartzUrlWithRefresh\(clusterSlug/);
-  assert.match(gardenClient, /, 2_500\);/);
+  const retry = gardenClient.match(/quartzRetryTimerRef\.current = window\.setTimeout\([\s\S]*?\}, 2_500\);/)?.[0];
+  assert.ok(retry, "expected a delayed automatic retry after loading the frame");
+  assert.match(retry, /quartzDocumentReadyRef\.current \|\| iframe\.src !== loadedSource/);
+  assert.match(retry, /replaceQuartzLocation\(\s*iframe,\s*note\s*\? quartzUrlWithRefresh\(quartzBaseUrl, clusterSlug, \.\.\.note\.split\('\/'\)\.filter\(Boolean\)\)\s*: quartzUrlWithRefresh\(quartzBaseUrl, clusterSlug\)/);
   assert.match(breadboardBridge, /type: "second-brain:quartz-ready"/);
   assert.match(
     breadboardBridge,
