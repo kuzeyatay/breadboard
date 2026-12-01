@@ -598,7 +598,9 @@ test("a figure in the reader's own documents takes the place of a view nobody as
     assert.equal(ready.kind, "photos");
     const resource = metadata(quiet.assistantId).uiResources.find((item) => item.id === ready.resourceId);
     assert.match(resource.data.program, /Figure\("\/loops-qa\/assets\/loops\.png", "Magnetic field lines around two parallel current loops"/);
-    assert.equal(calls.filter((call) => call === "view").length, views, "no view was drawn");
+    // The view is built while the figure is being chosen (waiting for the choice first cost about ten seconds on every view); it is never shown.
+    assert.ok(calls.filter((call) => call === "view").length <= views + 1);
+    assert.equal(metadata(quiet.assistantId).uiResources.filter((item) => item.kind === "openui-answer").length, 1, "only the figure is attached");
 
     // Asked to be shown something to play with: the view is built, the document figure does not replace it.
     const asked = turn("show me an interactive view of how the magnetic field lines of two parallel current loops look", undefined, gardenId);

@@ -722,6 +722,8 @@ export async function generateView(input: {
   askedReader?: { question: string; answer: string };
   /** Called as each step ends: "built" (a draft exists), "checked" (its review or readers answered). */
   onStep?: (step: "built" | "checked") => void;
+  /** True once something else became this answer's companion: the build may finish, but it no longer reports progress. */
+  superseded?: () => boolean;
 }): Promise<{ program: string; placeAfter?: string; usefulness?: Usefulness } | { dropped: string; usefulness?: Usefulness } | null> {
   const messages: ChatMessage[] = [
     { role: "system", content: viewSystemPrompt() },
@@ -746,7 +748,7 @@ export async function generateView(input: {
       // The draft is not shown while it is written: it has not been checked
       // yet, and a picture that flashes up wrong and is then replaced is the
       // confusion the review exists to prevent. The placeholder holds its place.
-      onDelta: () => setProgress(input.key, input.announce === false ? { status: "generating" } : { status: "generating", kind: "view" }),
+      onDelta: () => { if (!input.superseded?.()) setProgress(input.key, input.announce === false ? { status: "generating" } : { status: "generating", kind: "view" }); },
     });
     input.onStep?.("built");
     const program = extractProgram(raw);
@@ -1217,6 +1219,13 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // a figure in the Gardens in scope shows the same thing, that figure is the
   // companion: it is theirs, in their course's notation, and it is there at
   // once. Only when nothing matches is the view drawn.
+  //
+  // Finding candidate figures takes a fraction of a second (the Garden's
+  // figures are indexed); choosing among them is a model call of several
+  // seconds. So the choice runs while the view is being built instead of
+  // before it: measured in the app, waiting for it first added about ten
+  // seconds to every view on a subject the documents merely mention.
+  let documentFigure: Promise<PhotoCandidate[]> | null = null;
   if (decision.kind === "view" && !drawnFallback && !announce && (decision.figures ?? []).length) {
     try {
       const subjects = figureSubjects(decision.figures ?? [], question, message.content);
@@ -1224,12 +1233,9 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
       if (subjects.length && gardenSearch) {
         const candidates = await findPhotos({ names: [], figures: subjects, gardenSearch });
         mark("figures_found");
-        const found = candidates.length ? await relevantPhotos(model, question, message.content, candidates) : [];
-        mark("figures_picked");
-        if (found.length) {
-          kind = "photos";
-          attach(photosProgram(found), firstParagraphAnchor(message.content));
-          return;
+        if (candidates.length) {
+          documentFigure = relevantPhotos(model, question, message.content, candidates)
+            .then((found) => { mark("figures_picked"); return found; }, () => []);
         }
       }
     } catch (error) {
@@ -1249,10 +1255,24 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     const brief = briefFor(transcript, question, message.content, sources, decision);
     const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
     mark("build_started");
-    const generated = await withGenerationSlot(() => generateView({
-      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark,
+    let figureChosen = false;
+    const building = withGenerationSlot(() => generateView({
+      key, model, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
       ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
+    if (documentFigure) {
+      // The choice among the documents' figures is back long before the view:
+      // when one fits, it is the companion and the view is not shown.
+      const found = await documentFigure;
+      if (found.length) {
+        figureChosen = true;
+        building.catch(() => undefined);
+        kind = "photos";
+        attach(photosProgram(found), firstParagraphAnchor(message.content));
+        return;
+      }
+    }
+    const generated = await building;
     if (!generated) return finish("failed", { kind: "view", reason: "invalid_program" });
     // Found wrong beyond repair, or correct but adding nothing: the answer stands on its own.
     if ("dropped" in generated) {
