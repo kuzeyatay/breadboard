@@ -210,7 +210,15 @@ test("a highlight spanning prose and display math does not paint the block separ
   assert.equal(await page.locator("mark").count(), 0);
 });
 
-test("whole-message annotations retain inline spaces and code whitespace without painting structural newlines", async (t) => {
+test("a reply to a whole message paints no highlight", async (t) => {
+  const content = "Start here.\n\nFormula: $x^2$.\n\nFinish here.";
+  const { page } = await pageFor(t, { content, annotations: [{
+    id: "whole-message", start: 0, end: content.length, quote: content, wholeMessage: true, kind: "answer",
+  }] });
+  assert.equal(await page.locator("mark").count(), 0);
+});
+
+test("message-long annotations retain inline spaces and code whitespace without painting structural newlines", async (t) => {
   const content = [
     "Start here.",
     "> First paragraph.\n>\n> Second paragraph.",
@@ -220,7 +228,7 @@ test("whole-message annotations retain inline spaces and code whitespace without
     "Finish here.",
   ].join("\n\n");
   const { page, mount } = await pageFor(t, { content, annotations: [{
-    id: "whole-message", start: 0, end: content.length, quote: content, wholeMessage: true, kind: "chat",
+    id: "whole-message", start: 0, end: content.length, kind: "chat",
   }] });
   const originalText = await page.evaluate(() => window.readSelectableText());
 

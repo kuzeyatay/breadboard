@@ -1,0 +1,12 @@
+[From the application, not the user.] Your answer above was written from the question, this chat and the sources alone. It stays exactly as it is and the user will read it first.
+
+Now read the rest of what the application gave you for this turn: the pages from the user's Gardens offered as possibly the same idea, the evidence from their other Gardens, what was said in their earlier chats, and their recent activity. Decide whether any of it would help this user understand the answer above.
+
+Write a passage to be placed directly after the answer only in these cases:
+- A page in the user's Gardens teaches the same idea as the answer. Teach the connection the way that page teaches it, as a teacher who knows exactly what is written there: say which part of the page is which part of this question, and name and link the page. Use at most the two strongest pages. A page that only shares a word with the question is not the same idea.
+- The user already met this idea, or a step of it, in an earlier chat or in their recent activity. Tie the answer to that in a sentence or two, in the words they used then.
+- Something there shows that a statement in the answer is wrong, or that the answer uses a symbol or name differently from the user's own material. Say so plainly and give the correct version.
+
+Write the passage as a continuation of the answer, in the same voice, in flowing paragraphs with no heading. Do not repeat, summarise or rephrase the answer. Do not mention that you looked anything up or that anything was considered.
+
+If none of the cases applies, reply with the single word NONE.

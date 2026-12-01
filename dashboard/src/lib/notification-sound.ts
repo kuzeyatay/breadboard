@@ -46,10 +46,24 @@ export function subscribeNotificationSound(listener: () => void): () => void {
   };
 }
 
-/** A quiet, two-note bell with a soft attack and a short decay. */
-function playChime(isVisible: () => boolean): () => void {
+/** How long a blocked or slow audio device may take before the chime is dropped. */
+const CHIME_START_DEADLINE_MS = 1_500;
+const CHIME_NOTES = [880, 1174.66];
+const CHIME_NOTE_GAP_S = 0.1;
+const CHIME_NOTE_LENGTH_S = 0.36;
+
+/**
+ * A quiet, two-note bell with a soft attack and a short decay.
+ *
+ * The returned function withdraws a chime that has not sounded yet. Once the
+ * first note is scheduled the chime always plays to its end: the card it
+ * announces can be read, replied to or retired within the same half second,
+ * and cutting the sound there is heard as a click, not as a notification.
+ */
+function playChime(shouldStart: () => boolean): () => void {
   let context: AudioContext | undefined;
   let timeout: number | undefined;
+  let started = false;
   const close = () => {
     window.clearTimeout(timeout);
     void context?.close().catch(() => undefined);
@@ -59,32 +73,39 @@ function playChime(isVisible: () => boolean): () => void {
     const audio = context;
     // Also closes suspended contexts: blocked autoplay must never queue a
     // surprise sound for the next click or leave audio resources behind.
-    timeout = window.setTimeout(close, 800);
+    timeout = window.setTimeout(close, CHIME_START_DEADLINE_MS);
     void audio.resume().then(() => {
-      if (audio.state !== 'running' || !getNotificationSoundEnabled() || !isVisible()) {
+      if (audio.state !== 'running' || !getNotificationSoundEnabled() || !shouldStart()) {
         close();
         return;
       }
+      started = true;
+      window.clearTimeout(timeout);
       const start = audio.currentTime + 0.01;
-      [880, 1174.66].forEach((frequency, index) => {
+      CHIME_NOTES.forEach((frequency, index) => {
         const oscillator = audio.createOscillator();
         const gain = audio.createGain();
-        const at = start + index * 0.1;
+        const at = start + index * CHIME_NOTE_GAP_S;
         oscillator.type = 'sine';
         oscillator.frequency.setValueAtTime(frequency, at);
         gain.gain.setValueAtTime(0, at);
         gain.gain.linearRampToValueAtTime(0.07, at + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.35);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + CHIME_NOTE_LENGTH_S - 0.01);
         oscillator.connect(gain).connect(audio.destination);
         oscillator.start(at);
-        oscillator.stop(at + 0.36);
+        oscillator.stop(at + CHIME_NOTE_LENGTH_S);
       });
+      // Measured from the moment the notes were scheduled, not from when the
+      // context was created: a cold output device can take most of a second
+      // to start, and a fixed deadline from creation closed it mid-note.
+      const lengthMs = (0.01 + (CHIME_NOTES.length - 1) * CHIME_NOTE_GAP_S + CHIME_NOTE_LENGTH_S) * 1_000;
+      timeout = window.setTimeout(close, lengthMs + 250);
     }).catch(close);
   } catch {
     close();
     // Sound is optional; notifications still arrive if audio is unavailable.
   }
-  return close;
+  return () => { if (!started) close(); };
 }
 
 /** Coalesce bursts and remember delivery across polls, reloads, and windows. */

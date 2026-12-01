@@ -181,6 +181,8 @@ const MessageActionsSlotContext = createContext<{
   conversationId?: string | null;
   messageId?: string | null;
   onReply?: (content: string) => void;
+  onReplyAgain?: (content: string) => void;
+  replyCount?: number;
   canStar?: boolean;
   slot: HTMLElement | null;
   suppressActions: boolean;
@@ -202,6 +204,8 @@ export function MessageActionsSlot({
   conversationId,
   messageId,
   onReply,
+  onReplyAgain,
+  replyCount,
   canStar = true,
   suppressActions = false,
   verification,
@@ -214,6 +218,10 @@ export function MessageActionsSlot({
   conversationId?: string | null;
   messageId?: string | null;
   onReply?: (content: string) => void;
+  /** Offered from the Reply button's right-click menu once a reply exists. */
+  onReplyAgain?: (content: string) => void;
+  /** How many replies this message already has; shown on the Reply button. */
+  replyCount?: number;
   canStar?: boolean;
   /** Keep controls from escaping a visually hidden owner through the portal. */
   suppressActions?: boolean;
@@ -232,6 +240,8 @@ export function MessageActionsSlot({
         conversationId,
         messageId,
         onReply,
+        onReplyAgain,
+        replyCount,
         canStar,
         slot,
         suppressActions,
@@ -277,6 +287,27 @@ export default function AssistantMessageActions({
   const [dictationState, setDictationState] = useState<DictationState>("idle");
   const [speechMessage, setSpeechMessage] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [replyMenuOpen, setReplyMenuOpen] = useState(false);
+  const replyMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!replyMenuOpen) return;
+    replyMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const closeOutside = (event: PointerEvent) => {
+      if (!replyMenuRef.current?.contains(event.target as Node)) setReplyMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // This menu takes the first Escape; the answer it sits in stays open.
+      event.preventDefault();
+      setReplyMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape, true);
+    };
+  }, [replyMenuOpen]);
   const evidenceRef = useRef<HTMLDivElement>(null);
   const [evidenceBox, setEvidenceBox] = useState<{
     style: CSSProperties;
@@ -291,6 +322,8 @@ export default function AssistantMessageActions({
     conversationId: contextualConversationId,
     messageId: contextualMessageId,
     onReply,
+    onReplyAgain,
+    replyCount = 0,
     canStar = true,
     suppressActions,
     verification: contextualVerification,
@@ -668,10 +701,35 @@ export default function AssistantMessageActions({
         ) : null}
       </div>
       {onReply && content.trim() ? (
-        <button type="button" onClick={() => onReply(content)} className={actionClass}
-          title="Reply" aria-label="Reply to message">
-          <Reply className="h-4 w-4" strokeWidth={1.7} aria-hidden />
-        </button>
+        <div ref={replyMenuRef} className="relative">
+          <button type="button" onClick={() => { setReplyMenuOpen(false); onReply(content); }}
+            onContextMenu={onReplyAgain && replyCount > 0 ? (event) => {
+              event.preventDefault();
+              setReplyMenuOpen(true);
+            } : undefined}
+            className={`${actionClass} relative`}
+            title={replyCount > 0 ? "Reply (right-click to reply again)" : "Reply"}
+            aria-label={replyCount > 0 ? `Reply to message, ${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Reply to message"}
+            aria-haspopup={onReplyAgain && replyCount > 0 ? "menu" : undefined}
+            aria-expanded={onReplyAgain && replyCount > 0 ? replyMenuOpen : undefined}>
+            <Reply className="h-4 w-4" strokeWidth={1.7} aria-hidden />
+            {replyCount > 0 ? (
+              <span aria-hidden className="pointer-events-none absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[var(--botanical)] px-[3px] text-[9px] font-semibold leading-none tabular-nums text-[var(--paper-raised)]">
+                {replyCount > 99 ? "99+" : replyCount}
+              </span>
+            ) : null}
+          </button>
+          {replyMenuOpen && onReplyAgain ? (
+            <div role="menu" aria-label="Reply options" data-assistant-response-overlay
+              className="absolute bottom-full left-0 z-20 mb-1 min-w-32 rounded-xl border border-[var(--line)] bg-[var(--paper-raised)] p-1 text-xs text-[var(--ink)] shadow-lg">
+              <button type="button" role="menuitem"
+                onClick={() => { setReplyMenuOpen(false); onReplyAgain(content); }}
+                className="block w-full whitespace-nowrap rounded-lg px-3 py-2 text-left hover:bg-[var(--paper-strong)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]">
+                Reply again
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {canStar && starConversationId && starMessageId ? (
         <StarMessageButton conversationId={starConversationId} messageId={starMessageId} className={actionClass} />

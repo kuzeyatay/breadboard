@@ -94,7 +94,7 @@ test('Crumbs: sign in, public and encrypted crumbs, moderation, AI, feed and acc
         if (url.pathname === '/api/crumbs' && req.method === 'GET') {
           switch (query.get('view')) {
             case 'status': return json(crumbs.status(1));
-            case 'typeahead': return json({ people: await crumbs.typeahead(query.get('q')) });
+            case 'typeahead': return json({ people: await crumbs.typeahead(query.get('q'), query.get('scope') === 'network' ? 'network' : 'crumbs') });
             case 'feed': return json(await crumbs.feed(1, query.get('scope') ?? 'following', query.get('before')));
             case 'follows': return json(await crumbs.follows(1));
             case 'orgs': return json({ orgs: await crumbs.listOrgs(1) });

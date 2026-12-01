@@ -673,6 +673,7 @@ export function InlineSelectionAnswerPopover({
   conversationId,
   canStar = true,
   onReply,
+  replyCount,
   annotations,
   onSelection,
   onOpenAnnotation,
@@ -726,7 +727,13 @@ export function InlineSelectionAnswerPopover({
   /** Response-owned artifacts, resolved by the host's conversation scope. */
   artifacts?: ReactNode;
   canStar?: boolean;
-  onReply?: (selection: ChatTextSelectionReference, anchor: FloatingAnchorRect) => void;
+  /**
+   * Reply toggles the answer's reply card. `again` (the button's right-click
+   * menu) opens an empty question on that card instead, as another branch.
+   */
+  onReply?: (selection: ChatTextSelectionReference, anchor: FloatingAnchorRect, again?: boolean) => void;
+  /** Questions already asked as replies to this answer; badged on Reply. */
+  replyCount?: number;
   annotations?: readonly ChatTextAnnotation[];
   onSelection?: (selection: ChatTextSelectionCandidate) => void;
   onOpenAnnotation?: (annotationId: string, anchor: FloatingAnchorRect) => void;
@@ -846,6 +853,7 @@ export function InlineSelectionAnswerPopover({
   }
   const selectionId = selection?.id;
   const sourceMessageId = selection?.sourceMessageId;
+  const wholeMessage = selection?.wholeMessage === true;
 
   useLayoutEffect(() => {
     const element = notificationAnswerRef.current;
@@ -883,13 +891,23 @@ export function InlineSelectionAnswerPopover({
     let lastGeometry = "";
     let lastSourceRect = { left: anchor.left, right: anchor.right, top: anchor.top, bottom: anchor.bottom };
     let parentAnchor: { card: HTMLElement; x: number; y: number; width: number; height: number } | undefined;
+    // A reply to a whole answer paints no mark: its card follows the answer's
+    // own body, preferring the copy shown in an answer card over the transcript.
     const selector = selectionId && sourceMessageId
-      ? `[data-chat-selectable-message="${CSS.escape(sourceMessageId)}"] [data-chat-selection-id="${CSS.escape(selectionId)}"], [data-chat-selection-source="${CSS.escape(sourceMessageId)}"][data-chat-selection-id="${CSS.escape(selectionId)}"]`
+      ? wholeMessage
+        ? `[data-chat-selectable-message="${CSS.escape(sourceMessageId)}"]`
+        : `[data-chat-selectable-message="${CSS.escape(sourceMessageId)}"] [data-chat-selection-id="${CSS.escape(selectionId)}"], [data-chat-selection-source="${CSS.escape(sourceMessageId)}"][data-chat-selection-id="${CSS.escape(selectionId)}"]`
       : null;
-    const source = selector ? document.querySelector(selector) ?? document.querySelector(
+    const findMarks = () => {
+      const found = selector ? Array.from(document.querySelectorAll<HTMLElement>(selector)) : [];
+      if (!wholeMessage) return found;
+      const inCard = found.filter(element => element.closest(".bb-inline-answer"));
+      return (inCard.length ? inCard : found).slice(0, 1);
+    };
+    let marks = findMarks();
+    const source = selector ? marks[0] ?? document.querySelector(
       `[data-chat-selectable-message="${CSS.escape(sourceMessageId!)}"]`,
     ) : null;
-    let marks = selector ? Array.from(document.querySelectorAll<HTMLElement>(selector)) : [];
     let marksDirty = false;
     const markSource = () => marks[0]?.closest("[data-chat-selectable-message], [data-pdf-highlight-host]") ?? source;
     // Body portals escape the terminal, PDF, and Quartz assistant stacking contexts.
@@ -916,7 +934,7 @@ export function InlineSelectionAnswerPopover({
       // Scrolling changes rectangles, not the identity of the marked spans.
       // Searching a math-heavy transcript on every frame dominated popup layout.
       if (selector && (marksDirty || marks.length === 0 || marks.some(mark => !mark.isConnected))) {
-        marks = Array.from(document.querySelectorAll<HTMLElement>(selector));
+        marks = findMarks();
         marksDirty = false;
       }
       const rects = marks.flatMap(mark => Array.from(mark.getClientRects()))
@@ -1078,7 +1096,7 @@ export function InlineSelectionAnswerPopover({
       window.visualViewport?.removeEventListener("scroll", schedule);
       window.dispatchEvent(new Event(INLINE_ANSWER_LAYOUT_EVENT));
     };
-  }, [anchor, selectionId, sourceMessageId, notificationSelectionId, embedded]);
+  }, [anchor, selectionId, sourceMessageId, wholeMessage, notificationSelectionId, embedded]);
 
   // A retry opens a new run, and the square belongs to that run rather than to
   // the answer that was stopped before it. The reset is taken during render
@@ -1161,6 +1179,12 @@ export function InlineSelectionAnswerPopover({
   }
 
   if (typeof document === "undefined") return null;
+  const replyToAnswer = answerMessageId && onReply && answer ? (again: boolean) => {
+    const body = popoverRef.current?.querySelector<HTMLElement>("[data-chat-selectable-message]");
+    if (!body) return;
+    const reply = wholeMessageReply(answerMessageId, answer, "inline");
+    if (reply) onReply(reply, floatingRect(body.getBoundingClientRect()), again);
+  } : undefined;
   const retryControl = !editing && !pending && question ? (
     <button
       type="button"
@@ -1406,12 +1430,9 @@ export function InlineSelectionAnswerPopover({
           conversationId={conversationId}
           messageId={starMessageId}
           canStar={canStar}
-          onReply={answerMessageId && onReply ? () => {
-            const body = popoverRef.current?.querySelector<HTMLElement>("[data-chat-selectable-message]");
-            if (!body) return;
-            const reply = wholeMessageReply(answerMessageId, answer, "inline");
-            if (reply) onReply(reply, floatingRect(body.getBoundingClientRect()));
-          } : undefined}
+          onReply={replyToAnswer ? () => replyToAnswer(false) : undefined}
+          onReplyAgain={replyToAnswer ? () => replyToAnswer(true) : undefined}
+          replyCount={replyCount}
         >
           <AssistantMessageActions
             content={answer}

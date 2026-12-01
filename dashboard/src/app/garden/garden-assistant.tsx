@@ -932,7 +932,8 @@ export default function GardenAssistant({
     onSelection: textSelection.receiveSelection,
     onOpenAnnotation: textSelection.openAnnotation,
     onReply: textSelection.replyToAnswer,
-  }), [messages, inlineAnswerMessageIds, starConversationId, canStar, temporaryChat, textSelection.annotations, textSelection.receiveSelection, textSelection.openAnnotation, textSelection.replyToAnswer]);
+    replyCountFor: textSelection.replyCountFor,
+  }), [messages, inlineAnswerMessageIds, starConversationId, canStar, temporaryChat, textSelection.annotations, textSelection.receiveSelection, textSelection.openAnnotation, textSelection.replyToAnswer, textSelection.replyCountFor]);
   const stopInlineQuestionRef = useRef(stopInlineQuestion);
   stopInlineQuestionRef.current = stopInlineQuestion;
   useEffect(() => {

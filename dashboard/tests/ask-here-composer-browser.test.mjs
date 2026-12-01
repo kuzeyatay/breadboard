@@ -26,7 +26,7 @@ for (const {surface,pdfChat} of [
     const declarations = new Map();
     let renderAnswer;
     function visit(node) {
-      if (ts.isFunctionDeclaration(node) && ['beginSelectionQuestion', 'replyToInlineAnswer', 'askInlineSelectionAgain', 'messageSelectionSourceId'].includes(node.name?.text)) {
+      if (ts.isFunctionDeclaration(node) && ['beginSelectionQuestion', 'replyThreadFor', 'replyCountFor', 'replyToInlineAnswer', 'askInlineSelectionAgain', 'messageSelectionSourceId'].includes(node.name?.text)) {
         declarations.set(node.name.text, node.getText(tree));
       }
       if (ts.isVariableDeclaration(node) && ['inlineSelectionThreads', 'annotationsByMessage', 'openAnnotation'].includes(node.name.getText(tree))) {
@@ -37,7 +37,7 @@ for (const {surface,pdfChat} of [
       ts.forEachChild(node, visit);
     }
     visit(tree);
-    assert.equal(declarations.size, 7);
+    assert.equal(declarations.size, 9);
     assert.ok(renderAnswer);
     const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
@@ -82,7 +82,7 @@ for (const {surface,pdfChat} of [
         ${declarations.get('openAnnotation')}
         const stopInlineAnswer=()=>{window.mainStops++;},stopInlineQuestion=()=>{};
         const deleteInlineSelection=id=>{setSavedInlineSelections(current=>current.filter(s=>s.id!==id));setOpenInlineAnswers([]);};
-        ${['beginSelectionQuestion','replyToInlineAnswer','askInlineSelectionAgain'].map(name=>declarations.get(name)).join('\n')}
+        ${['beginSelectionQuestion','replyThreadFor','replyCountFor','replyToInlineAnswer','askInlineSelectionAgain'].map(name=>declarations.get(name)).join('\n')}
         window.finish=()=>{if(!${pdfChat})setActiveRun(false);setMessages(current=>current.map(m=>m.pending?{...m,pending:false,content:'The selected passage describes a circuit.'}:m));};
         window.mainActive=activeRun;
         window.startOther=()=>setActiveRun(true);

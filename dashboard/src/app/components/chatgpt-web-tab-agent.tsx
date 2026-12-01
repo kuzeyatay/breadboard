@@ -44,6 +44,8 @@ interface TabRequestRow {
   lane?: string;
   /** ChatGPT voice: lend the page the microphone, or take it back. */
   microphone?: boolean;
+  /** The page sat idle; the shell is to close it rather than open it. */
+  close?: boolean;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -65,9 +67,10 @@ async function relayOnce(
   reset: boolean,
   lane: string | undefined,
   microphone: boolean | undefined,
+  close: boolean,
   cdpPort: { value: number | null },
 ) {
-  const asked = requestChatgptWebTabInDesktop(foreground, reset, lane, microphone);
+  const asked = requestChatgptWebTabInDesktop(foreground, reset, lane, microphone, close);
   const result = asked ? await asked : { ok: false as const, error: "this page has no desktop bridge" };
   if (result.ok) cdpPort.value = result.cdpPort;
   // The shell's `lane` echo goes back as it came: its presence is how ChatMock
@@ -123,6 +126,7 @@ async function relayLoop(signal: AbortSignal): Promise<void> {
         row.reset === true,
         typeof row.lane === "string" && row.lane ? row.lane : undefined,
         typeof row.microphone === "boolean" ? row.microphone : undefined,
+        row.close === true,
         cdpPort,
       );
     }

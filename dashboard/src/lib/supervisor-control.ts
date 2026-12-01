@@ -189,6 +189,7 @@ export type RuntimePublicStage =
   | "working"
   | "generating"
   | "waiting-external"
+  | "waiting-memory"
   | "processing"
   | "persisting"
   | "finalizing"
@@ -199,6 +200,7 @@ const RUNTIME_PUBLIC_STAGES = new Set<RuntimePublicStage>([
   "working",
   "generating",
   "waiting-external",
+  "waiting-memory",
   "processing",
   "persisting",
   "finalizing",
@@ -460,11 +462,11 @@ type RuntimeAttemptFenceJobEventType =
   | "job-running"
   | "job-checkpointing"
   | "job-succeeded"
-  | "job-failed"
   | "job-uncertain";
 
 type RuntimeCurrentFenceJobEventType =
   | "reservation-released"
+  | "job-failed"
   | "cancellation-requested"
   | "job-cancelling"
   | "job-cancelled"
@@ -1113,7 +1115,7 @@ const RUNTIME_JOB_EVENT_RULES = {
     state: "succeeded",
   },
   "job-failed": {
-    fence: "runtime-attempt",
+    fence: "runtime-current",
     payload: "state",
     state: "failed",
   },

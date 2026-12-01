@@ -27,7 +27,8 @@ export interface QuartzAnswerSelection {
   annotations: ReadonlyMap<string, readonly ChatTextAnnotation[]>;
   onSelection: (selection: ChatTextSelectionCandidate) => void;
   onOpenAnnotation: (annotationId: string, anchor: FloatingAnchorRect) => void;
-  onReply?: (selection: ChatTextSelectionReference, anchor: FloatingAnchorRect) => void;
+  onReply?: (selection: ChatTextSelectionReference, anchor: FloatingAnchorRect, again?: boolean) => void;
+  replyCountFor?: (answerMessageId: string | undefined) => number;
 }
 
 const NO_ANNOTATIONS: readonly ChatTextAnnotation[] = [];
@@ -155,6 +156,7 @@ export default function QuartzInlineAnswerPopover({ iframeRef, quartzOrigin, ans
     onSelection={answerSelection?.onSelection}
     onOpenAnnotation={answerSelection?.onOpenAnnotation}
     onReply={answerSelection?.onReply}
+    replyCount={answerSelection?.replyCountFor?.(answerMessageId)}
     key={answer.requestId}
     anchor={answer.anchor}
     notificationSelectionId={answer.requestId}

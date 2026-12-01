@@ -464,7 +464,9 @@ function terminalErrorEvent(
   const error =
     job.state === "resource_exhausted"
       ? resourceExhaustedUploadMessage(resourceExhaustion, parseWithVlm)
-      : failure?.error || job.failureMessage || "Upload failed";
+      : job.failureCode === "SERVICE_DEPENDENCY_UNAVAILABLE"
+        ? "The document reader could not start. Check the local VLM OCR installation, then retry the upload."
+        : failure?.error || job.failureMessage || "Upload failed";
   return {
     type: "error",
     error,
@@ -645,7 +647,21 @@ export function createRuntimeIngestSseResponse(input: {
         while (!disconnected) {
           sendKeepAliveIfIdle();
           await drainReplay();
+          const previousAttempt = job.attempt;
           job = await runtimeControl.inspect(input.authority, input.job.jobId);
+          if (job.attempt !== previousAttempt) {
+            latestCheckpointRevision = 0;
+            failure = null;
+          }
+          if (job.state === "queued" || job.state === "admitted") {
+            const step = job.stage === "waiting-memory"
+              ? "Waiting for memory. Processing will continue automatically when enough is available."
+              : job.state === "queued" ? "Queued for document processing" : "Starting the document reader…";
+            if (step !== latestStep) {
+              latestStep = step;
+              send({ type: "progress", step, elapsedMs: Date.now() - input.startedAt });
+            }
+          }
           if (TERMINAL_JOB_STATES.has(job.state)) {
             // Inspect and replay are separate authenticated reads. Drain once
             // more after the terminal snapshot so an event committed between

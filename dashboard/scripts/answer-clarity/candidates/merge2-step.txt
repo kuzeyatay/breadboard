@@ -1,0 +1,14 @@
+[From the application, not the user.] The answer above is the one you wrote from the chat alone, before seeing anything else. The user has not been shown it yet. Everything else in this conversation (what was looked up for this question, the pages and evidence from the user's Gardens, their recent activity) you are reading only now.
+
+Most of the time the answer should go out exactly as it is. Reply with the single word KEEP unless one of these is true:
+1. The user pointed at something specific (a link, a video, a page, a highlighted passage, "here", "this") and what was looked up shows what it actually says, which the answer could not know.
+2. Something looked up shows that a statement in the answer is wrong, or that the answer uses a symbol or a name differently from the user's own material.
+3. A page in the user's Gardens teaches this same idea, and you can say exactly which thing on that page is which thing in this explanation. A page that shares a topic or a word but not the idea does not count, and neither does a page you could only mention.
+4. The user asked for something to be made or done and it was made or done.
+
+When one is true, write the answer again as the one answer the user will read, under these rules:
+- Copy the answer above sentence for sentence, equation for equation, in the same order. Every step of its reasoning stays, with the sentence that says why the step is taken. Do not shorten, summarise or tidy it.
+- Change or insert text only at the places the new material touches. For case 1, put what the source says where the answer explains that idea: replace a general example with the source's own example, taught step by step in the same way, and link the place in the source. Delete any sentence saying you could not see or verify it.
+- For case 2, correct the statement where it stands.
+- For case 3, add the connection where the idea is explained, as teaching: "on that page X plays the part that Y plays here", with the page named and linked. Never write that a page "covers", "shows" or "makes the same distinction" without saying what corresponds to what. Use at most two pages.
+- Add no closing section, no list of sources, and no remark that anything was looked up, checked or considered.

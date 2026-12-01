@@ -392,6 +392,11 @@ export function removeGardenUploadTask(taskId: string): void {
 export function cancelGardenUploadTask(taskId: string): void {
   const task = tasks.find((candidate) => candidate.id === taskId);
   if (task?.state !== "uploading") return;
+  if (!abortControllers.has(taskId)) {
+    for (const file of task.files) dropQueuedUpload(file);
+    updateTask(taskId, current => ({ ...current, state: "canceled", completedAt: Date.now() }));
+    return;
+  }
   const requestIds = [...(recoveryRequestIds.get(taskId) ?? [])];
   for (const requestId of requestIds) {
     void (async () => {
@@ -546,8 +551,14 @@ function startTask(
     },
   ];
   notify();
-  void runUploadTask(taskId, clusterSlug, files, options, resumingRecoveryIds);
+  startNextGardenUpload(clusterSlug);
   return taskId;
+}
+
+function startNextGardenUpload(clusterSlug: string): void {
+  const next = tasks.find(task => task.clusterSlug === clusterSlug && task.state === "uploading");
+  if (!next || abortControllers.has(next.id)) return;
+  void runUploadTask(next.id, clusterSlug, next.files, next.options, next.resumingRecoveryIds);
 }
 
 async function runUploadTask(
@@ -615,23 +626,6 @@ async function runUploadTask(
       });
     }
   };
-  const deferredRecoveryIds = new Set<string>();
-  let mainLoopFinished = false;
-  const finishTaskWhenSettled = () => {
-    if (!mainLoopFinished || deferredRecoveryIds.size > 0) return;
-    const canceled =
-      canceledTaskIds.has(taskId) || abortController.signal.aborted;
-    updateTask(taskId, (task) => ({
-      ...task,
-      state: canceled ? "canceled" : "done",
-      completedAt: Date.now(),
-    }));
-    abortControllers.delete(taskId);
-    runtimeJobIds.delete(taskId);
-    recoveryRequestIds.delete(taskId);
-    canceledTaskIds.delete(taskId);
-  };
-
   let successCount = 0;
   let duplicateCount = 0;
   let snapshotCount = 0;
@@ -688,8 +682,7 @@ async function runUploadTask(
         }
         return;
       }
-      deferredRecoveryIds.add(requestId);
-      void recoverRuntimeIngest(
+      return recoverRuntimeIngest(
         record,
         (event) => {
           if (event.type === "progress" && typeof event.step === "string") {
@@ -740,10 +733,6 @@ async function runUploadTask(
           if (!taskStatusVisible(clusterSlug, taskId)) {
             sinkToast(clusterSlug, { message: `${file.name}: ${message}` });
           }
-        })
-        .finally(() => {
-          deferredRecoveryIds.delete(requestId);
-          finishTaskWhenSettled();
         });
     };
 
@@ -943,14 +932,14 @@ async function runUploadTask(
           }
         }
       } else {
-        continueRuntimeRecovery();
+        await continueRuntimeRecovery();
       }
     } catch (error) {
       const aborted =
         abortController.signal.aborted ||
         (error instanceof DOMException && error.name === "AbortError");
       if (aborted) break;
-      continueRuntimeRecovery();
+      await continueRuntimeRecovery();
     } finally {
       if (runtimeJobId) {
         runtimeJobIds.get(taskId)?.delete(runtimeJobId);
@@ -1014,6 +1003,12 @@ async function runUploadTask(
     }
   }
 
-  mainLoopFinished = true;
-  finishTaskWhenSettled();
+  updateTask(taskId, (task) => ({
+    ...task, state: canceled ? "canceled" : "done", completedAt: Date.now(),
+  }));
+  abortControllers.delete(taskId);
+  runtimeJobIds.delete(taskId);
+  recoveryRequestIds.delete(taskId);
+  canceledTaskIds.delete(taskId);
+  startNextGardenUpload(clusterSlug);
 }

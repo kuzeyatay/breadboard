@@ -240,6 +240,7 @@ const RUNTIME_JOB_EVENT_MATRIX = [
   ["job-cancelled", { state: "cancelled" }, RUNTIME_ZERO_FENCE],
   ["job-succeeded", { state: "succeeded" }, RUNTIME_ATTEMPT_FENCE],
   ["job-failed", { state: "failed" }, RUNTIME_ATTEMPT_FENCE],
+  ["job-failed", { state: "failed" }, RUNTIME_ZERO_FENCE],
   ["job-resource-exhausted", { state: "resource_exhausted" }, RUNTIME_ZERO_FENCE],
   [
     "job-resource-exhausted",
@@ -1484,7 +1485,9 @@ test("Runtime V2 rejects worker/runtime origin swaps and malformed fence tuples"
     }
 
     for (const [eventType, payload, fence] of RUNTIME_JOB_EVENT_MATRIX) {
-      if (fence !== RUNTIME_ATTEMPT_FENCE) continue;
+      if (fence !== RUNTIME_ATTEMPT_FENCE || RUNTIME_JOB_EVENT_MATRIX.some(
+        ([type, , acceptedFence]) => type === eventType && acceptedFence === RUNTIME_ZERO_FENCE
+      )) continue;
       responseEvent = runtimeJobEvent(eventType, payload, RUNTIME_ZERO_FENCE);
       await assert.rejects(
         replayRuntimeJobEvents(authority, "job_1", 0, 1, harness.env),
@@ -1537,6 +1540,7 @@ test("Runtime V2 snapshots accept only fixed public stages", async () => {
       "working",
       "generating",
       "waiting-external",
+      "waiting-memory",
       "processing",
       "persisting",
       "finalizing",

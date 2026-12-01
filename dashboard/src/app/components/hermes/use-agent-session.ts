@@ -4916,10 +4916,17 @@ export function useAgentSession(
       const activeAssistant = [...messagesRef.current]
         .reverse()
         .find((message) => message.role === "assistant");
-      const assistantContentOffset = activeAssistant?.content.length ?? 0;
+      // A steer never splits the answer. The runtime cancels the response in
+      // flight and answers again from the correction, so the draft on screen
+      // becomes one more progress note and the answer that follows is the
+      // reply to this message. An offset into the old draft would land at an
+      // arbitrary character of that new answer.
+      const assistantContentOffset = 0;
       // Where the steer falls among the progress notes, so the transcript can
-      // show it between the notes in the order things actually happened.
-      const progressNoteIndex = activeAssistant?.progressNotes?.length ?? 0;
+      // show it between the notes in the order things actually happened. The
+      // draft being written counts: it is sealed as the note before this steer.
+      const progressNoteIndex = (activeAssistant?.progressNotes?.length ?? 0)
+        + (activeAssistant?.content.trim() ? 1 : 0);
       setSteerError(null);
       transition("steering");
       // Show the correction in the transcript the moment it is sent, like

@@ -100,3 +100,13 @@ for (const cancel of [false, true]) {
     assert.equal(f.contexts[0].state, 'closed');
   });
 }
+
+test('a chime that has started plays to its end when its card is retired', async () => {
+  const f = fixture();
+  const stop = f.chimeForNotifications(['retired'], () => true);
+  await Promise.resolve();
+  assert.equal(f.notes(), 2);
+  // The card was read or replaced a moment later; the sound is not cut.
+  stop();
+  assert.equal(f.contexts[0].state, 'running');
+});

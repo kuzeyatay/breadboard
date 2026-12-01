@@ -121,6 +121,9 @@ export default function BrowserInlineAnswer() {
     setMenu(null); window.getSelection()?.removeAllRanges();
   };
 
+  const replyTo = (answerMessageId: string | undefined) => answerMessageId
+    ? [...nested.values()].find(item => item.selection.wholeMessage && item.selection.sourceMessageId === answerMessageId)
+    : undefined;
   const cards = [{ id: ROOT, thread: undefined as BrowserInlineNestedThread | undefined }, ...open.map(item => ({ id: item.id, thread: nested.get(item.id)! }))];
   return <InlineArtifactCardsProvider conversationId={content.conversationId ?? null}>
     {cards.map(({ id, thread }, index) => {
@@ -139,7 +142,15 @@ export default function BrowserInlineAnswer() {
         deleteDisabled={!content.ownerReady}
         annotations={shown.answerMessageId ? content.annotations?.[shown.answerMessageId] : undefined}
         onSelection={content.ownerReady ? receiveSelection : undefined} onOpenAnnotation={openAnnotation}
-        onReply={content.canAsk ? (selection, at) => { setDrafts(current => [...current, selection]); openAt(selection.id, selection.sourceMessageId, at); } : undefined}
+        onReply={content.canAsk ? (selection, at, again) => {
+          // One reply card per answer: Reply opens it, or closes it when open.
+          const existing = replyTo(selection.sourceMessageId)?.selection;
+          const openIndex = open.findIndex(item => item.id === existing?.id);
+          if (openIndex >= 0) { if (!again) setStack(open.slice(0, openIndex)); return; }
+          if (!existing) setDrafts(current => [...current, selection]);
+          openAt((existing ?? selection).id, selection.sourceMessageId, at);
+        } : undefined}
+        replyCount={replyTo(shown.answerMessageId)?.question === undefined ? 0 : 1}
         artifacts={<>{shown.artifactMessageId && content.conversationId && <InlineArtifactCards conversationId={content.conversationId} ownerMessageId={shown.artifactMessageId} />}
           {(error || (!thread && content.error)) && <p role="alert" className="mt-2 text-xs text-[var(--danger-hover)]">{error || content.error}</p>}</>}
         onClose={closeFromHere}

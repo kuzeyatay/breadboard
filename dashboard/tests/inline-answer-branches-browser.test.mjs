@@ -10,20 +10,24 @@ import {chromium, expect} from '@playwright/test';
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 // Ask here keeps every question asked on a highlight and switches between the
-// answers like chat branches; replying again to the same answer adds a branch
-// on its whole-answer highlight instead of stacking a second one.
+// answers like chat branches. An answer has one reply card: Reply opens and
+// closes it, and "Reply again" (the button's right-click menu) adds a branch
+// to it instead of stacking a second card.
 for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components/hermes/agent-runtime-panel.tsx']) {
   test(`${surface}: Ask here answers switch like chat branches`, {timeout: 60_000}, async t => {
     const source = readFileSync(path.join(root, 'src/app', surface), 'utf8');
     assert.match(source, /attempts: \[\.\.\.attempts, previous\]/, 'earlier question/answer pairs are kept');
     assert.match(source, /newQuestionRequest=\{openAnswer\.newQuestion\}/);
     const tree = ts.createSourceFile(surface, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    let handler;
+    const handlers = new Map();
     (function visit(node) {
-      if (ts.isFunctionDeclaration(node) && node.name?.text === 'replyToInlineAnswer') handler = node.getText(tree);
+      if (ts.isFunctionDeclaration(node) && ['replyThreadFor', 'replyCountFor', 'replyToInlineAnswer'].includes(node.name?.text)) {
+        handlers.set(node.name.text, node.getText(tree));
+      }
       ts.forEachChild(node, visit);
     })(tree);
-    assert.ok(handler);
+    assert.equal(handlers.size, 3);
+    const handler = [...handlers.values()].join('\n');
     const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
         import React, {useState} from 'react';
@@ -59,6 +63,7 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
                 newQuestionRequest={openAnswer.newQuestion}
                 question={thread.question} answer={thread.answer} answerMessageId={thread.answerMessageId}
                 conversationId='conv' pending={false} onReply={replyToInlineAnswer}
+                replyCount={replyCountFor(thread.answerMessageId)}
                 annotations={savedInlineSelections.filter(s=>s.sourceMessageId===thread.answerMessageId).map(s=>({...s,kind:'answer'}))}
                 onSelection={()=>{}} onOpenAnnotation={()=>{}}
                 onAskAgain={question=>{
@@ -97,15 +102,50 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     };
     const branch = card => card.getByLabel(/^Response branch \d+ of \d+$/);
 
-    // Reply to the whole answer, then reply to it again: same card, a fresh question.
-    await cards.first().getByRole('button', {name: 'Reply to message'}).click();
+    // Reply to the whole answer. Nothing in the answer is highlighted for it.
+    const reply = cards.first().getByRole('button', {name: 'Reply to message'});
+    await expect(reply).toHaveAccessibleName('Reply to message');
+    await reply.click({button: 'right'});
+    await expect(page.getByRole('menuitem', {name: 'Reply again'})).toHaveCount(0);
+    await reply.click();
     await expect(cards).toHaveCount(2);
+    await expect(cards.first().locator('mark')).toHaveCount(0);
     await ask(cards.nth(1), 'First reply');
     await expect(branch(cards.nth(1))).toHaveCount(0);
-    await cards.first().getByRole('button', {name: 'Reply to message'}).click();
+    await expect(cards.first().locator('mark')).toHaveCount(0);
+    await expect(reply).toHaveAccessibleName('Reply to message, 1 reply');
+    await expect(reply.locator('span')).toHaveText('1');
+
+    // Reply closes the open reply, and opens it again with its answer.
+    await reply.click();
+    await expect(cards).toHaveCount(1);
+    await reply.click();
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(1).getByText('Answer to First reply', {exact: true})).toBeVisible();
+    await expect(cards.nth(1).getByRole('textbox')).toHaveCount(0);
+
+    // Reply again, from the right-click menu: same card, a fresh question.
+    await reply.click({button: 'right'});
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem', {name: 'Reply again'})).toHaveCount(0);
+    await expect(cards).toHaveCount(2);
+    await reply.click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Reply again'}).click();
     await expect(cards).toHaveCount(2);
     await ask(cards.nth(1), 'Second reply');
     await expect(branch(cards.nth(1))).toHaveText('2/2');
+    await expect(reply).toHaveAccessibleName('Reply to message, 2 replies');
+    await expect(reply.locator('span')).toHaveText('2');
+
+    // Reply again also works while the reply card is closed.
+    await reply.click();
+    await expect(cards).toHaveCount(1);
+    await reply.click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Reply again'}).click();
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(1).getByRole('textbox', {name: 'Edit question about highlighted text'})).toHaveValue('');
+    await cards.nth(1).getByRole('button', {name: 'Cancel', exact: true}).click();
+    await expect(cards.nth(1).getByText('Answer to Second reply', {exact: true})).toBeVisible();
 
     // Switch back and forth between the two full replies.
     await cards.nth(1).getByRole('button', {name: 'Previous response branch'}).click();

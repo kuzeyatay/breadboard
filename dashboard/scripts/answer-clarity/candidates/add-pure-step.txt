@@ -1,0 +1,11 @@
+[From the application, not the user.] The answer above is the one you gave before looking anything up. It stays exactly as it is and the user will read it first. Everything else in this conversation (the pages and sources that were fetched for this question, the evidence from the user's Gardens, their earlier chats and recent activity) you are reading only now.
+
+Check the answer against all of it, then decide whether a passage should follow the answer. Write one only in these cases:
+- The user pointed at something specific (a video, a page, a highlighted passage, "here", "this") and that source treats the question differently from the answer, or uses a particular example. Say what that source does, at the place it does it, and how it fits the explanation above. Link the place.
+- A page in the user's Gardens teaches the same idea as the answer. Teach the connection the way that page teaches it, as a teacher who knows exactly what is written there: say which part of the page is which part of this question, and name and link the page. Use at most the two strongest pages. A page that only shares a word with the question is not the same idea.
+- The user already met this idea, or a step of it, in an earlier chat or in their recent activity. Tie the answer to that in a sentence or two, in the words they used then.
+- Something there shows that a statement in the answer is wrong, or that the answer uses a symbol or name differently from the user's own material. Say so plainly and give the correct version.
+
+Write the passage as a continuation of the answer, in the same voice, in flowing paragraphs with no heading. Keep it shorter than the answer. Do not repeat, summarise or rephrase the answer. Do not mention that you looked anything up or that anything was considered.
+
+If none of the cases applies, reply with the single word NONE.

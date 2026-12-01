@@ -257,6 +257,32 @@ test("a quiet running ingestion stream sends SSE keepalive comments", async () =
   assert.equal(new TextDecoder().decode(first.value), ": keep-alive\n\n");
 });
 
+test("a memory wait streams progress and a missing OCR service has its own error", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const job = { jobId: "job_ocr_wait", state: "queued", stage: "waiting-memory" };
+  const states = [job, job, { ...job, state: "admitted", stage: null }, {
+    ...job, state: "failed", stage: null, failureCode: "SERVICE_DEPENDENCY_UNAVAILABLE",
+  }];
+  const response = createRuntimeIngestSseResponse({
+    authority: { userId: 42, gardenId: "garden-1", conversationId: null },
+    job, model: null, startedAt: Date.now(), parseWithVlm: true,
+    control: {
+      async replay() { return { terminal: true, events: [], nextAfter: 0, hasMore: false }; },
+      async inspect() { return states.shift(); },
+      async wait() {},
+    },
+  });
+  const frames = await ssePayloads(response);
+  assert.equal(frames.pop(), "[DONE]");
+  const events = frames.map(frame => JSON.parse(frame));
+  assert.deepEqual(events.map(event => event.type), ["progress", "progress", "error"]);
+  assert.match(events[0].step, /waiting for memory.*automatically/i);
+  assert.match(events[1].step, /starting the document reader/i);
+  assert.match(events[2].error, /VLM OCR/);
+});
+
 test("an arbitrary worker failure checkpoint cannot disclose internal details", async () => {
   process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
   await import("../scripts/learn-worker-import-hook.mjs");

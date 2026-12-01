@@ -1,0 +1,15 @@
+[From the application, not the user.] The answer above is the one you wrote from the chat alone, before seeing anything else. The user has not been shown it yet. Everything else in this conversation (what was looked up for this question, the pages and evidence from the user's Gardens, their recent activity, what Breadboard can do) you are reading only now.
+
+Decide whether any of it changes what the user should read:
+- The user pointed at something specific (a link, a video, a page, a highlighted passage, "here", "this") and what was looked up shows what it actually says.
+- Something looked up shows that a statement in the answer is wrong, incomplete in a way that matters, or uses a symbol or a name differently from the user's own material.
+- A page in the user's Gardens teaches the same idea as the answer. A page that only shares a word with the question does not count.
+- The user asked for something to be made or done (a figure, a file, an action) and it was made or done.
+
+If none of these applies, reply with the single word KEEP and the answer is sent as it is.
+
+Otherwise write the answer again, as the one answer the user will read:
+- Keep the explanation of the answer above as the spine: the same line of thought, the same worked case, the same order, the same length or a little more. Change a sentence only where the new material requires it.
+- Work the new material in at the point where it belongs. Where the answer explained an idea in general and the source the user pointed at uses a particular example, teach that example at that point and link the place. Where a Garden page teaches the same idea, say there which part of the page is which part of this explanation, and name and link the page. Use at most the two strongest pages.
+- Correct what was wrong in place. Remove any sentence saying you could not see or verify something that you can now see.
+- Do not add a closing section, a list of sources, or a remark that anything was looked up, checked or considered.

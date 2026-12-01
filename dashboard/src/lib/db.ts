@@ -696,6 +696,12 @@ db.exec(`
     ON hermes_runs(id)
     WHERE json_extract(CASE WHEN json_valid(dispatch_json) THEN dispatch_json END, '$.taskRecovery.pending') = 1;
 
+  -- Goal runs waiting for a provider's usage limit to reset. Same reasoning
+  -- and the same exact-expression rule, shared with resumeUsageLimitedGoals.
+  CREATE INDEX IF NOT EXISTS idx_hermes_runs_goal_usage_limit_wait
+    ON hermes_runs(id)
+    WHERE json_extract(CASE WHEN json_valid(dispatch_json) THEN dispatch_json END, '$.goalUsageLimitWait.pending') = 1;
+
   CREATE TABLE IF NOT EXISTS hermes_steer_requests (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     runtime_session_id INTEGER NOT NULL REFERENCES hermes_runtime_sessions(id) ON DELETE CASCADE,

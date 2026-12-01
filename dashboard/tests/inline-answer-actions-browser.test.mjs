@@ -13,13 +13,16 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
   test(`${surface}: inline answers star and reply to the full formatted answer`, {timeout: 60_000}, async t => {
     const source = readFileSync(path.join(root, 'src/app', surface), 'utf8');
     const tree = ts.createSourceFile(surface, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    let handler;
+    const handlers = new Map();
     function visit(node) {
-      if (ts.isFunctionDeclaration(node) && node.name?.text === 'replyToInlineAnswer') handler = node.getText(tree);
+      if (ts.isFunctionDeclaration(node) && ['replyThreadFor', 'replyToInlineAnswer'].includes(node.name?.text)) {
+        handlers.set(node.name.text, node.getText(tree));
+      }
       ts.forEachChild(node, visit);
     }
     visit(tree);
-    assert.ok(handler);
+    assert.equal(handlers.size, 2);
+    const handler = [...handlers.values()].join('\n');
     const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
         import React, {useState} from 'react';
@@ -93,13 +96,10 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     const editor = cards.nth(1).getByRole('textbox',{name:'Edit question about highlighted text'});
     await expect(editor).toBeFocused();
     await expect(page.getByRole('textbox',{name:'Main composer'})).toHaveValue('Keep my draft');
-    assert.ok(await page.locator('[data-chat-selectable-message="msg_parent"]').evaluate(body => {
-      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.textContent.trim() && !node.parentElement.closest('[data-selection-exclude]') && !node.parentElement.closest('mark')) return false;
-      }
-      return true;
-    }), 'every rendered answer text node, including math, is highlighted');
+    await expect(page.locator('[data-chat-selectable-message="msg_parent"] mark'),
+      'replying to an answer highlights none of it').toHaveCount(0);
+    // The reply card follows the answer it replies to, not a painted mark.
+    await expect(cards.nth(1)).toBeVisible();
     await editor.fill('Explain the whole answer');
     await editor.press('Enter');
     await expect(cards.nth(1).getByText('A nested answer.',{exact:true})).toBeVisible();
@@ -114,7 +114,7 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     await expect(cards.nth(2).getByRole('textbox')).toBeFocused();
     await mount();
     await expect(cards.first().getByRole('button',{name:'Unstar message',exact:true})).toHaveAttribute('aria-pressed','true');
-    await expect(cards.first().locator('[data-chat-selection-kind="answer"]').first()).toBeVisible();
+    await expect(cards.first().locator('mark')).toHaveCount(0);
     await cards.first().getByRole('button',{name:'Unstar message',exact:true}).click();
     await expect(cards.first().getByRole('button',{name:'Star message',exact:true})).toHaveAttribute('aria-pressed','false');
     assert.deepEqual(stars, []);

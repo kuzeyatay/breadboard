@@ -260,7 +260,7 @@ interface DesktopNavigationBridge {
   browserHistoryCommand?: (command: DesktopBrowserHistoryCommand) => Promise<boolean>;
   onBrowserHistoryChanged?: (listener: () => void) => () => void;
   setBrowserRecentSearches?: (ownerKey: string, searches: string[]) => Promise<boolean>;
-  chatgptWebTab?: (request: { foreground: boolean; reset?: boolean; lane?: string; microphone?: boolean }) => Promise<DesktopChatgptWebTabResult>;
+  chatgptWebTab?: (request: { foreground: boolean; reset?: boolean; lane?: string; microphone?: boolean; close?: boolean }) => Promise<DesktopChatgptWebTabResult>;
 }
 
 /**
@@ -276,18 +276,21 @@ export type DesktopChatgptWebTabResult =
  * Ask the shell for the built-in browser tab it lends to ChatMock's
  * "OpenAI (web)" provider. Null where there is no shell, or an older one.
  * `reset` asks for a replacement page, which is how ChatMock recovers from
- * one that has stopped answering DevTools.
+ * one that has stopped answering DevTools. `close` asks for the lane's idle
+ * page to be closed instead; a shell that predates it just hands the page back.
  */
 export function requestChatgptWebTabInDesktop(
   foreground: boolean,
   reset = false,
   lane?: string,
   microphone?: boolean,
+  close = false,
 ): Promise<DesktopChatgptWebTabResult> | null {
   const desktop = bridge();
   if (typeof desktop?.chatgptWebTab !== "function") return null;
   return desktop.chatgptWebTab({
     foreground, reset, ...(lane ? { lane } : {}), ...(microphone === undefined ? {} : { microphone }),
+    ...(close ? { close: true } : {}),
   }).catch((error: unknown) => ({
     ok: false as const,
     error: error instanceof Error ? error.message : String(error),

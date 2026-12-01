@@ -28,9 +28,7 @@ import ChatMarkdown, {
   type ChatTextAnnotation,
 } from "@/app/components/chat-markdown";
 import ChatTimeSeparator from "@/app/components/chat-time-separator";
-import SteeredAssistantResponse, {
-  CourseCorrectionBubble,
-} from "@/app/components/steered-assistant-response";
+import { CourseCorrectionBubble } from "@/app/components/steered-assistant-response";
 import ChatModelChangeSeparator from "@/app/components/chat-model-change-separator";
 import ChatMessageAttachments from "@/app/components/chat-message-attachments";
 import { reusableChatAttachments, visibleChatMessageText } from "@/lib/chat-attachments";
@@ -175,7 +173,6 @@ import { chatTimeSeparatorLabels } from "@/lib/chat-time-separators";
 import {
   interleaveProgressNotes,
   isClarificationAnswerMessage,
-  partitionCourseCorrections,
   type CourseCorrectionBoundary,
 } from "@/lib/steered-response";
 import InlineProgressNotes, { holdAnswer, ThinkingRow, TypeInAnswer } from "./inline-progress-notes";
@@ -2222,19 +2219,33 @@ export default function AgentRuntimePanel({
     window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
   }
 
-  function replyToInlineAnswer(reply: ChatTextSelectionReference, anchor: FloatingAnchorRect) {
-    // Replying again to the same answer asks another question on the one
-    // whole-answer highlight, so its replies switch like chat branches.
-    const existing = [...inlineSelectionThreads.values()].find(thread =>
-      thread.selection.wholeMessage && thread.selection.sourceMessageId === reply.sourceMessageId)?.selection;
-    const selection = existing ?? reply;
+  // An answer keeps one reply card. Its questions switch like chat branches.
+  function replyThreadFor(answerMessageId: string | undefined) {
+    if (!answerMessageId) return undefined;
+    return [...inlineSelectionThreads.values()].find(thread =>
+      thread.selection.wholeMessage && thread.selection.sourceMessageId === answerMessageId);
+  }
+
+  function replyCountFor(answerMessageId: string | undefined) {
+    const thread = replyThreadFor(answerMessageId);
+    return thread ? thread.attempts?.length ?? (thread.question === undefined ? 0 : 1) : 0;
+  }
+
+  function replyToInlineAnswer(reply: ChatTextSelectionReference, anchor: FloatingAnchorRect, again = false) {
+    // Reply opens the answer's reply card, or closes it when it is already
+    // open. "Reply again" asks another question on that same card.
+    const existing = replyThreadFor(reply.sourceMessageId);
+    const selection = existing?.selection ?? reply;
     if (!existing) setSavedInlineSelections((current) => [...current, selection]);
     setSelectionMenu(null);
     setOpenInlineAnswers((current) => {
+      const openIndex = current.findIndex((open) => open.id === selection.id);
+      if (openIndex >= 0 && !again) return current.slice(0, openIndex);
       const parent = current.findIndex((open) =>
         inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
       );
-      return [...current.slice(0, parent + 1), { id: selection.id, anchor, newQuestion: existing ? Date.now() : undefined }];
+      return [...current.slice(0, parent + 1), { id: selection.id, anchor,
+        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined }];
     });
     window.getSelection()?.removeAllRanges();
   }
@@ -2693,9 +2704,10 @@ export default function AgentRuntimePanel({
                       ? message.failed ? "Response failed." : responseInterrupted ? "Response stopped." : ""
                       : "",
                 ].filter(Boolean).join("\n\n"));
-                // A steer sent before any answer text was visible sits above
-                // the whole response, thinking header included; later steers
-                // split the answer at the point they arrived.
+                // Steers sit back to back under the message they followed,
+                // above the whole response, thinking header included. The
+                // runtime answers again from each steer, so the answer below
+                // is the reply to the latest one and is never split by them.
                 const rowCorrections =
                   inlinedCourseCorrections.byAssistantIndex.get(index) ?? [];
                 // With intermediate responses on, progress notes are drawn
@@ -2743,9 +2755,7 @@ export default function AgentRuntimePanel({
                     (liveTimeline.at(-1)?.kind === "correction" ||
                       (!liveTimeline.length && progressLayout.leading.length > 0)),
                 );
-                const { leading: leadingCorrections, inline: inlineCorrections } = progressLayout
-                  ? { leading: progressLayout.leading, inline: [] }
-                  : partitionCourseCorrections(rowCorrections);
+                const leadingCorrections = progressLayout ? progressLayout.leading : rowCorrections;
                 const answerBody = liveDraft ? "" : responseContent;
                 const retryResponse = !activeRun && !conversationLocked && !disabled
                   ? onRetryMessage && (message.interrupted || message.failed || index === lastAssistantIndex)
@@ -4194,26 +4204,16 @@ export default function AgentRuntimePanel({
                           </form>
                         ) : (
                           <ReplyText>
-                            {answerBody || inlineCorrections.length > 0 ? (
-                              <TypeInAnswer id={heldAnswerKey} content={answerBody}>{(typedAnswer) =>
-                                inlineCorrections.length > 0 ? (
-                                  <SteeredAssistantResponse
-                                    content={typedAnswer}
-                                    corrections={inlineCorrections}
-                                    sourceMessageId={messageSelectionSourceId(message, index)}
-                                    annotations={annotationsByMessage.get(messageSelectionSourceId(message, index)) ?? []}
-                                    onSelection={receiveTextSelection}
-                                    onOpenAnnotation={openAnnotation}
-                                  />
-                                ) : (
-                                  <SelectableAssistantMarkdown
-                                    content={typedAnswer}
-                                    sourceMessageId={messageSelectionSourceId(message, index)}
-                                    annotations={annotationsByMessage.get(messageSelectionSourceId(message, index)) ?? []}
-                                    onSelection={receiveTextSelection}
-                                    onOpenAnnotation={openAnnotation}
-                                  />
-                                )}
+                            {answerBody ? (
+                              <TypeInAnswer id={heldAnswerKey} content={answerBody}>{(typedAnswer) => (
+                                <SelectableAssistantMarkdown
+                                  content={typedAnswer}
+                                  sourceMessageId={messageSelectionSourceId(message, index)}
+                                  annotations={annotationsByMessage.get(messageSelectionSourceId(message, index)) ?? []}
+                                  onSelection={receiveTextSelection}
+                                  onOpenAnnotation={openAnnotation}
+                                />
+                              )}
                               </TypeInAnswer>
                             ) : null}
                           </ReplyText>
@@ -4423,6 +4423,7 @@ export default function AgentRuntimePanel({
             canStar={(!temporaryChat || sideChat) && surface !== "quartz_ai"}
             persistDraft={!temporaryChat || sideChat}
             onReply={onAskSelection && !thread.pending && !conversationLocked && !source?.loading && !source?.error ? replyToInlineAnswer : undefined}
+            replyCount={replyCountFor(thread.answerMessageId)}
             annotations={
               thread.answerMessageId
                 ? annotationsByMessage.get(thread.answerMessageId)

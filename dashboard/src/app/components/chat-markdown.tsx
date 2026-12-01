@@ -496,6 +496,9 @@ const annotationBlockContainers = new Set([
 function rehypeTextAnnotations(annotations: readonly ChatTextAnnotation[]) {
   const valid = [...annotations].filter(
     (annotation) =>
+      // A reply to a whole answer belongs to the answer's Reply button. It
+      // paints nothing, so the passages marked inside the answer stay visible.
+      !annotation.wholeMessage &&
       Number.isSafeInteger(annotation.start) &&
       Number.isSafeInteger(annotation.end) &&
       annotation.start >= 0 &&
@@ -506,9 +509,6 @@ function rehypeTextAnnotations(annotations: readonly ChatTextAnnotation[]) {
     const text = annotationPlainText(tree);
     const sorted = valid
       .flatMap((annotation) => {
-        // Reply quotes the original Markdown, while highlights use rendered
-        // text offsets. The whole-message marker covers that entire text map.
-        if (annotation.wholeMessage) return [{ ...annotation, start: 0, end: text.length }];
         if (!annotation.quote) return [annotation];
         const span = resolveChatTextSelectionAnchor(text, {
           start: annotation.start,

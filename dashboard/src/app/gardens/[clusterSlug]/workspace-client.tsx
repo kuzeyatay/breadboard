@@ -6387,19 +6387,33 @@ export default function WorkspaceClient({
     window.setTimeout(() => textareaRef.current?.focus(), 0);
   }, []);
 
-  function replyToInlineAnswer(reply: ChatTextSelectionReference, anchor: FloatingAnchorRect) {
-    // Replying again to the same answer asks another question on the one
-    // whole-answer highlight, so its replies switch like chat branches.
-    const existing = [...inlineSelectionThreads.values()].find(thread =>
-      thread.selection.wholeMessage && thread.selection.sourceMessageId === reply.sourceMessageId)?.selection;
-    const selection = existing ?? reply;
+  // An answer keeps one reply card. Its questions switch like chat branches.
+  function replyThreadFor(answerMessageId: string | undefined) {
+    if (!answerMessageId) return undefined;
+    return [...inlineSelectionThreads.values()].find(thread =>
+      thread.selection.wholeMessage && thread.selection.sourceMessageId === answerMessageId);
+  }
+
+  function replyCountFor(answerMessageId: string | undefined) {
+    const thread = replyThreadFor(answerMessageId);
+    return thread ? thread.attempts?.length ?? (thread.question === undefined ? 0 : 1) : 0;
+  }
+
+  function replyToInlineAnswer(reply: ChatTextSelectionReference, anchor: FloatingAnchorRect, again = false) {
+    // Reply opens the answer's reply card, or closes it when it is already
+    // open. "Reply again" asks another question on that same card.
+    const existing = replyThreadFor(reply.sourceMessageId);
+    const selection = existing?.selection ?? reply;
     if (!existing) setSavedInlineSelections((current) => [...current, selection]);
     setSelectionMenu(null);
     setOpenInlineAnswers((current) => {
+      const openIndex = current.findIndex((open) => open.id === selection.id);
+      if (openIndex >= 0 && !again) return current.slice(0, openIndex);
       const parent = current.findIndex((open) =>
         inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
       );
-      return [...current.slice(0, parent + 1), { id: selection.id, anchor, newQuestion: existing ? Date.now() : undefined }];
+      return [...current.slice(0, parent + 1), { id: selection.id, anchor,
+        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined }];
     });
     window.getSelection()?.removeAllRanges();
   }
@@ -18391,7 +18405,7 @@ if (careerOpsAgent) {
                                   ? error || "Upload failed"
                                   : status === "uploading"
                                     ? step || "Uploading…"
-                                    : "Waiting to upload…"}
+                                    : "Queued for upload"}
                             </span>
                           </span>
                         </button>
@@ -19697,6 +19711,7 @@ if (careerOpsAgent) {
                 canStar={!temporaryChat}
                 persistDraft={!temporaryChat}
                 onReply={canAskSelection && !chatContentLoading ? replyToInlineAnswer : undefined}
+                replyCount={replyCountFor(thread.answerMessageId)}
                 annotations={
                   thread.answerMessageId
                     ? annotationsByMessage.get(thread.answerMessageId)
@@ -20965,6 +20980,9 @@ onClearCareerOps={() => {
                             </span>
                             {status === "uploading" && (
                               <Spinner className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                            )}
+                            {status === "pending" && modalIsUploading && (
+                              <span className="shrink-0 text-[11px] text-gray-400">Queued</span>
                             )}
                             {status === "done" && (
                               <svg
