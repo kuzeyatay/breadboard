@@ -528,9 +528,31 @@ export function overlappingSvgLabels(program: string): string[] {
  * that breaks one goes back to the model once and is not shown if it still
  * does.
  */
+/**
+ * Large shapes filled with the ink colour. In this kit "info" is the ink
+ * colour too, so a box the builder fills with "info" for a light tint comes
+ * out as a solid dark block and the labels drawn inside it cannot be read
+ * (seen in the app: a refrigerator drawn as a black box with "Inside the
+ * fridge" black on black).
+ */
+export function darkFilledShapes(program: string): string[] {
+  const number = String.raw`(-?\d+(?:\.\d+)?)`;
+  const rect = new RegExp(String.raw`Rect\(\s*` + [number, number, number, number].join(String.raw`\s*,\s*`) + String.raw`\s*,\s*"(ink|info)"`, "g");
+  const problems: string[] = [];
+  for (const match of program.matchAll(rect)) {
+    const [width, height] = [Number(match[3]), Number(match[4])];
+    // A marker or a bar may be solid; a region big enough to hold a label may not.
+    if (width >= 40 && height >= 24) {
+      problems.push(`Rect(${match[1]}, ${match[2]}, ${match[3]}, ${match[4]}, "${match[5]}") is a large shape filled with the ink colour ("info" is ink too): it is a solid dark block and hides the labels inside it. Fill it with "surface" or leave it unfilled with a stroke.`);
+    }
+  }
+  return problems.slice(0, 3);
+}
+
 export function viewProblems(program: string, allowedUrls: string[]): string[] {
   const problems: string[] = [];
   problems.push(...overlappingSvgLabels(program));
+  problems.push(...darkFilledShapes(program));
   const searches = [...program.matchAll(SEARCH_IMAGE)].map((match) => match[1]);
   const images = [...program.matchAll(URL_IMAGE)].map((match) => match[1]);
   const draws = /\b(?:Svg|Plot)\(/.test(program);

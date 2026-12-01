@@ -285,3 +285,16 @@ test("every view is written by the main model unless the fallback is asked for",
     delete process.env.BREADBOARD_VIEW_BUILD_MODEL;
   }
 });
+
+test("a large shape filled with ink is sent back: it hides the labels inside it", () => {
+  // As drawn in the app: the fridge cabinet, filled with "info", which is the ink colour.
+  const cabinet = 'cabinet = Rect(6, 21, 112, 91, "info", "chart1", 1, null, 8)';
+  assert.equal(answers.darkFilledShapes(cabinet).length, 1);
+  assert.match(answers.viewProblems(`root = Col([d])
+${cabinet}
+d = Svg([cabinet], "0 0 240 188", "x")`, []).join(" "), /solid dark block/);
+  // A light fill, an unfilled outline, and a small solid marker are fine.
+  for (const fine of ['Rect(6, 21, 112, 91, "surface", "chart1")', 'Rect(6, 21, 112, 91, null, "ink", 2)', 'Rect(10, 10, 12, 12, "ink")']) {
+    assert.deepEqual(answers.darkFilledShapes(fine), [], fine);
+  }
+});
