@@ -51,6 +51,7 @@ let reviewAnswer = PASSED;
 process.env.BREADBOARD_VIEW_UNASKED_CHECK = "both";
 // What the second, independent reader says about a view nobody asked for.
 let readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
+let failNextWith502 = null;
 const calls = [];
 const routeInputs = [];
 const viewInputs = [];
@@ -62,6 +63,8 @@ const server = http.createServer((request, response) => {
     const system = payload.messages?.[0]?.content ?? "";
     const asked = payload.messages?.[1]?.content ?? "";
     const kind = system.startsWith("You decide whether") ? "route" : system.startsWith("You choose which found pictures") ? "select" : system.startsWith("You grade a companion") ? "reader" : system.includes("Breadboard gadget") ? "gadget" : asked.includes("PROGRAM TO CHECK") ? "review" : "view";
+    // One gateway hiccup, when a test asks for it: the call is answered 502 once.
+    if (failNextWith502 === kind) { failNextWith502 = null; response.writeHead(502); response.end("bad gateway"); return; }
     calls.push(kind);
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
@@ -719,4 +722,16 @@ test("an asked-for view the review passed is rebuilt once when an independent re
   } finally {
     readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
   }
+});
+
+test("one 502 from the gateway does not lose the view", async () => {
+  routeAnswer = VIEW;
+  failNextWith502 = "view";
+  const asked = turn("show me how a 2200 and a 3200 loan compare over seventeen years");
+  store.completeAssistantMessage({
+    conversationId: asked.conversation.id, clientMessageId: asked.clientMessageId,
+    content: "A 2200 loan costs less in total than a 3200 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
+  });
+  await until(() => progress(asked)?.status === "ready", "shown after the retry");
+  assert.equal(failNextWith502, null, "the failed call happened");
 });

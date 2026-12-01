@@ -178,7 +178,7 @@ async function complete(input: {
   timer.unref?.();
   try {
     const base = normalizeChatmockBaseUrl(localChatmockBaseUrl()) ?? localChatmockBaseUrl();
-    const response = await fetch(`${base}/chat/completions`, {
+    const send = () => fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY || "local"}` },
       body: JSON.stringify({
@@ -189,6 +189,14 @@ async function complete(input: {
       }),
       signal: controller.signal,
     });
+    let response = await send();
+    // The provider's gateway now and then answers 502/503/504 for a single
+    // call (seen in the app: a view lost to one http_502). Nothing has been
+    // sent on yet at this point, so the call is simply made once more.
+    if ([502, 503, 504].includes(response.status)) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      response = await send();
+    }
     if (!response.ok) throw new Error(`http_${response.status}`);
     const type = response.headers.get("content-type") ?? "";
     if (!input.onDelta || !type.includes("text/event-stream") || !response.body) {
