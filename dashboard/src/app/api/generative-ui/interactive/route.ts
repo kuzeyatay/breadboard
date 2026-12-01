@@ -76,6 +76,7 @@ export async function GET(request: Request) {
       status,
       ...(kind ? { kind } : {}),
       ...(status === "generating" && live?.partial ? { partial: live.partial } : {}),
+      ...(live?.quiet && (status === "generating" || status === "waiting") ? { quiet: true } : {}),
       ...(resource ? { resource } : {}),
       ...(artifactId ? { artifactId } : {}),
       ...(artifact ? { artifact } : {}),

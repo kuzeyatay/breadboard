@@ -9,6 +9,8 @@ export interface InteractiveAnswerSnapshot {
   status: "routing" | "waiting" | "generating" | "ready" | "none" | "failed" | "unknown";
   kind?: "view" | "gadget" | "photos";
   partial?: string;
+  /** Being built, but it may still be withheld: the status line works, the answer shows no card. */
+  quiet?: boolean;
   resource?: OpenUiAnswerResource;
   artifactId?: string;
   artifact?: PresentedArtifact;

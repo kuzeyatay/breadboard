@@ -56,3 +56,16 @@ test("a companion that was not announced does not hold the thinking row open", (
   assert.equal(flow.interactiveAnswerActivity({ status: "waiting" }, true, at), null);
   assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "view" }, true, at)?.label, "Building an interactive view");
 });
+
+test("a view that may still be withheld keeps the status line working and shows no card", async () => {
+  const { interactiveAnswerActivity } = await import("../src/lib/generative-ui/turn-flow.ts");
+  const building = { status: "generating", kind: "view", quiet: true };
+  // The answer is in, the view is not: the row says so instead of collapsing to "Thought".
+  assert.equal(interactiveAnswerActivity(building, true, "2026-12-01T07:00:00.000Z")?.label, "Building an interactive view");
+  // Withheld or shown, the row is released.
+  assert.equal(interactiveAnswerActivity({ status: "none" }, true, undefined), null);
+  assert.equal(interactiveAnswerActivity({ status: "ready", kind: "view" }, true, undefined), null);
+  // The card itself is decided by the watcher: it reads the same flag.
+  const watcher = (await import("node:fs")).readFileSync(new URL("../src/app/components/hermes/interactive-answer-watcher.tsx", import.meta.url), "utf8");
+  assert.match(watcher, /!snapshot\.quiet &&/);
+});

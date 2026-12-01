@@ -197,6 +197,8 @@ export function InteractiveAnswerContent({
   if (
     answerDone &&
     snapshot.kind &&
+    // A view that may still be withheld gets no card: one that appears and then vanishes is worse than none.
+    !snapshot.quiet &&
     (snapshot.status === "waiting" || snapshot.status === "generating")
   ) {
     return <CompanionPlaceholder kind={snapshot.kind} />;

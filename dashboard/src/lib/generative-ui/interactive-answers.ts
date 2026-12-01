@@ -72,6 +72,14 @@ export interface InteractiveProgress {
   kind?: InteractiveKind;
   /** The program streamed so far (views only). */
   partial?: string;
+  /**
+   * A view is being built but may still be withheld by its checks: the chat
+   * keeps the turn's status line working ("Building an interactive view")
+   * and shows no card in the answer. The user, 2026-12-01: a card must never
+   * appear and then vanish into nothing, and the answer must not look
+   * finished while a view is still being built.
+   */
+  quiet?: boolean;
   resourceId?: string;
   artifactId?: string;
   reason?: string;
@@ -766,7 +774,7 @@ export async function generateView(input: {
       // The draft is not shown while it is written: it has not been checked
       // yet, and a picture that flashes up wrong and is then replaced is the
       // confusion the review exists to prevent. The placeholder holds its place.
-      onDelta: () => { if (!input.superseded?.()) setProgress(input.key, input.announce === false ? { status: "generating" } : { status: "generating", kind: "view" }); },
+      onDelta: () => { if (!input.superseded?.()) setProgress(input.key, input.announce === false ? { status: "generating", kind: "view", quiet: true } : { status: "generating", kind: "view" }); },
     });
     input.onStep?.("built");
     const program = extractProgram(raw);
@@ -1317,7 +1325,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   } catch {
     // Sources are a nicety for the brief, never a reason to stop.
   }
-  setProgress(key, drawnFallback || !announce ? { status: "generating" } : { status: "generating", kind: "view", partial: "" });
+  // No card unless the view was asked for; the status line works either way.
+  setProgress(key, drawnFallback || !announce ? { status: "generating", kind: "view", quiet: true } : { status: "generating", kind: "view", partial: "" });
   try {
     const brief = briefFor(transcript, question, message.content, sources, decision);
     const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
