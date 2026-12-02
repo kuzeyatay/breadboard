@@ -14,9 +14,14 @@ on:
         description: Older release installed first (empty skips the upgrade check)
         required: false
         default: v0.1.15-prebeta
+      artifact_run_id:
+        description: Instead of a release, verify the installer built by this desktop.yml run (before publishing)
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   installed:
@@ -37,7 +42,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force D:\smoke\new, D:\smoke\old | Out-Null
-          gh release download '${{ inputs.release_tag }}' --pattern 'Breadboard-Setup-*-x64.exe' --dir D:\smoke\new
+          if ('${{ inputs.artifact_run_id }}') {
+            gh run download '${{ inputs.artifact_run_id }}' --name Breadboard-Setup-x64 --dir D:\smoke\new
+          } else {
+            gh release download '${{ inputs.release_tag }}' --pattern 'Breadboard-Setup-*-x64.exe' --dir D:\smoke\new
+          }
           if ('${{ inputs.upgrade_from_tag }}') {
             gh release download '${{ inputs.upgrade_from_tag }}' --pattern 'Breadboard-Setup-*-x64.exe' --dir D:\smoke\old
           }
@@ -74,7 +83,11 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "upgrade install failed ($($p.ExitCode))" }
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           Write-Host "installed after upgrade: $version"
-          $expected = ('${{ inputs.release_tag }}' -replace '^v','' -replace '-.*$','')
+          $expected = if ('${{ inputs.artifact_run_id }}') {
+            (Split-Path $new -Leaf) -replace '^Breadboard-Setup-','' -replace '-x64\.exe$',''
+          } else {
+            ('${{ inputs.release_tag }}' -replace '^v','' -replace '-.*$','')
+          }
           if (-not $version.StartsWith($expected)) { throw "expected $expected, found $version" }
 
           # Also the plain case: the app closed long ago, setup run again.
