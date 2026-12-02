@@ -54,7 +54,7 @@ function terminalDispatch(workflowSelection, workflowCompletedWork) {
     systemWithProducts: "", productSearch: null, requiredArtifacts: [],
     gardenGrounding: { attempted: false }, geographicGrounding: { required: false }, webGroundingVerdict: { required: false },
     researchPipeline: null, capabilitySelection: {}, carriedDelegations: [],
-    approvalPolicy: { yoloMode: false, interactive: true }, codexDrive: false,
+    approvalPolicy: { yoloMode: false, interactive: true }, codexDrive: false, preflight: { commandBypass: false },
     beginRuntimeRun: (input) => ({ ...input, dispatch_json: JSON.stringify(input.dispatch) }),
   }, "run");
   return { run, decision };
