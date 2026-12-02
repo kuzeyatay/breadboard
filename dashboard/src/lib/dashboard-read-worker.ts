@@ -1,6 +1,16 @@
-import { fork, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { externalRuntimePath as path } from "./external-runtime-path.ts";
+import { externalRuntimeFork as fork } from "./external-runtime-process.ts";
+import { externalRuntimeFilesystem as fs } from "./external-runtime-filesystem.ts";
+
+// Packaged builds stage dashboard/src beside the standalone server as worker-src;
+// development runs the checkout's src. Keep both paths opaque to the tracer.
+function workerEntryPath(entry: string): string {
+  const root = Reflect.apply(process.cwd, process, []) as string;
+  const staged = path.join(root, "worker-src", entry.replace(/^src[\/]/, ""));
+  return fs.existsSync(staged) ? staged : path.join(root, entry);
+}
 
 type Reply<T> = { result: T } | { error: string; code?: string; status?: number };
 
@@ -101,7 +111,7 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
         if (closing) await once(closing, "close", { signal });
         signal.throwIfAborted();
         if (!child?.connected) {
-          child = fork(/* turbopackIgnore: true */ path.join(process.cwd(), entry), [], {
+          child = fork(workerEntryPath(entry), [], {
             execArgv: ["--experimental-strip-types"], serialization: "advanced",
             stdio: ["ignore", "ignore", "inherit", "ipc"],
           });
