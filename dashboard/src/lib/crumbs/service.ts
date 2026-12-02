@@ -1,4 +1,5 @@
 import "server-only";
+import { requestDirectTurnKick } from "./direct-turn-kick.ts";
 
 import db from "@/lib/db";
 import { GLOBAL_MODEL_SENTINEL } from "@/lib/ai-models";
@@ -123,8 +124,8 @@ export function startOrganizationListeners(): void {
     for (const { user_id: userId } of db.prepare("SELECT user_id FROM crumbs_accounts WHERE needs_sign_in=0").all() as Array<{ user_id: number }>) {
       orgListener.start(userId);
       void crumbs.dm.answerPending(userId).catch(() => {});
-      void import("./direct-turns.ts").then(({ kickDirectTurns }) => kickDirectTurns(userId)).catch(() => {});
     }
+    void requestDirectTurnKick().catch(() => {});
   };
   checkDirectMessages();
   let nextCheck = Date.now() + 30_000;
