@@ -66,3 +66,17 @@
 !macro customUnInstallCheckCurrentUser
   ClearErrors
 !macroend
+
+; Uninstall: remove the application files with `rd` on a \\?\ path first.
+; The 7-Zip unpack creates package files whose paths exceed 260 characters,
+; which NSIS's RMDir /r cannot delete; the stock removal left them behind.
+; (Setup never relies on this: close-breadboard.ps1 -Mode replace already
+; removes the previous files the same way before installing.)
+!macro customRemoveFiles
+  StrLen $R0 "$INSTDIR"
+  ${if} $R0 > 3
+    nsExec::Exec `"$SYSDIR\cmd.exe" /d /c rd /s /q "\\?\$INSTDIR"`
+    Pop $R0
+  ${endif}
+  RMDir /r $INSTDIR
+!macroend
