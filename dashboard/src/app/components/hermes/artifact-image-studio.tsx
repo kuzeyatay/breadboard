@@ -273,13 +273,13 @@ export default function ArtifactImageStudio({
                     className={`${fieldClass} mt-1.5 min-h-32 resize-y`}
                     value={prompt}
                     maxLength={4000}
-                    placeholder="A cinematic poster with sapphire and violet light…"
+                    placeholder="A cinematic poster with sapphire and violet light."
                     onChange={(event) => setPrompt(event.target.value)}
                   />
                 </label>
                 <p className="mt-2 text-[10px] leading-4 text-[var(--ink-muted)]">Uses the image provider selected for chat.</p>
                 <button type="button" className={`${primaryButtonClass} mt-4 w-full`} disabled={busy || !prompt.trim()} onClick={() => void generate()}>
-                  {busy ? "Generating…" : "Generate artifact"}
+                  {busy ? "Generating." : "Generate artifact"}
                 </button>
               </>
             ) : null}
@@ -293,7 +293,7 @@ export default function ArtifactImageStudio({
                 </label>
                 {file ? <p className="mt-2 truncate text-xs text-[var(--ink-muted)]">{file.name}</p> : null}
                 <button type="button" className={`${primaryButtonClass} mt-4 w-full`} disabled={busy || !file} onClick={() => { if (file) void submitUpload(file); }}>
-                  {busy ? "Uploading…" : "Upload artifact"}
+                  {busy ? "Uploading." : "Upload artifact"}
                 </button>
               </>
             ) : null}

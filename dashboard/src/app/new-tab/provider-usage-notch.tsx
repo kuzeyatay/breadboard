@@ -130,7 +130,7 @@ function ResetAccounts({ resets, now, onUsed }: { resets: ReturnType<typeof useC
             }}>Use reset</button>
           </span> : <button type="button" className={styles.resetButton} disabled={resets.using !== null}
             aria-label={`Use a reset on ${account.account}`} onClick={() => { setNotice(null); setConfirming(account.key); }}>
-            {busy ? "Using…" : "Use"}
+            {busy ? "Using." : "Use"}
           </button>}
         </div>
       </div>;
@@ -257,7 +257,7 @@ export default function ProviderUsageNotch() {
                     </div>;
                     })}
                   </div>
-                  {!rows.length && <p className={styles.status}>{reading?.loading ? "Reading provider usage…" : reading?.error ?? "No usage reported yet. Send a message to update it."}</p>}
+                  {!rows.length && <p className={styles.status}>{reading?.loading ? "Reading provider usage." : reading?.error ?? "No usage reported yet. Send a message to update it."}</p>}
                   {stale && <p className={styles.status}>Last reading{reading?.data?.captured_at ? ` · ${new Date(reading.data.captured_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}. {reading?.error ?? "Waiting for an updated report."}</p>}
                   {coolingDown && <p className={styles.status}>Retrying automatically after {new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>}
                   {availabilityCopy && <p className={styles.status} data-model-unavailable="true">{availabilityCopy}</p>}
@@ -278,7 +278,7 @@ export default function ProviderUsageNotch() {
           <Popover.Trigger asChild><button type="button" className={styles.provider} aria-label="Provider usage status"><span className={styles.ring}><Activity size={21} aria-hidden="true" /></span><span className={styles.percent}>—</span></button></Popover.Trigger>
           <Popover.Portal><Popover.Content className={styles.card} side="left" sideOffset={20} collisionPadding={12} aria-label="Provider usage status">
             <header className={styles.cardHeader}><h2>Provider Usage</h2></header>
-            <p className={styles.status}>{usage.catalogError ?? (usage.catalogReady ? "No providers with live usage limits are connected. Add a subscription in Settings → Providers." : "Reading your connected providers…")}</p>
+            <p className={styles.status}>{usage.catalogError ?? (usage.catalogReady ? "No providers with live usage limits are connected. Add a subscription in Settings → Providers." : "Reading your connected providers.")}</p>
             {usage.catalogReady && <button type="button" className={styles.retry} onClick={() => void usage.loadCatalog()}>Try again</button>}
           </Popover.Content></Popover.Portal>
         </Popover.Root>}

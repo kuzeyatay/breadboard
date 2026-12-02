@@ -283,6 +283,13 @@ function gardenIdClause(
   };
 }
 
+// Runtime stamps finished_at when it enters any terminal state. Separating the
+// active and terminal ranges lets SQLite use (state, updated_at) for both.
+const runtimeActivityWindow = `(
+  (j.state IN ('queued','admitted','starting','running','checkpointing','cancelling') AND (j.finished_at IS NULL OR j.updated_at >= @since))
+  OR (j.state IN ('cancelled','succeeded','failed','resource_exhausted','interrupted','uncertain') AND j.updated_at >= @since)
+)`;
+
 const readDocumentUploads: Reader = ({ userId, gardens, gardenNames, sinceMillis, runtimeDatabasePath, limit }) => {
   const scope = gardenSlugClause("j.garden_id", gardens);
   const rows = withRuntimeV2Database((runtime) => runtime.prepare(`
@@ -294,10 +301,10 @@ const readDocumentUploads: Reader = ({ userId, gardens, gardenNames, sinceMillis
     FROM runtime_jobs j
     WHERE j.job_type = 'document-ingestion'
       AND j.user_id = ?${scope.sql}
-      AND (j.finished_at IS NULL OR j.updated_at >= ?)
+      AND ${runtimeActivityWindow}
     ORDER BY j.updated_at DESC
     LIMIT ?
-  `).all(userId, ...scope.params, sinceMillis, limit) as Array<{
+  `).all({ since: sinceMillis }, userId, ...scope.params, limit) as Array<{
     job_id: string;
     state: string;
     stage: string | null;
@@ -834,10 +841,10 @@ const readOtherRuntimeJobs: Reader = ({ userId, gardens, gardenNames, sinceMilli
            j.failure_code, j.failure_message
     FROM runtime_jobs j
     WHERE j.user_id = ?${scopeSql}
-      AND (j.finished_at IS NULL OR j.updated_at >= ?)
+      AND ${runtimeActivityWindow}
     ORDER BY j.updated_at DESC
     LIMIT ?
-  `).all(userId, ...(gardens ?? []).map((garden) => garden.slug), sinceMillis, limit * 3) as Array<{
+  `).all({ since: sinceMillis }, userId, ...(gardens ?? []).map((garden) => garden.slug), limit * 3) as Array<{
     job_id: string;
     job_type: string;
     state: string;

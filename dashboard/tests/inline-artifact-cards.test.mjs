@@ -144,7 +144,7 @@ test("artifact cards stay in the owning response lane without card-level downloa
 
 test("in-progress and failed artifacts do not render artifact UI", () => {
   assert.match(agentSession, /kind: "artifact"/);
-  assert.match(agentSession, /`Building \$\{title\}…`/);
+  assert.match(agentSession, /`Building \$\{title\}\.`/);
   assert.match(activityPanel, /item\.kind === "artifact"/);
   assert.match(
     activityPanel,

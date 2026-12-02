@@ -195,7 +195,7 @@ export default function BrowserOperatorPanel({ compact = false }: { compact?: bo
       )}
 
       {loading ? (
-        <p className="mt-10 text-sm text-gray-500">Loading…</p>
+        <p className="mt-10 text-sm text-gray-500">Loading.</p>
       ) : (
         <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
           {agents.map((a) => (
@@ -424,7 +424,7 @@ function ConfigureModal({ agent, onClose, onSaved }: { agent: Agent; onClose: ()
   };
 
   const testConnection = async () => {
-    setTestMsg("Checking…");
+    setTestMsg("Checking.");
     try {
       const h = await api<{ health: AdapterHealth }>("/api/ui-tars/health");
       setTestMsg(h.health.status === "healthy" ? `Runtime healthy (${h.health.runtime ?? "?"})` : "Runtime unavailable");
@@ -442,7 +442,7 @@ function ConfigureModal({ agent, onClose, onSaved }: { agent: Agent; onClose: ()
         <>
           {err && <span className="mr-auto text-xs text-rose-300">{err}</span>}
           <button className={BTN_SECONDARY} onClick={onClose}>Cancel</button>
-          <button className={BTN_PRIMARY} disabled={saving || !cfg.provider.trim()} onClick={save}>{saving ? "Saving…" : "Save"}</button>
+          <button className={BTN_PRIMARY} disabled={saving || !cfg.provider.trim()} onClick={save}>{saving ? "Saving." : "Save"}</button>
         </>
       }
     >
@@ -780,7 +780,7 @@ function RunWorkspace({ agent, onClose }: { agent: Agent; onClose: () => void })
               events={events}
               imageUrl={(screenshotId) => `/api/ui-tars/agents/${agent.id}/runs/${runId}/screenshots/${screenshotId}`}
               alt={controlsDesktop ? "Actual desktop screenshot" : "Browser screenshot"}
-              emptyLabel={terminal ? "No screenshot was captured" : "Waiting for the first screenshot…"}
+              emptyLabel={terminal ? "No screenshot was captured" : "Waiting for the first screenshot."}
             />
             {pending && (
               <div className="neu-surface-raised absolute inset-x-3 bottom-3 rounded-xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-3 shadow-xl">
@@ -806,7 +806,7 @@ function RunWorkspace({ agent, onClose }: { agent: Agent; onClose: () => void })
               aria-live="polite"
               className="flex-1 overflow-auto px-2 py-1.5"
             >
-              {events.length === 0 && <li className="px-2 py-3 text-xs text-[var(--ink-muted)]">No events yet…</li>}
+              {events.length === 0 && <li className="px-2 py-3 text-xs text-[var(--ink-muted)]">No events yet.</li>}
               {events.map((e) => (
                 <li key={e.sequenceNumber} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 border-b border-[var(--line)] px-2 py-1.5 text-[12px] last:border-0">
                   <span className="font-mono text-[10px] font-medium text-[var(--botanical)]">{e.type}</span>

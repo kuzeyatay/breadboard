@@ -2,17 +2,15 @@
 
 // Buzz's app sidebar, built from its own primitives.
 //
-// The structure is upstream's: a pinned header holding search, a primary menu
-// (Inbox / Agents), and the channel sections below it. The menu rows, badges,
-// active states and hover treatments all come from the vendored `sidebar.tsx`,
-// so this file describes what goes in the rail rather than restyling it.
+// The pinned header holds search and Inbox above the channel sections.
+// The vendored `sidebar.tsx` supplies the menu rows, badges and active states.
 //
 // Upstream pins a profile card to the bottom naming the reader. It is left out
 // here: this page is only ever open for the account that is signed in, and the
 // rail was spending its quietest corner telling that account its own name.
 
 import { useSyncExternalStore } from "react";
-import { Bot, Hash, Inbox, Lock, Plus, Search, Settings } from "lucide-react";
+import { Hash, Inbox, Lock, Plus, Search, Settings } from "lucide-react";
 
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { cn } from "@/app/buzz/lib/cn";
@@ -36,7 +34,7 @@ import type { BuzzCommunity, BuzzRoomSummary } from "../types.ts";
 /** The platform does not change while the page is open. */
 const NEVER_CHANGES = () => () => {};
 
-export type RailView = "room" | "inbox" | "agents";
+export type RailView = "room" | "inbox";
 
 export function RoomRail({
   community,
@@ -44,12 +42,11 @@ export function RoomRail({
   activeRoomId,
   view,
   inboxCount,
-  agentCount,
   onSelect,
   onCreateRoom,
   onOpenSettings,
   onSearch,
-  onOpenView,
+  onOpenInbox,
   onOpenWorkspace,
 }: {
   community: BuzzCommunity | null;
@@ -58,13 +55,12 @@ export function RoomRail({
   /** Which of the rail's surfaces the content pane is showing. */
   view: RailView;
   inboxCount: number;
-  agentCount: number;
   onSelect: (publicId: string) => void;
   onCreateRoom: () => void;
   /** The organization's settings: its picture and name. */
   onOpenSettings?: () => void;
   onSearch: () => void;
-  onOpenView: (view: Exclude<RailView, "room">) => void;
+  onOpenInbox: () => void;
   /** Open a Garden shared with this organization in its own workspace screen. */
   onOpenWorkspace: (slug: string) => void;
 }) {
@@ -159,17 +155,13 @@ export function RoomRail({
           </button>
         </div>
 
-        {/* Upstream also carries a "Projects" row here. It is left out rather
-            than drawn dead: this port has no project model behind it, and a
-            row that can never do anything is worse than a row that is not
-            there. Inbox and Agents both open a real cross-room view. */}
         <SidebarMenu className="sidebar-primary-menu px-2 pb-2">
           <SidebarMenuItem>
             <SidebarMenuButton
               className="data-[active=true]:font-normal"
               data-testid="rail-inbox"
               isActive={view === "inbox"}
-              onClick={() => onOpenView("inbox")}
+              onClick={onOpenInbox}
               tooltip="Inbox"
               type="button"
             >
@@ -178,24 +170,6 @@ export function RoomRail({
               {inboxCount > 0 ? (
                 <span className="ml-auto shrink-0 rounded-full bg-primary px-1.5 text-badge font-semibold leading-4 text-primary-foreground">
                   {inboxCount > 99 ? "99+" : inboxCount}
-                </span>
-              ) : null}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              className="data-[active=true]:font-normal"
-              data-testid="rail-agents"
-              isActive={view === "agents"}
-              onClick={() => onOpenView("agents")}
-              tooltip="Agents"
-              type="button"
-            >
-              <Bot className="h-4 w-4" />
-              <SidebarMenuLabel>Agents</SidebarMenuLabel>
-              {agentCount > 0 ? (
-                <span className="ml-auto shrink-0 text-2xs tabular-nums text-sidebar-foreground/50">
-                  {agentCount}
                 </span>
               ) : null}
             </SidebarMenuButton>

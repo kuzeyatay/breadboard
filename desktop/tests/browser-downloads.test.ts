@@ -17,10 +17,11 @@ function fixture() {
   const files = { openPath: async (file: string) => { opened.push(file); return ""; }, showItemInFolder: (file: string) => { shown.push(file); } };
   const store = new BrowserDownloads(dir, files);
   store.attach(session as Session);
-  function download(filename = "example.txt") {
+  function download(filename = "example.txt", mimeType = "application/octet-stream") {
     const item = Object.assign(new EventEmitter(), {
       bytes: 0,
       getFilename: () => filename,
+      getMimeType: () => mimeType,
       getURL: () => "https://example.com/file",
       getSavePath: () => path.join(dir, filename),
       getReceivedBytes: () => item.bytes,
@@ -82,6 +83,34 @@ test("download actions use recorded files and clearing history keeps files and a
     assert.equal(f.store.snapshot().items[0]!.state, "cancelled");
     await f.store.command({ type: "remove", id: active });
     assert.deepEqual(new BrowserDownloads(f.dir, f.files).snapshot().items, []);
+  } finally { f.cleanup(); }
+});
+
+test("PDF opens use the saved copy after restart and reader errors stay in Downloads", async () => {
+  const f = fixture();
+  try {
+    for (const [filename, mime] of [["notes.PDF", "application/octet-stream"], ["paper", "application/pdf"]] as const) {
+      const item = f.download(filename, mime);
+      const file = item.getSavePath();
+      const id = f.store.snapshot().items[0]!.id;
+      const opened: string[] = [];
+      const openPdf = async (target: string) => { opened.push(target); return true; };
+      fs.writeFileSync(file, "%PDF-1.7");
+      assert.equal((await f.store.command({ type: "open", id }, openPdf)).ok, false);
+      item.emit("done", {}, "completed");
+      const restored = new BrowserDownloads(f.dir, f.files);
+      assert.deepEqual(await restored.command({ type: "open", id }, openPdf), { ok: true });
+      assert.deepEqual(opened, [file]);
+      const failure = await restored.command({ type: "open", id }, async () => { throw new Error("offline"); });
+      assert.equal(failure.ok, false);
+      assert.match(failure.error!, /open this PDF in Breadboard/);
+      await restored.command({ type: "show", id }, openPdf);
+      assert.equal(f.shown.at(-1), file);
+      fs.unlinkSync(file);
+      assert.match((await restored.command({ type: "open", id }, openPdf)).error!, /moved or deleted/);
+      assert.deepEqual(opened, [file]);
+    }
+    assert.deepEqual(f.opened, []);
   } finally { f.cleanup(); }
 });
 

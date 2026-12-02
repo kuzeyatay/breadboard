@@ -298,6 +298,8 @@ export interface BrowserBookmark {
 export interface BrowserDownload {
   id: string;
   filename: string;
+  /** PDF reported by Chromium or saved by Breadboard, even if renamed. */
+  isPdf?: boolean;
   url: string;
   savePath: string;
   startedAt: number;
@@ -525,6 +527,7 @@ type TabsAction =
   | { type: "voice-overlay"; open: boolean }
   | { type: "voice-open"; conversationKey?: string }
   | BrowserPreferenceCommand
+  | { type: "browser-toggle-rail" }
   | { type: "browser-translate"; language: string }
   | { type: "browser-translation-menu" }
   | { type: "browser-translation-restore" }
@@ -556,6 +559,7 @@ type TabsAction =
   | { type: "browser-agent"; runId: string; url?: string }
   | { type: "browser-agent-close"; runId: string }
   | { type: "browser-navigate"; input: string }
+  | { type: "browser-google-attachment"; query?: string }
   | { type: "browser-stop" }
   | { type: "browser-menu"; x: number; y: number; profileLabel: string }
   | { type: "browser-open-settings" }
@@ -704,6 +708,9 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
       );
     case "browser-navigate":
       return typeof command.input === "string" && command.input.length <= 8_192;
+    case "browser-google-attachment":
+      return (command.query === undefined || (typeof command.query === "string" && command.query.length <= 8_192)) &&
+        command.path === undefined && command.filePath === undefined && command.files === undefined;
     case "browser-menu":
       return typeof command.profileLabel === "string" && command.profileLabel.length <= 320 &&
         [command.x, command.y].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 20_000);
@@ -743,6 +750,7 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
     case "browser-organization": return typeof command.open === "boolean" && (command.width === undefined || (typeof command.width === "number" && Number.isFinite(command.width)));
     case "browser-organization-enabled": return typeof command.enabled === "boolean";
     case "browser-rail-hidden": return typeof command.hidden === "boolean";
+    case "browser-toggle-rail": return true;
     case "browser-ai-flags": return (command.site === null || (typeof command.site === "string" && /^[a-z0-9.-]{1,253}$/.test(command.site))) && (command.level === null || command.level === "yellow" || command.level === "red");
     case "browser-ai-flag-confirm": return typeof command.site === "string" && /^[a-z0-9.-]{1,253}$/.test(command.site);
     case "browser-organization-selection": return true;

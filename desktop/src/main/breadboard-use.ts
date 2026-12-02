@@ -12,6 +12,7 @@ import { capturePageWithFreshFrame } from "./capture-page";
 import { waitForRevealFrame } from "./first-paint";
 import { ScreenRecordingManager } from "./screen-recording";
 import { openApp } from "./open-app";
+import { atomicWriteFile } from "./runtime-config";
 
 const ROUTES: Record<string, string> = {
   garden: "/garden", dashboard: "/dashboard", home: "/new-tab", settings: "/settings", profile: "/settings",
@@ -36,6 +37,9 @@ export type BreadboardUseArgs = Record<string, unknown> & { action: string };
  * or executable scripts to the model. The receipt is private service state. */
 export class BreadboardUseBridge {
   private server: http.Server | null = null;
+  private opening?: Promise<void>;
+  private retryTimer?: NodeJS.Timeout;
+  private closed = false;
   private token = randomBytes(32).toString("hex");
   private snapshots = new Map<number, { id: string; url: string; expires: number; sessionId: string }>();
   private busy = false;
@@ -53,14 +57,28 @@ export class BreadboardUseBridge {
     release: owner => this.releaseOwner(owner),
   });
 
-  constructor(private options: { tabs: TabManager; dataRoot: string; dashboardUrl: () => string | null; cdpPort?: () => number | null }) {
+  constructor(private options: { tabs: TabManager; dataRoot: string; dashboardUrl: () => string | null; cdpPort?: () => number | null; log?: (line: string) => void }) {
     this.recordings = new ScreenRecordingManager(options.dataRoot, () => this.targets().map(target => ({
       contents: target.contents, prepare: () => this.options.tabs.prepareBreadboardUseInput(target.contents),
     })));
   }
 
-  async start(): Promise<void> {
-    const server = http.createServer((req, res) => void this.handle(req, res));
+  start(): Promise<void> {
+    if (this.opening) return this.opening;
+    if (this.closed || this.server) return Promise.resolve();
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.opening = this.listen().catch(async error => {
+      await this.disconnect();
+      this.retryLater(error);
+    }).finally(() => { this.opening = undefined; });
+    return this.opening;
+  }
+
+  private async listen(): Promise<void> {
+    const server = http.createServer((req, res) => {
+      void this.handle(req, res).catch(() => res.destroy());
+    });
     server.requestTimeout = 15_000;
     server.headersTimeout = 15_000;
     await new Promise<void>((resolve, reject) => {
@@ -69,37 +87,66 @@ export class BreadboardUseBridge {
     });
     this.server = server;
     server.unref();
-    fs.mkdirSync(this.options.dataRoot, { recursive: true });
-    fs.writeFileSync(this.receiptPath, JSON.stringify({
+    server.on("error", error => {
+      if (this.server !== server) return;
+      void this.disconnect();
+      this.retryLater(error);
+    });
+    if (this.closed) return;
+    this.token = randomBytes(32).toString("hex");
+    atomicWriteFile(this.receiptPath, JSON.stringify({
       protocolVersion: 1, port: (server.address() as AddressInfo).port, token: this.token,
-    }), { mode: 0o600 });
+    }));
     this.cleanup.start();
+  }
+
+  private retryLater(error: unknown): void {
+    if (this.closed || this.retryTimer) return;
+    this.options.log?.(`[desktop] AI tab control unavailable, retrying in 30s: ${error instanceof Error ? error.message : String(error)}`);
+    this.retryTimer = setTimeout(() => { void this.start(); }, 30_000);
+    this.retryTimer.unref();
   }
 
   private get receiptPath() { return path.join(this.options.dataRoot, "breadboard-use.json"); }
 
-  async close(): Promise<void> {
-    this.cleanup.stop();
-    const recordingsStopped = this.recordings.close();
-    this.snapshots.clear();
+  private async disconnect(): Promise<void> {
     const server = this.server;
+    if (!server) return;
     this.server = null;
     try {
-      if (JSON.parse(fs.readFileSync(this.receiptPath, "utf8")).token === this.token) fs.unlinkSync(this.receiptPath);
+      const file = fs.lstatSync(this.receiptPath);
+      if (file.isFile() && file.size <= 4096 && JSON.parse(fs.readFileSync(this.receiptPath, "utf8")).token === this.token) fs.unlinkSync(this.receiptPath);
     } catch { /* An absent receipt is already revoked. */ }
-    if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
-    await recordingsStopped;
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    this.cleanup.stop();
+    this.snapshots.clear();
+    await Promise.all([
+      this.recordings.close(),
+      Promise.resolve(this.opening).then(() => this.disconnect()),
+    ]);
   }
 
   private targets() { return this.options.tabs.breadboardUseTargets(); }
 
-  private releaseOwner(owner: string): void {
+  private async releaseOwner(owner: string): Promise<void> {
     this.releasedRuns.add(owner);
-    void this.recordings.release(owner);
+    const recordingsStopped = this.recordings.release(owner);
     if (this.releasedRuns.size > 1_000) this.releasedRuns.delete(this.releasedRuns.values().next().value!);
-    this.options.tabs.closeAutomationTabs(owner);
-    const liveIds = new Set(this.targets().map(target => target.contents.id));
-    for (const id of this.snapshots.keys()) if (!liveIds.has(id)) this.snapshots.delete(id);
+    try {
+      this.options.tabs.closeAutomationTabs(owner);
+      const liveIds = new Set(this.targets().map(target => target.contents.id));
+      for (const id of this.snapshots.keys()) if (!liveIds.has(id)) this.snapshots.delete(id);
+    } finally {
+      await recordingsStopped;
+    }
   }
 
   private state() {
@@ -149,7 +196,7 @@ export class BreadboardUseBridge {
       return { cdpPort: result.cdpPort, targetId: result.targetId, hidden: true };
     }
     if (args.action === "release_run") {
-      this.releaseOwner(owner);
+      await this.releaseOwner(owner);
       return { released: true };
     }
     if (this.releasedRuns.has(owner)) throw new Error("This task has finished. Start a new task to operate the browser.");

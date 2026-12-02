@@ -100,7 +100,7 @@ if (!python) {
     "installing",
     "Preparing the local speech service in the background. The first setup is a large download.",
   );
-  process.stdout.write("[voicebox] Preparing Voicebox for first use...\n");
+  process.stdout.write("[voicebox] Preparing Voicebox for first use.\n");
   // Setup reports its own steps and download progress into the same file, so
   // stop writing over it until it hands back.
   stopHeartbeat();

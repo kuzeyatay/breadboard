@@ -180,7 +180,7 @@ test("notes attach, persist and reopen garden artifacts; video and whiteboard in
     await frame.getByLabel("Insert content").selectOption("whiteboard");
     assert.match(await draft(), /```penecho\nid: \d+-[a-zA-Z0-9-]+/);
     await frame.locator(".bb-document-toolbar input[type=file]").setInputFiles({ name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.from("video fixture") });
-    await frame.locator('.bb-object-content').filter({hasText:"Uploading…"}).waitFor({state:"hidden"});
+    await frame.locator('.bb-object-content').filter({hasText:"Uploading."}).waitFor({state:"hidden"});
     assert.match(await draft(), /!\[Clip\]\(\/demo\/assets\/clip.mp4\)/);
     listFailure = true;
     await attach();

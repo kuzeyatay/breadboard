@@ -1402,6 +1402,8 @@ fn probe_loopback_http_readiness(
     let mut response = Vec::with_capacity(4 * 1024);
     let mut buffer = [0_u8; 4 * 1024];
     let mut body_offset = None;
+    let mut chunked = None;
+    let mut content_length = None;
     loop {
         stream
             .set_read_timeout(Some(remaining_http_probe_time(request_deadline)?))
@@ -1414,14 +1416,12 @@ fn probe_loopback_http_readiness(
             return Err(ServiceReadinessPendingReason::RequestFailed);
         }
         if count == 0 {
-            let Some(offset) = body_offset else {
-                return Err(ServiceReadinessPendingReason::InvalidResponse);
-            };
-            return match expected {
-                None => Ok(()),
-                Some(needle) if contains_bytes(&response[offset..], needle) => Ok(()),
-                Some(_) => Err(ServiceReadinessPendingReason::BodyMismatch),
-            };
+            // A successful match already returned while consuming data.
+            return Err(if body_offset.is_none() || chunked.is_some() {
+                ServiceReadinessPendingReason::InvalidResponse
+            } else {
+                ServiceReadinessPendingReason::BodyMismatch
+            });
         }
         if response.len().saturating_add(count) > MAX_SERVICE_READINESS_RESPONSE_BYTES {
             return Err(ServiceReadinessPendingReason::ResponseTooLarge);
@@ -1434,12 +1434,126 @@ fn probe_loopback_http_readiness(
                 if expected.is_none() {
                     return Ok(());
                 }
+                for header in response[..separator].split(|byte| *byte == b'\n').skip(1) {
+                    let Some(colon) = header.iter().position(|byte| *byte == b':') else {
+                        continue;
+                    };
+                    let name = &header[..colon];
+                    let value = header[colon + 1..].trim_ascii();
+                    if name.eq_ignore_ascii_case(b"Transfer-Encoding") {
+                        if !value.eq_ignore_ascii_case(b"chunked") || chunked.is_some() {
+                            return Err(ServiceReadinessPendingReason::InvalidResponse);
+                        }
+                        chunked = Some(ChunkedReadinessBody::default());
+                    } else if name.eq_ignore_ascii_case(b"Content-Length") {
+                        let length = std::str::from_utf8(value)
+                            .ok()
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .ok_or(ServiceReadinessPendingReason::InvalidResponse)?;
+                        if content_length
+                            .replace(length)
+                            .is_some_and(|prior| prior != length)
+                        {
+                            return Err(ServiceReadinessPendingReason::InvalidResponse);
+                        }
+                    }
+                }
             }
         }
         if let (Some(offset), Some(needle)) = (body_offset, expected) {
-            if contains_bytes(&response[offset..], needle) {
-                return Ok(());
+            let body = &response[offset..];
+            if let Some(chunks) = &mut chunked {
+                if chunks.matches(body, needle)? {
+                    return Ok(());
+                }
+            } else {
+                let payload = content_length
+                    .and_then(|length| body.get(..length))
+                    .unwrap_or(body);
+                let overlap = body
+                    .len()
+                    .saturating_sub(count)
+                    .saturating_sub(needle.len().saturating_sub(1));
+                if payload
+                    .get(overlap..)
+                    .is_some_and(|tail| contains_bytes(tail, needle))
+                {
+                    return Ok(());
+                }
+                if content_length.is_some_and(|length| body.len() >= length) {
+                    return Err(ServiceReadinessPendingReason::BodyMismatch);
+                }
             }
+        }
+    }
+}
+
+// Readiness markers refer to HTTP body bytes. Chunk lengths, extensions and
+// trailers aren't evidence that a service is ready. Both buffers are bounded
+// by MAX_SERVICE_READINESS_RESPONSE_BYTES and each data byte is copied once.
+#[derive(Default)]
+struct ChunkedReadinessBody {
+    offset: usize,
+    remaining: usize,
+    needs_separator: bool,
+    decoded: Vec<u8>,
+}
+
+impl ChunkedReadinessBody {
+    fn matches(
+        &mut self,
+        wire: &[u8],
+        needle: &[u8],
+    ) -> Result<bool, ServiceReadinessPendingReason> {
+        loop {
+            if self.remaining == 0 {
+                if self.needs_separator {
+                    let Some(separator) = wire.get(self.offset..self.offset + 2) else {
+                        return Ok(false);
+                    };
+                    if separator != b"\r\n" {
+                        return Err(ServiceReadinessPendingReason::InvalidResponse);
+                    }
+                    self.offset += 2;
+                    self.needs_separator = false;
+                }
+                let header = &wire[self.offset..];
+                let Some(end) = find_bytes(header, b"\r\n") else {
+                    return Ok(false);
+                };
+                let size = header[..end]
+                    .split(|byte| *byte == b';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_ascii();
+                if size.is_empty() || !size.iter().all(u8::is_ascii_hexdigit) {
+                    return Err(ServiceReadinessPendingReason::InvalidResponse);
+                }
+                self.remaining = std::str::from_utf8(size)
+                    .ok()
+                    .and_then(|v| usize::from_str_radix(v, 16).ok())
+                    .ok_or(ServiceReadinessPendingReason::InvalidResponse)?;
+                if self.remaining == 0 {
+                    return Err(ServiceReadinessPendingReason::BodyMismatch);
+                }
+                self.offset += end + 2;
+            }
+            let count = self.remaining.min(wire.len() - self.offset);
+            if count == 0 {
+                return Ok(false);
+            }
+            let overlap = self
+                .decoded
+                .len()
+                .saturating_sub(needle.len().saturating_sub(1));
+            self.decoded
+                .extend_from_slice(&wire[self.offset..self.offset + count]);
+            if contains_bytes(&self.decoded[overlap..], needle) {
+                return Ok(true);
+            }
+            self.offset += count;
+            self.remaining -= count;
+            self.needs_separator = self.remaining == 0;
         }
     }
 }
@@ -1578,6 +1692,39 @@ mod tests {
             Err(ServiceReadinessPendingReason::BodyMismatch)
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn chunked_readiness_matches_only_response_data_across_chunk_boundaries() {
+        let cases: &[(&[u8], Result<(), ServiceReadinessPendingReason>)] = &[
+            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nre\r\n3\r\nady\r\n0\r\n\r\n", Ok(())),
+            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;hint=ready\r\nno\r\n0\r\nX-Status: ready\r\n\r\n", Err(ServiceReadinessPendingReason::BodyMismatch)),
+            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\ninvalid\r\nready", Err(ServiceReadinessPendingReason::InvalidResponse)),
+            (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nnoready", Err(ServiceReadinessPendingReason::BodyMismatch)),
+        ];
+        for &(reply, ref expected) in cases {
+            let (port, server) = one_response(reply);
+            assert_eq!(
+                &probe_loopback_http_readiness(
+                    port,
+                    &readiness(Some("ready")),
+                    None,
+                    Instant::now() + Duration::from_secs(2)
+                ),
+                expected
+            );
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn incomplete_chunk_headers_separators_and_data_resume_on_the_next_read() {
+        let wire = b"2;ext=v\r\nre\r\n3\r\nady";
+        let mut chunks = ChunkedReadinessBody::default();
+        for end in 0..wire.len() {
+            assert!(!chunks.matches(&wire[..end], b"ready").unwrap());
+        }
+        assert!(chunks.matches(wire, b"ready").unwrap());
     }
 
     #[test]

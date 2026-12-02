@@ -182,10 +182,10 @@ if (!fs.existsSync(corepackCli)) {
 }
 const pnpm = [corepackCli, PINNED_MEM0_BUILD.packageManager];
 
-console.log("Installing the exact frozen mem0-ts dependency graph…");
+console.log("Installing the exact frozen mem0-ts dependency graph.");
 run(process.execPath, [...pnpm, "install", "--frozen-lockfile"], packageDir);
 
-console.log("Building mem0-ts…");
+console.log("Building mem0-ts.");
 run(process.execPath, [...pnpm, "exec", "tsup"], packageDir);
 
 if (!exactBuildReady()) {

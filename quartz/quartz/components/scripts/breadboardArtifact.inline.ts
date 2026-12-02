@@ -71,7 +71,7 @@ const breadboardArtifactEditorHydrate = (event: Event) => {
       clearTimeout(previewTimer)
       previewRequestId = crypto.randomUUID()
       retry.hidden = true
-      status.textContent = "Loading preview…"
+      status.textContent = "Loading preview."
       window.parent.postMessage({ type: "second-brain:preview-markdown-artifact", slug, requestId: previewRequestId, reference }, "*")
       previewTimer = setTimeout(() => {
         previewRequestId = ""

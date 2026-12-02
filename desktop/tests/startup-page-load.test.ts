@@ -88,13 +88,21 @@ test("startup readiness bounds a wedged renderer and releases listeners on failu
 });
 
 test("changing selection cancels readiness without waiting for a pending widget", async () => {
+  const document = Object.assign(new EventTarget(), {
+    documentElement: { hasAttribute: () => true, dataset: { breadboardStartup: "loading" } },
+  });
+  let scheduled = false;
+  const context = vm.createContext({ document, Event, setTimeout: () => { scheduled = true; return 1; },
+    clearTimeout: () => { scheduled = false; } });
   const contents = Object.assign(page("http://localhost/new-tab", false), {
-    mainFrame: { executeJavaScript: () => new Promise(() => {}) },
+    mainFrame: { executeJavaScript: async (code: string) => vm.runInContext(code, context) },
   });
   const controller = new AbortController();
   const pending = waitForStartupPageReady(contents as unknown as WebContents, 10_000, controller.signal);
+  assert.equal(scheduled, true);
   controller.abort();
   assert.equal(await pending, false);
+  assert.equal(scheduled, false);
   assert.deepEqual(contents.eventNames(), []);
 });
 

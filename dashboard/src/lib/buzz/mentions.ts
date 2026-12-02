@@ -7,6 +7,12 @@
 
 import type { BuzzMember } from "./store.ts";
 
+/** Capabilities selected in the composer follow its leading mentions. The runtime reads them at the start of the turn. */
+export function roomCapabilityTokens(body: string): string {
+  const afterMentions = body.replace(/^\s*(?:@[\p{L}\p{M}\p{N}_.-]+\s+)*/u, "");
+  return /^(?:\/[a-z0-9][a-z0-9_.:-]*(?:\s+|$))+/i.exec(afterMentions)?.[0].trim() ?? "";
+}
+
 /**
  * The `@handle` tokens in a message body.
  *

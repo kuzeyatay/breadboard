@@ -9,6 +9,10 @@ import { ApiError } from "@/lib/hermes/route-core.ts";
 import { getHermesUserSettings } from "@/lib/hermes/runtime-store.ts";
 import { resolveConversationRuntime } from "@/lib/hermes/session-service.ts";
 import db from "@/lib/db.ts";
+import { chatEditRecorder } from "@/lib/agent-edits/chat-edit-recorder.ts";
+import { beginCommandEdits } from "@/lib/agent-edits/command-edits.ts";
+import { directoryForWorkspaceKey } from "@/lib/hermes/workspace.ts";
+import { readHermesConfig } from "@/lib/hermes/config.ts";
 import {
   ConversationStoreError,
   ensureConversationForLegacyChatSession,
@@ -77,7 +81,11 @@ export async function POST(request: Request) {
       : currentGoal?.status === "active" ? currentGoal : null;
     const goalStartedAt = new Date().toISOString();
 
+    const record = chatEditRecorder(conversation.id, clientMessageId, session.activeDirectory);
     const run = startRun({
+      recordChange: record,
+      beginCommand: record ? command => beginCommandEdits(command, session.activeDirectory,
+        directoryForWorkspaceKey(readHermesConfig(), session.workspaceKey), [], record) : undefined,
       userId,
       task,
       prompt: withConversationContext(task, conversation, { clientMessageId }),

@@ -1379,7 +1379,7 @@ const showCareerOps =
     }
 
     async function savePrompt() {
-      setDetailMessage("Saving prompt…");
+      setDetailMessage("Saving prompt.");
       try {
         const response = await fetch(
           editingPromptId
@@ -1431,7 +1431,7 @@ const showCareerOps =
 
     async function deleteSavedPrompt(item: CommandHubItem) {
       if (item.isDefault || !item.id.startsWith("user-")) return;
-      setDetailMessage("Deleting prompt…");
+      setDetailMessage("Deleting prompt.");
       try {
         const response = await fetch(
           `/api/hermes/prompts/${encodeURIComponent(item.id)}`,
@@ -3168,7 +3168,7 @@ const showCareerOps =
                     <div className="flex items-center gap-3"><button type="button" onClick={() => setDetail("manage-prompts")} className="text-xs text-[var(--botanical)]">← Back</button><h3 className="font-semibold text-[var(--ink-heading)]">{editingPromptId ? "Edit prompt" : "Create a prompt"}</h3><button type="button" onClick={() => setDetail("manage-prompts")} className="ml-auto text-xs text-[var(--botanical)]">Manage prompts</button></div>
                     <label className="mt-4 block text-xs font-medium">Title<input autoFocus value={promptTitle} onChange={(event) => setPromptTitle(event.target.value)} className="neu-control mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Research synthesis" /></label>
                     <label className="mt-3 block text-xs font-medium">Category<input value={promptCategory} onChange={(event) => setPromptCategory(event.target.value)} className="neu-control mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm" /></label>
-                    <label className="mt-3 block text-xs font-medium">Prompt<textarea value={promptContent} onChange={(event) => setPromptContent(event.target.value)} rows={7} className="mt-1.5 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Describe the reusable instruction…" /></label>
+                    <label className="mt-3 block text-xs font-medium">Prompt<textarea value={promptContent} onChange={(event) => setPromptContent(event.target.value)} rows={7} className="mt-1.5 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Describe the reusable instruction." /></label>
                     <p className="mt-2 text-[11px] text-[var(--ink-muted)]">Choose a saved prompt to edit it before sending.</p>
                     {detailMessage ? <p role="status" className="mt-3 text-xs text-[#8a6f00]">{detailMessage}</p> : null}
                     <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -3329,7 +3329,7 @@ const showCareerOps =
                   </div>
                   <p className="mt-2 text-[10px] text-[var(--ink-muted)]" role="status">
                     {agencyAgentsLoading
-                      ? "Loading Agency agents…"
+                      ? "Loading Agency agents."
                       : agencyAgentsNotice
                         ? agencyAgentsNotice
                         : `${agencyDirectoryItems.length.toLocaleString()} Agency agents in ${agencyDirectoryGroups.length.toLocaleString()} divisions`}

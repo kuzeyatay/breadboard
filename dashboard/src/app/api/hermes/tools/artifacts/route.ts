@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { codeArtifactRecorder } from "@/lib/agent-edits/artifact-edits.ts";
+import { chatEditRecorder } from "@/lib/agent-edits/chat-edit-recorder.ts";
 import { apiErrorResponse, describeError, readJsonBody, requireEnabled, ApiError } from "@/lib/hermes/route-helpers.ts";
 import { capabilityForInternalToolRequest } from "@/lib/hermes/tool-service-auth.ts";
 import { humanizeStoredText } from "@/lib/humanizer/auto-server.ts";
@@ -103,10 +105,13 @@ export async function POST(request: Request) {
     };
     const assistantMessage = dispatch.clientMessageId
       ? db.prepare(`
-          SELECT id FROM conversation_messages
-          WHERE conversation_id = ? AND client_message_id = ? AND role = 'assistant'
-        `).get(session.conversation_id, dispatch.clientMessageId) as { id: number } | undefined
+          SELECT a.id, u.content AS request FROM conversation_messages a
+          LEFT JOIN conversation_messages u ON u.conversation_id=a.conversation_id AND u.client_message_id=a.client_message_id AND u.role='user'
+          WHERE a.conversation_id = ? AND a.client_message_id = ? AND a.role = 'assistant'
+        `).get(session.conversation_id, dispatch.clientMessageId) as { id: number; request: string | null } | undefined
       : undefined;
+    const recordCodeEdit = codeArtifactRecorder(assistantMessage?.request ?? "",
+      chatEditRecorder(session.conversation_id, dispatch.clientMessageId));
     const toolCallId = text(body.toolCallId, 200) ?? null;
 
     const visualizerAction = action.startsWith("interactive_visualizer_");
@@ -342,6 +347,7 @@ export async function POST(request: Request) {
         const kind = artifactKind(args.kind);
         artifact = createArtifact({
             ...shared,
+            recordCodeEdit,
             kind,
             title: requiredText(args.title, "title", 240),
             filename: text(args.filename, 160),
@@ -420,6 +426,7 @@ export async function POST(request: Request) {
             }, { signal: request.signal })
           : updateArtifactContent({
               artifact,
+              recordCodeEdit,
               content: content(args.content),
               mode: action === "artifact_append" ? "append" : action === "artifact_fork" ? "fork" : "replace",
               runId: run.id,

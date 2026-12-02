@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
 import { chromium } from 'playwright';
+import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
 
 test('PDF send, failed response and retry remain stable with a measured chat history', {timeout:60_000}, async t=>{
   const root=path.resolve(import.meta.dirname,'..');
@@ -21,13 +22,14 @@ test('PDF send, failed response and retry remain stable with a measured chat his
       import React,{useRef,useLayoutEffect} from 'react';import {createRoot} from 'react-dom/client';
       import PdfAssistant from '@/app/components/pdf-assistant';
       function App(){const container=useRef(null),canvas=useRef(null);
-        const pdf=useRef({numPages:80,getPage:async()=>({getTextContent:async()=>({items:[{str:'Circular current loop magnetic field'}]})})});
+        const pdfBytes=new Uint8Array([37,80,68,70]);
+        const pdf=useRef({numPages:80,getDownloadInfo:async()=>({length:pdfBytes.length}),getPage:async()=>({getTextContent:async()=>({items:[{str:'Circular current loop magnetic field'}]})})});
         useLayoutEffect(()=>{canvas.current.getContext('2d').fillRect(0,0,600,600)},[]);
         return <><div ref={container} style={{width:600,height:600,overflow:'hidden'}}>
           <div className="page" data-page-number="43" data-loaded="true" style={{width:600,height:600}}>
             <div className="canvasWrapper"><canvas ref={canvas} width={600} height={600}/></div></div></div>
           <PdfAssistant documentKey="pdf:send-test" title="Lecture 7" fileName="lecture7.pdf" pageNumber={43} pageCount={80}
-            loading={false} selectionEnabled={false} containerRef={container} pdfDocumentRef={pdf} getBytes={async()=>new Uint8Array([37,80,68,70])}/>
+            loading={false} selectionEnabled={false} containerRef={container} pdfDocumentRef={pdf} getBytes={async()=>pdfBytes}/>
         </>;
       }createRoot(document.getElementById('root')).render(<App/>);
     `},plugins:[{name:'next-boundaries',setup(b){
@@ -57,8 +59,9 @@ test('PDF send, failed response and retry remain stable with a measured chat his
     }
     if(p==='/api/pdf-assistant/view-decision')return route.fulfill({json:{captureView:false}});
     if(p==='/api/chat-attachments/documents')return route.fulfill({json:{blobId:'doc_'+'a'.repeat(32),format:'pdf',text:'Circular loop',sizeBytes:4}});
-    if(p==='/api/assistant-preferences')return route.fulfill({json:{model:'gpt-5.6-sol',reasoningEffort:'medium',agentMode:false,superAgent:false}});
-    if(p==='/api/hermes/commands')return route.fulfill({json:{groups:{skills:[],mcp:[],prompts:[],agents:[]},runtime:{enabled:true}}});
+    // This case inspects branch writes while individual answer tokens are visible.
+    if(p==='/api/assistant-preferences')return route.fulfill({json:{model:'gpt-5.6-sol',reasoningEffort:'medium',agentMode:false,superAgent:false,switches:{intermediateResponses:false}}});
+    if(p==='/api/hermes/commands')return route.fulfill({json:commandCatalog()});
     return route.fulfill({json:{messages:[],sessions:[],artifacts:[],highlights:[],models:[],unread:[],entries:[]}});
   });
   await page.goto('https://pdf-send.test');
@@ -88,7 +91,7 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.getByRole('button',{name:'Open PDF assistant',exact:true}).click();
   await page.waitForFunction(()=>Number(document.querySelector('[data-message-count]')?.getAttribute('data-message-count'))>0);
-  const input=page.getByPlaceholder('Ask about this PDF…');
+  const input=page.getByPlaceholder('Ask about this PDF.');
   await input.fill('Formulate a circular loop problem and calculate H');await input.press('Enter');
   await page.getByText('Test service interrupted',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Regenerate response',exact:true}).last().click();

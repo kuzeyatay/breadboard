@@ -226,7 +226,7 @@ test('large documents consume one rendered VLM page batch at a time', async () =
   assert.deepEqual(consumedBatches, [[1, 2, 3, 4], [5, 6, 7, 8], [9]]);
   assert.equal(result.pages.length, 9);
   assert.match(result.markdown, /## Page 9/);
-  assert.equal(progress.at(-1), 'Parsing with the VLM (9/9 pages)…');
+  assert.equal(progress.at(-1), 'Parsing with the VLM (9/9 pages).');
 });
 
 test('a task other than doc_parse sends that task\'s official prompt', async () => {

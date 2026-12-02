@@ -366,7 +366,7 @@ export async function readRuntimeIngestEventStream(
     try {
       const event: unknown = JSON.parse(payload);
       if (!isRecord(event)) return;
-      onEvent(event);
+      if (event.type !== "error" || event.reconnect !== true) onEvent(event);
       if (event.type === "result" || event.type === "error") terminalEvent = event;
     } catch {
       // Ignore malformed SSE blocks; the durable recovery record remains.
@@ -400,7 +400,7 @@ export async function reattachRuntimeIngest(
   record: RuntimeIngestRecoveryRecord,
   onEvent: (event: RuntimeIngestStreamEvent) => void,
   signal?: AbortSignal,
-): Promise<RuntimeIngestStreamOutcome> {
+): Promise<RuntimeIngestStreamOutcome | null> {
   if (!record.jobId) throw new Error("Runtime ingestion job is not identified.");
   const response = await fetch(
     `/api/ingest/jobs/${encodeURIComponent(record.jobId)}/events`,
@@ -417,6 +417,7 @@ export async function reattachRuntimeIngest(
       signal,
     },
   );
+  if (response.status === 404) return null;
   bindRuntimeIngestResponse(record.requestId, response);
   return readRuntimeIngestEventStream(response, onEvent);
 }
@@ -460,6 +461,10 @@ export async function recoverRuntimeIngest(
         onEvent,
         options.signal,
       );
+      if (!outcome) return null;
+      if (outcome.terminalEvent?.reconnect === true) {
+        throw new Error("Runtime ingestion recovery is unavailable.");
+      }
       if (outcome.terminalEvent !== null) {
         forgetRuntimeIngestRecovery(current.requestId);
         return outcome;

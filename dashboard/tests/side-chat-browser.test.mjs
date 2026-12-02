@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium, expect } from "@playwright/test";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 import sharp from "sharp";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
@@ -14,7 +15,7 @@ test("workspace side chats send independently, discard on close, and reopen star
   const bundle = await build({ bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic",
     outdir: "side-chat-test-bundle",
     alias: { "@": path.join(root, "src") }, define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
-    loader: { ".wasm": "dataurl" },
+    loader: { ".wasm": "dataurl", ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl" },
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import WorkspaceSideChat from '@/app/components/hermes/workspace-side-chat';
@@ -98,7 +99,8 @@ test("workspace side chats send independently, discard on close, and reopen star
       return route.fulfill({ json: { messages: stars } });
     }
     if (url.pathname === "/api/assistant-preferences") return route.fulfill({ json: { model: "gpt-5.6-sol", reasoningEffort: "medium", agentMode: false, superAgent: false } });
-    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { sessions: [], artifacts: [], highlights: [], bots: [], groups: { skills: [], mcp: [], prompts: [], agents: [] }, models: ["gpt-5.6-sol"], capabilities: [], modelsHealth: {} } });
+    if (url.pathname === "/api/hermes/commands") return route.fulfill({ json: commandCatalog() });
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { sessions: [], artifacts: [], highlights: [], bots: [], models: ["gpt-5.6-sol"], capabilities: [], modelsHealth: {} } });
     return route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' });
   });
   async function load(query = "") {

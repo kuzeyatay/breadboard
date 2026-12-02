@@ -74,6 +74,6 @@ test("cancelled planning without a proposal restarts planning before any histori
   );
   assert.match(cancelledClickHandler, /await handleLearnPrimary\(\)/);
 
-  assert.match(workspaceSource, /\? "Planning\.\.\."/);
+  assert.match(workspaceSource, /\? "Planning\."/);
   assert.match(workspaceSource, /\? "Restart planning"/);
 });

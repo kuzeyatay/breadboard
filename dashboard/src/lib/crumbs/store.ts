@@ -28,6 +28,14 @@ export function ensureCrumbsSchema(db: Database.Database) {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, org_id TEXT NOT NULL, epoch INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY(user_id, org_id, epoch)
     );
     CREATE TABLE IF NOT EXISTS crumbs_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS crumbs_dm_turns (
+      trigger TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sender TEXT NOT NULL, peer TEXT NOT NULL, agent TEXT NOT NULL,
+      conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL, input TEXT,
+      state TEXT NOT NULL DEFAULT 'queued', attempt INTEGER NOT NULL DEFAULT 0, run_id TEXT,
+      notice TEXT, permissions TEXT, updated INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS crumbs_dm_active_turns ON crumbs_dm_turns(user_id,sender,peer) WHERE state <> 'sent';
     CREATE TABLE IF NOT EXISTS crumbs_feed_preferences (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, enabled INTEGER NOT NULL
     );

@@ -23,7 +23,7 @@ export default function DictationPage() {
     let activeId: number | undefined, held = false;
     let activeMode: 'dictate' | 'reply' = 'dictate';
     const session = new DictationSession({ report: bridge.report, screen: id => bridge.screenContext(id), reply: requestDictationReply,
-      answering: () => { setLoading(null); setDrafting(true); setMessage('Composing a reply for the selected field…'); setRecording(false); },
+      answering: () => { setLoading(null); setDrafting(true); setMessage('Composing a reply for the selected field.'); setRecording(false); },
       recorder: report => new HoldDictationRecorder(report, (next, active) => { setMessage(next); setRecording(active); }, undefined, stream => {
       stopMeter?.(); stopMeter = undefined;
       if (stream) {

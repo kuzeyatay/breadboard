@@ -57,9 +57,9 @@ export default function MeetingRecorderBar({
         {recording
           ? `Stop · ${formatClock(recorder.seconds)}`
           : recorder.phase === "starting"
-            ? "Starting…"
+            ? "Starting."
             : recorder.phase === "uploading"
-              ? "Saving the recording…"
+              ? "Saving the recording."
               : "Record meeting"}
       </button>
 

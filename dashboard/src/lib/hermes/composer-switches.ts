@@ -34,6 +34,7 @@ export const COMPOSER_SWITCH_KEYS = [
   "webPdfCleanup",
   "askPasswordAtStartup",
   "intermediateResponses",
+  "headlessTerminals",
   "memoryExtraction",
   "interactiveAnswers",
 ] as const;

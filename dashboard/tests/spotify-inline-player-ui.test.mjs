@@ -51,6 +51,7 @@ test("a saved playlist keeps its link when the reply settles and when an older c
       window.showReply(JSON.parse(sessionStorage.getItem("resources") ?? "[]"), "");
     ` },
     outfile: "test.js", bundle: true, write: false, platform: "browser", format: "iife",
+    loader: { ".woff2": "file", ".woff": "file", ".ttf": "file" },
     jsx: "automatic", define: { "process.env.NODE_ENV": '"test"' },
   });
   const script = bundle.outputFiles.find(file => file.path.endsWith(".js")).text;
@@ -144,6 +145,13 @@ test("inline player reflects provider playback, retains its lease, and does not 
     await page.getByRole('button',{name:'Pause',exact:true}).click();
     await page.getByRole('button',{name:'Play',exact:true}).waitFor();
     assert.equal(requests.filter(r=>r.body?.action==='pause').length,1);
+    const slider=page.getByRole('slider',{name:'Track position'});
+    await slider.press('Home');
+    await page.waitForFunction(()=>document.querySelector('input[type="range"]').value==="0");
+    await slider.press('ArrowRight');
+    await page.waitForFunction(()=>document.querySelector('input[type="range"]').value==="5000");
+    await page.waitForTimeout(100);
+    assert.deepEqual(requests.filter(r=>r.body?.action==='seek').map(r=>r.body.positionMs),[0,5000]);
     await page.getByRole('button',{name:'Play',exact:true}).click();
     await page.getByRole('button',{name:'Pause',exact:true}).waitFor();
     assert.equal(requests.filter(r=>r.body?.action==='resume').length,1);

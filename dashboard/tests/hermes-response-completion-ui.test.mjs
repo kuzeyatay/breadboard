@@ -126,6 +126,18 @@ test("a finished Hermes response reveals its artifact and actions while transpor
     for (let turn = 0; turn < 2; turn++) {
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.waitForFunction(count => window.dispatches.length === count && window.session.runState === 'running', turn + 1);
+      if (turn === 0) {
+        await page.clock.install();
+        await page.evaluate(() => window.streams[0].emit({type:'clarify.requested', payload:{
+          requestId:'chapter', question:'Which chapter?', choices:[], expiresAtMs:Date.now()+300_000,
+        }}));
+        await page.waitForFunction(() => window.session.pendingClarification?.requestId === 'chapter');
+        await page.clock.fastForward(299_000);
+        assert.equal(await page.evaluate(() => window.session.pendingClarification?.requestId), 'chapter');
+        await page.clock.fastForward(1_000);
+        await page.waitForFunction(() => window.session.pendingClarification === null && window.session.runState === 'running');
+        assert.equal(await page.evaluate(() => window.dispatches.length), 1);
+      }
       await page.evaluate(index => {
         const artifact = {id:'artifact-' + index, assistantMessageId:'owner-' + index,
           conversationId:'conv_completion', version:1, title:'Generated report ' + index,

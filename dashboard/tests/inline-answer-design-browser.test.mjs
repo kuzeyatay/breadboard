@@ -115,3 +115,85 @@ test('Ask here retains drafts, image-only questions, image preview, stop/retry a
     assert.deepEqual(errors,[]);await page.close();
   }
 });
+
+test('web Ask Here and Reply open above every earlier popup', async t => {
+  const bundle = await build({
+    bundle: true, write: false, platform: 'browser', jsx: 'automatic',
+    alias: { '@': path.join(root, 'src') },
+    stdin: { resolveDir: root, loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import BrowserInlineAnswer from '@/app/browser/inline-answer/inline-answer';
+      createRoot(document.getElementById('root')).render(<BrowserInlineAnswer />);
+    ` },
+    plugins: [{ name: 'no-artifacts', setup(builder) {
+      builder.onResolve({ filter: /inline-artifact-cards$/ }, () => ({ path: 'cards', namespace: 'fixture' }));
+      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+        contents: 'export const InlineArtifactCardsProvider = ({children}) => children; export default () => null;',
+      }));
+    } }],
+  });
+  const stylesheet = path.join(root, 'src/app/globals.css');
+  const css = await postcss([tailwindcss({ base: root })]).process(fs.readFileSync(stylesheet, 'utf8'), { from: stylesheet });
+  const executablePath = [chromium.executablePath(), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(fs.existsSync);
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  // A short viewport makes all three cards overlap, including their controls.
+  const page = await browser.newPage({ viewport: { width: 440, height: 240 } });
+  page.setDefaultTimeout(8000);
+  await page.route('http://localhost:53166/**', route => route.request().url().includes('/api/')
+    ? route.fulfill({ json: {} })
+    : route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }));
+  await page.goto('http://localhost:53166/');
+  await page.evaluate(() => {
+    const selection = { id: 'root-mark', mode: 'inline', sourceMessageId: 'web:lesson', start: 0, end: 5, quote: 'Flux.' };
+    const content = {
+      question: 'What is flux?', answer: 'Magnetism', answerMessageId: 'first-answer',
+      canAsk: true, ownerReady: true, pending: false, nested: [{
+        selection: { ...selection, id: 'reply', sourceMessageId: 'first-answer', wholeMessage: true, quote: 'Magnetism', end: 9 },
+        question: 'Tell me more', answer: 'Induction', answerMessageId: 'second-answer', pending: false,
+      }],
+    };
+    window.breadboardDesktop = {
+      getTabsState: async () => null, onTabsState: () => () => {}, tabs: async () => true,
+      onBrowserInlineAnswerState(receive) {
+        receive({ requestId: 'request', selectionId: selection.id, selection, content,
+          conversationId: 'chat', viewport: { width: innerWidth, height: innerHeight } });
+        receive({ home: { x: 0, y: 0 } });
+        return () => {};
+      },
+    };
+  });
+  await page.addStyleTag({ content: css.css });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+  const cards = page.getByRole('dialog', { name: 'Answer about highlighted text' });
+  async function checkStack(order) {
+    await expect(cards).toHaveCount(order.length);
+    // Sample the common overlap in browser hit-test order, front to back.
+    await expect.poll(() => cards.evaluateAll(nodes => {
+      const rects = nodes.map(node => node.getBoundingClientRect());
+      const left = Math.max(...rects.map(rect => rect.left)), right = Math.min(...rects.map(rect => rect.right));
+      const top = Math.max(...rects.map(rect => rect.top)), bottom = Math.min(...rects.map(rect => rect.bottom));
+      if (left >= right || top >= bottom) return [];
+      return document.elementsFromPoint((left + right) / 2, (top + bottom) / 2)
+        .filter(node => nodes.includes(node)).map(node => nodes.indexOf(node));
+    })).toEqual(order);
+  }
+  async function askHere(word) {
+    await cards.last().getByText(word, { exact: true }).dblclick({ position: { x: 8, y: 10 } });
+    await page.getByRole('button', { name: 'Ask here', exact: true }).click();
+  }
+
+  await askHere('Magnetism');
+  await checkStack([1, 0]);
+  await cards.last().getByRole('button', { name: 'Close answer' }).click();
+  await cards.first().getByRole('button', { name: /^Reply to message/ }).click();
+  await checkStack([1, 0]);
+  await askHere('Induction');
+  await checkStack([2, 1, 0]);
+  await cards.last().getByRole('button', { name: 'Close answer' }).click();
+  await checkStack([1, 0]);
+  await cards.last().getByRole('button', { name: 'Reply to message', exact: true }).click();
+  await checkStack([2, 1, 0]);
+  await expect(cards.last().getByRole('textbox')).toBeFocused();
+});

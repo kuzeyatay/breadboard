@@ -18,15 +18,20 @@ import {
 } from "@/lib/hermes/runtime-store.ts";
 import { readHermesConfig } from "@/lib/hermes/config.ts";
 import { directoryForWorkspaceKey } from "@/lib/hermes/workspace.ts";
+import { getActiveRuntimeRun, parseRuntimeRunDispatch } from "@/lib/hermes/run-store.ts";
+import { chatEditRecorder } from "@/lib/agent-edits/chat-edit-recorder.ts";
 import { WORKSPACE_TOOLS, WORKSPACE_WRITE_TOOLS } from "@/lib/hermes/tool-scopes.ts";
 import {
   WorkspaceFileError,
-  listWorkspaceFiles,
   patchWorkspaceFile,
-  readWorkspaceFile,
-  searchWorkspaceFiles,
   writeWorkspaceFile,
 } from "@/lib/hermes/workspace-files.ts";
+import { dashboardReadWorker } from "@/lib/dashboard-read-worker.ts";
+import type { WorkspaceReadJob, WorkspaceReadResult } from "@/lib/hermes/workspace-read-worker.ts";
+
+const readWorkspace = dashboardReadWorker<WorkspaceReadJob, WorkspaceReadResult>(
+  "src/lib/hermes/workspace-read-worker.ts", "Workspace reader",
+);
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -94,14 +99,23 @@ export async function POST(request: Request) {
     // Session creation makes this directory, but a session restored after the
     // runtime root moved would otherwise fail containment on its first write
     // rather than on something the model can act on.
-    fs.mkdirSync(workspace, { recursive: true });
+    await fs.promises.mkdir(workspace, { recursive: true });
 
     let data: unknown;
-    if (toolName === "workspace_read") data = readWorkspaceFile(workspace, args);
-    else if (toolName === "workspace_write") data = writeWorkspaceFile(workspace, args);
-    else if (toolName === "workspace_patch") data = patchWorkspaceFile(workspace, args);
-    else if (toolName === "workspace_list") data = listWorkspaceFiles(workspace, args);
-    else data = searchWorkspaceFiles(workspace, args);
+    if (toolName === "workspace_write" || toolName === "workspace_patch") {
+      const run = getActiveRuntimeRun(session.id);
+      const record = chatEditRecorder(session.conversation_id, run && parseRuntimeRunDispatch(run).clientMessageId, workspace);
+      data = toolName === "workspace_write" ? writeWorkspaceFile(workspace, args, record) : patchWorkspaceFile(workspace, args, record);
+    } else {
+      try {
+        data = await readWorkspace({ tool: toolName as WorkspaceReadJob["tool"], workspace, args }, request.signal);
+      } catch (error) {
+        const failure = error as Error & { code?: string; status?: number };
+        if (failure.code?.startsWith("workspace_")) throw new WorkspaceFileError(failure.code, failure.message, failure.status);
+        if (failure.status === 503) throw new ApiError(503, "workspace_reader_unavailable", failure.message);
+        throw error;
+      }
+    }
 
     recordAuditEvent({
       eventType: "workspace.tool_completed",

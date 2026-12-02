@@ -17,6 +17,9 @@
   transition: opacity 2.8s ease-in-out;
 }
 .layer[data-active="true"] { opacity: 1; }
+/* A parked tab, or a tab joining an already-paused album, starts with the
+   finished color field. Later song changes keep their normal crossfade. */
+.background[data-settled="true"], .background[data-settled="true"] > .layer { transition: none; }
 .layer[data-ambient-layer="random"] .light { filter: saturate(0.9); }
 .light {
   position: absolute;

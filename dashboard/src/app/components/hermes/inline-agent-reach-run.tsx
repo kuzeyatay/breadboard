@@ -318,7 +318,7 @@ export default function InlineAgentReachRun({
         <section className="space-y-[5px]">
           <p className="bb-agent-run-label">
             Reachable{" "}
-            {probing ? "· checking…" : `· ${liveChannels.length}/${channels.length || "–"}`}
+            {probing ? "· checking." : `· ${liveChannels.length}/${channels.length || "–"}`}
           </p>
           {liveChannels.length ? (
             <ul className="flex flex-wrap gap-[5px]">
@@ -338,7 +338,7 @@ export default function InlineAgentReachRun({
           ) : (
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {probing
-                ? "Asking agent-reach doctor which platforms are reachable…"
+                ? "Asking agent-reach doctor which platforms are reachable."
                 : "No platform reported itself as reachable."}
             </p>
           )}
@@ -380,7 +380,7 @@ export default function InlineAgentReachRun({
             </ol>
           ) : (
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
-              {thinking || "Choosing a platform and backend…"}
+              {thinking || "Choosing a platform and backend."}
             </p>
           )}
         </section>

@@ -104,6 +104,10 @@ export function managedPayloadReady(root, relative) {
       || value.version !== 1 || value.relative !== relative
       || typeof value.verifiedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.verifiedAt)
       || !Number.isFinite(Date.parse(value.verifiedAt)) || new Date(value.verifiedAt).toISOString() !== value.verifiedAt) return false;
+  return managedPayloadFilesPresent(root, relative);
+}
+
+export function managedPayloadFilesPresent(root, relative) {
   const files = relative.endsWith("/.venv")
     ? [process.platform === "win32" ? "Scripts/python.exe" : "bin/python"]
     : PAYLOAD_FILES[relative] ?? [];

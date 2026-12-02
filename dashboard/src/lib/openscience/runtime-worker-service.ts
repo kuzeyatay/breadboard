@@ -118,9 +118,12 @@ function loopbackOrigin(value: unknown): string {
 /** Resolve the already-prepared inner service through the job-held dependency. */
 export async function preparedService(
   scope: OpenscienceWorkerScope,
+  signal?: AbortSignal,
 ): Promise<OpenscienceWorkerService> {
+  signal?.throwIfAborted();
   validateScope(scope);
   const target = endpoint();
+  const timeout = AbortSignal.timeout(SERVICE_READY_TIMEOUT_MS);
   const response = await fetch(new URL("/v1/ensure", target.origin), {
     method: "POST",
     headers: {
@@ -130,7 +133,7 @@ export async function preparedService(
     body: JSON.stringify({ scope }),
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(SERVICE_READY_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const envelope = record(await boundedJson(response));
   const result = record(envelope.result);

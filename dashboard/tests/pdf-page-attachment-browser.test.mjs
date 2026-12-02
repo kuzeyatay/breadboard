@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium, expect } from "@playwright/test";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
 
@@ -47,6 +48,7 @@ test("PDF messages retain the page and pixels from Send through preparation, que
     "next/dynamic": "export default function dynamic(){return ()=>null}",
   };
   const bundle = await build({bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic",outdir:"pdf-page-test",
+    loader: { ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl" },
     alias:{"@":path.join(root,"src")},define:{"process.env.NODE_ENV":'"production"',"process.env":"{}"},
     stdin:{resolveDir:root,loader:"tsx",contents:`
       import React,{useRef,useState,useLayoutEffect} from 'react';import {createRoot} from 'react-dom/client';
@@ -54,7 +56,8 @@ test("PDF messages retain the page and pixels from Send through preparation, que
       import {capturePdfViewport} from '@/lib/pdf-assistant';
       function App(){
         const [page,setPage]=useState(1);const container=useRef(null);const canvas=useRef(null);
-        const pdf=useRef({numPages:3,getPage:async(n)=>({getTextContent:async()=>({items:[{str:'Text of page '+n}]})})});
+        const pdfBytes=new Uint8Array([37,80,68,70]);
+        const pdf=useRef({numPages:3,getDownloadInfo:async()=>({length:pdfBytes.length}),getPage:async(n)=>({getTextContent:async()=>({items:[{str:'Text of page '+n}]})})});
         window.qaCapturePdfViewport=()=>capturePdfViewport(container.current);
         useLayoutEffect(()=>{const ctx=canvas.current.getContext('2d');ctx.fillStyle=['red','blue','green'][page-1];ctx.fillRect(0,0,600,600)},[page]);
         return <main style={{height:'100vh'}}><button onClick={()=>setPage(n=>n%3+1)}>Next PDF page</button>
@@ -66,7 +69,7 @@ test("PDF messages retain the page and pixels from Send through preparation, que
           </div>
           <PdfAssistant documentKey="pdf:123456789abcdef0" sourceUrl="/sample.pdf" title="Lecture 2.1: Filters" fileName="filters.pdf"
             pageNumber={page} pageCount={3} loading={false} selectionEnabled={false} containerRef={container} pdfDocumentRef={pdf}
-            getBytes={async()=>new Uint8Array([37,80,68,70])}/>
+            getBytes={async()=>pdfBytes}/>
         </main>
       }createRoot(document.getElementById('root')).render(<App/>);
     `},plugins:[{name:"boundaries",setup(b){
@@ -89,7 +92,7 @@ test("PDF messages retain the page and pixels from Send through preparation, que
       return route.fulfill({json:{captureView}});
     }
     if(url.pathname==="/api/chat-attachments/documents")return route.fulfill({json:{blobId:'doc_'+'a'.repeat(32),format:'pdf',text:'Full PDF text',sizeBytes:4}});
-    if(url.pathname==="/api/hermes/commands")return route.fulfill({json:{groups:{skills:[],mcp:[],prompts:[],agents:[]},runtime:{enabled:true}}});
+    if(url.pathname==="/api/hermes/commands")return route.fulfill({json:commandCatalog()});
     if(url.pathname==="/api/assistant-preferences")return route.fulfill({json:{model:"gpt-5.6-sol",reasoningEffort:"medium",agentMode:false,superAgent:false}});
     if(url.pathname.startsWith("/api/"))return route.fulfill({json:{messages:[],sessions:[],artifacts:[],highlights:[],models:["gpt-5.6-sol"],capabilities:[],modelsHealth:{}}});
     return route.fulfill({contentType:"text/html",body:'<!doctype html><html data-theme="light"><div id="root"></div></html>'});

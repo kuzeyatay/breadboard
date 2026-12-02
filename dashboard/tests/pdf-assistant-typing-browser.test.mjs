@@ -81,7 +81,7 @@ test('typing in the PDF assistant does not parse settled answers again', { timeo
   await page.getByRole('button', { name: 'Open PDF assistant', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.katex'));
   await page.waitForTimeout(300);
-  const field = page.getByPlaceholder('Ask about this PDF…');
+  const field = page.getByPlaceholder('Ask about this PDF.');
   await field.fill('');
   const before = await page.evaluate(() => window.markdownParses);
   assert.ok(before > 0, 'the fixture must render real equations before typing');

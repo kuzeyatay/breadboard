@@ -286,7 +286,7 @@ test("failed Learn jobs restart rolled-back planning but preserve generation ret
   );
   assert.match(
     workspaceSource,
-    /status === "failed"[\s\S]*?shouldRestartFailedPlanning[\s\S]*?"Planning\.\.\."[\s\S]*?"Retrying\.\.\."[\s\S]*?shouldRestartFailedPlanning[\s\S]*?"Restart planning"[\s\S]*?"Retry Learn"/,
+    /status === "failed"[\s\S]*?shouldRestartFailedPlanning[\s\S]*?"Planning\."[\s\S]*?"Retrying\."[\s\S]*?shouldRestartFailedPlanning[\s\S]*?"Restart planning"[\s\S]*?"Retry Learn"/,
   );
   assert.match(workspaceSource, /endpoint === "regenerate"[\s\S]*?unaffected pages were preserved/);
   assert.match(workspaceSource, /handleFullRebuild[\s\S]*?forceFullRebuild: true/);

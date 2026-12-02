@@ -64,7 +64,7 @@ export default function ComposerGardenPicker({ currentChatId, onClose, onSelect 
             placeholder="Search gardens and chats" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
         </label>
         <div className="min-h-32 overflow-y-auto" aria-busy={loading}>
-          {loading ? <p className="p-4 text-sm text-[var(--ink-muted)]" role="status">Loading garden chats…</p>
+          {loading ? <p className="p-4 text-sm text-[var(--ink-muted)]" role="status">Loading garden chats.</p>
             : error ? <div className="p-4 text-sm" role="alert">{error} <button className="underline" onClick={() => setAttempt((value) => value + 1)}>Retry</button></div>
             : groups.length === 0 ? <p className="p-4 text-sm text-[var(--ink-muted)]">{query ? 'No gardens or chats match your search.' : 'No garden chats yet. Start a conversation in a garden to see it here.'}</p>
             : groups.map((group) => <section key={group.id} aria-label={group.name} className="mb-3">

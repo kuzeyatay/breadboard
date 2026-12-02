@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import Database from "better-sqlite3";
 import ts from "typescript";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-restart-continuity-"));
@@ -21,7 +22,7 @@ const {
   UNSTARTED_REPLY_MESSAGE,
 } = await import("../src/lib/conversations/orphaned-replies.ts");
 const { createRuntimeSession } = await import("../src/lib/hermes/runtime-store.ts");
-const { beginRuntimeRun, finishRuntimeRun } = await import("../src/lib/hermes/run-store.ts");
+const { beginRuntimeRun, finishRuntimeRun, queueRuntimeRunHeartbeat } = await import("../src/lib/hermes/run-store.ts");
 const {
   streamReattachDecision,
   STREAM_REATTACH_WINDOW_MS,
@@ -71,6 +72,26 @@ function runFor(turn) {
   });
   return beginRuntimeRun({ runtimeSessionId: session.id, instruction: "continue", dispatch: { clientMessageId: turn.clientMessageId } });
 }
+
+test("overlapping heartbeats write once after contention and never renew a finished run", async t => {
+  const run = runFor(newTurn());
+  const holder = new Database(db.name);
+  t.after(() => holder.close());
+  holder.exec("BEGIN IMMEDIATE");
+  const first = queueRuntimeRunHeartbeat(run.id);
+  assert.equal(queueRuntimeRunHeartbeat(run.id), first);
+  holder.exec("COMMIT");
+  assert.equal(await first, true);
+  const stamp = db.prepare("SELECT heartbeat_at FROM hermes_runs WHERE id = ?").pluck();
+  const written = stamp.get(run.id);
+  assert.ok(written);
+  holder.exec("BEGIN IMMEDIATE");
+  holder.prepare("UPDATE hermes_runs SET status = 'completed' WHERE id = ?").run(run.id);
+  const late = queueRuntimeRunHeartbeat(run.id);
+  holder.exec("COMMIT");
+  assert.equal(await late, false);
+  assert.equal(stamp.get(run.id), written);
+});
 
 test("a reply reserved just before a restart is sent again instead of thinking forever", () => {
   const turn = newTurn();

@@ -1,3 +1,4 @@
+import { providerEventStream } from "@/lib/provider-event-stream.ts";
 import { modelVerification, providerReplyVerification, type VerificationSummary } from '@/lib/hermes/evidence';
 import { NextResponse } from 'next/server';
 import { voiceReplyWithOpener } from '@/lib/speech/voice-opener-context';
@@ -41,6 +42,8 @@ import {
   reasoningTextFromOutputItem,
 } from '@/lib/responses-stream-text.ts';
 import db from '@/lib/db';
+import { knowledgeNodeId } from '@/lib/profile/brain-graph-ids.ts';
+import { buildBrainGraphAccessContext, gardensForScope, parseBrainScope } from '@/lib/profile/brain-graph-auth.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +51,7 @@ type JsonRecord = Record<string, unknown>;
 type ChatRequestMessage = { role: 'user' | 'assistant'; content: string };
 type SsePayload =
   | { type: 'verification'; verification: VerificationSummary }
-  | { type: 'sources'; sources: string[] }
+  | { type: 'sources'; sources: string[]; mapNodes?: string[] }
   | { type: 'delta'; text: string }
   | { type: 'thinking'; text: string }
   | ChatTokenUsageStreamEvent;
@@ -163,7 +166,7 @@ export async function POST(request: Request) {
   try {
     const { baseURL } = resolveChatmockBaseUrl(request);
     const userId = await requireUserId();
-    const { messages, model, thinking, reasoningEffort, attachments, scope, adhdMode, browserAccess, voice, voiceOpener, personalize, pageTitle, temporary } =
+    const { messages, model, thinking, reasoningEffort, attachments, scope, organization, adhdMode, browserAccess, voice, voiceOpener, personalize, pageTitle, temporary } =
       await request.json();
 
     if (!Array.isArray(messages)) {
@@ -189,20 +192,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'QUARTZ_CONTENT_PATH not configured' }, { status: 500 });
     }
 
-    const clusterRows = (
-      publicScope
-        ? db
-            .prepare(
-              `SELECT name, slug
-               FROM clusters
-               WHERE visibility = 'public' AND (chat_accessible = 1 OR user_id = ?)
-               ORDER BY created_at DESC`,
-            )
-            .all(userId)
-        : db
-            .prepare('SELECT name, slug FROM clusters WHERE user_id = ? ORDER BY created_at DESC')
-            .all(userId)
-    ) as ClusterRow[];
+    const mapScope = scope === 'all' || scope === 'organization' || scope === 'organizations';
+    const access = mapScope ? buildBrainGraphAccessContext(userId) : null;
+    let clusterRows: ClusterRow[];
+    if (access) {
+      const params = new URLSearchParams({ scope, organization: typeof organization === 'string' ? organization : '' });
+      const membership = new Set(access.organizations.map(org => org.id));
+      const gardens = scope === 'organizations'
+        ? access.readableGardens.filter(garden => garden.visibility === 'organization' && garden.organizationId != null && membership.has(garden.organizationId))
+        : gardensForScope(access, parseBrainScope(params, access));
+      // Other members may have map access while the owner has disabled AI chat.
+      clusterRows = db.prepare(`SELECT name, slug FROM clusters
+        WHERE id IN (SELECT value FROM json_each(?)) AND (user_id = ? OR chat_accessible = 1)
+        ORDER BY lower(name), id`).all(JSON.stringify(gardens.map(garden => garden.id)), userId) as ClusterRow[];
+    } else {
+      const query = publicScope
+        ? "SELECT name, slug FROM clusters WHERE visibility = 'public' AND (chat_accessible = 1 OR user_id = ?) ORDER BY created_at DESC"
+        : 'SELECT name, slug FROM clusters WHERE user_id = ? ORDER BY created_at DESC';
+      clusterRows = db.prepare(query).all(userId) as ClusterRow[];
+    }
 
     // Aggregate every garden's knowledge into one pool, tagging each node with
     // its garden so the model can attribute and cross-link across gardens.
@@ -245,6 +253,7 @@ export async function POST(request: Request) {
     const lastUserMessage = [...chatMessages].reverse().find((message) => message.role === 'user');
     const retrieval = await retrieveGraphRag({
       query: lastUserMessage?.content ?? '',
+      signal: request.signal,
       gardens: retrievalGardens,
       maxChunks: 10,
     });
@@ -273,7 +282,8 @@ export async function POST(request: Request) {
       `${await browserTerminalPrompt(parseBrowserTerminalAccess(browserAccess), false, { userId })}\n\n` +
       // The switch shapes an answer wherever it is answered, including here.
       (adhdMode === true ? `${systemPromptText("concise-mode", userId)}\n\n` : '') +
-      (publicScope
+      (mapScope ? 'You are the assistant for the current Knowledge view. Use the supplied map and retrieved Garden pages when relevant. ' :
+      publicScope
         ? 'You are the assistant for the Breadboard public knowledge hub, which spans every public garden shared on the platform. ' +
           'Answer using the aggregated graph relationships and textbook pages from across all public gardens as grounded context. ' +
           'You can answer questions about any public garden, compare and connect ideas across them, and point to where knowledge lives. ' +
@@ -282,6 +292,7 @@ export async function POST(request: Request) {
           'Answer using the aggregated graph relationships and textbook pages from across all their gardens as grounded context. ' +
           'You can answer questions about any garden, compare and connect ideas across gardens, and point to where knowledge lives. ' +
           'Identify the source Garden in references supporting the explanation. ') +
+      'Answer broader questions from general knowledge when appropriate. Only attribute facts to a Garden when its pages support them. ' +
       'When the user asks where something appears, cite the page title, garden, and the Locations value from the context. ' +
       'Always format mathematical expressions using LaTeX delimiters: ' +
       'use $...$ for inline math (e.g. $|\\Psi|^2$, $e^{i(kx-\\omega t)}$, $E = mc^2$) ' +
@@ -347,6 +358,7 @@ export async function POST(request: Request) {
               }
             : undefined,
       }, userId),
+      { signal: request.signal },
     ).withResponse();
 
     const sourceNames = Array.from(
@@ -358,94 +370,91 @@ export async function POST(request: Request) {
       ),
     );
 
-    const readable = new ReadableStream({
-      async start(controller) {
-        const encoder = new TextEncoder();
-        let usageEmitted = false;
-        function emit(payload: SsePayload) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    const readable = providerEventStream(request.signal, stream.controller, async send => {
+      let usageEmitted = false;
+      function emit(payload: SsePayload) {
+        send(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+
+      // Assistant prose carries no em dashes; the reasoning stream is left as
+      // the model wrote it.
+      const emDash = createEmDashFilter();
+
+      function emitText(type: 'delta' | 'thinking', text: string) {
+        const filtered = type === 'delta' ? emDash.push(text) : text;
+        if (!filtered) return;
+        const chunkSize = 24000;
+        for (let index = 0; index < filtered.length; index += chunkSize) {
+          emit({ type, text: filtered.slice(index, index + chunkSize) });
         }
+      }
 
-        // Assistant prose carries no em dashes; the reasoning stream is left as
-        // the model wrote it.
-        const emDash = createEmDashFilter();
+      function emitUsageFromResponse(value: unknown) {
+        if (usageEmitted) return;
+        const payload = chatTokenUsageEventFromResponse(value);
+        if (!payload) return;
+        usageEmitted = true;
+        emit(payload);
+      }
 
-        function emitText(type: 'delta' | 'thinking', text: string) {
-          const filtered = type === 'delta' ? emDash.push(text) : text;
-          if (!filtered) return;
-          const chunkSize = 24000;
-          for (let index = 0; index < filtered.length; index += chunkSize) {
-            emit({ type, text: filtered.slice(index, index + chunkSize) });
-          }
-        }
+      emit({ type: 'sources', sources: sourceNames, mapNodes: selectedNodes.map(({ node, clusterSlug }) => knowledgeNodeId(clusterSlug,
+        node.type === 'source-document' ? 'source' : 'page', clusterSlug + '/' + node.relPath.replace(/\\/g, '/').replace(/\.md$/i, ''))) });
 
-        function emitUsageFromResponse(value: unknown) {
-          if (usageEmitted) return;
-          const payload = chatTokenUsageEventFromResponse(value);
-          if (!payload) return;
-          usageEmitted = true;
-          emit(payload);
-        }
+      // Providers that deliver the message as a finished item rather than as
+      // deltas would otherwise answer with silence. See responses-stream-text.
+      let answerModel: string | undefined;
+      let failed = false;
+      const answerRecovery = createResponseTextRecovery();
+      const thinkingRecovery = createResponseTextRecovery();
 
-        emit({ type: 'sources', sources: sourceNames });
-
-        // Providers that deliver the message as a finished item rather than as
-        // deltas would otherwise answer with silence. See responses-stream-text.
-        let answerModel: string | undefined;
-        let failed = false;
-        const answerRecovery = createResponseTextRecovery();
-        const thinkingRecovery = createResponseTextRecovery();
-
-        try {
-          for await (const event of stream as AsyncIterable<ResponseStreamEvent>) {
-            if ('response' in event && event.response?.model) answerModel = event.response.model;
-            if (event.type === 'response.output_text.delta') {
-              answerRecovery.recordStreamed(event.output_index, event.delta);
-              emitText('delta', event.delta);
-            } else if (
-              event.type === 'response.reasoning_summary_text.delta' ||
-              event.type === 'response.reasoning_text.delta'
-            ) {
-              thinkingRecovery.recordStreamed(event.output_index, event.delta);
-              emitText('thinking', event.delta);
-            } else if (event.type === 'response.output_item.done') {
-              const missingThinking = thinkingRecovery.missingFrom(
-                event.output_index,
-                reasoningTextFromOutputItem(event.item),
-              );
-              if (missingThinking) emitText('thinking', missingThinking);
-              const missingAnswer = answerRecovery.missingFrom(
-                event.output_index,
-                assistantTextFromOutputItem(event.item),
-              );
-              if (missingAnswer) emitText('delta', missingAnswer);
-            } else if (event.type === 'response.completed') {
-              emitUsageFromResponse(event.response);
-            } else if (event.type === 'response.incomplete') {
-              emitUsageFromResponse(event.response);
-            } else if (event.type === 'response.failed') {
-              failed = true;
-              const response = event.response as unknown as JsonRecord | undefined;
-              const error = response?.error as JsonRecord | undefined;
-              if (typeof error?.message === 'string' && error.message.trim()) {
-                emitText('delta', `\n\n${error.message.trim()}`);
-              }
-              emitUsageFromResponse(event.response);
+      try {
+        for await (const event of stream as AsyncIterable<ResponseStreamEvent>) {
+          if ('response' in event && event.response?.model) answerModel = event.response.model;
+          if (event.type === 'response.output_text.delta') {
+            answerRecovery.recordStreamed(event.output_index, event.delta);
+            emitText('delta', event.delta);
+          } else if (
+            event.type === 'response.reasoning_summary_text.delta' ||
+            event.type === 'response.reasoning_text.delta'
+          ) {
+            thinkingRecovery.recordStreamed(event.output_index, event.delta);
+            emitText('thinking', event.delta);
+          } else if (event.type === 'response.output_item.done') {
+            const missingThinking = thinkingRecovery.missingFrom(
+              event.output_index,
+              reasoningTextFromOutputItem(event.item),
+            );
+            if (missingThinking) emitText('thinking', missingThinking);
+            const missingAnswer = answerRecovery.missingFrom(
+              event.output_index,
+              assistantTextFromOutputItem(event.item),
+            );
+            if (missingAnswer) emitText('delta', missingAnswer);
+          } else if (event.type === 'response.completed') {
+            emitUsageFromResponse(event.response);
+          } else if (event.type === 'response.incomplete') {
+            emitUsageFromResponse(event.response);
+          } else if (event.type === 'response.failed') {
+            failed = true;
+            const response = event.response as unknown as JsonRecord | undefined;
+            const error = response?.error as JsonRecord | undefined;
+            if (typeof error?.message === 'string' && error.message.trim()) {
+              emitText('delta', `\n\n${error.message.trim()}`);
             }
+            emitUsageFromResponse(event.response);
           }
-        } catch (error) {
-          failed = true;
-          const message =
-            error instanceof Error ? error.message : 'Something went wrong while streaming the response.';
-          emitText('delta', `\n\n${message}`);
-        } finally {
-          const held = emDash.flush();
-          if (held) emit({ type: 'delta', text: held });
-          emit({ type: 'verification', verification: failed ? modelVerification(null) : providerReplyVerification(providerResponse.headers, answerModel) });
-          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-          controller.close();
         }
-      },
+      } catch (error) {
+        failed = true;
+        const message =
+          error instanceof Error ? error.message : 'Something went wrong while streaming the response.';
+        emitText('delta', `\n\n${message}`);
+      } finally {
+        const held = emDash.flush();
+        if (held) emit({ type: 'delta', text: held });
+        emit({ type: 'verification', verification: failed ? modelVerification(null) : providerReplyVerification(providerResponse.headers, answerModel) });
+        send('data: [DONE]\n\n');
+      }
     });
 
     return new Response(readable, {

@@ -164,7 +164,7 @@ export default function ArtifactNetlistViewer({ sourceUrl, filename }: Props) {
       <button type="button" onClick={exportSvg} disabled={!circuit?.devices.length || mode !== "circuit"}>Export SVG</button>
       {project && <button type="button" onClick={saveProject}>Save circuit project</button>}
     </div>
-    {source === undefined && !error && <ArtifactPreviewLoading label="Loading circuit…" />}
+    {source === undefined && !error && <ArtifactPreviewLoading label="Loading circuit." />}
     {error && <p ref={sourceReveal} role="alert" className={styles.error}>{error} <button type="button" onClick={() => { setLoaded(undefined); setRetry((n) => n + 1); }}>Retry</button></p>}
     {mode === "source" && source !== undefined && <pre ref={sourceReveal} className={styles.source} aria-label="SPICE source">{content?.netlist ?? source}</pre>}
     {mode === "circuit" && <>
@@ -214,7 +214,7 @@ export default function ArtifactNetlistViewer({ sourceUrl, filename }: Props) {
       </svg>
       <div className={styles.inspector}>
         <div className={styles.toolbar}>
-          <input aria-label="Find component or net" placeholder="Find component or net…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input aria-label="Find component or net" placeholder="Find component or net." value={query} onChange={(e) => setQuery(e.target.value)} />
           <select aria-label="Select component" value={selected} onChange={(e) => { setSelected(e.target.value); setNet(""); }}><option value="">{circuit?.devices.length ?? 0} components</option>{matching.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.value.slice(0, 50)}</option>)}</select>
           <select aria-label="Trace net" value={net} onChange={(e) => setNet(e.target.value)}><option value="">{nets.size} nets</option>{Array.from(nets.keys()).sort().map((name) => <option key={name} value={name}>{name} ({nets.get(name)?.length} pins)</option>)}</select>
         </div>

@@ -136,6 +136,36 @@ export function countDurableMemories(
   return counts;
 }
 
+/** A read-only view for one sidebar row. Opening a preview must never create memory. */
+export function readChatMemoryPreview(
+  userId: number,
+  publicId: string,
+  database: Database.Database = db,
+): string | null {
+  const row = database.prepare(`
+    SELECT s.rolling_summary, s.working_state
+    FROM conversations c
+    LEFT JOIN conversation_memory_state s ON s.conversation_id = c.id
+    WHERE c.public_id = ? AND c.user_id = ? AND c.temporary = 0
+  `).get(publicId, userId) as { rolling_summary: string | null; working_state: string | null } | undefined;
+  if (!row) return null;
+  const summary = row.rolling_summary?.trim();
+  if (summary) return summary;
+  const state = safeWorkingState(row.working_state ?? "{}");
+  return [
+    state.currentGoal,
+    ...state.knownFacts,
+    ...state.decisions,
+    ...state.completedActions,
+    ...state.openQuestions,
+    ...state.temporaryPreferences,
+    ...state.referencedFiles,
+    ...state.referencedPages.map((page) => page.pageSlug),
+    ...state.referencedGardenIds.map((id) => `Garden ${id}`),
+    ...(Array.isArray(state.historicalInstructions) ? state.historicalInstructions.map((item) => item?.content) : []),
+  ].filter((line) => typeof line === "string" && line.trim()).join("\n");
+}
+
 export function listConversationMemoryStates(
   userId: number,
   limit?: number,

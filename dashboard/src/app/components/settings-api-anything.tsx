@@ -27,7 +27,7 @@ export function SettingsApiAnything() {
     </p>
     <p role="status" className="mt-2 text-xs text-[var(--ink-muted)]">
       {status?.ok ? `${status.sites} websites · ${status.operations} operations available`
-        : status ? "Website APIs are unavailable. Browser control remains available." : "Checking website APIs…"}
+        : status ? "Website APIs are unavailable. Browser control remains available." : "Checking website APIs."}
     </p>
     {status && !status.ok ? <button type="button" disabled={busy} onClick={() => void refresh()}
       className="mt-2 text-xs text-[var(--botanical)] disabled:opacity-50">Check again</button> : null}

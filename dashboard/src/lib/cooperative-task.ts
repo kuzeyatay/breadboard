@@ -1,9 +1,17 @@
+export function finishSteps<T>(task: Generator<void, T>): T {
+  for (;;) {
+    const step = task.next();
+    if (step.done) return step.value;
+  }
+}
+
 /** Run a read-only scan in short slices so unrelated HTTP requests can run. */
-export async function runCooperatively<T>(task: Generator<void, T>): Promise<T> {
+export async function runCooperatively<T>(task: Generator<void, T>, signal?: AbortSignal): Promise<T> {
   const started = performance.now();
   let deadline = started + 8;
   try {
     for (;;) {
+      signal?.throwIfAborted();
       const step = task.next();
       if (step.done) return step.value;
       const now = performance.now();

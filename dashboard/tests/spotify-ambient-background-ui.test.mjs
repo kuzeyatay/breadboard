@@ -44,8 +44,9 @@ test("Spotify lighting keeps paused album colors and returns to the default back
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   let heldCover;
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    await page.addInitScript(() => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    await context.addInitScript(() => {
       localStorage.setItem("breadboard:theme", "dark");
       localStorage.setItem("breadboard:theme-mode", "manual");
       window.EventSource = class { constructor() { window.spotifyEvents = this; } close() {} };
@@ -60,7 +61,7 @@ test("Spotify lighting keeps paused album colors and returns to the default back
     let coverRequests = 0;
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.route("https://covers.test/**", async route => {
+    await context.route("https://covers.test/**", async route => {
       coverRequests++;
       const name = new URL(route.request().url()).pathname;
       if (name === "/slow") await new Promise(resolve => { heldCover = resolve; });
@@ -68,7 +69,10 @@ test("Spotify lighting keeps paused album colors and returns to the default back
       const colors = name === "/first" ? ["#e53e4e", "#17b6cf", "#7850d4"] : name === "/white" ? ["#ffffff", "#ffffff", "#ffffff"] : ["#eab42a", "#2fbd73", "#ce793a"];
       return route.fulfill({ contentType: "image/svg+xml", headers: { "Access-Control-Allow-Origin": "*" }, body: `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="32">${colors.map((color, index) => `<rect x="${index * 32}" width="32" height="32" fill="${color}"/>`).join("")}</svg>` });
     });
-    await page.route("https://ambient.test/**", async route => {
+    let joining;
+    const joinStatus = Promise.withResolvers();
+    let joinReads = 0;
+    await context.route("https://ambient.test/**", async route => {
       const url = new URL(route.request().url());
       if (url.pathname === "/app.js") return route.fulfill({ contentType: "text/javascript", body: script });
       if (url.pathname === "/style.css") return route.fulfill({ contentType: "text/css", body: css });
@@ -82,6 +86,7 @@ test("Spotify lighting keeps paused album colors and returns to the default back
       if (url.pathname.endsWith("/engine")) return route.fulfill({ json: engine });
       if (url.pathname === "/api/browser/spotify") {
         statusRequests++;
+        if (route.request().frame().page() === joining) { joinReads++; await joinStatus.promise; }
         return route.fulfill({ json: { connected, status: connected ? "connected" : "not_connected", history: [], playback, engine, savedTrack: false } });
       }
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
@@ -129,6 +134,49 @@ test("Spotify lighting keeps paused album colors and returns to the default back
     assert.equal(await page.locator('#backdrop').evaluate(node => getComputedStyle(node).backgroundImage), initialBackground);
     assert.deepEqual(await colors(), firstColors);
     assert.equal(coverRequests, coversBeforePause, "pausing reuses the album palette");
+    // See the first frames of a fresh renderer without either a peer reply or
+    // a cloud reply. A cached palette should never require reading image pixels.
+    joining = await context.newPage();
+    await joining.addInitScript(() => {
+      window.BroadcastChannel = undefined;
+      window.coverSamples = 0; window.pausedWrites = 0;
+      const readPixels = CanvasRenderingContext2D.prototype.getImageData;
+      CanvasRenderingContext2D.prototype.getImageData = function(...args) {
+        window.coverSamples++; return readPixels.apply(this, args);
+      };
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith("breadboard:spotify-paused-display:")) window.pausedWrites++;
+        return write.call(this, key, value);
+      };
+      window.firstFrames = [];
+      function record() {
+        const title = document.querySelector(".browser-spotify-copy strong");
+        const bg = document.querySelector("#backdrop [data-spotify-background]");
+        if (title) window.firstFrames.push({
+          title: title.textContent, source: bg?.dataset.colorSource,
+          opacity: bg && getComputedStyle(bg).opacity,
+          layer: bg && getComputedStyle(bg.querySelector('[data-ambient-layer="spotify"]')).opacity,
+        });
+        if (window.firstFrames.length < 4) requestAnimationFrame(record);
+      }
+      requestAnimationFrame(record);
+    });
+    try {
+      await joining.goto("https://ambient.test/");
+      await joining.waitForFunction(()=>window.firstFrames.length===4);
+      assert.deepEqual(await joining.evaluate(()=>window.firstFrames), Array(4).fill({
+        title:"Color Study", source:"spotify", opacity:"1", layer:"1",
+      }));
+      const joinedDock = joining.locator(".browser-spotify-dock");
+      assert.equal(await joinedDock.evaluate(el=>el.style.backgroundColor),await page.locator(".browser-spotify-dock").evaluate(el=>el.style.backgroundColor));
+      assert.equal(joinReads,1);
+      assert.equal(await joinedDock.locator(".browser-spotify-summary-open").isDisabled(),true);
+      joinStatus.resolve();
+      await expect(joinedDock.locator(".browser-spotify-summary-open")).toBeEnabled();
+      await expect(joinedDock.locator(".browser-spotify-copy strong")).toHaveText("Color Study");
+      assert.deepEqual(await joining.evaluate(()=>[window.coverSamples,window.pausedWrites]),[0,0]);
+    } finally { joinStatus.resolve(); await joining.close(); }
     await page.getByRole('button', {name: 'Customize appearance'}).click();
     await expect(page.getByText('Following Color Study · Test Artist · Paused')).toBeVisible();
     await page.getByRole('button', {name: 'Close appearance'}).click();

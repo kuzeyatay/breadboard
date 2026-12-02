@@ -19,6 +19,6 @@ test("notification cards recover from failed loads and renderer crashes", async 
     assert.doesNotMatch(result.output, /Error sending from webFrameMain/);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
-    fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

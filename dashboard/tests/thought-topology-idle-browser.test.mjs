@@ -64,10 +64,6 @@ test("3D topology rests, wakes for interactions, and suspends offscreen without 
     testTopology.simulation.stop().alpha(0);
     testTopology.simulation.on("end")();
   });
-  const spin = page.getByRole("button", { name: "Spin", exact: true });
-  // Also exposes the old unconditional render loop when run before the fix.
-  const startsSpinning = await spin.getAttribute("aria-pressed");
-  if (startsSpinning === "true") await spin.click();
   const rest = async () => {
     await page.waitForTimeout(650);
     const draws = await page.evaluate(() => testTopology.draws);
@@ -76,18 +72,20 @@ test("3D topology rests, wakes for interactions, and suspends offscreen without 
     return draws;
   };
   let draws = await rest();
-  assert.equal(startsSpinning, "false", "opening a map must not opt into perpetual animation");
   await page.mouse.move(450, 300);
   await page.mouse.wheel(0, -100);
   await page.waitForFunction(previous => testTopology.draws > previous, draws);
   draws = await rest();
-  await spin.click();
-  await page.waitForFunction(previous => testTopology.draws > previous + 3, draws);
-  await spin.click();
-  draws = await rest();
+  // Orbit is controlled by dragging the canvas. A settled map wakes while
+  // the pointer moves and rests again after release.
+  await page.mouse.move(820, 460);
+  await page.mouse.down();
+  await page.mouse.move(760, 420, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(previous => testTopology.draws > previous, draws);
+  await rest();
   // Offscreen maps must stop both graphics and physics, then resume from the
-  // same positions when they return. Spin remains an explicit saved choice.
-  await spin.click();
+  // same positions when they return.
   await page.evaluate(() => {
     testTopology.simulation.alpha(0.5).restart();
     document.querySelector(".global-graph-container").style.marginTop = "1500px";

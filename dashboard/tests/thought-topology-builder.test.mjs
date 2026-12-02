@@ -1085,7 +1085,20 @@ test("a spent enrichment budget publishes fallback text and the next build resum
   };
   const input = { clusterId: 1, userId: 7, gardenId: slug, revision: 1, contentRoot, database, dependencies };
 
-  const first = await buildThoughtTopologyInRuntimeWorker(input);
+  let checkpointedExplanations;
+  const percentages = [];
+  const first = await buildThoughtTopologyInRuntimeWorker({
+    ...input,
+    onProgress(percent) {
+      percentages.push(percent);
+      if (percent !== 98) return;
+      const journal = fs.readFileSync(path.join(gardenDir, ".breadboard/thought-topology-build-journal.jsonl"), "utf8");
+      checkpointedExplanations = journal.trim().split("\n").map(JSON.parse)
+        .filter((entry) => entry.kind === "edge").map((entry) => entry.value.explanation.state);
+    },
+  });
+  assert.deepEqual(checkpointedExplanations, ["ready"], "only reusable model text needs a recovery write");
+  assert.deepEqual(percentages, percentages.filter((p, index) => p !== percentages[index - 1]));
   assert.equal(first.status, "built", "a Garden the model cannot finish in time still publishes");
   assert.ok(first.unfinishedEnrichment > 0, "the result says the budget left text unwritten, so the next pass is queued");
   const firstArtifact = readThoughtTopology(gardenDir);

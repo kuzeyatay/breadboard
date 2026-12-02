@@ -13,21 +13,19 @@ import {
 import { resolveCommandMessage } from "../hermes/commands.ts";
 import { prepareDocumentContext } from "../document-skills/turn.ts";
 import { stageEditableDocumentAttachments } from "../document-attachments-server.ts";
-import { prepareTurn, mergeSelectedTools } from "../hermes/dispatch-core.ts";
+import { prepareChatTurn } from "../hermes/turn-preflight.ts";
+import { mergeSelectedTools } from "../hermes/dispatch-core.ts";
 import { turnApprovalPolicy } from "../hermes/turn-approval-policy.ts";
 import { adjudicateWebGrounding } from "../hermes/web-grounding-decider.ts";
 import { prepareProductSearchTurn, productSearchTurnContext } from "../product-search/turn.ts";
-import {
-  grantFilesystemRoot,
-  listFilesystemGrants,
-  revokeFilesystemGrant,
-} from "../hermes/filesystem-grant-store.ts";
+import { listFilesystemGrants } from "../hermes/filesystem-grant-store.ts";
 import { getAgentRuntimeByKind } from "../agent-runtime/runtime.ts";
 import { hermesMessageId } from "../hermes/message-id.ts";
 import { resolveUnifiedWorkflowContinuation } from "../workflows/unified-continuation.ts";
 import { resolveAvailableHermesEngine } from "../hermes/model-selection.ts";
 import { selectedModelForUser } from "../selected-model.ts";
 import db from "../db";
+import { withSqliteWrite } from "../sqlite-concurrency.ts";
 import { chatWorkspaceNotice } from "../storage/budget.ts";
 import { readVoiceAssistantPreferences } from "../speech/assistant-store.ts";
 import { voiceReasoningEffort } from "../speech/assistant-preferences.ts";
@@ -37,6 +35,7 @@ import {
   getActiveRuntimeRun,
   getLatestRuntimeRun,
   getRuntimeRun,
+  currentRunApprovalBypass,
   parseRuntimeRunDispatch,
   markRuntimeRunSubmitted,
   type RuntimeRunRow,
@@ -56,12 +55,6 @@ import {
   persistCapabilityDecision,
   recordAuditEvent,
 } from "../hermes/runtime-store.ts";
-import {
-  decideAutonomy,
-  riskClassForPermission,
-  tierAllows,
-} from "../hermes/autonomy.ts";
-import { yoloReachGrants } from "../hermes/yolo-reach.ts";
 import { composeHermesSystemPrompt } from "../hermes/system-prompts.ts";
 import { suppliedEvidenceText } from "../hermes/evidence-calibration.ts";
 import { ApiError } from "../hermes/route-core.ts";
@@ -323,6 +316,8 @@ export interface StartConversationTurnInput {
   taskContinuation?: { sourceRunId: string };
   /** Server-owned framing for a scheduled run; model-only, never shown. */
   scheduledRunContext?: string;
+  /** Verified shared DM history, kept out of capability selection and bot routing. */
+  directMessageContext?: string;
   /** Schedule the app already created for this user-authored turn. */
   scheduledChatReceipt?: ScheduledChatReceipt;
   /** Client-observed beginning of the response, persisted for restored clocks. */
@@ -523,36 +518,38 @@ export async function startConversationTurn(
   }
   let reservation;
   try {
-    assertGoalContinuationCurrent();
-    reservation = reserveConversationTurn({
-      conversation: input.conversation,
-      clientMessageId: input.clientMessageId,
-      surface: input.surface,
-      content: input.chatCoordination
-        ? `Message from chat ${JSON.stringify(input.chatCoordination.sourceTitle)} (${input.chatCoordination.sourceChatId}):\n\n${input.text}`
-        : input.text,
-      metadata: {
-        activeGardenSlug: context.activeGardenSlug ?? null,
-        activePageSlug: context.activePageSlug ?? null,
-        attachmentNames: (input.attachments ?? []).map((attachment) => attachment.name),
-        attachments: chatMessageAttachments(input.attachments),
-        ...(input.responseStartedAt
-          ? { responseStartedAt: input.responseStartedAt }
-          : {}),
-        ...(input.branchGroupId ? { branchGroupId: input.branchGroupId } : {}),
-        ...(input.textSelection ? { textSelection: input.textSelection } : {}),
-        ...(input.internalAgentContinuation
-          ? { internalAgentContinuation: true }
-          : {}),
-        ...(input.goalContinuation ? { goalContinuation: true } : {}),
-        ...(input.chatCoordination ? { chatCoordination: input.chatCoordination } : {}),
-        ...(context.deliveryChannel
-          ? { deliveryChannel: context.deliveryChannel }
-          : {}),
-        ...(input.scheduledChatReceipt
-          ? { scheduledChatReceipt: input.scheduledChatReceipt }
-          : {}),
-      },
+    reservation = await withSqliteWrite(db, () => {
+      assertGoalContinuationCurrent();
+      return reserveConversationTurn({
+        conversation: input.conversation,
+        clientMessageId: input.clientMessageId,
+        surface: input.surface,
+        content: input.chatCoordination
+          ? `Message from chat ${JSON.stringify(input.chatCoordination.sourceTitle)} (${input.chatCoordination.sourceChatId}):\n\n${input.text}`
+          : input.text,
+        metadata: {
+          activeGardenSlug: context.activeGardenSlug ?? null,
+          activePageSlug: context.activePageSlug ?? null,
+          attachmentNames: (input.attachments ?? []).map((attachment) => attachment.name),
+          attachments: chatMessageAttachments(input.attachments),
+          ...(input.responseStartedAt
+            ? { responseStartedAt: input.responseStartedAt }
+            : {}),
+          ...(input.branchGroupId ? { branchGroupId: input.branchGroupId } : {}),
+          ...(input.textSelection ? { textSelection: input.textSelection } : {}),
+          ...(input.internalAgentContinuation
+            ? { internalAgentContinuation: true }
+            : {}),
+          ...(input.goalContinuation ? { goalContinuation: true } : {}),
+          ...(input.chatCoordination ? { chatCoordination: input.chatCoordination } : {}),
+          ...(context.deliveryChannel
+            ? { deliveryChannel: context.deliveryChannel }
+            : {}),
+          ...(input.scheduledChatReceipt
+            ? { scheduledChatReceipt: input.scheduledChatReceipt }
+            : {}),
+        },
+      });
     });
   } catch (error) {
     throw asApiError(error);
@@ -848,18 +845,7 @@ export async function startConversationTurn(
       internalContinuation: input.internalAgentContinuation === true,
       hasActiveGoal: existingGoal !== null && existingGoal.status !== "complete",
     }));
-  // YOLO means the whole machine for this turn, with no card: read, write and
-  // run on every local drive, whatever the message happened to name. Held in
-  // memory for this turn only; the autonomy tier is still the ceiling.
-  const yoloReach =
-    approvalPolicy.yoloMode &&
-    !input.chatCoordination &&
-    input.surface !== "quartz_ai" &&
-    tierAllows(getHermesUserSettings(input.conversation.user_id).autonomyTier, "write")
-      ? yoloReachGrants(input.conversation.user_id)
-      : [];
-  const turnGrants = [...filesystemGrants, ...yoloReach];
-  let prepared = prepareTurn({
+  const preflight = prepareChatTurn({
     request: input.text,
     goalObjective,
     goalMode: goalTurn,
@@ -869,13 +855,20 @@ export async function startConversationTurn(
     resolvedResources,
     surface: input.surface,
     userId: input.conversation.user_id,
-    grants: turnGrants,
+    grants: filesystemGrants,
     workspaceRoot: session.activeDirectory,
     confirmedPermissionIds: input.confirmedPermissionIds,
     interactiveApprovals: approvalPolicy.interactiveApprovals,
     superAgent: input.superAgent === true,
     researchPipeline: researchToolsWarranted,
-  });
+  }, approvalPolicy.yoloMode ? getHermesUserSettings(input.conversation.user_id).autonomyTier : "supervised", !input.chatCoordination);
+  const { prepared } = preflight;
+  const auditContext = { runtimeSessionId: session.row.id, userId: input.conversation.user_id, gardenId: session.row.garden_id };
+  const auditTurn = { conversationPublicId: input.conversation.public_id, clientMessageId: input.clientMessageId };
+  if (preflight.approved) recordAuditEvent({ ...auditContext, eventType: "conversation.permission_auto_granted",
+    payload: { ...auditTurn, ...preflight.approved } });
+  if (preflight.withheld.length) recordAuditEvent({ ...auditContext, eventType: "conversation.permission_withheld_by_tier",
+    payload: { ...auditTurn, tier: preflight.tier, withheld: preflight.withheld } });
   const missingFilesystemTarget = prepared.pendingPermissions.some(
     (permission) =>
       permission.kind === "filesystem" && !permission.path?.trim(),
@@ -901,142 +894,6 @@ export async function startConversationTurn(
       session,
       message,
     };
-  }
-  // YOLO's auto-approval used to live only in the browser: the server answered
-  // "blocked", and the page created a one-time grant and resent the turn. A
-  // user who navigated away in that window stranded the turn as a blank failed
-  // message. The switch is the user's standing one-turn approval, so honor it
-  // here, where the turn keeps running with no viewer attached. The grants
-  // mirror the client's "once" decision exactly: one-time scope, only the
-  // operations the request named.
-  if (prepared.blocked && approvalPolicy.yoloMode) {
-    // The switch says "act without asking me"; the tier says how far that
-    // goes. At the default tier it goes all the way, so everything below runs
-    // over the same permissions it always did — the split only bites for
-    // someone who has deliberately chosen a narrower tier, where anything
-    // above its ceiling stays pending and raises the normal permission card.
-    const autonomy = decideAutonomy({
-      tier: getHermesUserSettings(input.conversation.user_id).autonomyTier,
-      pendingPermissions: prepared.pendingPermissions,
-    });
-    const grantable = autonomy.autoApprove;
-    const filesystemRequests = grantable.filter(
-      (permission) =>
-        permission.kind === "filesystem" && Boolean(permission.path?.trim()),
-    );
-    const confirmations = grantable
-      .filter((permission) => permission.kind === "confirmation")
-      .map((permission) => permission.id);
-    const unresolvable = grantable.some(
-      (permission) =>
-        permission.kind !== "confirmation" &&
-        !(permission.kind === "filesystem" && Boolean(permission.path?.trim())),
-    );
-    if (autonomy.withheld.length > 0) {
-      // Record the refusal too. An action the agent was stopped from taking
-      // unattended is worth as much in the log as one it took.
-      recordAuditEvent({
-        eventType: "conversation.permission_withheld_by_tier",
-        runtimeSessionId: session.row.id,
-        userId: input.conversation.user_id,
-        gardenId: session.row.garden_id,
-        payload: {
-          conversationPublicId: input.conversation.public_id,
-          clientMessageId: input.clientMessageId,
-          tier: autonomy.tier,
-          withheld: autonomy.withheld.map((entry) => ({
-            id: entry.permission.id,
-            risk: entry.risk,
-            capability: entry.permission.capability,
-          })),
-        },
-      });
-    }
-    if (!unresolvable) {
-      const createdGrantIds: string[] = [];
-      const widenedGrants = new Map<string, (typeof filesystemGrants)[number]>();
-      try {
-        for (const permission of filesystemRequests) {
-          const granted = grantFilesystemRoot({
-            userId: input.conversation.user_id,
-            requestedPath: permission.path!,
-            permissions: Object.fromEntries(
-              (permission.operations ?? ["read"]).map((operation) => [
-                operation,
-                true,
-              ]),
-            ),
-            scope: "one_time",
-          });
-          // Granting an already-approved folder rewrites that row in place, so
-          // remember the original to put back instead of revoking it away.
-          const previous = filesystemGrants.find(
-            (grant) => grant.id === granted.id,
-          );
-          if (previous) widenedGrants.set(granted.id, previous);
-          else createdGrantIds.push(granted.id);
-        }
-        const regranted = prepareTurn({
-          request: input.text,
-          goalObjective,
-          goalMode: goalTurn,
-          yoloMode: approvalPolicy.yoloMode,
-          internalAgentContinuation: input.internalAgentContinuation,
-          priorRequests,
-          resolvedResources,
-          surface: input.surface,
-          userId: input.conversation.user_id,
-          grants: [...listFilesystemGrants(input.conversation.user_id), ...yoloReach],
-          workspaceRoot: session.activeDirectory,
-          confirmedPermissionIds: [
-            ...(input.confirmedPermissionIds ?? []),
-            ...confirmations,
-          ],
-          interactiveApprovals: approvalPolicy.interactiveApprovals,
-          superAgent: input.superAgent === true,
-          researchPipeline: researchToolsWarranted,
-        });
-        if (!regranted.blocked) {
-          prepared = regranted;
-          recordAuditEvent({
-            eventType: "conversation.permission_auto_granted",
-            runtimeSessionId: session.row.id,
-            userId: input.conversation.user_id,
-            gardenId: session.row.garden_id,
-            payload: {
-              conversationPublicId: input.conversation.public_id,
-              clientMessageId: input.clientMessageId,
-              reason: "yolo",
-              tier: autonomy.tier,
-              approvedRisks: Array.from(
-                new Set(grantable.map((permission) => riskClassForPermission(permission))),
-              ),
-              paths: filesystemRequests.map((permission) => permission.path),
-              confirmedPermissionIds: confirmations,
-            },
-          });
-        }
-      } catch {
-        // A grant that cannot be created (the folder does not exist, say)
-        // leaves the turn blocked; the normal permission card asks the user.
-      } finally {
-        // The re-prepared decision has already captured the approved roots and
-        // turned them into this turn's runtime rules, so the rows must not
-        // outlive the preflight — or "once" would quietly become "always".
-        for (const grantId of createdGrantIds) {
-          revokeFilesystemGrant(input.conversation.user_id, grantId);
-        }
-        for (const previous of widenedGrants.values()) {
-          grantFilesystemRoot({
-            userId: input.conversation.user_id,
-            requestedPath: previous.canonicalPath,
-            displayName: previous.displayName,
-            permissions: previous.permissions,
-            scope: previous.scope,
-          });
-        }
-      }
-    }
   }
   const decision = prepared.decision;
   const premortemSelection = premortemCommandText({
@@ -1865,6 +1722,7 @@ export async function startConversationTurn(
       )?.content
     : undefined;
   const baseSystem = composeHermesSystemPrompt({
+    commandBypass: preflight.commandBypass,
     userId: input.conversation.user_id,
     surface: input.surface,
     decision,
@@ -1982,7 +1840,7 @@ export async function startConversationTurn(
       editableDocuments.context,
       authorizedGardenContext(input.conversation.user_id, session.row.garden_id),
       renderSurfaceContext(input.surface, context),
-      renderDeliveryChannel(context.deliveryChannel, approvalPolicy.yoloMode),
+      renderDeliveryChannel(context.deliveryChannel, preflight.commandBypass),
       attentionAlerts ? renderAttentionAlerts() : "",
     ].filter(Boolean).join("\n\n"),
     persona: botTurnPersona({
@@ -2080,6 +1938,8 @@ export async function startConversationTurn(
         input.textSelection,
         selectionSourceMessage,
       )
+    : input.directMessageContext
+    ? `${input.directMessageContext}\n\nYour user's current message:\n${defaultRuntimeText}`
     : input.scheduledRunContext
     ? `${input.scheduledRunContext}\n\n${defaultRuntimeText}`
     : defaultRuntimeText, gardenGrounding.connections);
@@ -2248,7 +2108,8 @@ export async function startConversationTurn(
     runtimeSessionId: session.row.id,
     instruction: resolved.userText || input.text,
     dispatch: {
-      teamApproval: approvalPolicy.yoloMode,
+      teamApproval: preflight.commandBypass,
+      ...(input.chatCoordination ? { approvalModeFixed: true } : {}),
       // Read by the capability decision layer: a turn nobody can answer gets no card.
       interactive: approvalPolicy.interactive,
       ...(input.swarmWorker ? { swarmWorker: { runId: input.swarmWorker.runId, taskKey: input.swarmWorker.taskKey,
@@ -2377,7 +2238,8 @@ export async function startConversationTurn(
       messageId: hermesMessageId(input.clientMessageId),
       // Stopped while its runtime was still being prepared: do not submit.
       isCurrent: () => getRuntimeRun(run.id)?.status === "active",
-      yoloMode: approvalPolicy.yoloMode,
+      yoloMode: preflight.commandBypass,
+      currentApprovalBypass: () => currentRunApprovalBypass(run.id),
       // A delivery-channel turn has no card to answer a mid-turn question on;
       // the runtime answers `clarify` itself rather than waiting on no one.
       interactive: approvalPolicy.interactive,

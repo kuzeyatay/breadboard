@@ -50,6 +50,16 @@ def test_pending_gateway_approval_returns_a_non_owning_snapshot():
 
 
 class TestRequestToolApproval:
+    def test_exact_card_response_and_replay_leave_other_waiters_alone(self):
+        first = approval._ApprovalEntry({"request_id": "first"})
+        second = approval._ApprovalEntry({"request_id": "second"})
+        approval._gateway_queues["test-session"] = [first, second]
+        assert approval.resolve_gateway_approval("test-session", "once", request_id="second") == 1
+        assert second.result == "once" and not first.event.is_set()
+        assert approval.resolve_gateway_approval("test-session", "once", request_id="second") == 0
+        assert approval.resolve_gateway_approval("test-session", "deny") == 1
+        assert first.result == "deny"
+
     def test_session_cached_approval_short_circuits(self, monkeypatch):
         monkeypatch.setattr(approval, "is_approved", lambda sk, pk: True)
         # Should NOT prompt at all.

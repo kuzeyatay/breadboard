@@ -111,8 +111,8 @@ test("concept extraction restores completed chunks after a worker restart", asyn
   assert.equal(calls, 2, "restored chunks must not call the model again");
   assert.equal(restored.topics.length, 2);
   assert.deepEqual(progress, [
-    "Restoring concept checkpoint (1/2 sections)…",
-    "Restoring concept checkpoint (2/2 sections)…",
+    "Restoring concept checkpoint (1/2 sections).",
+    "Restoring concept checkpoint (2/2 sections).",
   ]);
 });
 
@@ -262,7 +262,7 @@ test("concept extraction retries malformed JSON within the same job", async () =
   assert.equal(extraction.summary, "Recovered chunk");
   assert.ok(
     progress.includes(
-      "Retrying concept extraction after malformed JSON (2/3)…",
+      "Retrying concept extraction after malformed JSON (2/3).",
     ),
   );
 });
@@ -376,7 +376,7 @@ test("concept extraction retries a transient 502 within the same section", async
   assert.equal(extraction.topics.length, 2);
   assert.ok(
     progress.includes(
-      "Retrying concept extraction for section 2 of 2 after a temporary upstream error (2/3)…",
+      "Retrying concept extraction for section 2 of 2 after a temporary upstream error (2/3).",
     ),
   );
 });

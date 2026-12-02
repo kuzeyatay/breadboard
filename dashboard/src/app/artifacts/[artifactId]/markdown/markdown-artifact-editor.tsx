@@ -246,7 +246,7 @@ export default function MarkdownArtifactEditor({
     savingRef.current = true;
     setSaving(true);
     setError("");
-    setSaveMessage("Saving…");
+    setSaveMessage("Saving.");
     try {
       const response = await fetch(editorEndpoint(expectedArtifact), {
         method: "PUT",
@@ -413,7 +413,7 @@ export default function MarkdownArtifactEditor({
       <header className={styles.toolbar}>
         <p className={styles.title} title={artifact.title}>{artifact.title}</p>
         <span className="sr-only" aria-live="polite">
-          {saving ? "Saving…" : dirty ? "Unsaved changes" : saveMessage || "Saved"}
+          {saving ? "Saving." : dirty ? "Unsaved changes" : saveMessage || "Saved"}
         </span>
         <button
           type="button"
@@ -434,7 +434,7 @@ export default function MarkdownArtifactEditor({
             title="Save changes (Ctrl+S)"
             className={`${styles.action} ${styles.save}`}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving." : "Save"}
           </button>
         ) : null}
         <button
@@ -460,7 +460,7 @@ export default function MarkdownArtifactEditor({
           {loading ? (
             <div role="status" className="grid min-h-0 flex-1 place-items-center">
               <BreadboardLoader className="h-6 w-6" />
-              <span className="sr-only">Opening Markdown editor…</span>
+              <span className="sr-only">Opening Markdown editor.</span>
             </div>
           ) : editing ? (
             <textarea
@@ -512,7 +512,7 @@ export default function MarkdownArtifactEditor({
             {assistantBusy ? (
               <div className="flex items-center gap-2 text-sm text-[var(--ink-muted)]">
                 <BreadboardLoader className="h-4 w-4" />
-                Bread is working in this document…
+                Bread is working in this document.
               </div>
             ) : null}
           </div>
@@ -525,7 +525,7 @@ export default function MarkdownArtifactEditor({
               onChange={setPrompt}
               onSubmit={() => void askBread()}
               history={history}
-              placeholder={selection ? "Ask Bread about the selection…" : "Ask Bread about this document…"}
+              placeholder={selection ? "Ask Bread about the selection." : "Ask Bread about this document."}
               disabled={loading}
               queueDisabled
               isSending={assistantBusy}

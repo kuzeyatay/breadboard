@@ -167,6 +167,8 @@ export default async function GardenHomePage({
       <LibraryGardenClient
         src={quartzSlug ? quartzUrl(quartzSlug) : quartzUrl()}
         title={viewTitle}
+        userId={userId}
+        view={view}
         quartzViewId={quartzViewId}
       />
     </div>

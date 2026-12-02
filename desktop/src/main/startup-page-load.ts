@@ -4,25 +4,35 @@ import { runInDocument } from "./first-paint";
 // Cold development routes and their first widget requests can exceed 30s.
 // This is a diagnostic interval. The owner keeps waiting when work is pending.
 export const STARTUP_PAGE_LOAD_MAX_WAIT_MS = 120_000;
+let nextProbeId = 0;
 
 /** App pages explicitly report hydration and initial data readiness. External
  * pages have no marker and keep their normal document/paint loading contract. */
-export function startupReadinessProbe(maxWaitMs: number): string {
+export function startupReadinessProbe(maxWaitMs: number, cancelEvent?: string): string {
   return `new Promise((resolve) => {
     const root = document.documentElement;
     if (!root.hasAttribute("data-breadboard-startup")) return resolve(true);
+    const cancelEvent = ${JSON.stringify(cancelEvent ?? null)};
+    let timer;
+    const finish = ready => {
+      if (cancelEvent) document.removeEventListener(cancelEvent, cancel);
+      resolve(ready);
+    };
+    const cancel = () => { clearTimeout(timer); finish(false); };
+    if (cancelEvent) document.addEventListener(cancelEvent, cancel, { once: true });
     let readySince = null;
     const started = Date.now();
+    const imageReady = image => image.loading === "lazy" || image.hasAttribute?.("data-startup-optional") || image.complete;
     const check = () => {
       const ready = root.dataset.breadboardStartup === "ready" &&
         (!document.fonts || document.fonts.status === "loaded") &&
-        Array.from(document.images).every(image => image.loading === "lazy" || image.hasAttribute?.("data-startup-optional") || image.complete);
+        Array.prototype.every.call(document.images, imageReady);
       if (!ready) readySince = null;
       else if (readySince === null) readySince = Date.now();
       // Let effects triggered by initial responses enroll their follow-up reads.
-      if (readySince !== null && Date.now() - readySince >= 250) return resolve(true);
-      if (Date.now() - started >= ${Math.max(0, maxWaitMs)}) return resolve(false);
-      setTimeout(check, 50);
+      if (readySince !== null && Date.now() - readySince >= 250) return finish(true);
+      if (Date.now() - started >= ${Math.max(0, maxWaitMs)}) return finish(false);
+      timer = setTimeout(check, 50);
     };
     check();
   })`;
@@ -33,9 +43,10 @@ export async function waitForStartupPageReady(contents: WebContents, maxWaitMs: 
   if (contents.isDestroyed() || maxWaitMs <= 0 || signal?.aborted) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unavailable: () => void = () => {};
+  const cancelEvent = signal ? `breadboard:cancel-readiness-${++nextProbeId}` : undefined;
   try {
     return await Promise.race([
-      runInDocument(contents, startupReadinessProbe(maxWaitMs)).then(value => value === true),
+      runInDocument(contents, startupReadinessProbe(maxWaitMs, cancelEvent)).then(value => value === true),
       new Promise<boolean>(resolve => {
         unavailable = () => resolve(false);
         contents.once("destroyed", unavailable);
@@ -51,6 +62,9 @@ export async function waitForStartupPageReady(contents: WebContents, maxWaitMs: 
     contents.removeListener("destroyed", unavailable);
     contents.removeListener("render-process-gone", unavailable);
     signal?.removeEventListener("abort", unavailable);
+    if (signal?.aborted && cancelEvent && !contents.isDestroyed()) {
+      void runInDocument(contents, `document.dispatchEvent(new Event(${JSON.stringify(cancelEvent)}))`).catch(() => {});
+    }
   }
 }
 

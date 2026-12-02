@@ -2108,26 +2108,34 @@ function serviceProblemReason(lastError: string): string {
  */
 export async function readServiceProblems(
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 3_000,
 ): Promise<ServiceProblem[] | null> {
   const target = endpoint(env);
   if (!target) return null;
-  const response = await runtimeControlTransports().service(`${target.origin}/v1/status`, {
-    method: "GET",
-    headers: { accept: "application/json", authorization: `Bearer ${target.token}` },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(3_000),
-  });
-  if (!response.ok) throw new SupervisorControlError(response.status, null);
-  const value = await readBoundedControlJson(response);
-  const services = isRecord(value) && Array.isArray(value.services) ? value.services : [];
-  return services.flatMap((row) => {
-    if (!isRecord(row) || typeof row.id !== "string" || typeof row.state !== "string") return [];
-    if (!RETRYABLE_SERVICE_STATES.has(row.state)) return [];
-    const name = typeof row.displayName === "string" && row.displayName ? row.displayName : row.id;
-    const lastError = typeof row.lastError === "string" ? row.lastError.trim() : "";
-    return [{ id: row.id, name, state: row.state, reason: serviceProblemReason(lastError) }];
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), timeoutMs);
+  try {
+    const response = await runtimeControlTransports().service(`${target.origin}/v1/status`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${target.token}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new SupervisorControlError(response.status, null);
+    const value = await readBoundedControlJson(response);
+    if (!isRecord(value) || !Array.isArray(value.services)) throw new Error("Supervisor returned an invalid service list.");
+    return value.services.flatMap((row) => {
+      if (!isRecord(row) || typeof row.id !== "string" || typeof row.state !== "string") return [];
+      if (!RETRYABLE_SERVICE_STATES.has(row.state)) return [];
+      const name = typeof row.displayName === "string" && row.displayName ? row.displayName : row.id;
+      const lastError = typeof row.lastError === "string" ? row.lastError.trim() : "";
+      return [{ id: row.id, name, state: row.state, reason: serviceProblemReason(lastError) }];
+    });
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
 }
 
 /**
@@ -2138,9 +2146,10 @@ async function explainServiceLeaseFailure(
   serviceId: SupervisedServiceId,
   error: SupervisorControlError,
   env: NodeJS.ProcessEnv,
+  deadline: number,
 ): Promise<Error> {
   try {
-    const problem = (await readServiceProblems(env))?.find(({ id }) => id === serviceId);
+    const problem = (await readServiceProblems(env, remainingLeaseWait(deadline, 3_000)))?.find(({ id }) => id === serviceId);
     if (!problem) return error;
     return new SupervisorControlError(error.status, { code: error.code },
       `${problem.name} could not start: ${problem.reason}`, serviceId);
@@ -2154,6 +2163,7 @@ async function control<T>(
   body: Record<string, unknown>,
   env: NodeJS.ProcessEnv,
   timeoutMs = CONTROL_TIMEOUT_MS,
+  kind?: "acquire",
 ): Promise<T | null> {
   const target = endpoint(env);
   // Bare dashboard development has no Electron lifecycle owner. Preserve that
@@ -2171,7 +2181,7 @@ async function control<T>(
       body: JSON.stringify(body),
       cache: "no-store",
       signal: controller.signal,
-    });
+    }, kind);
     let result: unknown;
     try {
       result = await readBoundedControlJson(response);
@@ -2181,9 +2191,11 @@ async function control<T>(
     }
     if (isResourceResult(result)) throw new SupervisorResourceExhaustedError(result);
     if (!response.ok) throw new SupervisorControlError(response.status, result);
+    if (!isRecord(result)) throw new Error("Supervisor returned an invalid control response.");
     return result as T;
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
 }
 
@@ -2195,11 +2207,12 @@ async function control<T>(
 async function serviceLeaseControlTimeoutMs(
   serviceId: SupervisedServiceId,
   env: NodeJS.ProcessEnv,
+  deadline: number,
 ): Promise<number | null> {
   const target = endpoint(env);
   if (!target) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), STATUS_CONTROL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(runtimeControlTimeout()), remainingLeaseWait(deadline, STATUS_CONTROL_TIMEOUT_MS));
   try {
     const response = await runtimeControlTransports().service(
       `${target.origin}/v1/services/${serviceId}/lease-contract`,
@@ -2349,30 +2362,35 @@ function runtimeControlTimeout(): DOMException {
   return new DOMException("Breadboard's Runtime control request timed out.", "TimeoutError");
 }
 
+function remainingLeaseWait(deadline: number, maximum: number): number {
+  const remaining = Math.min(maximum, Math.ceil(deadline - performance.now()));
+  if (!(remaining > 0)) throw runtimeControlTimeout();
+  return remaining;
+}
+
 export async function acquireServiceLease(
   serviceId: SupervisedServiceId,
   reason: string,
   env: NodeJS.ProcessEnv = process.env,
   options: AcquireServiceLeaseOptions = {},
 ): Promise<SupervisorLease | null> {
-  const contractTimeoutMs = await serviceLeaseControlTimeoutMs(serviceId, env);
-  const timeoutMs =
-    options.timeoutMs !== undefined
-      ? Math.min(options.timeoutMs, contractTimeoutMs ?? CONTROL_TIMEOUT_MS)
-      : contractTimeoutMs ?? CONTROL_TIMEOUT_MS;
+  const deadline = options.timeoutMs === undefined ? Infinity : performance.now() + options.timeoutMs;
+  const contractTimeoutMs = await serviceLeaseControlTimeoutMs(serviceId, env, deadline);
+  if (contractTimeoutMs === null) return null;
+  const timeoutMs = remainingLeaseWait(deadline, contractTimeoutMs);
   const result = await control<{ leaseId?: unknown; serviceId?: unknown }>(
     `/v1/services/${serviceId}/lease`,
     { reason },
     env,
     timeoutMs,
+    "acquire",
   ).catch(async (error: unknown) => {
     if (error instanceof SupervisorControlError && error.status === 503) {
-      throw await explainServiceLeaseFailure(serviceId, error, env);
+      throw await explainServiceLeaseFailure(serviceId, error, env, deadline);
     }
     throw error;
   });
-  if (!result) return null;
-  if (typeof result.leaseId !== "string" || result.serviceId !== serviceId) {
+  if (!result || !isRuntimeIdentifier(result.leaseId) || result.serviceId !== serviceId) {
     throw new Error("Supervisor returned an invalid service lease.");
   }
   return { id: result.leaseId, targetId: serviceId };
@@ -2387,9 +2405,11 @@ export async function acquireCapabilityLease(
     `/v1/capabilities/${capabilityId}/lease`,
     { reason },
     env,
+    CONTROL_TIMEOUT_MS,
+    "acquire",
   );
   if (!result) return null;
-  if (typeof result.leaseId !== "string" || result.capabilityId !== capabilityId) {
+  if (!isRuntimeIdentifier(result.leaseId) || result.capabilityId !== capabilityId) {
     throw new Error("Supervisor returned an invalid capability lease.");
   }
   return { id: result.leaseId, targetId: capabilityId };

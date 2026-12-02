@@ -6,7 +6,8 @@ import {
   readJsonBody,
   requireEnabled,
 } from "@/lib/hermes/route-helpers.ts";
-import { recordAuditEvent } from "@/lib/hermes/runtime-store.ts";
+import { getHermesUserSettings, recordAuditEvent } from "@/lib/hermes/runtime-store.ts";
+import { getActiveRuntimeRun, parseRuntimeRunDispatch, setRunApprovalBypass } from "@/lib/hermes/run-store.ts";
 import { authorizeRuntimeReference } from "@/lib/hermes/session-service.ts";
 import { requireUserId } from "@/lib/server-auth";
 
@@ -34,21 +35,32 @@ export async function POST(
       );
     }
 
+    const active = getActiveRuntimeRun(session.row.id);
+    if (!active || active.id !== body.runId) return NextResponse.json({ updated: false });
+    const privateChat = session.row.surface === "dashboard_terminal" || session.row.surface === "garden_chat";
+    const dispatch = parseRuntimeRunDispatch(active);
+    if (!privateChat || dispatch.swarmWorker || dispatch.approvalModeFixed || dispatch.interactive === false) {
+      throw new ApiError(403, "approval_mode_fixed", "This run uses its assigned approval policy.");
+    }
+    const enabled = body.enabled && getHermesUserSettings(userId).autonomyTier === "autonomous";
+    if (!enabled) setRunApprovalBypass(active.id, false);
     await getAgentRuntimeByKind(session.runtimeKind).setApprovalBypass({
       externalSessionId: session.externalSessionId,
       liveSessionId: session.liveSessionId,
       workspaceKey: session.workspaceKey,
       directory: session.activeDirectory,
-      enabled: body.enabled,
+      isCurrent: () => getActiveRuntimeRun(session.row.id)?.id === active.id,
+      enabled,
     });
+    if (enabled) setRunApprovalBypass(active.id, true);
     recordAuditEvent({
       eventType: "session.yolo_mode_changed",
       runtimeSessionId: session.row.id,
       userId,
       gardenId: session.row.garden_id,
-      payload: { enabled: body.enabled },
+      payload: { enabled, runId: active.id },
     });
-    return NextResponse.json({ enabled: body.enabled });
+    return NextResponse.json({ enabled });
   } catch (error) {
     return apiErrorResponse(error);
   }

@@ -197,7 +197,7 @@ export default function DemonstratedWorkflow(props: {
 
   if (!detail || !procedure) {
     return (
-      <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Opening this workflow…</div>
+      <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Opening this workflow.</div>
     );
   }
 

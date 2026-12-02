@@ -204,7 +204,7 @@ export function installQuartzDocumentEditor() {
         remove.disabled = true;
         button.disabled = true;
         updateDeletion([slug], true);
-        report('Deleting…');
+        report('Deleting.');
         await window.__quartzDocumentEditor?.flush();
         if (disposed) return;
         deleteRequested = true;

@@ -5,7 +5,7 @@
 // launcher with a different identity.
 
 import type { RefObject } from 'react';
-import GardenAssistant from '@/app/garden/garden-assistant';
+import GardenAssistant, { type KnowledgeAssistantScope } from '@/app/garden/garden-assistant';
 import type {
   QuartzAssistantSelectionRequest,
   QuartzInlineAnswerStopRequest,
@@ -22,6 +22,7 @@ interface ActiveMarkdown {
 }
 
 interface Props {
+  knowledge?: KnowledgeAssistantScope;
   activeClusterSlug: string | null;
   activeClusterName?: string;
   activeMarkdown?: ActiveMarkdown | null;

@@ -131,7 +131,7 @@ export function BrowserBookmarksBar({ ownerKey, bookmarkStore, navigate, normali
               </button>
             </span>
           )) : (
-            !bookmarkStore.error && <span className="browser-bookmarks-empty">{bookmarkStore.ready ? "Pages you bookmark will appear here." : "Loading bookmarks…"}</span>
+            !bookmarkStore.error && <span className="browser-bookmarks-empty">{bookmarkStore.ready ? "Pages you bookmark will appear here." : "Loading bookmarks."}</span>
           )}
         </div>
         <button ref={nextRef} type="button" className="browser-bookmarks-scroll" hidden={!overflow.present}

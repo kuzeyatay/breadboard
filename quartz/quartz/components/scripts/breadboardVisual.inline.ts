@@ -999,7 +999,7 @@ function buildCard(spec: Spec): HTMLElement {
       return
     }
     regenerate.disabled = true
-    status.textContent = "Regenerating…"
+    status.textContent = "Regenerating."
     try {
       const response = await fetch(
         `${base}/api/gardens/${encodeURIComponent(gardenId)}/visualizations/${encodeURIComponent(spec.id)}/regenerate`,
@@ -1014,7 +1014,7 @@ function buildCard(spec: Spec): HTMLElement {
       if (!response.ok || !body.success) {
         throw new Error(typeof body.error === "string" ? body.error : "Could not regenerate")
       }
-      status.textContent = "Regenerated — reloading…"
+      status.textContent = "Regenerated — reloading."
       window.setTimeout(() => window.location.reload(), 2500)
     } catch (error) {
       regenerate.disabled = false

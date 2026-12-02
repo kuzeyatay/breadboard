@@ -81,6 +81,7 @@ interface Session {
   idleTimer?: ReturnType<typeof setTimeout>;
   pollTimer?: ReturnType<typeof setInterval>;
   closed: boolean;
+  closing?: Promise<void>;
 }
 
 const sessions = new Map<string, Session>();
@@ -173,28 +174,40 @@ export async function openOfficeSession(input: OpenSessionInput): Promise<{ id: 
       default: broadcast(session, message);
     }
   });
-  child.on("exit", code => {
-    if (session.closed) return;
-    failed(new Error(`The ${app} editor stopped (exit ${code}).`));
-    broadcast(session, { type: "ended", error: `The editor stopped unexpectedly (exit ${code}). Your last saved version is in the Garden.` });
-    void closeOfficeSession(id);
-  });
+  const hostStopped = (error: Error) => {
+    if (session.closed || session.closing) return;
+    failed(error);
+    void closeOfficeSession(id, error.message);
+  };
+  child.on("error", hostStopped);
+  child.on("exit", code => hostStopped(new Error(`The ${app} editor stopped (exit ${code}). Your last saved version is in the Garden.`)));
+  child.on("disconnect", () => hostStopped(new Error(`The ${app} editor disconnected. Your last saved version is in the Garden.`)));
   session.pollTimer = setInterval(() => scheduleSync(session), POLL_MS);
   scheduleIdleClose(session);
-  await Promise.race([session.ready, new Promise((_, reject) => setTimeout(() => reject(new Error("The editor took too long to start.")), 60_000))])
-    .catch(async error => { await closeOfficeSession(id); throw error; });
+  const startupTimer = setTimeout(() => failed(new Error("The editor took too long to start.")), 60_000);
+  try { await session.ready; }
+  catch (error) { await closeOfficeSession(id); throw error; }
+  finally { clearTimeout(startupTimer); }
   return { id, app };
 }
 
 export function officeSession(id: string, userId: number): Session {
   const session = sessions.get(id);
-  if (!session || session.userId !== userId || session.closed) throw Object.assign(new Error("This editor session has ended. Reopen the file."), { status: 404 });
+  if (!session || session.userId !== userId || session.closed || session.closing) throw Object.assign(new Error("This editor session has ended. Reopen the file."), { status: 404 });
   return session;
 }
 
 function request(session: Session, message: HostMessage): Promise<HostMessage> {
   const id = ++seq;
-  return new Promise(resolve => { session.pending.set(id, resolve); session.child.send({ ...message, id }); });
+  return new Promise((resolve, reject) => {
+    if (!session.child.connected || session.closed || session.closing) { reject(new Error("The editor session has ended.")); return; }
+    session.pending.set(id, resolve);
+    try {
+      session.child.send({ ...message, id }, error => {
+        if (error && session.pending.delete(id)) reject(error);
+      });
+    } catch (error) { session.pending.delete(id); reject(error); }
+  });
 }
 
 /** `wc` names a second editor window (the Slides audience popup); 0 is the main editor. */
@@ -252,12 +265,15 @@ export function officeUpload(session: Session, name: string, data: Uint8Array): 
 export function subscribeOfficeSession(session: Session, subscriber: Subscriber): () => void {
   session.subscribers.add(subscriber);
   clearTimeout(session.idleTimer);
-  for (const message of session.backlog.splice(0)) subscriber(message);
-  subscriber({ type: "file", file: session.target.current() });
-  return () => {
+  const unsubscribe = () => {
     session.subscribers.delete(subscriber);
-    if (!session.subscribers.size) scheduleIdleClose(session);
+    if (!session.subscribers.size && !session.closed && !session.closing) scheduleIdleClose(session);
   };
+  try {
+    for (const message of session.backlog.splice(0)) subscriber(message);
+    subscriber({ type: "file", file: session.target.current() });
+    return unsubscribe;
+  } catch (error) { unsubscribe(); throw error; }
 }
 
 function scheduleIdleClose(session: Session): void {
@@ -294,16 +310,26 @@ async function syncSession(session: Session): Promise<void> {
   }
 }
 
-export async function closeOfficeSession(id: string): Promise<void> {
+export async function closeOfficeSession(id: string, reason?: string): Promise<void> {
   const session = sessions.get(id);
   if (!session || session.closed) return;
+  if (session.closing) return session.closing;
   clearInterval(session.pollTimer);
   clearTimeout(session.idleTimer);
   scheduleSync(session);
-  await session.syncing;
-  session.closed = true;
-  sessions.delete(id);
-  for (const waiter of session.pending.values()) waiter({ type: "result", ok: false, error: "The editor session closed." });
-  try { session.child.send({ type: "close" }); } catch { /* already gone */ }
-  setTimeout(() => { if (session.child.exitCode === null) session.child.kill(); fs.rmSync(session.dir, { recursive: true, force: true }); }, 2000);
+  session.closing = session.syncing.then(() => {
+    session.closed = true;
+    sessions.delete(id);
+    for (const waiter of session.pending.values()) waiter({ type: "result", ok: false, error: "The editor session closed." });
+    session.pending.clear();
+    if (session.subscribers.size) broadcast(session, { type: "ended", ...(reason && { error: reason }) });
+    session.subscribers.clear();
+    if (session.child.connected) session.child.send({ type: "close" }, () => {});
+    setTimeout(() => {
+      if (session.child.exitCode === null && session.child.signalCode === null) session.child.kill();
+      void fs.promises.rm(session.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+        .catch(error => console.warn("[office] temporary session cleanup failed", error));
+    }, 2000);
+  });
+  return session.closing;
 }

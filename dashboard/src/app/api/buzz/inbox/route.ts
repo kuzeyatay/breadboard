@@ -5,7 +5,7 @@ import { listReceivedInvites } from "@/lib/organizations/store.ts";
 import { listAgentSeats, listInboxActivity, listMembers, getRoom, markRoomsRead } from "@/lib/buzz/instance.ts";
 import { presentRoomMessage, requireBuzzUser, requireRoom, roomPermissions, withPhotos } from "@/lib/buzz/route-helpers.ts";
 import { BREAD_AVATAR, isBreadSlug } from "@/lib/buzz/bread.ts";
-import { buzzBridge } from "@/lib/crumbs/service.ts";
+import { buzzBridge, crumbs, crumbsErrorResponse } from "@/lib/crumbs/service.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -71,8 +71,9 @@ export async function POST(request: Request) {
     const body = await readJsonBody(request);
     if (body.action !== "read") throw new ApiError(400, "invalid_request", "Unknown inbox action.");
     const room = typeof body.roomId === "string" ? requireRoom(userId, body.roomId) : null;
+    if (!room && crumbs.status(userId).signedIn) await crumbs.dm.read(userId);
     return NextResponse.json({ ok: true, rooms: markRoomsRead(userId, room?.id) });
   } catch (error) {
-    return apiErrorResponse(error);
+    return crumbsErrorResponse(error) ?? apiErrorResponse(error);
   }
 }

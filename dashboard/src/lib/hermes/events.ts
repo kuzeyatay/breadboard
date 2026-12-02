@@ -1,3 +1,4 @@
+import type { ClarificationPrompt } from "./clarification.ts";
 import {
   evidenceKindForTool,
   extractWebsitesFromPayload,
@@ -196,11 +197,7 @@ export type NormalizedAgentEvent =
       type: "clarify.requested";
       sessionId: string;
       timestamp: string;
-      payload: {
-        requestId: string;
-        question: string;
-        choices: string[];
-      };
+      payload: ClarificationPrompt;
     }
   | {
       // The runtime stopped waiting; a card still showing this request should

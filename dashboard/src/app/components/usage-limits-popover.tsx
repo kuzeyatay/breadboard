@@ -404,7 +404,7 @@ export default function UsageLimitsPopover({
                   title="Refresh the usage-limit snapshot"
                   className={`neu-button rounded-md border px-2 py-1 text-[11px] transition disabled:cursor-wait disabled:opacity-50 ${light ? "border-[var(--line)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]" : "border-gray-800 text-gray-500 hover:border-gray-700 hover:text-gray-300"}`}
                 >
-                  {loading ? "Refreshing..." : "Refresh"}
+                  {loading ? "Refreshing." : "Refresh"}
                 </button>
               ) : null}
             </div>
@@ -440,7 +440,7 @@ export default function UsageLimitsPopover({
                 ) : null}
               </div>
             ) : loading ? (
-              <p className="text-gray-500">Loading...</p>
+              <p className="text-gray-500">Loading.</p>
             ) : error ? (
               <div className="space-y-2">
                 <p className={light ? "text-[var(--danger)]" : "text-red-300"}>{error}</p>

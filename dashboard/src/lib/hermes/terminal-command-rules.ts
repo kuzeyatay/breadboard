@@ -3,6 +3,7 @@
 // permission card; later commands with that prefix skip the card.
 
 import type DatabaseType from "better-sqlite3";
+import { createHash } from "node:crypto";
 
 import db from "../db.ts";
 import { commandMatchesPrefix, commandRulePrefix } from "./terminal-command-prefix.ts";
@@ -78,23 +79,37 @@ export function matchingTerminalCommandRule(
     .find((rule) => commandMatchesPrefix(command, rule.prefix)) ?? null;
 }
 
-// The command waiting on a permission card, per runtime session. Kept on the
-// server so "always" stores the command the server actually refused, never
-// text the browser supplies. Hermes holds one approval per session at a time.
-// globalThis: route bundles can load this module more than once per process.
+// Key by both session and rule: parallel tools can wait in the same chat.
 const PENDING_TTL_MS = 15 * 60_000;
-const pending: Map<number, { command: string; at: number }> =
-  ((globalThis as Record<string, unknown>).__breadboardPendingTerminalCommands ??= new Map()) as Map<
-    number,
-    { command: string; at: number }
-  >;
+type PendingCommand = { command: string; at: number; count: number };
+const pending: Map<string, PendingCommand> =
+  ((globalThis as Record<string, unknown>).__breadboardTerminalApprovalRules ??= new Map()) as
+    Map<string, PendingCommand>;
 
-export function rememberPendingTerminalCommand(runtimeSessionId: number, command: string): void {
-  pending.set(runtimeSessionId, { command, at: Date.now() });
+function digest(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 
-export function takePendingTerminalCommand(runtimeSessionId: number): string | null {
-  const entry = pending.get(runtimeSessionId);
-  pending.delete(runtimeSessionId);
-  return entry && Date.now() - entry.at < PENDING_TTL_MS ? entry.command : null;
+export function rememberPendingTerminalCommand(runtimeSessionId: number, command: string): void {
+  const now = Date.now();
+  for (const [key, entry] of pending) {
+    if (now - entry.at >= PENDING_TTL_MS) pending.delete(key);
+  }
+  // Hermes uses the digest of the plugin's rule key as its request id suffix.
+  const rule = digest(`plugin_rule:breadboard-terminal:${digest(command.trim())}`);
+  const key = `${runtimeSessionId}:${rule}`;
+  pending.set(key, { command, at: now, count: (pending.get(key)?.count ?? 0) + 1 });
+}
+
+export function takePendingTerminalCommand(runtimeSessionId: number, requestId: string): string | null {
+  const rule = /^[a-f0-9]{32}:([a-f0-9]{64})$/.exec(requestId)?.[1];
+  if (!rule) return null;
+  const key = `${runtimeSessionId}:${rule}`;
+  const entry = pending.get(key);
+  if (!entry || Date.now() - entry.at >= PENDING_TTL_MS) {
+    pending.delete(key);
+    return null;
+  }
+  if (--entry.count === 0) pending.delete(key);
+  return entry.command;
 }

@@ -59,7 +59,7 @@ export default function OpenExecutiveSetup() {
 
   async function runSetup(action: SetupAction) {
     setRunning(action.id);
-    setNotice(`${action.label}…`);
+    setNotice(`${action.label}.`);
     setDetail("");
     try {
       const response = await fetch("/api/openexecutive/setup", {
@@ -130,7 +130,7 @@ export default function OpenExecutiveSetup() {
               className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
             >
               {running === action.id
-                ? "Working…"
+                ? "Working."
                 : action.id === "install" && health.environmentReady
                   ? `${action.label} ✓`
                   : action.label}

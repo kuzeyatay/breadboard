@@ -2536,7 +2536,7 @@ function buttonLabelForSnapshot({
   sourceSetChanged: boolean;
 }): string {
   if (latestJob?.status === "paused") return "Paused";
-  if (latestJob && activeStatus(latestJob.status)) return "Learning...";
+  if (latestJob && activeStatus(latestJob.status)) return "Learning.";
   if (latestJob?.status === "awaiting_confirmation") {
     return hasTextbook || latestVersion ? "Repair issues" : "Review Learning Map";
   }

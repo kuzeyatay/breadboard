@@ -126,7 +126,7 @@ test("the agent is told it is answering into WhatsApp, not the app window", () =
   // The chat is a Terminal chat, so nothing else in the turn distinguishes a
   // message read on a phone from one read in the Breadboard window.
   assert.match(inbound, /deliveryChannel: "whatsapp"/);
-  assert.match(turnService, /renderDeliveryChannel\(context\.deliveryChannel, approvalPolicy\.yoloMode\)/);
+  assert.match(turnService, /renderDeliveryChannel\(context\.deliveryChannel, preflight\.commandBypass\)/);
   // A browser must not be able to claim it is WhatsApp.
   assert.match(turnService, /DELIVERY_CHANNELS\.includes\(/);
 

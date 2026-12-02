@@ -368,6 +368,7 @@ async function openStream(
     signal: run.abort.signal,
   });
   if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => undefined);
     throw new Error(`The OpenScience event stream was refused (${response.status}).`);
   }
   return response.body.getReader();
@@ -527,11 +528,6 @@ async function followSession(
     }
   } finally {
     clearInterval(timer);
-    try {
-      await reader.cancel();
-    } catch {
-      // The stream is already gone.
-    }
   }
 }
 
@@ -562,7 +558,8 @@ async function execute(run: RunState): Promise<void> {
       ...(run.conversationPublicId
         ? { conversationPublicId: run.conversationPublicId }
         : {}),
-    });
+    }, run.abort.signal);
+    run.abort.signal.throwIfAborted();
     if (!service.models.includes(run.model)) {
       throw new Error("The prepared OpenScience service does not declare this model.");
     }
@@ -579,7 +576,8 @@ async function execute(run: RunState): Promise<void> {
       return;
     }
 
-    const session = await createSession(run.connection, sessionTitle(run.task));
+    const session = await createSession(run.connection, sessionTitle(run.task), run.abort.signal);
+    run.abort.signal.throwIfAborted();
     run.sessionId = session.id;
     run.status = "running";
     run.stage = "working";
@@ -588,27 +586,32 @@ async function execute(run: RunState): Promise<void> {
     // Subscribe first, then send: the turn is accepted asynchronously and its
     // early events would otherwise arrive before anyone was listening.
     const reader = await openStream(run, service.baseUrl);
-    await prompt(run.connection, {
-      sessionId: session.id,
-      agent: run.options.harness,
-      providerId: PROVIDER_ID,
-      model: run.model,
-      variant: run.variant,
-      text: promptWithContext(
-        runInstruction(run.task, run.options, `run-artifacts/${run.runId}`, run.userId),
-        run.conversationContext,
-      ),
-      signal: run.abort.signal,
-    });
-
-    await followSession(run, reader);
+    try {
+      await prompt(run.connection, {
+        sessionId: session.id,
+        agent: run.options.harness,
+        providerId: PROVIDER_ID,
+        model: run.model,
+        variant: run.variant,
+        text: promptWithContext(
+          runInstruction(run.task, run.options, `run-artifacts/${run.runId}`, run.userId),
+          run.conversationContext,
+        ),
+        signal: run.abort.signal,
+      });
+      await followSession(run, reader);
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
     if (reachedTerminal(run)) return;
 
     flushAnswer(run);
     run.stage = "delivering";
     emit(run, "stage", { stage: run.stage });
 
-    const messages = await listMessages(run.connection, session.id);
+    const messages = await listMessages(run.connection, session.id, run.abort.signal);
+    run.abort.signal.throwIfAborted();
     run.usage = usageFrom(messages) ?? run.usage;
     collectDeliverables(run);
 

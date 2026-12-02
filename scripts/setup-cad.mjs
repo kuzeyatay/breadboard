@@ -66,11 +66,11 @@ function main() {
       );
       process.exit(1);
     }
-    process.stdout.write("[cad] creating the CAD virtualenv on Python 3.12…\n");
+    process.stdout.write("[cad] creating the CAD virtualenv on Python 3.12.\n");
     run("uv", ["venv", "--python", "3.12", venvDir]);
   }
 
-  process.stdout.write("[cad] installing pinned CAD dependencies…\n");
+  process.stdout.write("[cad] installing pinned CAD dependencies.\n");
   if (haveUv()) {
     run("uv", ["pip", "install", "--python", python, "-r", requirements]);
   } else {

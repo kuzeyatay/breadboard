@@ -6,12 +6,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { BrainGraphResponse } from "@/lib/profile/brain-graph-types.ts";
+import { fetchBrainGraph } from "@/lib/profile/fetch-brain-graph.ts";
 import BrainMapSkeleton from "./brain-map-skeleton.tsx";
 
-const BrainMapCanvas = dynamic(() => import("./brain-map-canvas.tsx"), {
-  ssr: false,
-  loading: () => <BrainMapSkeleton />,
-});
+const GardenAssistant = dynamic(() => import("../garden/garden-assistant"), { ssr: false });
+
+type CanvasComponent = typeof import("./brain-map-canvas.tsx").default;
 
 const KNOWLEDGE_REFRESH_INTERVAL_MS = 30_000;
 
@@ -42,14 +42,20 @@ function rememberScope(scopeKey: string): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
-export default function BrainMapClient({ initialScope }: { initialScope: string }) {
+export default function BrainMapClient({ initialScope, userId }: { initialScope: string; userId: number }) {
   const router = useRouter();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const setDrawerWidth = useCallback((width: number) => {
+    workspaceRef.current?.style.setProperty("--knowledge-drawer-width", `${width}px`);
+  }, []);
   const [scopeKey, setScopeKey] = useState(() => normalizedScope(initialScope));
   const [graph, setGraph] = useState<BrainGraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  useStartupLoading(loading);
   const [error, setError] = useState<string | null>(null);
   const [rendererFailed, setRendererFailed] = useState(false);
+  const [BrainMapCanvas, setCanvas] = useState<CanvasComponent | null>(null);
+  const [canvasAttempt, setCanvasAttempt] = useState(0);
+  useStartupLoading(loading || Boolean(graph && !BrainMapCanvas && !rendererFailed));
   const fetchRef = useRef<AbortController | null>(null);
   const revisionRef = useRef<string | null>(null);
 
@@ -66,30 +72,23 @@ export default function BrainMapClient({ initialScope }: { initialScope: string 
       setError(null);
     }
     try {
-      // A background poll asks for the revision alone first and only pulls
-      // the full graph when it moved; the graph runs to several megabytes.
-      if (background && revisionRef.current) {
-        const probe = await fetch(
-          `/api/profile/brain-graph?${scopeQuery(nextScope)}&revisionOnly=1`,
-          { signal: controller.signal, cache: "no-store" },
-        );
-        const summary = (await probe.json().catch(() => ({}))) as { revision?: string };
-        if (!probe.ok || summary.revision === revisionRef.current) return;
-      }
-      const response = await fetch(`/api/profile/brain-graph?${scopeQuery(nextScope)}`, {
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      const payload = (await response.json().catch(() => ({}))) as BrainGraphResponse & {
-        error?: string;
-      };
-      if (!response.ok) throw new Error(payload.error || "Thought Topology could not be loaded.");
-      if (!controller.signal.aborted) {
+      const payload = background && revisionRef.current
+        ? await fetchBrainGraph(scopeQuery(nextScope), controller.signal, revisionRef.current)
+        : await fetchBrainGraph(scopeQuery(nextScope), controller.signal);
+      if (payload && !controller.signal.aborted) {
+        setError(null);
         revisionRef.current = payload.revision;
         setGraph((current) => current?.revision === payload.revision ? current : payload);
       }
     } catch (cause) {
-      if (!background && !controller.signal.aborted) {
+      if (controller.signal.aborted) return;
+      const status = (cause as { status?: number } | null)?.status;
+      const accessLost = status === 401 || status === 403 || status === 404;
+      if (accessLost) {
+        revisionRef.current = null;
+        setGraph(null);
+      }
+      if (!background || accessLost) {
         setError(cause instanceof Error ? cause.message : "Thought Topology could not be loaded.");
       }
     } finally {
@@ -97,6 +96,18 @@ export default function BrainMapClient({ initialScope }: { initialScope: string 
       if (fetchRef.current === controller) fetchRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    if (BrainMapCanvas) return;
+    let active = true;
+    // Load the renderer in parallel with the graph and route a chunk failure
+    // to the same retry control as a graphics failure.
+    void import("./brain-map-canvas.tsx").then(
+      module => { if (active) setCanvas(() => module.default); },
+      () => { if (active) setRendererFailed(true); },
+    );
+    return () => { active = false; };
+  }, [BrainMapCanvas, canvasAttempt, scopeKey]);
 
   useEffect(() => {
     void load(scopeKey);
@@ -115,55 +126,73 @@ export default function BrainMapClient({ initialScope }: { initialScope: string 
   }, [load, scopeKey]);
 
   const changeScope = useCallback((nextScope: string) => {
+    if (nextScope === scopeKey) return;
+    fetchRef.current?.abort();
     rememberScope(nextScope);
+    setError(null);
+    setLoading(true);
     setRendererFailed(false);
     revisionRef.current = null;
+    setGraph(null);
+    setDrawerWidth(0);
     setScopeKey(nextScope);
-  }, []);
+  }, [scopeKey, setDrawerWidth]);
 
-  if (loading && !graph) return <BrainMapSkeleton />;
-  if (error && !graph) {
+  function renderMap() {
+    if (loading && !graph) return <BrainMapSkeleton />;
+    if (error && !graph) {
+      return (
+        <div className="rounded-lg border border-red-900/50 bg-red-950/20 p-8 text-center">
+          <p className="text-sm text-red-300">{error}</p>
+          <button
+            type="button"
+            onClick={() => void load(scopeKey)}
+            className="mt-4 rounded-lg border border-red-800 px-3 py-2 text-xs text-red-200 hover:bg-red-950"
+          >
+            Try again
+          </button>
+        </div>
+      );
+    }
+    if (!graph) return null;
+
+    const scopeOptions = graph.scopeOptions.filter((option) => option.kind !== "personal");
+
+    if (rendererFailed) {
+      return (
+        <div className="rounded-lg border border-amber-800/50 p-8 text-center">
+          <p className="text-sm text-amber-700">Thought Topology could not be rendered.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setRendererFailed(false);
+              if (!BrainMapCanvas) setCanvasAttempt(attempt => attempt + 1);
+            }}
+            className="mt-4 rounded-lg border border-gray-700 px-3 py-2 text-xs text-gray-500 hover:text-gray-900"
+          >
+            Try again
+          </button>
+        </div>
+      );
+    }
+
+    if (!BrainMapCanvas) return <BrainMapSkeleton />;
     return (
-      <div className="rounded-lg border border-red-900/50 bg-red-950/20 p-8 text-center">
-        <p className="text-sm text-red-300">{error}</p>
-        <button
-          type="button"
-          onClick={() => void load(scopeKey)}
-          className="mt-4 rounded-lg border border-red-800 px-3 py-2 text-xs text-red-200 hover:bg-red-950"
-        >
-          Try again
-        </button>
-      </div>
+      <BrainMapCanvas
+        graph={graph}
+        scopeKey={scopeKey}
+        scopeOptions={scopeOptions}
+        loading={loading}
+        onScopeChange={changeScope}
+        onOpen={(href) => router.push(href)}
+        onFailure={() => setRendererFailed(true)}
+      />
     );
   }
-  if (!graph) return null;
-
-  const scopeOptions = graph.scopeOptions.filter((option) => option.kind !== "personal");
-
-  if (rendererFailed) {
-    return (
-      <div className="rounded-lg border border-amber-800/50 p-8 text-center">
-        <p className="text-sm text-amber-700">Thought Topology could not be rendered.</p>
-        <button
-          type="button"
-          onClick={() => setRendererFailed(false)}
-          className="mt-4 rounded-lg border border-gray-700 px-3 py-2 text-xs text-gray-500 hover:text-gray-900"
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <BrainMapCanvas
-      graph={graph}
-      scopeKey={scopeKey}
-      scopeOptions={scopeOptions}
-      loading={loading}
-      onScopeChange={changeScope}
-      onOpen={(href) => router.push(href)}
-      onFailure={() => setRendererFailed(true)}
-    />
-  );
+  return <div ref={workspaceRef} className="knowledge-assistant-workspace" style={{ '--knowledge-drawer-width': '0px' } as React.CSSProperties}>
+    {renderMap()}
+    <GardenAssistant key={scopeKey} activeClusterSlug={null} onPanelWidthChange={setDrawerWidth}
+      knowledge={{ userId, scope: scopeKey === 'all' ? 'all' : 'organization', organization: scopeKey === 'all' ? undefined : scopeKey,
+        title: graph?.scopeOptions.find(option => option.organizationId === scopeKey)?.label ?? 'Knowledge' }} />
+  </div>;
 }

@@ -163,11 +163,11 @@ export function SearchPalette({
                 }
               }
             }}
-            placeholder="Search rooms and messages…"
+            placeholder="Search rooms and messages."
             aria-label="Search rooms and messages"
             className="w-full bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
           />
-          {loading ? <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">Searching…</span> : null}
+          {loading ? <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">Searching.</span> : null}
         </div>
 
         <div
@@ -177,7 +177,7 @@ export function SearchPalette({
           {results.length === 0 ? (
             <p className="px-3 py-8 text-center text-xs text-[var(--ink-muted)]">
               {loading
-                ? "Looking…"
+                ? "Looking."
                 : query.trim() === ""
                   ? "Type to search every room you can open."
                   : `Nothing matching “${query.trim()}”.`}

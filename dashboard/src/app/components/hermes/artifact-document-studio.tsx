@@ -191,7 +191,7 @@ export default function ArtifactDocumentStudio({ artifact, onSaved, onAskAi }: P
 
   const documentReveal = useLoadingTextReveal(loading);
   if (loading) {
-    return <div className="grid h-full min-h-[30rem] place-items-center"><ArtifactPreviewLoading label="Opening document editor…" /></div>;
+    return <div className="grid h-full min-h-[30rem] place-items-center"><ArtifactPreviewLoading label="Opening document editor." /></div>;
   }
   if (!payload) {
     return <div ref={documentReveal} className="m-5 rounded-lg bg-red-50 p-4 text-sm text-red-700">{error || "The document editor is unavailable."}</div>;
@@ -219,7 +219,7 @@ export default function ArtifactDocumentStudio({ artifact, onSaved, onAskAi }: P
             disabled={!dirty || saving}
             className="neu-button rounded-lg px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {saving ? "Saving…" : "Save version"}
+            {saving ? "Saving." : "Save version"}
           </button>
           <button
             type="button"
@@ -300,7 +300,7 @@ export default function ArtifactDocumentStudio({ artifact, onSaved, onAskAi }: P
           <textarea
             value={overall}
             onChange={(event) => setOverall(event.target.value)}
-            placeholder="Tone, structure, facts, audience…"
+            placeholder="Tone, structure, facts, audience."
             rows={4}
             className="mt-1.5 w-full resize-y rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] px-2.5 py-2 font-normal outline-none focus:border-[var(--botanical)]"
           />

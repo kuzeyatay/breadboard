@@ -564,7 +564,7 @@ export default function CalendarSyncPanel({
               onClick={() => void discover()}
               className="neu-button rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:text-white disabled:opacity-50"
             >
-              {busy && !found ? "Looking…" : "Continue"}
+              {busy && !found ? "Looking." : "Continue"}
             </button>
             <span className="text-[11px] text-gray-600">
               Use an app password if your calendar provider gave you one.

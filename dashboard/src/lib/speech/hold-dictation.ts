@@ -63,7 +63,7 @@ export class HoldDictationRecorder {
     const session: Session = { id, controller: new AbortController(), chunks: [], released: false, command, completeCommand,
       releasePriority: this.deps.holdPriority?.(), commands };
     this.session = session;
-    this.status('Preparing microphone…', false);
+    this.status('Preparing microphone.', false);
     try {
       const selected = this.deps.selectProvider?.(session.controller.signal);
       void selected?.catch(() => {});
@@ -144,7 +144,7 @@ export class HoldDictationRecorder {
       this.fail(session, new Error('Hold Ctrl + Shift until the voice dots appear, then speak.'));
       return;
     }
-    this.status('Transcribing…', false);
+    this.status('Transcribing.', false);
     session.buffered?.stopCapture();
     session.recorder.stop();
     this.deps.stopStream(session.stream);

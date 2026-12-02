@@ -590,7 +590,7 @@ test("Explorer closes promptly, displays normalized and nested folders, and rest
       await row("").getByRole("button", { name: "New sub-folder", exact: true }).click();
       await frame.getByLabel("Folder name", { exact: true }).fill(`Busy ${suffix}`);
       await frame.getByRole("button", { name: "Create folder", exact: true }).click();
-      await frame.getByRole("button", { name: "Waiting...", exact: true }).waitFor();
+      await frame.getByRole("button", { name: "Waiting.", exact: true }).waitFor();
       app.state.busy = false;
       await row(`busy-${suffix}`).waitFor({ state: "visible" });
       // If the embedding host never responds, the iframe's own deadline ends

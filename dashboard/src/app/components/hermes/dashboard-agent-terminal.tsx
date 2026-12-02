@@ -8556,7 +8556,7 @@ if (careerOpsAgent) {
     setAttachingArtifactIds(new Set([sourceId]));
     const preparation = beginAttachmentPreparation();
     let errors: string[] = [];
-    setAttachmentStatus(`Attaching ${title}…`);
+    setAttachmentStatus(`Attaching ${title}.`);
     try {
       const file = await loadFile();
       const result = await extractChatAttachments([file], {
@@ -9006,6 +9006,7 @@ if (careerOpsAgent) {
     () =>
       history.map((item) => ({
         id: item.id,
+        memoryConversationId: item.id,
         href: `/dashboard?terminalChat=${encodeURIComponent(item.id)}`,
         title: item.title,
         titlePrefix: item.titlePrefix,
@@ -10273,7 +10274,7 @@ if (careerOpsAgent) {
                 }}
                 placeholder={
                   isPublic
-                    ? "Ask anything across all public gardens…"
+                    ? "Ask anything across all public gardens."
                     : "Ask anything."
                 }
                 model={selectedModel}

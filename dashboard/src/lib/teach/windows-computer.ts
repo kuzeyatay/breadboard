@@ -11,9 +11,9 @@ import "server-only";
 // One helper process per run, started when the run starts and killed when it
 // ends. Nothing stays resident.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 
-import { teachLog, teachWarn } from "./redaction.ts";
+import { TeachControlHelper } from "./control-helper.ts";
 import type {
   ActionResult,
   ComputerAction,
@@ -23,138 +23,22 @@ import type {
 } from "./types.ts";
 import { ensureHelperBinary, helperAvailability, helperChildEnvironment } from "./windows-helper.ts";
 
-const COMMAND_TIMEOUT_MS = 30_000;
 const START_TIMEOUT_MS = 30_000;
-
-interface PendingCommand {
-  resolve: (value: Record<string, unknown>) => void;
-  reject: (reason: Error) => void;
-  timer: NodeJS.Timeout;
-}
 
 export class WindowsComputerBackend implements WorkflowComputerBackend {
   readonly platform = "win32";
 
-  private child: ChildProcessWithoutNullStreams | null = null;
-  private starting: Promise<ChildProcessWithoutNullStreams> | null = null;
-  private readonly pending = new Map<string, PendingCommand>();
-  private sequence = 0;
-  private stopped = false;
-  /**
-   * Shared by every caller of stop().
-   *
-   * Stopping is racy by design: the Stop button calls it, and the run loop calls
-   * it again in its own teardown. Without one promise for the pair, the second
-   * caller writes to a stdin the first has already ended, which Node reports as
-   * an unhandled stream error and takes the whole process down with it.
-   */
-  private stopping: Promise<void> | null = null;
+  private readonly helper = new TeachControlHelper("Desktop control helper", "c", START_TIMEOUT_MS, async () => {
+    const binary = await ensureHelperBinary();
+    return () => spawn(binary, ["control"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: helperChildEnvironment() });
+  });
 
   available(): { available: boolean; reason?: string } {
     return helperAvailability();
   }
 
-  private async ensureChild(): Promise<ChildProcessWithoutNullStreams> {
-    if (this.stopped) throw new Error("This computer backend has been stopped.");
-    if (this.child && this.child.exitCode === null) return this.child;
-    if (this.starting) return this.starting;
-
-    this.starting = (async () => {
-      const binary = await ensureHelperBinary();
-      const child = spawn(binary, ["control"], {
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-        env: helperChildEnvironment(),
-      }) as ChildProcessWithoutNullStreams;
-
-      let buffer = "";
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => {
-        buffer += chunk;
-        let index = buffer.indexOf("\n");
-        while (index >= 0) {
-          const line = buffer.slice(0, index).trim();
-          buffer = buffer.slice(index + 1);
-          if (line) this.deliver(line);
-          index = buffer.indexOf("\n");
-        }
-        if (buffer.length > 8 * 1024 * 1024) buffer = "";
-      });
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk: string) => {
-        teachWarn("computer", "control helper reported a problem", { chunk: String(chunk) });
-      });
-      // A helper that exits while a command is in flight breaks the pipe. That
-      // is an expected way for this to end, not a crash.
-      child.stdin.on("error", () => undefined);
-      child.once("exit", (code) => {
-        this.child = null;
-        for (const [, entry] of this.pending) {
-          clearTimeout(entry.timer);
-          entry.reject(new Error(`The desktop control helper exited with code ${code}.`));
-        }
-        this.pending.clear();
-      });
-
-      // A helper that cannot answer a ping cannot drive anything either, and
-      // finding that out now beats finding it out mid-run.
-      this.child = child;
-      const ping = this.send({ op: "ping" }, START_TIMEOUT_MS);
-      await ping;
-      teachLog("computer", "desktop control helper started");
-      return child;
-    })().finally(() => {
-      this.starting = null;
-    });
-
-    return this.starting;
-  }
-
-  private deliver(line: string): void {
-    let message: Record<string, unknown>;
-    try {
-      message = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    const id = typeof message.id === "string" ? message.id : null;
-    if (!id) return;
-    const entry = this.pending.get(id);
-    if (!entry) return;
-    this.pending.delete(id);
-    clearTimeout(entry.timer);
-    entry.resolve(message);
-  }
-
-  private send(
-    command: Record<string, unknown>,
-    timeoutMs = COMMAND_TIMEOUT_MS,
-  ): Promise<Record<string, unknown>> {
-    const child = this.child;
-    if (!child || child.exitCode !== null) {
-      return Promise.reject(new Error("The desktop control helper is not running."));
-    }
-    this.sequence += 1;
-    const id = `c${this.sequence}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error("The desktop control helper did not answer in time."));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      try {
-        child.stdin.write(`${JSON.stringify({ ...command, id })}\n`);
-      } catch (error) {
-        this.pending.delete(id);
-        clearTimeout(timer);
-        reject(error as Error);
-      }
-    });
-  }
-
   private async call(command: Record<string, unknown>): Promise<Record<string, unknown>> {
-    await this.ensureChild();
-    const response = await this.send(command);
+    const response = await this.helper.request(command);
     if (response.ok !== true) {
       throw new Error(typeof response.error === "string" ? response.error : "The desktop action failed.");
     }
@@ -299,51 +183,7 @@ export class WindowsComputerBackend implements WorkflowComputerBackend {
    * the run it belonged to is a process typing into whatever the user is doing
    * now, so this asks once and then kills.
    */
-  async stop(): Promise<void> {
-    if (this.stopping) return this.stopping;
-    this.stopping = this.stopHelper();
-    return this.stopping;
-  }
+  stop(): Promise<void> { return this.helper.stop(); }
 
-  private async stopHelper(): Promise<void> {
-    this.stopped = true;
-    const child = this.child;
-    if (!child) return;
-    const exited =
-      child.exitCode !== null
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    try {
-      if (!child.stdin.writableEnded) {
-        child.stdin.write(`${JSON.stringify({ op: "exit", id: "exit" })}\n`);
-        child.stdin.end();
-      }
-    } catch {
-      // Already closed.
-    }
-    const settled = await Promise.race([
-      exited.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3_000)),
-    ]);
-    if (!settled) {
-      try {
-        child.kill();
-      } catch {
-        // Nothing left to kill.
-      }
-      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
-    }
-    this.child = null;
-    for (const [, entry] of this.pending) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error("The run was stopped."));
-    }
-    this.pending.clear();
-    teachLog("computer", "desktop control helper stopped");
-  }
-
-  /** The helper's process id, so a supervisor can confirm it is gone. */
-  processId(): number | null {
-    return this.child?.pid ?? null;
-  }
+  processId(): number | null { return this.helper.processId(); }
 }

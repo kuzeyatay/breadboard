@@ -64,6 +64,7 @@ export interface ThoughtTopologyBuildDependencies {
 
 /** Leaves ten minutes of a thirty-minute worker for embedding, layout, and verification. */
 export const DEFAULT_ENRICHMENT_BUDGET_MS = 20 * 60_000;
+const MODEL_REQUESTS_PER_GARDEN = 6;
 
 export interface ThoughtTopologyBuildResult {
   status: "built" | "stale" | "skipped";
@@ -451,7 +452,7 @@ export async function buildThoughtTopologyFromProjection(input: {
     return old?.summaryHash !== hashes.summaryHash || old.summary.state !== "ready";
   });
   const modelSummarised = changedForSummary.filter((node) => !documentNodeSummary(node));
-  const summaries = await mapWithConcurrency(modelSummarised, 3, async (node) => {
+  const summaries = await mapWithConcurrency(modelSummarised, MODEL_REQUESTS_PER_GARDEN, async (node) => {
     const summary = await enrichNodeSummary({ title: node.title, semanticText: node.semanticText, generator: enrichmentGenerator(), model: versions.summaryModel });
     input.signal?.throwIfAborted();
     embedding.records[node.id].summary = summary;
@@ -510,7 +511,7 @@ export async function buildThoughtTopologyFromProjection(input: {
     68 + Math.floor(((edgeInputs.length - changedEdges.length + completedExplanations) / Math.max(1, edgeInputs.length)) * 14),
   );
   reportExplanations();
-  const edgeEnrichments = await mapWithConcurrency(changedEdges, 3, async (edge) => {
+  const edgeEnrichments = await mapWithConcurrency(changedEdges, MODEL_REQUESTS_PER_GARDEN, async (edge) => {
     const enrichment = await enrichEdgeExplanation({
       sourceTitle: edge.left.title,
       targetTitle: edge.right.title,
@@ -526,14 +527,18 @@ export async function buildThoughtTopologyFromProjection(input: {
       model: versions.summaryModel,
     });
     input.signal?.throwIfAborted();
-    input.saveEdge?.({
-      pairHash: edge.pairHash,
-      explanationHash: edge.explanationHash,
-      explanation: enrichment.explanation,
-      relationType: enrichment.relationType,
-      direction: enrichment.direction,
-      score: edge.candidate.score,
-    });
+    // Only completed explanations can be reused after a crash. Fallbacks
+    // still appear in the published snapshot and are retried on the next pass.
+    if (enrichment.explanation.state === "ready") {
+      input.saveEdge?.({
+        pairHash: edge.pairHash,
+        explanationHash: edge.explanationHash,
+        explanation: enrichment.explanation,
+        relationType: enrichment.relationType,
+        direction: enrichment.direction,
+        score: edge.candidate.score,
+      });
+    }
     completedExplanations += 1;
     reportExplanations();
     return enrichment;
@@ -785,6 +790,7 @@ export async function buildThoughtTopologyInRuntimeWorker(input: {
   input.onProgress?.(18);
   input.signal?.throwIfAborted();
   const recovery = openThoughtTopologyBuildCache(gardenDir, oldCache);
+  let lastReportedPercent: number | undefined;
   const built = await buildThoughtTopologyFromProjection({
     clusterId: input.clusterId,
     gardenId: input.gardenId,
@@ -795,7 +801,13 @@ export async function buildThoughtTopologyInRuntimeWorker(input: {
     signal: input.signal,
     dependencies: input.dependencies,
     contentFingerprint,
-    onProgress: input.onProgress,
+    onProgress(percent) {
+      // The native worker writes a disk checkpoint on every notification.
+      // The item journal already records the work between percentage changes.
+      if (percent === lastReportedPercent) return;
+      lastReportedPercent = percent;
+      input.onProgress?.(percent);
+    },
     saveNode: recovery.node,
     saveEdge: recovery.edge,
   });

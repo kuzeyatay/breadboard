@@ -9,7 +9,7 @@ import SuggestionInfo from "@/app/components/suggestion-info";
 import { handlePromptSuggestionKey } from "@/app/components/use-prompt-suggestion";
 import { useRecommendations } from "@/app/components/use-recommendations";
 import { cancelNavigationProgress, startNavigationProgress } from "@/app/components/navigation-progress";
-import { desktopTabsBridge, navigateBrowserFromHome } from "@/lib/desktop-browser-tabs";
+import { desktopTabsBridge, navigateBrowserFromHome, sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
 import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
 import { useBrowserRecentSearches } from "@/app/browser/use-browser-recent-searches";
 import { useBrowserHistory } from "@/app/browser/use-browser-history";
@@ -55,6 +55,9 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const [visible, setVisible] = useState(12);
   const [retry, setRetry] = useState(0);
   const [browserError, setBrowserError] = useState(false);
+  const [attachingToGoogle, setAttachingToGoogle] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const attachmentPending = useRef(false);
   const [accepted, setAccepted] = useState<InlineCompletion | null>(null);
   const [caretAtEnd, setCaretAtEnd] = useState(true);
   const [dismissedInline, setDismissedInline] = useState<string | null>(null);
@@ -147,6 +150,28 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
     setFilter("all"); setVisible(12); setBrowserError(false);
     onSearchingChange?.(true);
     void history.remember(trimmed, "breadboard");
+  }
+
+  async function attachToGoogle() {
+    if (attachmentPending.current) return;
+    setAttachmentError(null);
+    if (!desktopTabsBridge()) {
+      setAttachmentError("Attaching a document to Google is available in Breadboard desktop.");
+      return;
+    }
+    attachmentPending.current = true;
+    setAttachingToGoogle(true);
+    setFocused(false);
+    try {
+      const page = tabs?.tabs.find(tab => tab.id === tabs.selfId);
+      const opened = await sendDesktopTabsCommand({ type: "browser-google-attachment", query: query.slice(0, 8192),
+        ...(page ? { targetTabId: page.id, generation: page.generation, presentationRevision: tabs?.presentationRevision } : {}),
+      });
+      if (!opened) setAttachmentError("Couldn’t attach the document to Google. Finish any Google sign-in or consent step, then try again.");
+    } finally {
+      attachmentPending.current = false;
+      setAttachingToGoogle(false);
+    }
   }
 
   async function openBrowser(url?: string) {
@@ -292,8 +317,13 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
         {query && <button type="button" onClick={searchWeb} aria-label={accepted?.href ? "Open suggested website" : "Search the web"} className={controls.clearSearch}>
           <ArrowUpRight size={18} aria-hidden="true" />
         </button>}
-        <button type="button" onClick={() => filePicker.current?.click()} aria-label="Open a file from this computer"
-          title="Open a PDF, Office file, image or video" className={controls.clearSearch}>
+        <button type="button" onClick={() => filePicker.current?.click()} aria-label="Open a document in Breadboard"
+          title="Open a PDF, Office file, image or video in Breadboard" className={controls.clearSearch}>
+          <FileText size={18} aria-hidden="true" />
+        </button>
+        <button type="button" onClick={() => void attachToGoogle()} aria-label="Attach a document to Google Search"
+          title="Attach a PDF or image to Google Search (AI Mode)" className={controls.clearSearch}
+          disabled={attachingToGoogle} aria-busy={attachingToGoogle}>
           <Plus size={18} aria-hidden="true" />
         </button>
         <input ref={filePicker} type="file" hidden accept={LOCAL_DOCUMENT_ACCEPT} onChange={event => {
@@ -316,6 +346,9 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
       {needle && <p id="breadboard-search-hint" className="sr-only">
         ↑↓ to choose <span>·</span> Enter to {accepted?.href ? "open the suggested page" : accepted?.scope === "breadboard" ? "search Breadboard" : "search the web"} <span>·</span> Esc to close
       </p>}
+      {attachmentError && <div role="alert" className={styles.error}>{attachmentError}
+        <button type="button" onClick={() => void attachToGoogle()} disabled={attachingToGoogle}>Retry</button>
+      </div>}
       {browserError && <div role="alert" className={styles.error}>Couldn’t open Browser.
         <button type="button" onClick={() => void openBrowser(browserTarget.current)}>Retry</button>
       </div>}
@@ -330,7 +363,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           })}
         </div>
         <div className={styles.summary} role="status" aria-live="polite" aria-atomic="true">
-          <span>{pending ? "Searching Breadboard…" : `${filtered.length}${limited ? "+" : ""} ${filtered.length === 1 ? "result" : "results"}`}</span>
+          <span>{pending ? "Searching Breadboard." : `${filtered.length}${limited ? "+" : ""} ${filtered.length === 1 ? "result" : "results"}`}</span>
           <span>Best matches first</span>
         </div>
         {(current?.error || unavailable.length > 0) && <div role="alert" className={styles.error}>

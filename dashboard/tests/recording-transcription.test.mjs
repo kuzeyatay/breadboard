@@ -115,12 +115,12 @@ test("every stage says something a person can read", () => {
   assert.match(describeRecordingProgress({ stage: "extracting" }), /audio/i);
   assert.equal(
     describeRecordingProgress({ stage: "transcribing", part: 2, parts: 7 }),
-    "Transcribing part 2 of 7…",
+    "Transcribing part 2 of 7.",
   );
   // One part is not "part 1 of 1" — that reads like something went wrong.
   assert.equal(
     describeRecordingProgress({ stage: "transcribing", part: 1, parts: 1 }),
-    "Transcribing…",
+    "Transcribing.",
   );
   assert.match(describeRecordingProgress({ stage: "waiting-for-model", model: "small" }), /small/);
   assert.equal(describeRecordingProgress({ stage: "error", error: "No sound track." }), "No sound track.");

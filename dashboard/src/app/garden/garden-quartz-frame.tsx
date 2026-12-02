@@ -33,7 +33,7 @@ export default function GardenQuartzFrame({ src, title, quartzViewId = null }: P
               setLoadFailed(false);
               const iframe = iframeRef.current;
               if (iframe) iframe.src = quartzUrlWithAppTheme(src);
-            }}>{quartzLease.retrying ? 'Retrying…' : 'Retry'}</button>
+            }}>{quartzLease.retrying ? 'Retrying.' : 'Retry'}</button>
         </div>
       )}
 

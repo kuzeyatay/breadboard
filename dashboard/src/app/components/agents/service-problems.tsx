@@ -69,7 +69,7 @@ export default function ServiceProblems() {
           </div>
           {canRetry ? (
             <button type="button" className={buttonClass} disabled={busy !== null} onClick={() => void retry(problem)}>
-              {busy === problem.id ? "Retrying…" : "Retry"}
+              {busy === problem.id ? "Retrying." : "Retry"}
             </button>
           ) : null}
         </div>

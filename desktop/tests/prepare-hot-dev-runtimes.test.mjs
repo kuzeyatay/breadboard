@@ -147,6 +147,11 @@ test("cached Python repairs its source hooks without rebuilding dependencies", (
     "runtimes/python/Lib/site-packages/breadboard-chatmock.pth"), "utf8"), CHATMOCK_SOURCE_HOOK);
   assert.equal(fs.readFileSync(path.join(current.runtimeRoot,
     "runtimes/python/Lib/site-packages/breadboard-hermes.pth"), "utf8"), HERMES_SOURCE_HOOK);
+  for (const service of ["cad", "colpali", "humanizer"]) {
+    const site = path.join(current.runtimeRoot, "runtimes", `${service}-python`, "Lib", "site-packages");
+    const selected = fs.readFileSync(path.join(site, "00-breadboard-checkout.pth"), "utf8").trim();
+    assert.equal(path.resolve(site, selected), path.resolve(desktopRoot, "..", `${service}-service`));
+  }
 });
 
 test("an existing Node without npm is repaired before first-run tools start", (t) => {

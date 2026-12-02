@@ -43,7 +43,7 @@ function useSaveStatusLabel(status: ReturnType<typeof useWorkflowPersistence>): 
     case "pending":
       return "Unsaved changes";
     case "saving":
-      return "Saving…";
+      return "Saving.";
     case "saved":
       return "Saved";
     case "error":

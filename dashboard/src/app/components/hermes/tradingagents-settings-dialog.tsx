@@ -233,7 +233,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
                   health?.available ? "bg-[var(--botanical)]" : "bg-amber-500"
                 }`}
               />
-              {health?.available ? "Ready to analyse" : loading ? "Checking…" : "Setup needed"}
+              {health?.available ? "Ready to analyse" : loading ? "Checking." : "Setup needed"}
             </span>
             <button
               type="button"
@@ -259,7 +259,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {loading && !health ? (
             <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">
-              Checking the cloned framework…
+              Checking the cloned framework.
             </div>
           ) : health ? (
             <>
@@ -298,7 +298,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
                             void post(
                               { action: action.id },
                               action.id === "remove"
-                                ? "Removing the environment…"
+                                ? "Removing the environment."
                                 : "Installing. This takes a few minutes on a cold cache.",
                               action.id,
                             )
@@ -306,7 +306,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
                           disabled={Boolean(busy)}
                           className="neu-button rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                         >
-                          {busy === action.id ? "Working…" : action.label}
+                          {busy === action.id ? "Working." : action.label}
                         </button>
                       );
                     })}
@@ -387,7 +387,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
                               setKeyDrafts((current) => ({ ...current, [credential.key]: "" }));
                               void post(
                                 { credential: credential.key, value },
-                                "Saving the key…",
+                                "Saving the key.",
                                 `key:${credential.key}`,
                               );
                             }}
@@ -402,7 +402,7 @@ export default function TradingAgentsSettingsDialog({ onClose }: { onClose: () =
                               onClick={() =>
                                 void post(
                                   { credential: credential.key, value: "" },
-                                  "Removing the key…",
+                                  "Removing the key.",
                                   `key:${credential.key}`,
                                 )
                               }

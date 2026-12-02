@@ -134,19 +134,22 @@ test("Super Agent names computer use as a background-first last resort with scop
   assert.match(source, /inventory\.skillSlugs\.includes\("computer-use"\)/u);
 });
 
-test("Hermes sessions expose the computer_use toolset behind the last-resort prompt guard", () => {
+test("Hermes sessions expose the computer_use toolset behind the last-resort prompt guard", async () => {
   const source = fs.readFileSync(
     new URL("../src/lib/agent-runtime/adapters/hermes.ts", import.meta.url),
     "utf8",
   );
   assert.match(source, /const COMPUTER_USE_TOOLSET = "computer_use"/u);
   assert.match(source, /COMPUTER_USE_TOOLSET,[\s\S]*system_prompt/u);
-  assert.match(source, /In Super Agent mode computer_use is always a last resort/u);
-  assert.match(source, /Start with background delivery/u);
-  assert.match(source, /wait for the answer/u);
-  assert.match(source, /If that consent is already present, continue without repeating/u);
-  assert.match(source, /never bypass a denial/u);
-  assert.doesNotMatch(source, /never raise, front, or visibly focus/u);
+  assert.match(source, /systemPromptText\("runtime-base", userId\)/u);
+  const { systemPromptDefinitions } = await import("../src/lib/system-prompts/catalog.ts");
+  const prompt = systemPromptDefinitions().find(entry => entry.id === "runtime-base").defaultContent;
+  assert.match(prompt, /In Super Agent mode computer_use is always a last resort/u);
+  assert.match(prompt, /Start with background delivery/u);
+  assert.match(prompt, /wait for the answer/u);
+  assert.match(prompt, /If that consent is already present, continue without repeating/u);
+  assert.match(prompt, /never bypass a denial/u);
+  assert.doesNotMatch(prompt, /never raise, front, or visibly focus/u);
 });
 
 test(

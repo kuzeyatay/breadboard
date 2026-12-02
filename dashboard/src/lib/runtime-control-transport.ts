@@ -1,7 +1,8 @@
-import { Agent, type Dispatcher } from "undici";
+import { Pool, type Dispatcher } from "undici";
 
 export const RUNTIME_JOB_CONTROL_CONNECTIONS = 16;
 export const RUNTIME_SERVICE_CONTROL_CONNECTIONS = 8;
+export const RUNTIME_SERVICE_STATUS_CONNECTIONS = 2;
 export const RUNTIME_CONTROL_KEEP_ALIVE_MS = 1_000;
 
 type DispatcherFactory = (options: {
@@ -9,7 +10,7 @@ type DispatcherFactory = (options: {
   pipelining: number;
   keepAliveTimeout: number;
   keepAliveMaxTimeout: number;
-}) => Dispatcher;
+}, origin: string) => Dispatcher;
 
 type DispatcherFetch = (
   input: RequestInfo | URL,
@@ -32,21 +33,22 @@ interface RuntimeControlTransportErrorEvidence {
 
 export interface RuntimeControlTransports {
   job: typeof fetch;
-  service: typeof fetch;
+  service: (input: RequestInfo | URL, init?: RequestInit, kind?: "acquire") => Promise<Response>;
 }
 
 function boundedFetch(
   pool: RuntimeControlTransportErrorEvidence["pool"],
   realm: string,
-  dispatcher: Dispatcher,
+  dispatcherFor: (origin: string) => Dispatcher,
   fetchImplementation: DispatcherFetch,
   onTransportError: (evidence: RuntimeControlTransportErrorEvidence) => void,
 ): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     try {
+      const url = typeof input === "string" || input instanceof URL ? input : input.url;
       return await fetchImplementation(input, {
         ...(init ?? {}),
-        dispatcher,
+        dispatcher: dispatcherFor(new URL(url).origin),
       });
     } catch (error) {
       if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
@@ -99,7 +101,7 @@ export function createRuntimeControlTransports(
   options: RuntimeControlTransportOptions = {},
 ): RuntimeControlTransports {
   const dispatcherFactory =
-    options.dispatcherFactory ?? ((agentOptions) => new Agent(agentOptions));
+    options.dispatcherFactory ?? ((poolOptions, origin) => new Pool(origin, poolOptions));
   const fetchImplementation =
     options.fetchImplementation ??
     ((input, init) => globalThis.fetch(input, init as RequestInit));
@@ -127,27 +129,26 @@ export function createRuntimeControlTransports(
     headersTimeout: 0,
     bodyTimeout: 0,
   };
+  function transport(kind: "job" | "service", connections: number): typeof fetch {
+    // Breadboard has one active Runtime origin. Keep its actual connection
+    // pool through socket disconnects, including the gap between a contract
+    // read and a cold acquire. Drain the retired pool when the Runtime moves.
+    let active: { origin: string; dispatcher: Dispatcher } | undefined;
+    return boundedFetch(kind, realm, origin => {
+      if (active?.origin !== origin) {
+        const dispatcher = dispatcherFactory({ ...sharedOptions, connections }, origin);
+        const retired = active;
+        active = { origin, dispatcher };
+        if (retired) void retired.dispatcher.close().catch(() => undefined);
+      }
+      return active.dispatcher;
+    }, fetchImplementation, onTransportError);
+  }
+  const service = transport("service", RUNTIME_SERVICE_STATUS_CONNECTIONS);
+  const acquire = transport("service", RUNTIME_SERVICE_CONTROL_CONNECTIONS - RUNTIME_SERVICE_STATUS_CONNECTIONS);
   return {
-    job: boundedFetch(
-      "job",
-      realm,
-      dispatcherFactory({
-        ...sharedOptions,
-        connections: RUNTIME_JOB_CONTROL_CONNECTIONS,
-      }),
-      fetchImplementation,
-      onTransportError,
-    ),
-    service: boundedFetch(
-      "service",
-      realm,
-      dispatcherFactory({
-        ...sharedOptions,
-        connections: RUNTIME_SERVICE_CONTROL_CONNECTIONS,
-      }),
-      fetchImplementation,
-      onTransportError,
-    ),
+    job: transport("job", RUNTIME_JOB_CONTROL_CONNECTIONS),
+    service: (input, init, kind) => (kind === "acquire" ? acquire : service)(input, init),
   };
 }
 

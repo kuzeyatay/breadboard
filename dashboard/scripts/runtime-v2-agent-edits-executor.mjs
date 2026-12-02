@@ -319,9 +319,40 @@ export function captureAgentEditsSnapshot(repositoryPath) {
   }
 }
 
+// Build the receipt from the worker's reported write targets. Other changes
+// between the snapshots (another chat, editor, or build) must survive Undo.
+export function attributedAgentEdits(repository, before, after, targets) {
+  if (!targets.size || !after || !before) return null;
+  const normalize = file => {
+    const relative = path.relative(repository, path.resolve(repository, file)).split(path.sep).join("/");
+    return process.platform === "win32" ? relative.toLowerCase() : relative;
+  };
+  const allowed = new Set([...targets].map(normalize));
+  const changes = git(repository, ["diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z", before, after]).split("\0");
+  const entries = [];
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const file = changes[i + 1];
+    if (!allowed.has(normalize(file))) continue;
+    const [, mode, , hash] = changes[i].split(" ");
+    entries.push(`${mode} ${hash}\t${file}\0`);
+  }
+  if (!entries.length) return null;
+  const env = snapshotEnvironment(repository);
+  try {
+    git(repository, ["read-tree", before], env);
+    gitWithInput(repository, ["update-index", "-z", "--index-info"], entries.join(""), env);
+    const tree = git(repository, ["write-tree"], env).trim();
+    const commit = git(repository, ["commit-tree", tree, "-m", "breadboard attributed edits"], env).trim();
+    git(repository, ["update-ref", `${SNAPSHOT_REF_PREFIX}/${commit}`, commit], env);
+    return { before, after: commit };
+  } finally {
+    for (const file of [env.GIT_INDEX_FILE, env.GIT_INDEX_FILE + ".lock"]) fs.rmSync(file, { force: true });
+  }
+}
+
 function parseNumstat(raw) {
   const stats = new Map();
-  for (const line of raw.split("\n")) {
+  for (const line of raw.split("\0")) {
     if (!line.trim()) continue;
     const [additions, deletions, ...rest] = line.split("\t");
     const filePath = rest.join("\t");
@@ -338,10 +369,9 @@ function parseNumstat(raw) {
 
 function parseNameStatus(raw) {
   const statuses = new Map();
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    const [code, ...rest] = line.split("\t");
-    const filePath = rest.join("\t");
+  const fields = raw.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const code = fields[i], filePath = fields[i + 1];
     if (!filePath) continue;
     statuses.set(
       filePath,
@@ -357,7 +387,7 @@ export function summarizeAgentEdits(repositoryPath, ref) {
     throw new Error("The agent-edits snapshot pair is invalid.");
   }
   const diff = (format) =>
-    git(repository, ["diff", "--no-renames", format, ref.before, ref.after, "--"]);
+    git(repository, ["diff", "--no-renames", "-z", format, ref.before, ref.after, "--"]);
   const stats = parseNumstat(diff("--numstat"));
   const statuses = parseNameStatus(diff("--name-status"));
   const files = [];
@@ -392,40 +422,30 @@ export function agentEditPatch(repositoryPath, ref, filePath) {
     ref.before,
     ref.after,
     "--",
-    canonicalFile,
+    `:(literal)${canonicalFile}`,
   ]);
 }
 
-function existsInSnapshot(repositoryPath, snapshot, filePath) {
-  try {
-    execFileSync(
-      fixedGitExecutable(),
-      gitArgs(repositoryPath, ["cat-file", "-e", `${snapshot}:${filePath}`]),
-      {
-        timeout: GIT_TIMEOUT_MS,
-        windowsHide: true,
-        stdio: "ignore",
-        env: sealedGitEnvironment(),
-      },
-    );
-    return true;
-  } catch {
-    return false;
+function regularRestorePath(repository, target) {
+  let current = repository;
+  for (const part of path.relative(repository, target).split(path.sep)) {
+    current = path.join(current, part);
+    try {
+      const stat = fs.lstatSync(current);
+      if (stat.isSymbolicLink() || (current === target ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory())) return false;
+    } catch (error) {
+      return error.code === "ENOENT";
+    }
   }
+  return true;
 }
 
 export function undoAgentEdits(repositoryPath, ref, signal) {
   const repository = canonicalRepository(repositoryPath);
   const summary = summarizeAgentEdits(repository, ref);
   const current = captureAgentEditsSnapshot(repository);
-  const touchedSince = new Set(
-    current
-      ? git(repository, ["diff", "--no-renames", "--name-only", ref.after, current, "--"])
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-      : [],
-  );
+  if (!current) return { restored: [], skipped: summary.files.map(file => file.path) };
+  const touchedSince = new Set(git(repository, ["diff", "--no-renames", "--name-only", "-z", ref.after, current, "--"]).split("\0"));
   const restored = [];
   const skipped = [];
   for (const file of summary.files) {
@@ -440,9 +460,18 @@ export function undoAgentEdits(repositoryPath, ref, signal) {
     if (!pathWithin(repository, target) || samePath(repository, target)) {
       throw new Error("The agent-edits restore path escaped its repository.");
     }
-    if (existsInSnapshot(repository, ref.before, file.path)) {
+    const mode = git(repository, ["ls-tree", "-z", ref.before, "--", `:(literal)${file.path}`]).slice(0, 6);
+    if ((mode && mode !== "100644" && mode !== "100755") || !regularRestorePath(repository, target)) {
+      skipped.push(file.path);
+      continue;
+    }
+    if (mode) {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, gitBlob(repository, ref.before, file.path));
+      if (process.platform !== "win32") {
+        const permissions = fs.statSync(target).mode & 0o777;
+        fs.chmodSync(target, mode === "100755" ? permissions | 0o111 : permissions & ~0o111);
+      }
     } else {
       fs.rmSync(target, { force: true });
     }

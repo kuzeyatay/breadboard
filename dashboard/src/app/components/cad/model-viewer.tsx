@@ -812,7 +812,7 @@ export default function ModelViewer({
       <div ref={mountRef} className="h-full w-full" />
       {status === "loading" ? (
         <div className="absolute inset-0 flex items-center justify-center">
-          <ArtifactPreviewLoading label="Loading the 3D model…" />
+          <ArtifactPreviewLoading label="Loading the 3D model." />
         </div>
       ) : null}
       {status === "error" ? (

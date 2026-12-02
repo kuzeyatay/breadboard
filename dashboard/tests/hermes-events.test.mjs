@@ -251,12 +251,14 @@ test("maps a clarify question to a pickable card and drops one nobody could answ
       question: "Which deployment target?",
       choices: ["staging", " prod ", "", 42, "a", "b", "c"],
       request_id: "rq-1",
+      expires_at_ms: 1234567890000,
     },
   });
   assert.equal(event.type, "clarify.requested");
   assert.equal(event.sessionId, "runtime-1");
   assert.equal(event.payload.requestId, "rq-1");
   assert.equal(event.payload.question, "Which deployment target?");
+  assert.equal(event.payload.expiresAtMs, 1234567890000);
   assert.deepEqual(event.payload.choices, ["staging", "prod", "a", "b"]);
 
   const [freeText] = normalize({
@@ -265,6 +267,7 @@ test("maps a clarify question to a pickable card and drops one nobody could answ
     payload: { question: "What should the title be?", request_id: "rq-2" },
   });
   assert.deepEqual(freeText.payload.choices, []);
+  assert.equal(freeText.payload.expiresAtMs, undefined);
 
   assert.deepEqual(
     normalize({

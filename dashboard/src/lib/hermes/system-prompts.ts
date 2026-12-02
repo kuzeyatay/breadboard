@@ -23,6 +23,7 @@ export function composeHermesSystemPrompt(input: {
   userId?: number | null;
   surface: HermesSurface;
   decision: CapabilityDecision;
+  commandBypass?: boolean;
   additional?: string;
   /**
    * Context that reads the same on every turn of a conversation (inventories,
@@ -103,6 +104,9 @@ export function composeHermesSystemPrompt(input: {
   }
   const capabilityContext = [
     "# server_capability_decision",
+    ...(input.commandBypass && decision.allowedTools.includes("terminal_execute_command")
+      ? ["Standing approval is active for terminal commands on this turn. Call terminal_execute_command and use its result. Only report waiting for approval when a tool reports a pending request."]
+      : []),
     `Task classification: ${decision.mode}`,
     `Implementation required: ${decision.implementationRequired ? "yes" : "no"}`,
     `Authorized roots: ${decision.authorizedRoots.join(", ") || "none"}`,

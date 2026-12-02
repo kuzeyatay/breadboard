@@ -144,7 +144,7 @@ export default function PdfPinNote({ pin, containerRef, saveError, onSave, onCol
   }
 
   const color = pin.color;
-  const status = saveError ? saveError : attaching ? "Adding image…" : dirty ? "Saving…" : "All changes saved";
+  const status = saveError ? saveError : attaching ? "Adding image." : dirty ? "Saving." : "All changes saved";
   if (typeof document === "undefined") return null;
   return createPortal(
     <aside
@@ -209,7 +209,7 @@ export default function PdfPinNote({ pin, containerRef, saveError, onSave, onCol
         </div> : null}
         <input ref={titleRef} className={styles.title} aria-label="Note title" placeholder="Title" value={draft.title}
           maxLength={NOTE_TITLE_LIMIT} onChange={event => edit({ title: event.target.value })} />
-        <textarea className={styles.editor} aria-label="Note text" placeholder="Start writing…" value={draft.body}
+        <textarea className={styles.editor} aria-label="Note text" placeholder="Start writing." value={draft.body}
           maxLength={NOTE_BODY_LIMIT} spellCheck rows={5} style={{ minHeight: 96 }}
           onChange={event => edit({ body: event.target.value })} />
         {draft.images.length > 0 && <div aria-label="Attached images" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(84px, 1fr))", gap: 8, marginBottom: 10 }}>

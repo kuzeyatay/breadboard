@@ -63,7 +63,7 @@ test("a Chat completed trigger is exposed with cohesive action controls", () => 
   assert.match(panel, /id: "chat_completed"[\s\S]{0,100}label: "Chat completed"/);
   assert.match(panel, />\s*Trigger\s*<select/);
   assert.match(panel, /neu-segmented[\s\S]{0,160}aria-label="Hook action"/);
-  assert.match(panel, /neu-button-accent[\s\S]{0,360}\{saving \? "Creating…" : "Create hook"\}/);
+  assert.match(panel, /neu-button-accent[\s\S]{0,360}\{saving \? "Creating\." : "Create hook"\}/);
   assert.match(panel, /neu-button[\s\S]{0,140}>\s*Cancel\s*<\/button>/);
   assert.doesNotMatch(panel, /mode === "workflow" \|\| true/);
 });

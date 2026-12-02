@@ -48,11 +48,11 @@ while ($true) {
   }
 
   Write-Host ""
-  Write-Host "Starting Quartz on http://localhost:$sitePort ..."
+  Write-Host "Starting Quartz on http://localhost:$sitePort."
   node .\quartz\bootstrap-cli.mjs build --serve --port $sitePort --wsPort $wsPort
 
   $exitCode = $LASTEXITCODE
   Write-Host ""
-  Write-Host "Quartz stopped with exit code $exitCode. Restarting in 2 seconds..."
+  Write-Host "Quartz stopped with exit code $exitCode. Restarting in 2 seconds."
   Start-Sleep -Seconds 2
 }

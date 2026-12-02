@@ -225,7 +225,7 @@ test("inactivity never overrides a rebind, a finished turn or an undispatched on
 test("the pump heartbeats its run so a dead pump releases the conversation", () => {
   // Liveness cannot live in process memory: whoever asks whether this run still
   // has an owner is usually a different process.
-  assert.match(eventStream, /touchRuntimeRunHeartbeat\(streamRun\.id\)/);
+  assert.match(eventStream, /queueRuntimeRunHeartbeat\(streamRun\.id\)/);
   assert.match(eventStream, /RUN_HEARTBEAT_INTERVAL_MS/);
   // A finalized turn must stop claiming its run.
   assert.match(eventStream, /!persisted &&\s*streamRun &&/);

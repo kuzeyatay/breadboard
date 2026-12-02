@@ -152,9 +152,7 @@ export function listRunningExternalAgentRuns(
     .prepare(
       `SELECT id, client_message_id, metadata FROM conversation_message_reads WHERE id IN (SELECT id FROM conversation_messages WHERE conversation_id = ?
          AND role = 'assistant'
-         AND metadata IS NOT NULL
-         AND json_valid(metadata)
-         AND json_extract(metadata, '$.externalAgentOutcome') = 'running'
+         AND json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.externalAgentOutcome') = 'running'
        ORDER BY order_index ASC) ORDER BY order_index ASC`,
     )
     .all(conversationId) as Array<{

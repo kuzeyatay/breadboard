@@ -743,7 +743,7 @@ export default function GardenClient({
               replaceQuartzLocation(iframeRef.current, note
                 ? quartzUrlWithRefresh(quartzBaseUrl, clusterSlug, ...note.split('/').filter(Boolean))
                 : quartzUrlWithRefresh(quartzBaseUrl, clusterSlug));
-            }}>{quartzLease.retrying ? 'Retrying…' : 'Retry'}</button>
+            }}>{quartzLease.retrying ? 'Retrying.' : 'Retry'}</button>
         </div>
       )}
 

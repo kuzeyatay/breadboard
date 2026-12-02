@@ -1,8 +1,24 @@
 import { NextResponse } from "next/server";
-import { clearConversationMemoryState } from "@/lib/conversations/memory-inspection";
+import { clearConversationMemoryState, readChatMemoryPreview } from "@/lib/conversations/memory-inspection";
 import { requireUserId, RouteError, routeErrorResponse } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
+
+/** The sidebar addresses chats by their canonical public id on both surfaces. */
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ conversationId: string }> },
+) {
+  try {
+    const userId = await requireUserId();
+    const { conversationId } = await params;
+    const memory = readChatMemoryPreview(userId, conversationId);
+    if (memory === null) throw new RouteError(404, "Chat memory unavailable.");
+    return NextResponse.json({ memory }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    return routeErrorResponse(error);
+  }
+}
 
 /**
  * Clear one chat's rolling summary and working state. The exact transcript is

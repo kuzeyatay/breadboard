@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import Database from "better-sqlite3";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { gunzipSync } from "node:zlib";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-brain-auth-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
@@ -18,6 +21,60 @@ const {
   parseBrainScope,
 } = await import("../src/lib/profile/brain-graph-auth.ts");
 const { organizationPublicId } = await import("../src/lib/profile/brain-graph-ids.ts");
+
+test("the Knowledge reader serves full and revision-only responses inside the viewer's grants", async (t) => {
+  const { lastInsertRowid } = singletonDb.prepare(
+    "INSERT INTO users (username,email,password_hash) VALUES ('map-viewer','map-viewer@example.invalid','fixture')",
+  ).run();
+  const userId = Number(lastInsertRowid);
+  const contentRoot = path.join(dataRoot, "content");
+  function writeGarden(slug, artifact) {
+    const dir = path.join(contentRoot, slug, ".breadboard");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "thought-topology.json"), JSON.stringify(artifact));
+  }
+  const page = { id: "p", slug: "first", title: "First page", relPath: "first.md",
+    folderId: "root", summary: { text: "First page" }, primaryConcepts: [], supportingConcepts: [], activityTimes: [] };
+  const artifact = { schemaVersion: 1, nodes: [page], folders: [], edges: [],
+    build: { state: "ready", retrievalMode: "concept-lexical", generatedAt: "2026-01-01" } };
+  for (const slug of ["healthy", "damaged"]) {
+    singletonDb.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (?,?,?)").run(userId, slug, slug);
+    writeGarden(slug, slug === "healthy" ? artifact : { ...artifact, nodes: [null] });
+  }
+  const worker = fork(new URL("../scripts/brain-graph-read-worker.mjs", import.meta.url), [], {
+    env: { ...process.env, QUARTZ_CONTENT_PATH: contentRoot },
+    cwd: path.resolve(import.meta.dirname, ".."), execArgv: ["--experimental-strip-types"],
+    serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+  t.after(async () => {
+    if (worker.exitCode !== null || worker.signalCode !== null) return;
+    const closed = once(worker, "close");
+    worker.kill();
+    await closed;
+  });
+  async function query(scope, revisionOnly = false, gzip = false, knownRevision) {
+    const reply = once(worker, "message", { signal: AbortSignal.timeout(20_000) });
+    worker.send({ userId, query: scope, revisionOnly, gzip, knownRevision });
+    return (await reply)[0];
+  }
+  const full = JSON.parse((await query("scope=all")).result);
+  assert.equal(full.scope.kind, "all");
+  assert.ok(full.nodes.some(node => node.gardenSlug === "healthy" && node.label === "First page"));
+  assert.ok(full.warnings.some(warning => warning.code === "topology_unreadable:damaged"));
+  assert.deepEqual(JSON.parse(gunzipSync((await query("scope=all", false, true)).result)), full);
+  assert.deepEqual(JSON.parse((await query("scope=all", true)).result), {
+    revision: full.revision, generatedAt: full.generatedAt,
+  });
+  assert.equal((await query("scope=organization&organization=foreign", true)).status, 404);
+  assert.deepEqual(JSON.parse(gunzipSync((await query("scope=all", false, true, full.revision)).result)),
+    { revision: full.revision, generatedAt: full.generatedAt });
+  assert.deepEqual(JSON.parse((await query("scope=all", false, false, "outdated")).result), full);
+  assert.equal((await query("scope=organization&organization=foreign", false, false, full.revision)).status, 404);
+  writeGarden("damaged", artifact);
+  const recovered = JSON.parse((await query("scope=all", false, false, full.revision)).result);
+  assert.ok(recovered.nodes.some(node => node.gardenSlug === "damaged" && node.label === "First page"));
+  assert.equal(recovered.warnings.length, 0);
+});
 
 after(() => {
   singletonDb.close();
@@ -34,6 +91,7 @@ function database() {
       email TEXT NOT NULL
     );
     CREATE TABLE organizations (
+      image TEXT,
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))

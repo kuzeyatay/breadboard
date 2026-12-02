@@ -7,6 +7,8 @@ import { externalRuntimeFilesystem as fs, externalRuntimePortableRealpath } from
 import db from "@/lib/db";
 import { pageFlagColor } from "@/lib/page-understanding-types.ts";
 import { markdownFolderTitle } from "@/lib/markdown-folder-title.ts";
+import { walkClusterMarkdownSteps } from "@/lib/cluster-markdown-files.ts";
+import { runCooperatively } from "@/lib/cooperative-task.ts";
 import {
   normalizeTopicTags,
   refreshClusterIndex,
@@ -87,11 +89,12 @@ function safeClusterDir(
   return clusterDir;
 }
 
-function resolveDocument(
+async function resolveDocument(
   contentPath: string,
   clusterSlug: string,
   slug: string,
-): { slug: string; filePath: string; relPath: string } | null {
+  signal: AbortSignal,
+): Promise<{ slug: string; filePath: string; relPath: string } | null> {
   const clusterDir = safeClusterDir(contentPath, clusterSlug);
   if (!clusterDir) return null;
 
@@ -99,7 +102,7 @@ function resolveDocument(
   if (!noteSlug) return null;
 
   // Note identity is the basename; the file may live in any sub-folder.
-  const entries = walkClusterMarkdown(clusterDir);
+  const entries = await runCooperatively(walkClusterMarkdownSteps(clusterDir), signal);
   const candidateSlugs = new Set([
     noteSlug,
     slugify(noteSlug),
@@ -118,7 +121,13 @@ function resolveDocument(
   }
 
   for (const entry of entries) {
-    const title = frontmatterTitle(fs.readFileSync(entry.filePath, "utf-8"));
+    let title: string;
+    try {
+      title = frontmatterTitle(await fs.promises.readFile(entry.filePath, { encoding: "utf8", signal }));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
     if (title && candidateSlugs.has(slugify(title))) {
       const fileSlug = entry.entry.replace(/\.md$/i, "");
       return {
@@ -322,10 +331,11 @@ async function getDocumentRequestContext(
     };
   }
 
-  const document = resolveDocument(
+  const document = await resolveDocument(
     contentPath,
     ownedClusterSlug,
     normalizedSlug,
+    request.signal,
   );
   if (!document) {
     return { error: json({ error: "Invalid path" }, { status: 400 }) };
@@ -467,21 +477,24 @@ export async function GET(
   const context = await getDocumentRequestContext(request, params, "read");
   if ("error" in context) return context.error;
 
-  const content = fs.readFileSync(context.filePath, "utf-8");
+  const content = await fs.promises.readFile(context.filePath, "utf-8");
   const { body } = quartzDocumentParts(content);
-  // Rendering runs on the server's only thread: a whole book extracted from a PDF (several MB, much of it maths)
-  // held every request for over a minute and the watchdog restarted the dashboard. Such a page keeps Quartz's
-  // published copy instead of a fresh render.
-  // ponytail: size cap, render in a worker thread if large pages must refresh live.
-  const renderSkipped = content.length > MAX_LIVE_RENDER_CHARS;
-  const reader = new URL(request.url).searchParams.get("render") === "1" && !renderSkipped
-    ? await (await import("@/lib/generated/quartz-reader.mjs")).renderQuartzDocument({
+  // Whole books already have a published copy. Keep the existing fallback
+  // and run interactive rendering and link discovery in the reader process.
+  let renderSkipped = content.length > MAX_LIVE_RENDER_CHARS ? "large" : undefined;
+  let reader;
+  if (new URL(request.url).searchParams.get("render") === "1" && !renderSkipped) {
+    try {
+      reader = await (await import("@/lib/quartz-read-client")).renderQuartz("document", {
         content,
         relativePath: path.relative(externalRuntimePortableRealpath(context.contentPath), externalRuntimePortableRealpath(context.filePath)).replace(/\\/g, "/"),
         contentRoot: externalRuntimePortableRealpath(context.contentPath).replace(/\\/g, "/"),
-        allFiles: walkClusterMarkdown(context.contentPath).map(page => page.relPath),
-      })
-    : undefined;
+      }, request.signal);
+    } catch (error) {
+      if ((error as { status?: number }).status !== 503) throw error;
+      renderSkipped = "busy";
+    }
+  }
   return json({
     success: true,
     revision: quartzDocumentRevision(content),
@@ -496,7 +509,7 @@ export async function GET(
     tags: frontmatterArrayValue(parseFrontmatter(content), "semanticHints"),
     body,
     reader,
-    ...(renderSkipped ? { renderSkipped: "large" } : {}),
+    ...(renderSkipped ? { renderSkipped } : {}),
   });
 }
 
@@ -508,18 +521,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   if (!Array.isArray(input?.fragments) || input.fragments.length > 32 ||
       input.fragments.some((item: unknown) => !item || typeof item !== "object" || typeof (item as { source?: unknown }).source !== "string") ||
       JSON.stringify(input).length > 10_000_000) return json({ error: "Invalid preview request" }, { status: 400 });
-  const { renderQuartzDocument } = await import("@/lib/generated/quartz-reader.mjs");
-  const shared = {
-    relativePath: path.relative(externalRuntimePortableRealpath(context.contentPath), externalRuntimePortableRealpath(context.filePath)).replace(/\\/g, "/"),
-    contentRoot: externalRuntimePortableRealpath(context.contentPath).replace(/\\/g, "/"),
-    allFiles: walkClusterMarkdown(context.contentPath).map(page => page.relPath),
-  };
-  const fragments = [];
-  for (const item of input.fragments) {
-    const reader = await renderQuartzDocument({ ...shared, content: item.source });
-    fragments.push({ id: item.id, html: reader.html });
-  }
-  return json({ success: true, fragments });
+  const { renderQuartz } = await import("@/lib/quartz-read-client");
+  try {
+    const fragments = await renderQuartz("fragments", {
+      relativePath: path.relative(externalRuntimePortableRealpath(context.contentPath), externalRuntimePortableRealpath(context.filePath)).replace(/\\/g, "/"),
+      contentRoot: externalRuntimePortableRealpath(context.contentPath).replace(/\\/g, "/"),
+      fragments: input.fragments,
+    }, request.signal);
+    return json({ success: true, fragments });
+  } catch (error) { return routeErrorResponse(error); }
 }
 
 export async function DELETE(

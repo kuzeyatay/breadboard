@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import { safeStorage, type WebContents } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -54,9 +55,10 @@ export class BrowserWebPush {
     return pages.find(page => page.getURL().startsWith(scope)) ?? pages[0];
   }
   attach(contents: WebContents): void {
+    if (contents.isDestroyed() || this.pages.has(contents)) return;
     this.pages.add(contents);
     contents.on("did-finish-load", () => this.refresh());
-    contents.once("destroyed", () => { this.pages.delete(contents); this.refresh(); });
+    onBrowserPageDestroyed(contents, () => { this.pages.delete(contents); this.refresh(); });
   }
   refresh(): void {
     this.client.setActive([...this.pages].some(page => !page.isDestroyed() && this.permission(page.getURL()) === "granted"));

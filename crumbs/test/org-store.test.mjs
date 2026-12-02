@@ -53,6 +53,28 @@ for (const engine of ["sqlite", "postgres"]) describe(`organization store on ${e
     assert.equal((await call(alice, "GET", "/orgs")).status, 200);
   });
 
+  test("private DM delivery is participant scoped, idempotent and revocable while claimed", async () => {
+    const first = "a".repeat(64), reply = "b".repeat(64);
+    const make = (from,to,id,kind) => ({ id, recipient:to.did, kind, ciphertext:"v1.encrypted", sig:"signed",
+      envelopes:[from,to].map(who => ({did:who.did,device:who.keys.deviceId,envelope:"wrapped"})) });
+    const send = make(alice,bob,first,"request");
+    assert.equal((await call(alice,"POST","/dm/messages",send)).status,200);
+    assert.equal((await call(alice,"POST","/dm/messages",send)).status,200);
+    assert.equal((await call(alice,"GET","/dm/chats")).chats[0].peer,bob.did);
+    assert.deepEqual((await call(stranger,"GET","/dm/chats")).chats,[]);
+    assert.equal((await call(stranger,"POST","/dm/claim",{})).message,null);
+    const claimed = (await call(bob,"POST","/dm/claim",{})).message;
+    assert.equal(claimed.id,first);
+    assert.equal((await call(bob,"POST","/dm/claim",{})).message,null);
+    assert.equal((await call(bob,"GET","/dm/messages?peer="+alice.did)).messages.length,1);
+    await call(bob,"POST","/dm/preference",{enabled:false});
+    assert.equal((await call(bob,"POST","/dm/messages",{...make(bob,alice,reply,"reply"),replyTo:first,claim:claimed.claim})).status,409);
+    await call(bob,"POST","/dm/read",{peer:alice.did,through:first});
+    assert.equal((await call(bob,"GET","/dm/chats")).chats[0].unread,0);
+    await call(bob,"POST","/dm/preference",{enabled:true});
+    assert.equal((await call(bob,"POST","/dm/claim",{})).message,null);
+  });
+
   test("an admin creates an organization, adds a member, and only members can see it", async () => {
     key1 = crypto.newEpochKey();
     // The id is chosen by the server, so the first envelope is bound to a placeholder and replaced below.

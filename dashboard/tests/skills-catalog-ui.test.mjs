@@ -86,7 +86,7 @@ test("catalog rows hydrate descriptions automatically without requiring a detail
   const descriptionsRoute = read("src/app/api/hermes/skills/descriptions/route.ts");
   assert.match(ui, /hydrateDescriptions\(nextSkills\)/);
   assert.match(ui, /\/api\/hermes\/skills\/descriptions/);
-  assert.match(ui, /Loading description…/);
+  assert.match(ui, /Loading description\./);
   assert.doesNotMatch(ui, /Open to load skill details/);
   assert.match(descriptionsRoute, /MAX_DESCRIPTION_BATCH = 6/);
   assert.match(descriptionsRoute, /store\.saveDescription\(upstreamId, detail\)/);

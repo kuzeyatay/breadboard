@@ -111,7 +111,7 @@ export default function PlanUsagePanel() {
                   className="neu-button flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-800 px-2 py-1 text-[11px] text-gray-400 transition-colors hover:text-white disabled:opacity-50"
                 >
                   <RefreshCw size={12} aria-hidden="true" />
-                  {loading ? "Refreshing…" : "Refresh"}
+                  {loading ? "Refreshing." : "Refresh"}
                 </button>
               </div>
 
@@ -132,7 +132,7 @@ export default function PlanUsagePanel() {
 
               {!rows.length && (
                 <p className="text-xs text-gray-500" role="status">
-                  {loading ? "Reading plan usage…" : reading?.error ?? "No usage limits reported yet."}
+                  {loading ? "Reading plan usage." : reading?.error ?? "No usage limits reported yet."}
                 </p>
               )}
               {rows.length > 0 && provider.id !== "google" && !rows.some((row) => row.label === "Weekly limit") && (
@@ -162,7 +162,7 @@ export default function PlanUsagePanel() {
         <div className="space-y-2 text-xs text-gray-500" role="status">
           <p>{usage.catalogError ?? (usage.catalogReady
             ? "No subscriptions with usage reports are connected."
-            : "Reading connected subscriptions…")}</p>
+            : "Reading connected subscriptions.")}</p>
           {usage.catalogReady && (
             <button type="button" onClick={() => void usage.loadCatalog()} className="text-[var(--botanical)] hover:underline">
               Try again

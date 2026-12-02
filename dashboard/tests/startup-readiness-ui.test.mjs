@@ -203,7 +203,7 @@ test("a prepared Terminal loads the real dock and calendar without focus or play
     await expect(page.getByText("No upcoming events")).toBeVisible();
     await expect(page.getByText("Spotify is ready")).toBeVisible();
     assert.match(await page.locator('.browser-dock').innerText(), /20°/);
-    assert.doesNotMatch(await page.locator('.browser-dock').innerText(), /--:--|Checking…|Loading Spotify/);
+    assert.doesNotMatch(await page.locator('.browser-dock').innerText(), /--:--|Checking\.|Loading Spotify/);
     await expect(page.locator('#working')).toBeFocused();
     const readsBefore = requests.length;
     await page.evaluate(() => window.activateTerminal());

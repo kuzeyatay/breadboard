@@ -55,14 +55,14 @@ export default function ClapActionPanel({ initial, userId, control = 'clap' }: {
       <p className="text-xs text-gray-500">Current action</p>
       <p className="mt-1 text-sm text-gray-200" data-clap-current={!snap ? '' : undefined} data-snap-current={snap ? '' : undefined}>{describeClapAction(controls.loaded ? binding.action.action : saved.action)}</p>
       <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); if (prompt.trim() && !busy) void save({ prompt: prompt.trim(), action: actionForGesturePrompt(prompt) }); }}>
-        <label className="block text-xs text-gray-400" htmlFor={`${control}-prompt`}>When I {gestureWord}…</label>
-        <textarea id={`${control}-prompt`} rows={3} value={prompt} maxLength={MAX_CLAP_PROMPT} disabled={busy === 'save'} onChange={event => edit(event.target.value)} placeholder="Play a random song, open my calendar, or ask the assistant to help with a task…" className="w-full resize-y rounded-lg border border-gray-800 bg-transparent px-3 py-2 text-sm text-gray-200 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none" />
+        <label className="block text-xs text-gray-400" htmlFor={`${control}-prompt`}>When I {gestureWord}.</label>
+        <textarea id={`${control}-prompt`} rows={3} value={prompt} maxLength={MAX_CLAP_PROMPT} disabled={busy === 'save'} onChange={event => edit(event.target.value)} placeholder="Play a random song, open my calendar, or ask the assistant to help with a task." className="w-full resize-y rounded-lg border border-gray-800 bg-transparent px-3 py-2 text-sm text-gray-200 placeholder:text-gray-600 focus:border-gray-600 focus:outline-none" />
         <div className="flex flex-wrap gap-2">
           {[snap ? 'Play Snap by manifest' : 'Open the voice assistant', 'Play a random song', 'Open my calendar'].map(example => (
             <button key={example} type="button" disabled={busy === 'save'} onClick={() => edit(example)} className="rounded-full border border-gray-800 px-2.5 py-1 text-xs text-gray-400 hover:text-white disabled:opacity-50">{example}</button>
           ))}
         </div>
-        <button type="submit" disabled={!prompt.trim() || Boolean(busy)} className="rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-white/15 disabled:opacity-50">{busy === 'save' ? 'Saving…' : 'Save action'}</button>
+        <button type="submit" disabled={!prompt.trim() || Boolean(busy)} className="rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-white/15 disabled:opacity-50">{busy === 'save' ? 'Saving.' : 'Save action'}</button>
       </form>
       {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
       {notice && <p role="status" className="mt-3 text-xs text-green-500">{notice}</p>}

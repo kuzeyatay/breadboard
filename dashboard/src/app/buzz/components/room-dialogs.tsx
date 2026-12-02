@@ -225,7 +225,7 @@ function NewRoomForm({
             Cancel
           </Button>
           <Button disabled={busy || name.trim() === ""} type="submit">
-            {busy ? "Opening…" : "Open room"}
+            {busy ? "Opening." : "Open room"}
           </Button>
         </DialogFooter>
       </form>
@@ -314,7 +314,7 @@ function NewCommunityForm({
             Cancel
           </Button>
           <Button disabled={busy || name.trim() === ""} type="submit">
-            {busy ? "Creating…" : "Create organization"}
+            {busy ? "Creating." : "Create organization"}
           </Button>
         </DialogFooter>
       </form>
@@ -471,7 +471,7 @@ function RoomSettingsForm({
             </Button>
           </div>
           <Button disabled={busy || name.trim() === ""} size="sm" type="submit">
-            {busy ? "Saving…" : "Save"}
+            {busy ? "Saving." : "Save"}
           </Button>
         </DialogFooter>
       </form>

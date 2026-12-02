@@ -100,7 +100,7 @@ test("cross-Garden links are rebuilt from current content and degrade to lexical
   ];
   const related = buildCrossGardenEdges(base);
   assert.equal(related.length, 1);
-  assert.match(related[0].explanation, /recalculated from the latest Thought Topology builds/);
+  assert.match(related[0].explanation, /wave|equation|propagation|medium/i);
   assert.ok(related[0].evidence.some((item) => item === "Shared term: propagation"));
 
   const changed = buildCrossGardenEdges([

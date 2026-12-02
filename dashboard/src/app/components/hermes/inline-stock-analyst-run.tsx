@@ -342,7 +342,7 @@ export default function InlineStockAnalystRun({
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {service === "starting"
                 ? "Starting Stock Analyst and connecting to market data."
-                : "Preparing the run…"}
+                : "Preparing the run."}
             </p>
           ) : null}
           {warning ? (
@@ -371,7 +371,7 @@ export default function InlineStockAnalystRun({
                 rows(tools)
               ) : (
                 <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                  {thinking || "Reading the question…"}
+                  {thinking || "Reading the question."}
                 </p>
               )}
             </section>

@@ -18,7 +18,7 @@ const MAX_BRANCH_HISTORY_MESSAGES = 20_000;
 function conversationMessageBranchGroupId(
   message: Pick<ConversationMessageRow, "metadata">,
 ): string | undefined {
-  if (!message.metadata) return undefined;
+  if (!message.metadata || (!message.metadata.includes('"branchGroupId"') && !message.metadata.includes("\\u"))) return undefined;
   try {
     const metadata = JSON.parse(message.metadata) as Record<string, unknown>;
     return typeof metadata.branchGroupId === "string" &&
@@ -41,24 +41,25 @@ export function projectConversationBranchMessages(
   messages: readonly ConversationMessageRow[],
 ): ConversationMessageRow[] {
   const projected: ConversationMessageRow[] = [];
+  const firstPosition = new Map<string, number>();
+  const indexed: Array<{ key: string; position: number }> = [];
 
   for (const message of messages) {
-    const branchGroupId =
-      message.role === "user"
-        ? conversationMessageBranchGroupId(message)
-        : undefined;
-
-    if (branchGroupId) {
-      const branchStart = projected.findIndex(
-        (candidate) =>
-          candidate.client_message_id === branchGroupId ||
-          conversationMessageBranchGroupId(candidate) === branchGroupId,
-      );
-      if (branchStart >= 0) {
-        projected.splice(branchStart);
+    const group = conversationMessageBranchGroupId(message);
+    const start = message.role === "user" && group ? firstPosition.get(group) : undefined;
+    if (start !== undefined) {
+      projected.length = start;
+      while (indexed.length && indexed[indexed.length - 1].position >= start) {
+        firstPosition.delete(indexed.pop()!.key);
       }
     }
-
+    // Both identities can be referenced by a later regeneration. Keep the
+    // earliest visible one, and forget exactly the suffix a branch replaces.
+    for (const key of [message.client_message_id, group]) {
+      if (!key || firstPosition.has(key)) continue;
+      firstPosition.set(key, projected.length);
+      indexed.push({ key, position: projected.length });
+    }
     projected.push(message);
   }
 

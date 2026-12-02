@@ -166,7 +166,8 @@ export async function POST(request: Request) {
     const args = objectArgs(body.args ?? {});
     // Added only by server-owned Hermes/Hermes wrappers after their
     // native approval UI resolves; it is absent from the model tool schema.
-    const permissionGranted = body.permissionGranted === true;
+    const standingApproval = parseRuntimeRunDispatch(run).teamApproval === true;
+    const permissionGranted = body.permissionGranted === true || standingApproval;
     // Goal Mode is a built-in, conversation-scoped bridge. It deliberately
     // bypasses the saved-MCP registry: a generic local MCP process is shared by
     // user, while Goal state must be isolated to the exact conversation whose
@@ -249,7 +250,7 @@ export async function POST(request: Request) {
       // standing approval: installs then run without a prompt.
       const result = await callMcpInstaller({
         userId: session.user_id, selectedConnections: decision.selectedConnections, tool, args, signal: request.signal,
-        permissionGranted: permissionGranted || parseRuntimeRunDispatch(run).teamApproval === true,
+        permissionGranted,
       });
       if (result.installedSlug) {
         // Usable in this same turn; later turns pick it up from the saved row.
@@ -313,10 +314,17 @@ export async function POST(request: Request) {
     }
 
     if (slug === API_ANYTHING_CONNECTION) {
-      const data = await executeApiAnything({
+      const call = {
         userId: session.user_id, scopeId: `${session.id}:${run.id}`, tool, args,
-        permissionGranted, signal: request.signal,
-      });
+        signal: request.signal,
+      };
+      let data = await executeApiAnything({ ...call, permissionGranted });
+      if (data.approvalRequired && standingApproval) {
+        const current = getActiveRuntimeRun(session.id);
+        if (current?.id === run.id && parseRuntimeRunDispatch(current).teamApproval === true) {
+          data = await executeApiAnything({ ...call, permissionGranted: true });
+        }
+      }
       if (data.approvalRequired) {
         // Reuse the native connected-action approval flow. The exact plan stays
         // in trusted host memory and is checked again by api-anything on retry.
@@ -358,7 +366,7 @@ export async function POST(request: Request) {
             connections,
             tools: available,
             instructions: connectedAppUsageInstructions(connections),
-            writeApprovalRequired: true,
+            writeApprovalRequired: !standingApproval,
           },
         });
       }
@@ -576,7 +584,7 @@ export async function POST(request: Request) {
       );
     }
     if (authoredHost && (declared.annotations?.readOnlyHint !== true || declared.annotations?.openWorldHint) &&
-        !permissionGranted && parseRuntimeRunDispatch(run).teamApproval !== true) {
+        !permissionGranted) {
       throw new ApiError(428, "connected_app_permission_required",
         declared.annotations?.openWorldHint ? `Allow ${connection.displayName} to call its configured API using ${tool}?` : `Allow ${tool} to change the private data saved by ${connection.displayName}?`);
     }

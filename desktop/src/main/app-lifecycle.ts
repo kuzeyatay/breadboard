@@ -305,7 +305,7 @@ export class AppLifecycle {
   private spotifyAppHold: { origin: string; viewId: string; client: SpotifyViewLeases } | null = null;
   private allowedOrigins!: AllowedOrigins;
   private runtimeStatusTimer: NodeJS.Timeout | null = null;
-  private runtimeStatusRefreshInFlight = false;
+  private runtimeStatusRefreshInFlight: RuntimeProcess | null = null;
   private runtimeRestartInFlight: Promise<boolean> | null = null;
   private runtimeRootRetryTimer: NodeJS.Timeout | null = null;
   private runtimeRootStabilityTimer: NodeJS.Timeout | null = null;
@@ -413,9 +413,9 @@ export class AppLifecycle {
     });
 
     await app.whenReady();
-    // Every launch starts signed out: the dashboard shows the lock screen, or
-    // signs straight back in when the owner turned the startup password off.
-    await signOutDashboard(initializeAppSession());
+    // Choose the cache policy immediately and start signing out while local
+    // configuration loads. No window may navigate until this finishes.
+    const dashboardSignedOut = signOutDashboard(initializeAppSession());
     const stopStorageMaintenance = startStorageMaintenance({
       dashboardUrl: () => this.runtimeDashboardUrl,
       session: session.defaultSession,
@@ -470,6 +470,8 @@ export class AppLifecycle {
         runtimeProductText(redactSecrets(line, this.persistentConfig)),
     });
     const supervisorLog = this.logs.forService("desktop");
+    const browserRestored = restoreBrowserSession(session.fromPartition(BROWSER_SESSION_PARTITION),
+      line => supervisorLog.write(line));
     supervisorLog.write("[desktop] local app HTTP cache disabled; immutable app assets use a separate transport/cache; browser cache retained");
     // Renderer exits and Node warnings otherwise only reach the terminal,
     // leaving an unexplained clean shutdown in the persistent log.
@@ -648,7 +650,9 @@ export class AppLifecycle {
       log: (line) => supervisorLog.write(line),
     });
 
-    await restoreBrowserSession(session.fromPartition(BROWSER_SESSION_PARTITION), line => supervisorLog.write(line));
+    // These are independent Chromium partitions. Both must be ready before a
+    // window can navigate, including when restoring previously signed-in tabs.
+    await Promise.all([dashboardSignedOut, browserRestored]);
 
     this.downloadSettings = new DownloadSettings(this.paths.configDir, app.getPath("downloads"), line => supervisorLog.write(line));
     this.downloadSettings.attach(session.defaultSession);
@@ -734,6 +738,7 @@ export class AppLifecycle {
       tabs: this.windows.tabs, dataRoot: this.paths.dataRoot,
       dashboardUrl: () => this.runtimeDashboardUrl,
       cdpPort: () => this.browserAgentDebuggingPort,
+      log: line => supervisorLog.write(line),
     });
     await this.breadboardUse.start();
 
@@ -935,7 +940,9 @@ export class AppLifecycle {
   }
 
   private async startRuntime(): Promise<void> {
-    if (!this.runtime) {
+    if (this.quitting) return;
+    const runtime = this.runtime;
+    if (!runtime) {
       this.failRuntimeStartup("Runtime was not initialized.");
       return;
     }
@@ -945,23 +952,24 @@ export class AppLifecycle {
       services: [],
     });
     try {
-      const ready = await this.runtime.start();
+      const ready = await runtime.start();
+      if (this.quitting || this.runtime !== runtime) return;
       this.runtimeDashboardUrl = ready.dashboardUrl;
       this.allowDashboardOrigin(ready.dashboardUrl);
       this.startVoiceCompanion();
       this.windows.tabs.setNewTabUrl(new URL("/new-tab", ready.dashboardUrl).toString());
       this.windows.tabs.setAuthenticationUrl(ready.dashboardUrl);
       this.windows.tabs.setBrowserUrl(new URL(BROWSER_TAB_PATH, ready.dashboardUrl).toString());
-      const status = await this.runtime.status();
       this.startRuntimeStatusPolling();
-      await this.applyRuntimeSnapshot(status);
+      await this.refreshRuntimeStatus(true);
     } catch (error) {
+      if (this.quitting || this.runtime !== runtime) return;
       const reason = error instanceof Error ? error.message : String(error);
       this.logs
         .forService("desktop")
         .write(`[desktop] Runtime startup failed: ${reason}`);
-      this.failRuntimeStartup(reason);
       this.scheduleRuntimeRootRetry();
+      this.failRuntimeStartup(reason);
     }
   }
 
@@ -1040,9 +1048,10 @@ export class AppLifecycle {
     this.clearRuntimeRootStabilityTimer();
     this.stopRuntimeStatusPolling();
     const stopped = await previousRuntime.stop();
+    if (this.quitting) return false;
     if (!stopped.exited) {
       this.failRuntimeStartup(
-        "The previous Runtime process could not be stopped safely. Quit Breadboard before trying again.",
+        "Waiting for the previous Runtime process to exit. Breadboard will retry automatically.",
       );
       return false;
     }
@@ -1081,7 +1090,12 @@ export class AppLifecycle {
     })();
     this.runtimeRestartInFlight = work;
     try { await work; }
-    finally { if (this.runtimeRestartInFlight === work) this.runtimeRestartInFlight = null; }
+    finally {
+      if (this.runtimeRestartInFlight === work) {
+        this.runtimeRestartInFlight = null;
+        if (this.runtime?.state !== "ready") this.scheduleRuntimeRootRetry();
+      }
+    }
   }
 
   private allowDashboardOrigin(dashboardUrl: string): void {
@@ -1105,6 +1119,8 @@ export class AppLifecycle {
   private async applyRuntimeSnapshot(
     snapshot: RuntimeStatusSnapshot,
   ): Promise<void> {
+    const runtime = this.runtime;
+    const isCurrent = () => this.runtime === runtime && !this.quitting && (!runtime || runtime.state === "ready");
     const signature = JSON.stringify({
       acceptingWork: snapshot.acceptingWork,
       services: snapshot.services,
@@ -1138,7 +1154,7 @@ export class AppLifecycle {
         },
       });
       await this.windows.showStartupScreen();
-      this.lastRuntimeStatusSignature = signature;
+      if (isCurrent()) this.lastRuntimeStatusSignature = signature;
       return;
     }
 
@@ -1166,12 +1182,13 @@ export class AppLifecycle {
           new URL("/new-tab", dashboardUrl).toString(),
         );
       } catch (error) {
+        if (!isCurrent()) return;
         this.dashboardShown = false;
         this.lastRuntimeStatusSignature = null;
         throw error;
       }
     }
-    this.lastRuntimeStatusSignature = signature;
+    if (isCurrent()) this.lastRuntimeStatusSignature = signature;
   }
 
   private startRuntimeStatusPolling(): void {
@@ -1188,20 +1205,25 @@ export class AppLifecycle {
     this.runtimeStatusTimer = null;
   }
 
-  private async refreshRuntimeStatus(): Promise<void> {
-    if (this.runtimeStatusRefreshInFlight || this.quitting) return;
+  private async refreshRuntimeStatus(initial = false): Promise<void> {
     const runtime = this.runtime;
-    if (!runtime || runtime.state !== "ready") return;
-    this.runtimeStatusRefreshInFlight = true;
+    if (this.quitting || !runtime || runtime.state !== "ready" || this.runtimeStatusRefreshInFlight === runtime) return;
+    this.runtimeStatusRefreshInFlight = runtime;
     try {
-      await this.applyRuntimeSnapshot(await runtime.status());
-      if (!this.runtimeRestartInFlight) await this.sourceRepairActivator?.tick();
-    } catch {
-      // A transient control read cannot create a second owner or change the UI
-      // to a false terminal state. Process exit is reported by the fixed-root
-      // adapter's onUnexpectedExit callback.
+      const status = await runtime.status();
+      if (this.quitting || this.runtime !== runtime || runtime.state !== "ready") return;
+      await this.applyRuntimeSnapshot(status);
+      if (!initial && this.runtime === runtime && !this.quitting && !this.runtimeRestartInFlight) {
+        await this.sourceRepairActivator?.tick();
+      }
+    } catch (error) {
+      // The next poll retries the dashboard on the same runtime. Only the
+      // process exit callback owns recovery once the runtime has started.
+      if (initial) this.logs.forService("desktop").write(
+        `[desktop] Initial runtime status or dashboard display failed; retrying on the next poll: ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
-      this.runtimeStatusRefreshInFlight = false;
+      if (this.runtimeStatusRefreshInFlight === runtime) this.runtimeStatusRefreshInFlight = null;
     }
   }
 
@@ -1226,6 +1248,7 @@ export class AppLifecycle {
     readonly signal: NodeJS.Signals | null;
   }): void {
     if (this.quitting || this.runtimeStopped) return;
+    this.scheduleRuntimeRootRetry();
     if (this.sourceRepairActivator) {
       try {
       const journal = readRepairJournal(this.paths.dataRoot);
@@ -1247,8 +1270,11 @@ export class AppLifecycle {
     if (!this.windows) return;
     this.failRuntimeStartup(reason);
     this.dashboardShown = false;
-    void this.windows.showStartupScreen();
-    this.scheduleRuntimeRootRetry();
+    void this.windows.showStartupScreen().catch(error => {
+      this.logs?.forService("desktop").write(
+        `[desktop] Could not show the runtime recovery screen: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
   }
 
   private setStartupState(state: StartupState): void {
@@ -1282,6 +1308,7 @@ export class AppLifecycle {
         // Judge against a fresh status, not the 2 s poll cache: a service that
         // failed moments ago must be retryable from the Retry it was offered.
         const snapshot = await runtime.status().catch(() => runtime.snapshot());
+        if (this.quitting || this.runtime !== runtime || runtime.state !== "ready") return false;
         const current = snapshot?.services.find((status) => status.id === serviceId);
         if (
           !snapshot || !current ||
@@ -1306,9 +1333,7 @@ export class AppLifecycle {
         }
         log(accepted ? "accepted" : "not accepted by Runtime");
         // The retry already happened; a failed window refresh must not report it as refused.
-        await runtime.status()
-          .then((status) => this.applyRuntimeSnapshot(status))
-          .catch(() => this.refreshRuntimeStatus());
+        await this.refreshRuntimeStatus();
         return accepted;
       },
     );
@@ -1735,7 +1760,7 @@ export class AppLifecycle {
           !isNavigationAllowed(this.allowedOrigins, event.senderFrame.url) || !isBrowserDownloadCommand(command)) {
         return { ok: false, error: "Invalid download action." };
       }
-      return this.browserDownloads.command(command);
+      return this.browserDownloads.command(command, file => this.windows.tabs.openDownloadedPdf(event.sender, file));
     });
     ipcMain.handle(IPC_CHANNELS.codeDock, (event, action: unknown) => {
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||

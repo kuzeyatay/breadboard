@@ -746,7 +746,7 @@ function ToastCard({
             >
               <NotificationReplyComposer id={`toast-reply-${toast.id}`} value={reply}
                 onChange={setReply} onSubmit={() => onReply(toast, { text: reply })} label="Reply to this chat"
-                placeholder="Write a reply…" canSubmit={Boolean(reply.trim())} sending={false}
+                placeholder="Write a reply." canSubmit={Boolean(reply.trim())} sending={false}
                 describedBy={replyError ? `toast-reply-error-${toast.id}` : undefined} />
               {replyError ? (
                 <p id={`toast-reply-error-${toast.id}`} className="mt-1.5 text-xs text-[var(--danger)]" role="alert">

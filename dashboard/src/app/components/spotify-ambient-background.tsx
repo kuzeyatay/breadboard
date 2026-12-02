@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { RANDOM_AMBIENT_PERIOD_MS } from "@/lib/random-ambient-palette";
 import { AMBIENT_LIGHTING_CHANGE, setAmbientLightPhase } from "@/lib/ambient-frame-governor";
-import { isAmbientTabPresented, subscribeDesktopTabs } from "@/lib/desktop-browser-tabs";
+import { getDesktopTabsSnapshot, isAmbientTabPresented, subscribeDesktopTabs } from "@/lib/desktop-browser-tabs";
 import type { AppearanceTheme } from "@/lib/page-appearance";
 import { useSpotifyAmbientSource } from "./spotify-ambient-context";
 import { useRandomAmbientPalette } from "./use-random-ambient-palette";
@@ -17,7 +17,13 @@ function subscribeVisibility(changed: () => void) {
     document.removeEventListener("visibilitychange", changed);
   };
 }
-const visible = () => document.visibilityState !== "hidden" && isAmbientTabPresented();
+function presentation() {
+  if (document.visibilityState === "hidden") return "hidden";
+  if (isAmbientTabPresented()) return "visible";
+  const state = getDesktopTabsSnapshot();
+  return state?.selfId != null && state.selfId === state.activeId ? "arriving" : "hidden";
+}
+const serverPresentation = () => "hidden" as const;
 const serverVisible = () => false;
 
 function subscribeMotion(changed: () => void) {
@@ -26,14 +32,15 @@ function subscribeMotion(changed: () => void) {
   return () => preference.removeEventListener("change", changed);
 }
 const motionReduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-type AlbumPalette = { colors: string[]; previousColors: string[] | null; paletteAt: number };
+type AlbumPalette = { colors: string[]; previousColors: string[] | null; paletteAt: number; initiallyPaused: boolean };
 
 export default function SpotifyAmbientBackground({ theme, spotifyColors = true, randomColors = false }: {
   theme: AppearanceTheme; spotifyColors?: boolean; randomColors?: boolean;
 }) {
   const source = useSpotifyAmbientSource();
   const backgroundRef = useRef<HTMLDivElement>(null);
-  const pageVisible = useSyncExternalStore(subscribeVisibility, visible, serverVisible);
+  const phase = useSyncExternalStore(subscribeVisibility, presentation, serverPresentation);
+  const pageVisible = phase === "visible";
   const reducedMotion = useSyncExternalStore(subscribeMotion, motionReduced, serverVisible);
   const imageUrl = spotifyColors ? source?.imageUrl : undefined;
   // Pausing keeps the selected track and its artwork; only an absent source
@@ -43,13 +50,16 @@ export default function SpotifyAmbientBackground({ theme, spotifyColors = true, 
   // clearing the track can fade to random colors instead of deleting the lights.
   const [album, setAlbum] = useState<AlbumPalette | null>(null);
   if (source?.colors?.length && (album?.colors !== source.colors || album.paletteAt !== source.paletteAt)) {
-    setAlbum({ colors: source.colors, previousColors: source.previousColors, paletteAt: source.paletteAt });
+    setAlbum({ colors: source.colors, previousColors: source.previousColors, paletteAt: source.paletteAt,
+      initiallyPaused: !album && !source.playing });
   }
   const randomPalette = useRandomAmbientPalette(true, randomColors && pageVisible && !spotifyActive, reducedMotion);
   const randomActive = randomColors && !spotifyActive;
 
   useLayoutEffect(() => {
-    if (!pageVisible || reducedMotion) return;
+    // A spare may have been idle for several palette cycles. Seek once
+    // while it is parked for reveal, before its first visible frame.
+    if (phase === "hidden" || reducedMotion) return;
     // The shell's visibility event can arrive before React commits data-playing.
     // Wake the clock after that commit, including when resuming a paused light.
     document.dispatchEvent(new Event(AMBIENT_LIGHTING_CHANGE));
@@ -89,7 +99,7 @@ export default function SpotifyAmbientBackground({ theme, spotifyColors = true, 
       });
     }
     return () => { cancelled = true; };
-  }, [randomActive, spotifyActive, pageVisible, reducedMotion, randomPalette, album?.paletteAt]);
+  }, [randomActive, spotifyActive, phase, reducedMotion, randomPalette, album?.paletteAt]);
 
   // Retain the previous palette until the next cover is ready, then CSS blends
   // the colors. Playback ticks never restart the animation or sample the cover.
@@ -98,7 +108,7 @@ export default function SpotifyAmbientBackground({ theme, spotifyColors = true, 
   // input. Only a hidden page pauses; it rejoins the shared clock on return.
   const moving = active && pageVisible;
   return (
-    <div ref={backgroundRef} className={styles.background} data-spotify-background data-color-source={spotifyActive ? "spotify" : randomColors ? "random" : "none"} data-random-cycle={randomActive ? randomPalette?.cycle : undefined} data-theme={theme} data-active={active} data-playing={moving} aria-hidden="true">
+    <div ref={backgroundRef} className={styles.background} data-spotify-background data-settled={phase !== "visible" || Boolean(spotifyActive && album?.initiallyPaused && !source?.playing) || undefined} data-color-source={spotifyActive ? "spotify" : randomColors ? "random" : "none"} data-random-cycle={randomActive ? randomPalette?.cycle : undefined} data-theme={theme} data-active={active} data-playing={moving} aria-hidden="true">
       {([
         { name: "random", active: randomActive, colors: randomPalette?.colors, previous: randomPalette?.previousColors, period: `${RANDOM_AMBIENT_PERIOD_MS}ms` },
         { name: "spotify", active: spotifyActive, colors: album?.colors, previous: album?.previousColors, period: "2800ms" },

@@ -215,7 +215,7 @@ export default function ShortsRequestForm({
               className="neu-button shrink-0 rounded-xl px-3 py-1.5 text-xs text-[var(--ink)] disabled:opacity-50"
               title="Use a video file on this machine"
             >
-              {uploading ? "Uploading…" : "Choose file"}
+              {uploading ? "Uploading." : "Choose file"}
             </button>
             <input
               ref={fileRef}

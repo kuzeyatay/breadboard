@@ -1,5 +1,7 @@
 "use client";
 
+import { usePermissionQueue } from "./use-permission-queue";
+
 import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
 import { mergeProgressNote, mergeThinkingDetail } from "@/lib/hermes/stream-progress";
@@ -18,7 +20,7 @@ import { handleGardenSourceImportResult } from "@/lib/hermes/garden-source-impor
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isDirectModeEnabled } from "@/app/components/use-direct-mode";
 import { isPersonalizeEnabled } from "@/app/components/use-personalize";
-import { isYoloModeEnabled, useYoloMode } from "@/app/components/use-yolo-mode";
+import { isYoloModeEnabled, useYoloMode, useLiveYoloSwitch } from "@/app/components/use-yolo-mode";
 import {
   isAgentModeEnabled,
   isSuperAgentEnabled,
@@ -55,6 +57,8 @@ import {
   type VerificationSummary,
 } from "@/lib/hermes/evidence";
 import type { PermissionRisk } from "@/lib/hermes/events";
+import { clarificationExpired, readPendingClarification, type ClarificationPrompt } from "@/lib/hermes/clarification";
+import { useClarificationDeadline } from "./use-clarification-deadline";
 import { selectRestorableAgentSession } from "@/lib/hermes/session-selection";
 import {
   cachedHermesSessionDetail,
@@ -95,6 +99,7 @@ import {
 } from "./agent-stream-watchdog";
 import { primeInlineArtifacts } from "./inline-artifact-cards";
 import {
+  ClarificationExpiredError,
   submitClarificationAnswer,
   submitPermissionDecision,
 } from "./permission-client";
@@ -205,19 +210,14 @@ export interface PermissionPrompt {
   allowSession: boolean;
   /** A Breadboard capability preflight pauses before any Hermes run. */
   preflight?: {
+    standingApprovalChecked?: boolean;
     kind: "filesystem" | "confirmation" | "connection";
     path?: string;
     operations: string[];
   };
 }
 
-/** A mid-turn question from the model (Hermes `clarify`); the turn is blocked on it. */
-export interface ClarificationPrompt {
-  requestId: string;
-  question: string;
-  /** Up to four pickable answers; empty for a free-text question. */
-  choices: string[];
-}
+export type { ClarificationPrompt } from "@/lib/hermes/clarification";
 
 export interface ActivityItem {
   id: string;
@@ -738,7 +738,7 @@ function permissionPromptFromPending(
           : "read",
     affectedPaths: targetPaths,
     allowSession: kind === "filesystem",
-    preflight: { kind, path, operations },
+    preflight: { kind, path, operations, standingApprovalChecked: pending.standingApprovalChecked === true },
   };
 }
 
@@ -1018,7 +1018,7 @@ export function normalizeRestoredMessages(value: unknown): AgentMessage[] {
           superAgent: recovery.superAgent === true,
           adhdMode: recovery.adhdMode === true,
           personalize: recovery.personalize !== false,
-          yoloMode: recovery.yoloMode === true,
+          yoloMode: typeof recovery.yoloMode === "boolean" ? recovery.yoloMode : recovery.superAgent === true,
         };
       } else {
         delete normalized.preDispatchRecovery;
@@ -1622,15 +1622,16 @@ export function useAgentSession(
   // the flag has to exist in both forms. Every write goes through
   // `markLoadingSession` to keep them from drifting apart.
   const loadingSessionRef = useRef(true);
-  const [pendingPermission, setPendingPermission] =
-    useState<PermissionPrompt | null>(null);
+  const { pendingPermission, setPendingPermission, dismissPermission } = usePermissionQueue();
   const [pendingClarification, setPendingClarificationState] =
     useState<ClarificationPrompt | null>(null);
   // `send` reads the pending question synchronously to route a typed reply
   // as the answer, so the ref is written together with the state.
   const pendingClarificationRef = useRef<ClarificationPrompt | null>(null);
+  const answeringClarificationRef = useRef<ClarificationPrompt | null>(null);
   const setPendingClarification = useCallback(
     (next: ClarificationPrompt | null) => {
+      answeringClarificationRef.current = null;
       pendingClarificationRef.current = next;
       setPendingClarificationState(next);
     },
@@ -1734,7 +1735,7 @@ export function useAgentSession(
     reasoningEffort?: AssistantReasoningEffort;
   }>({});
   const [yoloMode] = useYoloMode();
-  const yoloSyncRef = useRef<Promise<void>>(Promise.resolve());
+  const yoloSyncRef = useLiveYoloSwitch(sessionRef, activeRunIdRef);
   // Model selections can arrive faster than their persistence requests. Keep
   // them ordered so every durable boundary matches the click order.
   const modelChangeWriteRef = useRef<Promise<void>>(Promise.resolve());
@@ -1775,10 +1776,25 @@ export function useAgentSession(
   }, []);
 
   const transition = useCallback((next: AgentRunState) => {
+    if (!isActiveAgentRunState(next)) setPendingClarification(null);
     runStateRef.current = next;
     setRunState(next);
     setConnection(connectionForRunState(next));
-  }, []);
+  }, [setPendingClarification]);
+
+  const expireClarification = useCallback((requestId: string) => {
+    if (answeringClarificationRef.current?.requestId === requestId) answeringClarificationRef.current = null;
+    if (pendingClarificationRef.current?.requestId === requestId) {
+      setPendingClarification(null);
+      if (runStateRef.current === "waiting_for_permission") transition("running");
+    }
+    setActivities((current) => current.map((item) =>
+      item.id === `clarify-${requestId}` && item.status === "permission_required"
+        ? { ...item, status: "cancelled", completedAt: new Date().toISOString() }
+        : item,
+    ));
+  }, [setPendingClarification, transition]);
+  useClarificationDeadline(pendingClarification, expireClarification);
 
   // A turn that paused for permission before dispatch lives only in the DB
   // once its page goes away — the approval card was client state. Rebuild the
@@ -1790,7 +1806,6 @@ export function useAgentSession(
       if (
         !last ||
         last.role !== "assistant" ||
-        last.content.trim() ||
         !last.pendingPermissions?.length
       ) {
         return false;
@@ -1825,7 +1840,7 @@ export function useAgentSession(
           startedAt: last.createdAt ?? new Date().toISOString(),
         },
       ]);
-      if (isYoloModeEnabled()) {
+      if (isYoloModeEnabled() && !prompt.preflight?.standingApprovalChecked) {
         setAutoApprovedPreflight(prompt);
         transition("submitting");
         return true;
@@ -2504,7 +2519,7 @@ export function useAgentSession(
                     kind: "artifact",
                     label: failed
                       ? `Could not build ${title}`
-                      : `Building ${title}…`,
+                      : `Building ${title}.`,
                     detail: title,
                     status: failed ? "failed" : completed ? "completed" : "running",
                     startedAt:
@@ -2809,16 +2824,20 @@ export function useAgentSession(
                 allowSession: payload.allowSession === true,
               };
               if (isYoloModeEnabled()) {
-                setPendingPermission(null);
+                const permissionRun = activeRunIdRef.current;
                 if (!stopWasRequested()) transition("running");
                 try {
+                  await yoloSyncRef.current;
                   await submitPermissionDecision(
                     prompt.requestId,
                     activeSessionId,
-                    "once",
+                    "once", true,
                   );
                 } catch (permissionError) {
-                  transition("error");
+                  if (stopWasRequested() || sessionRef.current !== activeSessionId || activeRunIdRef.current !== permissionRun) break;
+                  yoloDecidedPermissionsRef.current.add(`${permissionRun}:${prompt.requestId}`);
+                  setPendingPermission(prompt);
+                  transition("waiting_for_permission");
                   setError(
                     permissionError instanceof Error
                       ? permissionError.message
@@ -2842,15 +2861,8 @@ export function useAgentSession(
               break;
             }
             case "clarify.requested": {
-              const prompt: ClarificationPrompt = {
-                requestId: String(payload.requestId),
-                question: String(payload.question),
-                choices: Array.isArray(payload.choices)
-                  ? payload.choices.filter(
-                      (value): value is string => typeof value === "string",
-                    )
-                  : [],
-              };
+              const prompt = readPendingClarification(payload);
+              if (!prompt || stopWasRequested()) break;
               setPendingClarification(prompt);
               upsertActivity({
                 id: `clarify-${prompt.requestId}`,
@@ -2860,14 +2872,13 @@ export function useAgentSession(
                 status: "permission_required",
                 startedAt: new Date().toISOString(),
               });
-              if (!stopWasRequested()) {
-                transition("waiting_for_permission");
-              }
+              transition("waiting_for_permission");
               break;
             }
             case "clarify.answered": {
               // Answered from a notification or another window.
               const requestId = String(payload.requestId);
+              if (answeringClarificationRef.current?.requestId === requestId) answeringClarificationRef.current = null;
               if (pendingClarificationRef.current?.requestId === requestId) {
                 setPendingClarification(null);
                 if (!stopWasRequested()) transition("running");
@@ -2883,24 +2894,7 @@ export function useAgentSession(
               break;
             }
             case "clarify.expired": {
-              const requestId = String(payload.requestId);
-              if (pendingClarificationRef.current?.requestId === requestId) {
-                setPendingClarification(null);
-                if (!stopWasRequested()) transition("running");
-              }
-              setActivities((current) =>
-                current.map((item) =>
-                  item.id === `clarify-${requestId}` &&
-                  item.status === "permission_required"
-                    ? {
-                        ...item,
-                        status: "cancelled",
-                        detail: "No answer arrived in time; the agent continued on its own.",
-                        completedAt: new Date().toISOString(),
-                      }
-                    : item,
-                ),
-              );
+              expireClarification(String(payload.requestId));
               break;
             }
             case "session.status":
@@ -3046,6 +3040,7 @@ export function useAgentSession(
       createOptions?.gardenSlug,
       createOptions?.pageSlug,
       stopWasRequested,
+      expireClarification,
       surface,
       transition,
     ],
@@ -4041,10 +4036,15 @@ export function useAgentSession(
       const activeSessionId = sessionRef.current;
       const trimmed = answer.trim();
       if (!prompt || !activeSessionId || !trimmed) return;
+      if (clarificationExpired(prompt)) {
+        expireClarification(prompt.requestId);
+        return;
+      }
 
       // Cleared before the round trip so a double submit cannot answer twice;
       // restored on failure so the card comes back with the question intact.
       setPendingClarification(null);
+      answeringClarificationRef.current = prompt;
       transition("running");
       const activeAssistant = [...messagesRef.current]
         .reverse()
@@ -4059,7 +4059,11 @@ export function useAgentSession(
           assistantContentOffset,
         );
       } catch (answerError) {
-        if (stopEpochRef.current !== stopEpoch) return;
+        if (stopEpochRef.current !== stopEpoch || answeringClarificationRef.current !== prompt) return;
+        if (answerError instanceof ClarificationExpiredError || clarificationExpired(prompt)) {
+          expireClarification(prompt.requestId);
+          return;
+        }
         setPendingClarification(prompt);
         transition("waiting_for_permission");
         setError(
@@ -4069,7 +4073,8 @@ export function useAgentSession(
         );
         return;
       }
-      if (stopEpochRef.current !== stopEpoch) return;
+      if (answeringClarificationRef.current === prompt) answeringClarificationRef.current = null;
+      if (stopEpochRef.current !== stopEpoch || sessionRef.current !== activeSessionId) return;
       setActivities((current) =>
         current.map((item) =>
           item.id === `clarify-${prompt.requestId}`
@@ -4108,7 +4113,7 @@ export function useAgentSession(
         ];
       });
     },
-    [setPendingClarification, transition],
+    [expireClarification, setPendingClarification, transition],
   );
 
   const send = useCallback(
@@ -4117,8 +4122,12 @@ export function useAgentSession(
       // A reply typed while the model is waiting on its question is the
       // answer, not a new turn; the composer routes it here on Enter.
       if (trimmed && pendingClarificationRef.current) {
-        await respondToClarification(trimmed);
-        return;
+        const prompt = pendingClarificationRef.current;
+        if (!clarificationExpired(prompt)) {
+          await respondToClarification(trimmed);
+          return;
+        }
+        expireClarification(prompt.requestId);
       }
       if (!trimmed) return;
       const preserveFollowUp = (id: string, chatId: string, position: "first" | "last") => {
@@ -4733,7 +4742,7 @@ export function useAgentSession(
               startedAt: new Date().toISOString(),
             },
           ]);
-          const autoApproved = isYoloModeEnabled();
+          const autoApproved = isYoloModeEnabled() && !prompt.preflight?.standingApprovalChecked;
           if (autoApproved) {
             transition("submitting");
           } else {
@@ -4888,6 +4897,8 @@ export function useAgentSession(
       filesystemMode,
       messages,
       rememberActiveConversation,
+      expireClarification,
+      respondToClarification,
       stopWasRequested,
       streamDirectTurn,
       streamEvents,
@@ -5140,7 +5151,7 @@ export function useAgentSession(
           ...blocked.options,
           confirmedPermissionIds:
             preflight.kind === "confirmation"
-              ? [prompt.requestId]
+              ? [...new Set([...(blocked.options?.confirmedPermissionIds ?? []), prompt.requestId])]
               : blocked.options?.confirmedPermissionIds,
         });
       } catch (permissionError) {
@@ -5165,7 +5176,7 @@ export function useAgentSession(
   );
 
   const respondToPermission = useCallback(
-    async (decision: "once" | "always" | "reject") => {
+    async (decision: "once" | "always" | "reject", automatic = false) => {
       const stopEpoch = stopEpochRef.current;
       const prompt = pendingPermission;
       const activeSessionId = sessionRef.current;
@@ -5176,18 +5187,19 @@ export function useAgentSession(
         return;
       }
 
-      setPendingPermission(null);
+      dismissPermission(prompt.requestId);
       transition("running");
       try {
+        if (automatic) await yoloSyncRef.current;
         await submitPermissionDecision(
           prompt.requestId,
           activeSessionId,
-          decision,
+          decision, automatic,
         );
       } catch (permissionError) {
-        if (stopEpochRef.current !== stopEpoch) return;
+        if (stopEpochRef.current !== stopEpoch || sessionRef.current !== activeSessionId) return;
         setPendingPermission(prompt);
-        transition("error");
+        transition("waiting_for_permission");
         setError(
           permissionError instanceof Error
             ? permissionError.message
@@ -5208,7 +5220,7 @@ export function useAgentSession(
         ),
       );
     },
-    [pendingPermission, resolvePreflightPermission, transition],
+    [pendingPermission, resolvePreflightPermission, transition, dismissPermission, setPendingPermission],
   );
 
   // The pause YOLO took over instead of showing. Resolved from an effect so it
@@ -5216,56 +5228,38 @@ export function useAgentSession(
   // transcript has to reach messagesRef before the replacement turn reads it.
   useEffect(() => {
     if (!autoApprovedPreflight) return;
-    const prompt = autoApprovedPreflight;
     const timer = window.setTimeout(() => {
       setAutoApprovedPreflight(null);
-      if (yoloDecidedPermissionsRef.current.has(prompt.requestId)) return;
-      yoloDecidedPermissionsRef.current.add(prompt.requestId);
-      // YOLO is a live mode, not a permanent grant. A one-turn decision keeps
-      // the fallback path aligned with the switch when it is later disabled.
-      void resolvePreflightPermission(prompt, "once");
+      const blocked = blockedTurnRef.current;
+      if (!blocked || !isYoloModeEnabled()) {
+        setPendingPermission(autoApprovedPreflight);
+        transition("waiting_for_permission");
+        return;
+      }
+      // A retry lets the server apply the current tier before any folder grant.
+      transition("idle");
+      void send(blocked.text, blocked.options);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [autoApprovedPreflight, resolvePreflightPermission]);
+  }, [autoApprovedPreflight, send, transition]);
 
-  // A card already on screen when YOLO is switched on still gets answered.
-  // Skipping ids YOLO has already decided is what stops a failed auto-grant —
-  // which restores its card — from being retried forever.
   useEffect(() => {
-    if (!yoloMode || !pendingPermission) return;
-    const requestId = pendingPermission.requestId;
-    if (yoloDecidedPermissionsRef.current.has(requestId)) return;
+    if (!yoloMode) {
+      yoloDecidedPermissionsRef.current.clear();
+      return;
+    }
+    if (!pendingPermission || pendingPermission.preflight?.standingApprovalChecked) return;
+    const key = pendingPermission.preflight
+      ? blockedTurnRef.current?.userMessageId : activeRunIdRef.current;
+    const decisionKey = `${key}:${pendingPermission.requestId}`;
+    if (yoloDecidedPermissionsRef.current.has(decisionKey)) return;
     const timer = window.setTimeout(() => {
-      yoloDecidedPermissionsRef.current.add(requestId);
-      void respondToPermission("once");
+      yoloDecidedPermissionsRef.current.add(decisionKey);
+      if (pendingPermission.preflight) setAutoApprovedPreflight(pendingPermission);
+      else void respondToPermission("once", true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [pendingPermission, respondToPermission, yoloMode]);
-
-  useEffect(() => {
-    const activeSessionId = sessionRef.current;
-    if (!activeSessionId) return;
-    // Keep toggles ordered. Two quick clicks must not let the slower, older
-    // request win and leave Hermes in the opposite state from the switch.
-    yoloSyncRef.current = yoloSyncRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        const response = await fetch(
-          `/api/hermes/sessions/${activeSessionId}/yolo`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled: yoloMode }),
-          },
-        );
-        if (!response.ok) {
-          throw new Error("Could not update YOLO mode for the active session.");
-        }
-      })
-      // The next message reasserts the switch, so a transient sync failure must
-      // not create an unhandled rejection or block later toggles.
-      .catch(() => undefined);
-  }, [yoloMode]);
 
   const abort = useCallback(async () => {
     if (!isActiveAgentRunState(runStateRef.current) && !activeRunIdRef.current) return;

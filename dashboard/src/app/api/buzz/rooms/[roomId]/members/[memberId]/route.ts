@@ -6,6 +6,8 @@ import { apiErrorResponse, readJsonBody } from "@/lib/hermes/route-helpers.ts";
 import { ApiError } from "@/lib/hermes/route-helpers.ts";
 import { getMember, removeMember, updateMember } from "@/lib/buzz/instance.ts";
 import { requireBuzzUser, requireRoom, requireRoomManager } from "@/lib/buzz/route-helpers.ts";
+import { buzzBridge } from "@/lib/crumbs/service.ts";
+import { setMemberRole } from "@/lib/organizations/store.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -25,10 +27,21 @@ export async function PATCH(
     const { userId } = await requireBuzzUser();
     const { roomId, memberId } = await params;
     const room = requireRoom(userId, roomId);
-    requireRoomManager(userId, room);
     const member = memberInRoom(Number(memberId), room.id);
     const body = await readJsonBody(request);
 
+    if (body.organizationRole === "admin") {
+      if (member.kind !== "human" || member.userId === userId) {
+        throw new ApiError(400, "invalid_member", "Choose another organization member.");
+      }
+      const sharedId = buzzBridge.crumbsOrgOf(userId, room.organizationId);
+      if (sharedId) await buzzBridge.promoteSharedMember(userId, sharedId, room.id, member.id);
+      else if (member.userId !== null) setMemberRole(room.organizationId, userId, member.userId, "admin");
+      else throw new ApiError(404, "member_not_found", "Organization member not found.");
+      return NextResponse.json({ ok: true });
+    }
+
+    requireRoomManager(userId, room);
     updateMember(member.id, {
       ...(body.respondTo === "always" ||
       body.respondTo === "mention" ||

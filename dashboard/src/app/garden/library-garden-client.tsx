@@ -28,6 +28,8 @@ import GardenFilesBridge from './garden-files-bridge';
 
 interface Props {
   src: string;
+  userId: number;
+  view: 'private' | 'public' | 'organization';
   title: string;
   /** View lease already held by the Server Component; null if it could not lease Quartz. */
   quartzViewId?: string | null;
@@ -82,7 +84,7 @@ function clusterFromQuartzSlug(slug: string): string | null {
   const clean = decodeQuartzSlug(slug)
     .replace(/^\/+|\/+$/g, '')
     .trim();
-  if (!clean || clean === 'index' || clean.startsWith('tags/')) return null;
+  if (!clean || /^(index|404|tags|organization-library)(\/|$)/.test(clean)) return null;
   if (clean === 'public-library' || clean.startsWith('public-library/')) return null;
   if (clean === 'private-library' || clean.startsWith('private-library/')) return null;
 
@@ -98,13 +100,14 @@ function isMarkdownDocumentSlug(slug: string, clusterSlug: string): boolean {
   return !clean.startsWith('tags/') && normalizeDocumentPath(clusterSlug, slug) !== null;
 }
 
-export default function LibraryGardenClient({ src, title, quartzViewId = null }: Props) {
+export default function LibraryGardenClient({ src, title, userId, view, quartzViewId = null }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   useQuartzNavigationProgress(iframeRef, src);
   const topologyRequestsRef = useRef(new Set<string>());
   const quartzLease = useQuartzViewLease(true, quartzViewId);
   const { toasts, dismissToast } = useToast();
   const [loadFailed, setLoadFailed] = useState(false);
+  const [libraryView, setLibraryView] = useState(view);
   const [activeCluster, setActiveCluster] = useState<string | null>(null);
   const [activeMarkdown, setActiveMarkdown] = useState<ActiveMarkdown | null>(null);
   const [assistantSelection, setAssistantSelection] = useState<QuartzAssistantSelectionRequest | null>(null);
@@ -312,6 +315,8 @@ export default function LibraryGardenClient({ src, title, quartzViewId = null }:
 
       const cluster = clusterFromQuartzSlug(data.slug);
       if (!cluster) {
+        const library = decodeQuartzSlug(data.slug).replace(/^\/+/, '').split('/')[0];
+        setLibraryView(library === 'private-library' ? 'private' : library === 'organization-library' ? 'organization' : library === 'public-library' ? 'public' : view);
         setActiveCluster(null);
         setActiveMarkdown(null);
         window.dispatchEvent(
@@ -348,7 +353,7 @@ export default function LibraryGardenClient({ src, title, quartzViewId = null }:
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [quartzOrigin]);
+  }, [quartzOrigin, view]);
 
   const canonicalReader = useCanonicalQuartzDocument(iframeRef, quartzOrigin, activeMarkdown, setActiveMarkdown, quartzLease.ready);
   useCanonicalGardenFolders(iframeRef, quartzOrigin);
@@ -370,7 +375,7 @@ export default function LibraryGardenClient({ src, title, quartzViewId = null }:
                 setLoadFailed(false);
                 const iframe = iframeRef.current;
                 if (iframe) iframe.src = quartzUrlWithAppTheme(src);
-              }}>{quartzLease.retrying ? 'Retrying…' : 'Retry'}</button>
+              }}>{quartzLease.retrying ? 'Retrying.' : 'Retry'}</button>
           </div>
         )}
 
@@ -391,6 +396,9 @@ export default function LibraryGardenClient({ src, title, quartzViewId = null }:
       </div>
 
       <GardenAssistantSwitch
+        key={activeCluster ?? view}
+        knowledge={activeCluster ? undefined : { userId, scope: libraryView === 'organization' ? 'organizations' : libraryView === 'private' ? 'mine' : 'public', title }}
+        pageKey={activeMarkdown?.slug ?? ''}
         activeClusterSlug={activeCluster}
         activeClusterName={activeCluster ?? undefined}
         activeMarkdown={activeMarkdown}

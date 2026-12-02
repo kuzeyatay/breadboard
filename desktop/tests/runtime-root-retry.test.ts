@@ -4,6 +4,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AppLifecycle } from "../src/main/app-lifecycle";
+import * as compaction from "../src/main/storage-compaction";
 
 const desktopRoot = path.resolve(__dirname, "..", "..");
 const source = fs.readFileSync(
@@ -88,6 +89,146 @@ test("startup failure during quit does not schedule another runtime", async () =
   }) as { startRuntime(): Promise<void>; runtimeRootRetryTimer: NodeJS.Timeout | null };
   await lifecycle.startRuntime();
   assert.equal(lifecycle.runtimeRootRetryTimer, null);
+});
+
+for (const interruption of ["status", "window"]) {
+  test(`a temporary first ${interruption} failure retries the dashboard on the same runtime`, async t => {
+    let statusCalls = 0;
+    let shows = 0;
+    const snapshot = { acceptingWork: true, services: [] };
+    const runtime = {
+      state: "ready",
+      async start() { return { dashboardUrl: "http://127.0.0.1:43122/" }; },
+      async status() {
+        if (++statusCalls === 1 && interruption === "status") throw new Error("temporary control read failure");
+        return snapshot;
+      },
+      snapshot: () => snapshot,
+    };
+    const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+      runtime, runtimeRootRetryAttempt: 0,
+      logs: { forService: () => ({ write() {}, readTail: () => [] }) },
+      windows: {
+        sendToRenderer() {},
+        tabs: { setNewTabUrl() {}, setAuthenticationUrl() {}, setBrowserUrl() {} },
+        async showDashboard() {
+          if (++shows === 1 && interruption === "window") throw new Error("temporarily unavailable window");
+        },
+      },
+      allowDashboardOrigin() {}, startVoiceCompanion() {},
+    });
+    t.after(() => {
+      lifecycle.stopRuntimeStatusPolling();
+      lifecycle.clearScheduledRuntimeRootRetry();
+      lifecycle.clearRuntimeRootStabilityTimer();
+    });
+    await lifecycle.startRuntime();
+    assert.ok(lifecycle.runtimeStatusTimer);
+    assert.ok(!lifecycle.runtimeRootRetryTimer, "a ready runtime was scheduled for replacement");
+    await lifecycle.refreshRuntimeStatus();
+    assert.equal(lifecycle.dashboardShown, true);
+    assert.equal(lifecycle.startupState.phase, "ready");
+  });
+}
+
+test("a retired runtime waiting on its welcome screen cannot block or undo the replacement dashboard", async t => {
+  const firstUrl = "http://127.0.0.1:43121/";
+  const nextUrl = "http://127.0.0.1:43122/";
+  const root = (id: string) => ({
+    state: "ready",
+    async status() { return { acceptingWork: true, services: [{ id, state: "ready" }] }; },
+  });
+  let release!: () => void;
+  const oldWindow = new Promise<void>((_, reject) => { release = () => reject(new Error("superseded")); });
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    runtime: root("first"), runtimeDashboardUrl: firstUrl,
+    logs: { forService: () => ({ write() {} }) },
+    windows: { sendToRenderer() {}, async showDashboard(url: string) { if (url === firstUrl) await oldWindow; } },
+  });
+  t.after(() => lifecycle.clearRuntimeRootStabilityTimer());
+  const retired = lifecycle.refreshRuntimeStatus();
+  await setImmediate();
+  lifecycle.runtime = root("replacement");
+  lifecycle.runtimeDashboardUrl = nextUrl;
+  lifecycle.dashboardShown = false;
+  try {
+    await lifecycle.refreshRuntimeStatus();
+    assert.equal(lifecycle.dashboardShown, true);
+    assert.match(lifecycle.lastRuntimeStatusSignature, /replacement/);
+  } finally { release(); await retired; }
+  assert.equal(lifecycle.dashboardShown, true);
+  assert.match(lifecycle.lastRuntimeStatusSignature, /replacement/);
+});
+
+test("root recovery remains scheduled when the startup window cannot open", async t => {
+  const messages: string[] = [];
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    runtime: { snapshot: () => null }, runtimeRootRetryAttempt: 0,
+    logs: { forService: () => ({ write: (line: string) => messages.push(line), readTail: () => [] }) },
+    windows: {
+      sendToRenderer() {},
+      async showStartupScreen() { throw new Error("startup page unavailable"); },
+    },
+  });
+  t.after(() => lifecycle.clearScheduledRuntimeRootRetry());
+  lifecycle.handleUnexpectedRuntimeExit({ code: 70, signal: null });
+  await setImmediate();
+  assert.equal(lifecycle.runtimeRootRetryAttempt, 1);
+  assert.ok(lifecycle.runtimeRootRetryTimer);
+  assert.match(messages.join("\n"), /startup page unavailable/);
+  lifecycle.clearScheduledRuntimeRootRetry();
+  lifecycle.windows = null;
+  lifecycle.handleUnexpectedRuntimeExit({ code: 70, signal: null });
+  assert.ok(lifecycle.runtimeRootRetryTimer);
+});
+
+test("quitting during a retry never spawns a replacement after the old root exits", async () => {
+  let finishStop!: (result: { exited: boolean }) => void;
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    quitting: false,
+    runtime: { stop: () => new Promise(resolve => { finishStop = resolve; }) },
+    windows: {tabs: {setNewTabUrl() {}, setBrowserUrl() {}}},
+    createRuntimeProcess() { assert.fail("spawned a replacement during quit"); },
+  });
+  const retry = lifecycle.retryRuntimeRoot();
+  lifecycle.quitting = true;
+  finishStop({ exited: true });
+  assert.equal(await retry, false);
+  assert.ok(!lifecycle.runtimeRootRetryTimer);
+});
+
+test("a startup handshake delivered during quit leaves the dashboard and voice companion closed", async () => {
+  let finishStart!: (snapshot: { dashboardUrl: string }) => void;
+  const failures: string[] = [];
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    runtime: { start: () => new Promise(resolve => { finishStart = resolve; }) },
+    quitting: false, runtimeDashboardUrl: null,
+    setStartupState() {}, logs: { forService: () => ({write() {}}) },
+    failRuntimeStartup(reason: string) { failures.push(reason); },
+  });
+  const starting = lifecycle.startRuntime();
+  lifecycle.quitting = true;
+  finishStart({ dashboardUrl: "http://127.0.0.1:43122/" });
+  await starting;
+  assert.equal(lifecycle.runtimeDashboardUrl, null);
+  assert.deepEqual(failures, []);
+});
+
+test("a runtime loss while storage maintenance owns the restart lock still schedules recovery", async t => {
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    paths: {}, runtime: { state: "ready" }, quitting: false,
+    runtimeRestartInFlight: null, runtimeRootRetryAttempt: 0,
+  });
+  t.after(() => lifecycle.clearScheduledRuntimeRootRetry());
+  t.mock.method(compaction, "runRequestedStorageCompaction", async () => {
+    await setImmediate();
+    lifecycle.runtime.state = "failed";
+    lifecycle.scheduleRuntimeRootRetry();
+    assert.ok(!lifecycle.runtimeRootRetryTimer, "maintenance still owns this root");
+  });
+  await lifecycle.runStorageCompaction();
+  assert.ok(lifecycle.runtimeRootRetryTimer);
+  assert.equal(lifecycle.runtimeRootRetryAttempt, 1);
 });
 
 test("a failed Runtime root is retried before service-snapshot validation", () => {

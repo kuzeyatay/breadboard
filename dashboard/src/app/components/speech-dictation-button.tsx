@@ -648,7 +648,7 @@ export default function SpeechDictationButton({
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     setState("reading-file");
-    setUploadStatus(`Sending ${file.name}…`);
+    setUploadStatus(`Sending ${file.name}.`);
 
     let transcript: string | null = null;
     let failure: string | null = null;
@@ -937,7 +937,7 @@ export default function SpeechDictationButton({
           className={`neu-popover absolute right-0 z-50 flex w-[17.5rem] max-w-[85vw] items-center gap-2.5 rounded-2xl border p-3.5 text-xs leading-5 text-[var(--ink)] shadow-xl ${popupPosition}`}
         >
           <BreadboardLoader className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{uploadStatus ?? "Transcribing…"}</span>
+          <span className="min-w-0 flex-1 truncate">{uploadStatus ?? "Transcribing."}</span>
           <button
             type="button"
             className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)]"
@@ -953,7 +953,7 @@ export default function SpeechDictationButton({
           className={`neu-popover absolute right-0 z-50 flex w-[17.5rem] max-w-[85vw] items-center gap-2.5 rounded-2xl border p-3.5 text-xs leading-5 text-[var(--ink)] shadow-xl ${popupPosition}`}
         >
           <BreadboardLoader className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1">Preparing speech… Dictation will begin when it is ready.</span>
+          <span className="min-w-0 flex-1">Preparing speech. Dictation will begin when it is ready.</span>
           <button
             type="button"
             className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)]"

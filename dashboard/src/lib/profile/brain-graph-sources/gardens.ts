@@ -1,12 +1,14 @@
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
+import { runCooperatively } from "../../cooperative-task.ts";
 
 import {
   readThoughtTopology,
-  readThoughtTopologyCache,
+  readThoughtTopologyCacheForMap,
 } from "../../thought-topology/storage.ts";
 import {
   CHAT_LINK_FLOOR,
-  crossGardenChatLinks,
+  crossGardenChatSteps,
   withViewerChats,
 } from "../../thought-topology/chat-nodes.ts";
 import type {
@@ -27,7 +29,8 @@ import {
   knowledgeNodeId,
 } from "../brain-graph-ids.ts";
 import {
-  buildCrossGardenEdges,
+  crossGardenEdgeSteps,
+  topCrossGardenDocuments,
   type CrossGardenDocument,
 } from "../brain-graph-cross-garden.ts";
 import type {
@@ -65,6 +68,7 @@ function gardenFragment(
   context: BrainGraphAccessContext,
   scope: BrainScope,
   garden: AuthorizedGarden,
+  includeCrossGardenPages: boolean,
 ): GardenFragment {
   const nodes: BrainNode[] = [];
   const edges: BrainEdge[] = [];
@@ -119,59 +123,46 @@ function gardenFragment(
     });
   }
 
+  function unavailable(code: string, message: string): GardenFragment {
+    return {
+      nodes, edges, crossGardenDocuments: [], brainIdByTopologyId: new Map(),
+      warnings: [{ source: "thought-topology", code, message }],
+    };
+  }
   const contentRoot = process.env.QUARTZ_CONTENT_PATH;
-  if (!contentRoot) {
-    return {
-      nodes,
-      edges,
-      crossGardenDocuments: [],
-      brainIdByTopologyId: new Map(),
-      warnings: [{
-        source: "thought-topology",
-        code: `content_path_unavailable:${garden.slug}`,
-        message: `Thought Topology files for “${garden.name}” are unavailable; its Garden anchor is still shown.`,
-      }],
-    };
-  }
+  if (!contentRoot) return unavailable(`content_path_unavailable:${garden.slug}`,
+    `Thought Topology files for “${garden.name}” are unavailable; its Garden anchor is still shown.`);
 
-  const gardenDir = path.join(contentRoot, garden.slug);
-  const stored = readThoughtTopology(gardenDir);
-  if (!stored) {
-    return {
-      nodes,
-      edges,
-      crossGardenDocuments: [],
-      brainIdByTopologyId: new Map(),
-      warnings: [{
-        source: "thought-topology",
-        code: `topology_unavailable:${garden.slug}`,
-        message: `“${garden.name}” is waiting for its Thought Topology to be generated.`,
-      }],
-    };
-  }
+  try {
+    const gardenDir = path.join(contentRoot, garden.slug);
+    const stored = readThoughtTopology(gardenDir);
+    if (!stored) return unavailable(`topology_unavailable:${garden.slug}`,
+      `“${garden.name}” is waiting for its Thought Topology to be generated.`);
 
-  // The viewer's own chats in this Garden, beside the pages they cited or
-  // asked about — the same nodes the Garden's own map draws.
-  const topology = withViewerChats(stored, {
-    userId: context.userId,
-    clusterId: garden.id,
-    gardenSlug: garden.slug,
-    gardenDir,
-  });
-  const cache = readThoughtTopologyCache(gardenDir);
-  return topologyFragment(topology, cache, {
-    nodes,
-    edges,
-    garden,
-    gardenId,
-    organizationId: org?.publicId,
-  });
+    let cache: ThoughtTopologyCache | null | undefined;
+    const loadCache = () => cache === undefined ? (cache = readThoughtTopologyCacheForMap(gardenDir)) : cache;
+    const topology = withViewerChats(stored, {
+      userId: context.userId,
+      clusterId: garden.id,
+      gardenSlug: garden.slug,
+      gardenDir,
+      loadCache,
+    });
+    return topologyFragment(topology, includeCrossGardenPages ? loadCache() : null, {
+      includeCrossGardenPages, nodes, edges, garden, gardenId, organizationId: org?.publicId,
+    });
+  } catch {
+    // A damaged Garden artifact must not take down every other Garden's map.
+    return unavailable(`topology_unreadable:${garden.slug}`,
+      `Thought Topology for “${garden.name}” could not be read; its Garden anchor is still shown.`);
+  }
 }
 
 function topologyFragment(
   topology: ThoughtTopology,
   cache: ThoughtTopologyCache | null,
   context: {
+    includeCrossGardenPages: boolean;
     nodes: BrainNode[];
     edges: BrainEdge[];
     garden: AuthorizedGarden;
@@ -269,15 +260,15 @@ function topologyFragment(
     });
     const cached = cache?.nodes[page.id];
     // A chat links to its own Garden's pages only.
-    if (kind !== "conversation") crossGardenDocuments.push({
+    if (context.includeCrossGardenPages && kind !== "conversation") crossGardenDocuments.push({
       id: nodeId,
       folderId: folderIdByTopologyId.get(page.folderId) ?? gardenId,
       gardenSlug: garden.slug,
       gardenTitle: garden.name,
       label: page.title,
       nodeKind: kind,
-      primaryConcepts: [...page.primaryConcepts],
-      supportingConcepts: [...page.supportingConcepts],
+      primaryConcepts: page.primaryConcepts,
+      supportingConcepts: page.supportingConcepts,
       lexicalText:
         cached?.lexicalText ||
         [page.title, page.summary.text, ...page.primaryConcepts, ...page.supportingConcepts]
@@ -285,7 +276,6 @@ function topologyFragment(
           .join(" "),
       embeddingModel: cached?.embeddingModel,
       embedding: cached?.embedding ?? null,
-      sections: cached?.sections,
       wordCount: page.wordCount,
     });
     const folderId = folderIdByTopologyId.get(page.folderId);
@@ -333,7 +323,9 @@ function topologyFragment(
   return {
     nodes,
     edges,
-    crossGardenDocuments,
+    // Drop private vectors outside this Garden's scoring limit before
+    // opening the next potentially large cache.
+    crossGardenDocuments: topCrossGardenDocuments(crossGardenDocuments),
     brainIdByTopologyId: pageIdByTopologyId,
     warnings: topology.build.state === "ready"
       ? []
@@ -347,21 +339,26 @@ function topologyFragment(
 
 export const gardensBrainSource = {
   name: "thought-topology",
-  buildOverview(
+  async buildOverview(
     context: BrainGraphAccessContext,
     scope: BrainScope,
-  ): BrainGraphFragment {
+    signal?: AbortSignal,
+  ): Promise<BrainGraphFragment> {
     const gardens = gardensForScope(context, scope);
-    const fragments = gardens.map((garden) => gardenFragment(context, scope, garden));
-    const crossGardenEdges = buildCrossGardenEdges(
-      fragments.flatMap((fragment) => fragment.crossGardenDocuments),
-    );
+    const fragments: GardenFragment[] = [];
+    for (const garden of gardens) {
+      await setImmediate();
+      signal?.throwIfAborted();
+      fragments.push(gardenFragment(context, scope, garden, gardens.length > 1));
+    }
+    const crossGardenEdges = await runCooperatively(crossGardenEdgeSteps(
+      fragments.flatMap((fragment) => fragment.crossGardenDocuments)), signal);
     return {
       nodes: fragments.flatMap((fragment) => fragment.nodes),
       edges: [
         ...fragments.flatMap((fragment) => fragment.edges),
         ...crossGardenEdges,
-        ...crossGardenChatEdges(context, gardens, fragments),
+        ...await crossGardenChatEdges(context, gardens, fragments, signal),
       ],
       warnings: fragments.flatMap((fragment) => fragment.warnings ?? []),
     };
@@ -369,22 +366,24 @@ export const gardensBrainSource = {
 };
 
 /** A chat in one Garden to the closest pages of the viewer's other Gardens. */
-function crossGardenChatEdges(
+async function crossGardenChatEdges(
   context: BrainGraphAccessContext,
   gardens: readonly AuthorizedGarden[],
   fragments: readonly GardenFragment[],
-): BrainEdge[] {
+  signal?: AbortSignal,
+): Promise<BrainEdge[]> {
   const contentRoot = process.env.QUARTZ_CONTENT_PATH;
-  if (!contentRoot) return [];
+  if (!contentRoot || gardens.length < 2 ||
+      !fragments.some(fragment => fragment.nodes.some(node => node.kind === "conversation"))) return [];
   const bySlug = new Map(gardens.map((garden, index) => [garden.slug, { garden, fragment: fragments[index] }]));
-  const links = crossGardenChatLinks(
+  const links = await runCooperatively(crossGardenChatSteps(
     context.userId,
     gardens.map((garden) => ({
       clusterId: garden.id,
       slug: garden.slug,
       gardenDir: path.join(contentRoot, garden.slug),
     })),
-  );
+  ), signal);
   return links.flatMap((link) => {
     const from = bySlug.get(link.fromSlug);
     const to = bySlug.get(link.toSlug);

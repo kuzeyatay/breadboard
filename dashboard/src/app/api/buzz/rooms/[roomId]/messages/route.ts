@@ -66,6 +66,7 @@ export async function GET(
         visibility: room.visibility,
       },
       selfMemberId: self.id,
+      organizationRoles: buzzBridge.roomOrganizationRoles(userId, room.organizationId, room.id),
       permissions: roomPermissions(userId, room),
       hasOlder,
       nextCursor: hasOlder ? messages[0]?.id ?? null : null,
@@ -116,7 +117,7 @@ export async function POST(
         request,
         model: typeof body.model === "string" && body.model.length <= 200 ? body.model : undefined,
         reasoningEffort: typeof body.reasoningEffort === "string" && body.reasoningEffort.length <= 40 ? body.reasoningEffort : undefined,
-        switches: { superAgent: body.superAgent === true, adhdMode: body.adhdMode === true, yoloMode: body.yoloMode === true },
+        switches: { superAgent: body.superAgent === true, adhdMode: body.adhdMode === true, yoloMode: typeof body.yoloMode === "boolean" ? body.yoloMode : undefined },
       });
       started.push({
         memberId: responder.id,

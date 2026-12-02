@@ -1618,7 +1618,7 @@ export default function PdfViewerClient({
             <textarea
               value={artifactReview}
               onChange={(event) => setArtifactReview(event.target.value)}
-              placeholder="Describe the text, layout, or annotations to change…"
+              placeholder="Describe the text, layout, or annotations to change."
               rows={2}
               className="mt-1.5 w-full resize-y rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-gray-500"
             />
@@ -1714,7 +1714,7 @@ export default function PdfViewerClient({
               >
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13 4 6 13h5l-1 7 7-9h-5z" />
               </svg>
-              {fastReadLoading ? "Opening..." : "Fast-read"}
+              {fastReadLoading ? "Opening." : "Fast-read"}
             </button>
           )}
           <button

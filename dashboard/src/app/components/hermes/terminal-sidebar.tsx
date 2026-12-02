@@ -19,7 +19,7 @@ import { CHAT_HIGHLIGHTS, chatHighlight } from "@/lib/conversations/highlights";
 import { conversationDisplayTitle } from "@/lib/conversations/origin-label";
 import { useOverflowMarquee } from "../overflow-marquee";
 import { textEraseMs as titleEraseMs, textTypeMs as titleTypeMs } from '@/lib/text-replacement-motion';
-import LinkContextMenu from "../link-context-menu";
+import ChatHoverPreview from "./chat-hover-preview";
 import { Archive, FolderInput, Star } from "lucide-react";
 import TerminalWorkspaceMenu, { type TerminalWorkspace, type TerminalWorkspacePicker } from "./terminal-workspace-menu";
 
@@ -57,6 +57,8 @@ export const TERMINAL_PANELS: readonly TerminalPanel[] = [
 
 export interface TerminalSidebarChat {
   id: string;
+  /** Canonical chat id, absent for drafts and unbound legacy rows, null for another user's chat. */
+  memoryConversationId?: string | null;
   /** Durable destination for opening this chat in another tab or window. */
   href?: string;
   title: string;
@@ -501,6 +503,7 @@ function chatRowPropsEqual(prev: ChatRowProps, next: ChatRowProps): boolean {
 function sameSidebarChat(a: TerminalSidebarChat, b: TerminalSidebarChat): boolean {
   return (
     a.id === b.id &&
+    a.memoryConversationId === b.memoryConversationId &&
     a.href === b.href &&
     a.title === b.title &&
     a.titlePrefix === b.titlePrefix &&
@@ -638,13 +641,7 @@ const ChatRow = memo(function ChatRow({
       onPointerDown={() => {
         if (mode === "idle" && !chat.pending) onPrefetch?.(chat);
       }}
-      title={
-        mode === "highlighting"
-          ? `Highlight ${chat.title}`
-          : chat.pending
-            ? chat.title
-            : `${conversationDisplayTitle(chat.title, chat.titlePrefix)} · ${formatChatTime(chat.updatedAt)}`
-      }
+      title={mode === "highlighting" ? `Highlight ${chat.title}` : undefined}
       className="min-w-0 flex-1 rounded-lg px-2.5 py-[7px] text-left"
     >
       <span className="bb-chat-marquee text-[13px]">
@@ -717,10 +714,10 @@ const ChatRow = memo(function ChatRow({
           className="ml-2.5 h-3.5 w-3.5 shrink-0 accent-[var(--botanical)]"
         />
       ) : null}
-      {chat.href && !chat.pending && mode === "idle" ? (
-        <LinkContextMenu href={chat.href} label={`Open ${chat.title}`}>
+      {mode === "idle" ? (
+        <ChatHoverPreview chat={chat} enabled={!menuOpen && !moving && !highlighting}>
           {chatButton}
-        </LinkContextMenu>
+        </ChatHoverPreview>
       ) : chatButton}
       {/* One spot for the whole life of a run: the automation marker and
           spinner while it works, then the dot until someone reads what came
@@ -762,7 +759,7 @@ const ChatRow = memo(function ChatRow({
               ? "hidden"
               : menuOpen
                 ? "flex"
-                : "hidden group-hover:flex group-focus-within:flex"
+                : "hidden group-hover:flex group-focus-within:flex group-has-[[aria-describedby]]:flex"
           }`}
         >
           <button
@@ -1065,7 +1062,7 @@ function MoveToWorkspaceDialog({
         {failed ? (
           <p className="px-3 py-2 text-[13px] text-[#9a4438]">Workspaces could not be loaded.</p>
         ) : gardens === null ? (
-          <p className="px-3 py-2 text-[13px] text-[var(--ink-muted)]">Loading…</p>
+          <p className="px-3 py-2 text-[13px] text-[var(--ink-muted)]">Loading.</p>
         ) : gardens.length === 0 ? (
           <p className="px-3 py-2 text-[13px] text-[var(--ink-muted)]">No gardens yet.</p>
         ) : (

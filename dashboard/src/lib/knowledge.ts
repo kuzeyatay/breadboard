@@ -1,7 +1,8 @@
 import { withGardenSystemPromptContext } from "./system-prompts/service.ts";
 import { renderSystemPrompt } from "./system-prompts/service.ts";
 import { scopedSystemPromptText } from "./system-prompts/service.ts";
-import type { Stats } from "node:fs";
+import { walkClusterMarkdown, walkClusterMarkdownSteps } from "./cluster-markdown-files.ts";
+export { walkClusterMarkdown, type ClusterMarkdownEntry } from "./cluster-markdown-files.ts";
 import { buildKnowledgeTree } from "./knowledge-tree.ts";
 import { isPptxSource } from "./garden-source-display.ts";
 import { withoutDetachedVisualPayloads } from "./garden-detached-visual.ts";
@@ -617,69 +618,6 @@ function uniqueSlug(baseSlug: string, used: Set<string>): string {
   }
   used.add(candidate);
   return candidate;
-}
-
-export interface ClusterMarkdownEntry {
-  /** Basename, e.g. "note.md". */
-  entry: string;
-  /** Absolute path on disk. */
-  filePath: string;
-  /** POSIX path relative to the cluster directory, e.g. "caches/note.md". */
-  relPath: string;
-  /** POSIX directory relative to the cluster directory, "" for the cluster root. */
-  folder: string;
-  stat: Stats;
-}
-
-/**
- * Recursively enumerate the markdown notes of a cluster, descending into
- * sub-folders. Skips the `assets/` directory, dotfiles, and folder index files
- * (`_index.md` / `index.md`). Note identity stays the basename, so filenames are
- * expected to be unique within a cluster regardless of folder.
- */
-export function walkClusterMarkdown(
-  clusterDir: string,
-): ClusterMarkdownEntry[] {
-  const steps = walkClusterMarkdownSteps(clusterDir);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-}
-
-/** The walk above, yielding between files so a cooperative scan stays responsive. */
-function* walkClusterMarkdownSteps(
-  clusterDir: string,
-): Generator<void, ClusterMarkdownEntry[]> {
-  if (!fs.existsSync(clusterDir)) return [];
-
-  const results: ClusterMarkdownEntry[] = [];
-  const walk = function* (dir: string, relDir: string): Generator<void> {
-    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const name = dirent.name;
-      if (dirent.isDirectory()) {
-        if (name === "assets" || name.startsWith(".")) continue;
-        yield* walk(path.join(dir, name), relDir ? `${relDir}/${name}` : name);
-        continue;
-      }
-      if (!dirent.isFile() || !name.endsWith(".md")) continue;
-      const lower = name.toLowerCase();
-      if (lower === "_index.md" || lower === "index.md") continue;
-
-      const filePath = path.join(dir, name);
-      yield;
-      results.push({
-        entry: name,
-        filePath,
-        relPath: relDir ? `${relDir}/${name}` : name,
-        folder: relDir,
-        stat: fs.statSync(filePath),
-      });
-    }
-  };
-
-  yield* walk(clusterDir, "");
-  return results.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
 /**
@@ -1817,13 +1755,13 @@ export async function extractDocumentKnowledge({
         const restored =
           checkpoint?.load({ index: 0, total: 1, sourceChunk }) ?? null;
         if (restored) {
-          onProgress?.("Restoring concept checkpoint (1/1 sections)…");
+          onProgress?.("Restoring concept checkpoint (1/1 sections).");
           return restored;
         }
       } catch {
         // Re-extract when an optimization cannot be read safely.
       }
-      onProgress?.("Analyzing the document for key concepts…");
+      onProgress?.("Analyzing the document for key concepts.");
       const extraction = await requestKnowledgeExtraction({
         client,
         model: selectedModel,
@@ -1835,11 +1773,11 @@ export async function extractDocumentKnowledge({
         text: cleanText,
         onMalformedJsonRetry: (attempt, totalAttempts) =>
           onProgress?.(
-            `Retrying concept extraction after malformed JSON (${attempt}/${totalAttempts})…`,
+            `Retrying concept extraction after malformed JSON (${attempt}/${totalAttempts}).`,
           ),
         onTransientTransportRetry: (attempt, totalAttempts) =>
           onProgress?.(
-            `Retrying concept extraction after a temporary upstream error (${attempt}/${totalAttempts})…`,
+            `Retrying concept extraction after a temporary upstream error (${attempt}/${totalAttempts}).`,
           ),
       });
       try {
@@ -1872,12 +1810,12 @@ export async function extractDocumentKnowledge({
       if (restored) {
         extractions.push(restored);
         onProgress?.(
-          `Restoring concept checkpoint (${index + 1}/${chunks.length} sections)…`,
+          `Restoring concept checkpoint (${index + 1}/${chunks.length} sections).`,
         );
         continue;
       }
       onProgress?.(
-        `Extracting concepts from section ${index + 1} of ${chunks.length}…`,
+        `Extracting concepts from section ${index + 1} of ${chunks.length}.`,
       );
       try {
         const extraction = await requestKnowledgeExtraction({
@@ -1892,11 +1830,11 @@ export async function extractDocumentKnowledge({
           chunkLabel: `${index + 1} of ${chunks.length}`,
           onMalformedJsonRetry: (attempt, totalAttempts) =>
             onProgress?.(
-              `Retrying concept extraction for section ${index + 1} of ${chunks.length} after malformed JSON (${attempt}/${totalAttempts})…`,
+              `Retrying concept extraction for section ${index + 1} of ${chunks.length} after malformed JSON (${attempt}/${totalAttempts}).`,
             ),
           onTransientTransportRetry: (attempt, totalAttempts) =>
             onProgress?.(
-              `Retrying concept extraction for section ${index + 1} of ${chunks.length} after a temporary upstream error (${attempt}/${totalAttempts})…`,
+              `Retrying concept extraction for section ${index + 1} of ${chunks.length} after a temporary upstream error (${attempt}/${totalAttempts}).`,
             ),
         });
         extractions.push(extraction);
@@ -2957,7 +2895,7 @@ export async function writeDocumentKnowledge({
     );
     if (legacyMigration.migratedSections > 0) {
       onProgress?.(
-        `Organized ${legacyMigration.migratedPages} existing concept page${legacyMigration.migratedPages === 1 ? "" : "s"} into Concepts...`,
+        `Organized ${legacyMigration.migratedPages} existing concept page${legacyMigration.migratedPages === 1 ? "" : "s"} into Concepts.`,
       );
     }
     const sourcesDir = path.join(clusterDir, SOURCE_NOTE_FOLDER);
@@ -3035,8 +2973,8 @@ export async function writeDocumentKnowledge({
     const existingNotes = readExistingTopicNotes(clusterDir);
     onProgress?.(
       extraction.topics.length > 0
-        ? `Planning how to organize ${extraction.topics.length} concept${extraction.topics.length === 1 ? "" : "s"}...`
-        : "Preparing the Concepts folder...",
+        ? `Planning how to organize ${extraction.topics.length} concept${extraction.topics.length === 1 ? "" : "s"}.`
+        : "Preparing the Concepts folder.",
     );
     const topicPlans = await decideTopicWritePlans({
       client,
@@ -3157,7 +3095,7 @@ export async function writeDocumentKnowledge({
         throwIfAborted(abortSignal);
         writtenCount += 1;
         onProgress?.(
-          `${plan.action === "merged" ? "Merging" : "Writing"} concept page "${plan.topic.title}" (${writtenCount}/${topicPlans.length})...`,
+          `${plan.action === "merged" ? "Merging" : "Writing"} concept page "${plan.topic.title}" (${writtenCount}/${topicPlans.length}).`,
         );
         const topic = plan.topic;
         const subsectionNumber = writtenCount;
@@ -3336,7 +3274,7 @@ export async function writeDocumentKnowledge({
     });
 
     throwIfAborted(abortSignal);
-    onProgress?.("Refreshing the Garden index...");
+    onProgress?.("Refreshing the Garden index.");
     refreshClusterIndex(contentPath, clusterSlug, { transaction });
 
     return {
@@ -3357,7 +3295,7 @@ export async function writeDocumentKnowledge({
     const saved = await execute();
     if (ownsTransaction) {
       transaction.commit();
-      onProgress?.("Publishing to your garden…");
+      onProgress?.("Publishing to your garden.");
       await publishQuartzAfterMutation(`ingest knowledge into ${clusterSlug}`, {
         userId: publicationUserId,
         gardenSlug: clusterSlug,

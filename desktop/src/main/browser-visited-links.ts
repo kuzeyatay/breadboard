@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { WebContents } from "electron";
@@ -195,7 +196,7 @@ export class BrowserVisitedLinks {
   attach(contents: WebContents): void {
     if (this.pages.has(contents) || contents.isDestroyed()) return;
     this.pages.add(contents);
-    contents.once("destroyed", () => this.pages.delete(contents));
+    onBrowserPageDestroyed(contents, () => this.pages.delete(contents));
     let previousUrl = contents.getURL();
     contents.on("will-navigate", (event, targetUrl) => {
       if (!event.defaultPrevented) this.remember(contents.getURL(), targetUrl);

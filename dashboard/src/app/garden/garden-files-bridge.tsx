@@ -64,7 +64,7 @@ function FilesFolder({ target, files, canEdit, onOpen, onFolder, onClose, onAdd,
       catch (cause) { onError(cause instanceof Error ? cause.message : "The folder could not be created."); }
       finally { setBusy(false); }
     }}><label>Folder name<input autoFocus value={name} onChange={event => setName(event.target.value)} /></label><button disabled={busy || !name.trim()}>Create</button><button type="button" onClick={() => setNewFolder(false)}>Cancel</button></form>}
-    <input className={styles.filter} aria-label="Find files" placeholder="Find a file…" value={search} onChange={event => setSearch(event.target.value)} />
+    <input className={styles.filter} aria-label="Find files" placeholder="Find a file." value={search} onChange={event => setSearch(event.target.value)} />
     <div className={styles.scroll}>
       {!target.trash && extraFolders.filter(folder => folder.toLowerCase().includes(search.toLowerCase())).map(folder => <div className={styles.folderRow} key={folder}><button onClick={() => onFolder({ cluster: target.cluster, folder })}><Folder size={15} />{folder.split("/").pop()}</button></div>)}
       {visible.sort((a,b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.name.localeCompare(b.name)).map(file => <div className={styles.folderRow} key={file.id}>
@@ -253,7 +253,7 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
     </div>, document.body)}
     {picker && <div className={styles.uploadStatus} role="dialog" aria-label="Add files"><div><strong>Add to {picker.folder || picker.cluster}</strong><button onClick={() => setPicker(null)} aria-label="Close"><X size={14} /></button></div><div><button onClick={() => pickFiles.current?.click()}>Choose files</button><button onClick={() => pickFolder.current?.click()}>Import folder</button><button onClick={() => openFolder(picker)}>Browse files</button></div></div>}
     {error && <div className={styles.uploadStatus} role="alert"><div><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div></div>}
-    {showUploads && uploads.length > 0 && !picker && !error && <div className={styles.uploadStatus} role="status"><div><span>{pending.length ? `Adding ${pending.length} ${pending.length === 1 ? "file" : "files"}…` : failed.length ? `${failed.length} ${failed.length === 1 ? "file needs" : "files need"} a retry` : "Files added"}</span><button onClick={() => { setShowUploads(false); gardenFileUploadQueue.dismiss(); }} aria-label="Hide uploads"><X size={14} /></button></div>
+    {showUploads && uploads.length > 0 && !picker && !error && <div className={styles.uploadStatus} role="status"><div><span>{pending.length ? `Adding ${pending.length} ${pending.length === 1 ? "file" : "files"}.` : failed.length ? `${failed.length} ${failed.length === 1 ? "file needs" : "files need"} a retry` : "Files added"}</span><button onClick={() => { setShowUploads(false); gardenFileUploadQueue.dismiss(); }} aria-label="Hide uploads"><X size={14} /></button></div>
       {uploads.filter(entry => entry.state === "uploading" || entry.state === "failed").slice(0,3).map(entry => <div key={entry.id}><span title={entry.error || entry.path}>{entry.path.split("/").pop()}{entry.state === "uploading" ? ` · ${entry.progress}%` : ` · ${entry.error}`}</span>{entry.state === "failed" ? <button onClick={() => gardenFileUploadQueue.retry(entry.id)}>Retry</button> : null}<button onClick={() => gardenFileUploadQueue.cancel(entry.id)}>Cancel</button></div>)}
     </div>}
   </>;

@@ -14,6 +14,8 @@ db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY);
 const store = new ChatCoordinationStore(db);
 const state = globalThis.__chatCoordinationRoute = { db, store, audit: [], delivered: [] };
 const stubs = {
+  "@/lib/crumbs/service.ts": `export class CrumbsError extends Error {};
+    export const crumbs = { dm: { sendFromBread: async (user,handle,message,key) => ({user,handle,message,key}) } };`,
   "@/lib/hermes/tool-service-auth.ts": "export const capabilityForInternalToolRequest = () => globalThis.__chatCoordinationRoute.token;",
   "@/lib/hermes/runtime-store.ts": `const s = globalThis.__chatCoordinationRoute;
     export const getRuntimeSessionById = id => id === 10 ? s.session : null;
@@ -39,7 +41,7 @@ const bundle = await build({ entryPoints: ["src/app/api/hermes/tools/chat-coordi
   } }] });
 const module = { exports: {} };
 new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-const tools = ["chat_list", "chat_send_message", "chat_wait"];
+const tools = ["chat_list", "chat_send_message", "chat_wait", "bread_dm_send"];
 const token = (extra = {}) => issueCapabilityToken({ userId: 1, conversationId: 1, breadboardSessionId: "10",
   hermesSessionId: "runtime-one", surface: "dashboard_terminal", allowedTools: tools, ...extra });
 const call = (tool = "chat_list", args = {}) => module.exports.POST(new Request("http://localhost/api/hermes/tools/chat-coordination", {
@@ -86,6 +88,14 @@ test("inactive, revoked and public sessions cannot use coordination", async () =
   state.decision = { allowedTools: [] }; assert.equal((await call()).status, 403);
   state.decision = { allowedTools: tools }; state.session.surface = "quartz_ai";
   state.token = token({surface:"quartz_ai"}); assert.equal((await call()).status, 403);
+});
+
+test("Bread DMs use the authorized sender and run, and a forwarded turn cannot send one", async () => {
+  const args = { handle: "ada", message: "Hello Bread!", request_id: "r1" };
+  assert.deepEqual((await (await call("bread_dm_send", args)).json()).data,
+    {user:1, handle:"ada", message:"Hello Bread!", key:"run-one/r1"});
+  state.run.dispatch_json = JSON.stringify({clientMessageId:"chat-message:other"});
+  assert.equal((await call("bread_dm_send", args)).status,403);
 });
 
 test("route bounds payloads and wait duration and does not accept caller identity", async () => {

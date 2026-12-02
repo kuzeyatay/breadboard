@@ -291,6 +291,7 @@ let stateRevision=0;
 let readyWaiter=null;
 let latestState=null;
 let latestStateAt=0;
+let awaitingSkipState=false;
 async function beforeDeadline(operation,expiresAt){
   let timer;
   try {
@@ -311,7 +312,7 @@ async function flushRegistration(){
 }
 function register(state){
   if(!deviceId)return;
-  if(state!==undefined){latestState=state;latestStateAt=Date.now();}
+  if(state!==undefined){latestState=state;latestStateAt=Date.now();awaitingSkipState=false;}
   const track=state?.track_window?.current_track;
   const playback=track&&track.uri?.startsWith("spotify:track:")?{
     track:{id:track.uri.split(":")[2],uri:track.uri,name:track.name??"",artist:(track.artists??[]).map(artist=>artist.name).join(", "),
@@ -376,8 +377,17 @@ window.onSpotifyWebPlaybackSDKReady=()=>{
           }else{
           const revision=++stateRevision;
           const age=Date.now()-latestStateAt;
-          const state=latestState&&age<6000?{...latestState,
-            position:Math.min(latestState.duration,latestState.position+(latestState.paused?0:age))}:await player.getCurrentState();
+          const skipping=command.action==="next"||command.action==="previous";
+          // A second skip needs only a recently active device. Other controls
+          // also need the new track's position and duration after a skip.
+          let state;
+          if(latestState&&age<6000&&(skipping||!awaitingSkipState)){
+            state={...latestState,position:Math.min(latestState.duration,latestState.position+(latestState.paused?0:age))};
+          }else{
+            state=await player.getCurrentState();
+            if(revision!==stateRevision)state=latestState;
+            else if(Date.now()<command.expiresAt){latestState=state;latestStateAt=Date.now();awaitingSkipState=false;}
+          }
           if(command.deviceId===deviceId && state && Date.now()<command.expiresAt){
             if(command.action==="seek")await player.seek(Math.min(command.positionMs,Math.max(0,state.duration-1)));
             else if(command.action==="pause")await player.pause();
@@ -386,7 +396,6 @@ window.onSpotifyWebPlaybackSDKReady=()=>{
             else if(command.action==="previous")await player.previousTrack();
             else throw new Error("Unsupported control");
             if(Date.now()>=command.expiresAt)throw new Error("Control expired");
-            const skipping=command.action==="next"||command.action==="previous";
             const next={...state,
               paused:command.action==="pause"?true:command.action==="resume"?false:state.paused,
               position:command.action==="seek"?Math.min(command.positionMs,Math.max(0,state.duration-1)):state.position};
@@ -394,7 +403,7 @@ window.onSpotifyWebPlaybackSDKReady=()=>{
               if(skipping){
                 // Metadata follows through the event stream without delaying
                 // acknowledgement or the next control on an SDK status read.
-                latestStateAt=0;
+                awaitingSkipState=true;
                 void player.getCurrentState().then(value=>{if(revision===stateRevision)return register(value);}).catch(()=>{});
               }else void register(next);
             }

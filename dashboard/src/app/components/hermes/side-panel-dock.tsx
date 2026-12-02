@@ -66,6 +66,8 @@ function ResizableSidePanelDock({ label, defaultWidth, storageKey, children }: P
   return (
     <>
       <RailDivider
+        // Straddle the seam while open. At zero width, keep the full target inside the terminal.
+        className={open ? "-mx-1" : "-ml-2"}
         collapsed={!open}
         onToggle={rail.toggle}
         name={`Toggle the ${label} panel`}

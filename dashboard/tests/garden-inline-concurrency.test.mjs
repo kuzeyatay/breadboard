@@ -119,6 +119,8 @@ test('stopping the exact highlight turn never touches the main runtime, includin
     '@/lib/hermes/runtime-store.ts':`export const {getRuntimeSessionByConversation}=globalThis.inlineRouteFixture;`,
     '@/lib/hermes/session-cancel.ts':`export const {cancelRuntimeSessionWork}=globalThis.inlineRouteFixture;`,
     '@/lib/hermes/route-helpers':`export const apiErrorResponse=error=>Response.json({error:error.message},{status:error.status||500});`,
+    '@/lib/db':`export default {};`,
+    '@/lib/sqlite-concurrency':`export const withSqliteWrite=async(_db,write)=>write();`,
   };
   const bundle=await build({entryPoints:[new URL('../src/app/api/chat-sessions/[sessionId]/turns/route.ts',import.meta.url).pathname.replace(/^\/([A-Z]:)/,'$1')],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'boundaries',setup(b){b.onResolve({filter:/.*/},a=>a.path in stubs?{path:a.path,namespace:'stub'}:null);b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path]}))}}]});
   const route=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);

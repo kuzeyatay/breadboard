@@ -252,7 +252,8 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
       superAgent: rawPreDispatchRecovery.superAgent === true,
       adhdMode: rawPreDispatchRecovery.adhdMode === true,
       personalize: rawPreDispatchRecovery.personalize !== false,
-      yoloMode: rawPreDispatchRecovery.yoloMode === true,
+      yoloMode: typeof rawPreDispatchRecovery.yoloMode === "boolean"
+        ? rawPreDispatchRecovery.yoloMode : rawPreDispatchRecovery.superAgent === true,
     };
     const messagePending =
       presented.status === "pending" || recoveringPreDispatch;
@@ -444,7 +445,7 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
       // throws away. Surfacing the persisted request lets the transcript
       // restore rebuild the card instead of showing a dead blank turn.
       ...(presented.role === "assistant" &&
-      presented.status === "failed" &&
+      (presented.status === "failed" || presented.status === "aborted") &&
       metadata.error === "awaiting_permission" &&
       Array.isArray(metadata.pendingPermissions) &&
       metadata.pendingPermissions.length > 0

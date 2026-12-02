@@ -220,7 +220,7 @@ const ComposerAddMenu = forwardRef<ComposerAddMenuHandle, ComposerAddMenuProps>(
           {onManageConnections && matches('Manage connections apps plugins') && <DropdownMenu.Item className={itemClass} onSelect={() => { restoreInputFocusRef.current = false; onManageConnections(); }}>
             <Settings2 size={17} /><span>Manage connections</span><ChevronRight size={14} className="ml-auto" />
           </DropdownMenu.Item>}
-          {appsPending && <p role="status" className="px-2 py-2 text-xs text-[var(--ink-muted)]">Loading app connections…</p>}
+          {appsPending && <p role="status" className="px-2 py-2 text-xs text-[var(--ink-muted)]">Loading app connections.</p>}
           {(catalogError || appsError || data?.notices?.connections) && <DropdownMenu.Item className={itemClass} onSelect={event => { event.preventDefault(); setReload(value => value + 1); }}>
             <span className="min-w-0 text-xs text-[var(--ink-muted)]">{catalogError || appsError || data?.notices?.connections} Retry</span>
           </DropdownMenu.Item>}

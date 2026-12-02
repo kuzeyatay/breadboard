@@ -43,7 +43,7 @@ export default function NotificationQuestionReply({ clarification, onAnswered, o
   }
 
   if (status !== 'idle') return <p className={styles.sent} role="status">
-    {status === 'sent' ? 'Answer sent' : 'Sending answer…'}
+    {status === 'sent' ? 'Answer sent' : 'Sending answer.'}
   </p>;
 
   return <form className={styles.form} aria-label="Answer this question"
@@ -59,7 +59,7 @@ export default function NotificationQuestionReply({ clarification, onAnswered, o
       </div>}
       <NotificationReplyComposer id={`${id}-answer`} value={answer} maxLength={20_000}
         label={clarification.choices.length ? 'Or write your own answer' : 'Write your answer'}
-        placeholder="Type your answer…" describedBy={error ? `${id}-error` : undefined}
+        placeholder="Type your answer." describedBy={error ? `${id}-error` : undefined}
         onChange={value => { setAnswer(value); setSelected(null); }} onSubmit={() => void submit()}
         canSubmit={Boolean(message)} sending={false} sendLabel="Send answer" />
     </fieldset>

@@ -82,7 +82,7 @@ function main() {
   }
   if (!fs.existsSync(requirements)) throw new Error(`Missing ${requirements}. Clone Resource2Skill first.`);
   if (!fs.existsSync(python)) {
-    process.stdout.write("[resource2skill] creating a Python 3.11 virtual environment…\n");
+    process.stdout.write("[resource2skill] creating a Python 3.11 virtual environment.\n");
     createVenv();
   }
   const uv = process.platform === "win32" ? "uv.exe" : "uv";

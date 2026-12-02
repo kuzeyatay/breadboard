@@ -58,6 +58,7 @@ import {
   useTurnCompanion,
 } from "@/app/components/hermes/interactive-answer-watcher";
 import InlineProposalCards, { InlineProposalCardsProvider } from "@/app/components/hermes/inline-proposal-cards";
+import TurnEditReview, { TurnEditReviewsProvider } from "@/app/components/hermes/turn-edit-review";
 import { useRailResize } from "@/app/components/hermes/use-rail-resize";
 import { useUnreadChats } from "@/lib/conversations/unread-client";
 import { recordLastOpenedChat } from "@/lib/conversations/last-opened";
@@ -128,7 +129,7 @@ import { useAssistantIntelligence } from "@/app/components/use-assistant-intelli
 import { useChatModelChanges } from "@/app/components/use-chat-model-changes";
 import { ChatModelChangeSeparators } from "@/app/components/chat-model-change-separator";
 import { IntermediateTurn, isLiveConnection } from "@/app/components/hermes/inline-progress-notes";
-import ActivityPanel from "@/app/components/hermes/activity-panel";
+import ActivityPanel, { ClarificationCard } from "@/app/components/hermes/activity-panel";
 import { isExternalAgentRunMessage } from "@/app/components/hermes/use-agent-session";
 import { applyAutoHumanizeOutcome, useAutoHumanize, type NaturalRewriteActivity } from "@/app/components/humanizer/use-auto-humanize";
 import type { ClarificationPrompt } from "@/app/components/hermes/use-agent-session";
@@ -431,6 +432,7 @@ import {
   cancelGardenUploadTask,
   gardenUploadTasksServerSnapshot,
   gardenUploadTasksSnapshot,
+  hasLiveGardenUploadJob,
   registerGardenUploadSink,
   removeGardenUploadTask,
   resumeGardenUploadRecovery,
@@ -2441,6 +2443,8 @@ const ChatTranscript = memo(function ChatTranscript({
   }
 
   return (
+    <TurnEditReviewsProvider chatSessionId={chatSessionId}
+      refreshKey={`${isStreaming || delegationInFlight || messages.some(hasRunningExternalAgent)}:${lastAssistantIndex}:${messages[lastAssistantIndex]?.responseCompletedAt ?? ""}:${messages[lastAssistantIndex]?.clientMessageId ?? ""}`}>
     <InlineArtifactCardsProvider
       legacyChatSessionId={chatSessionId}
       gardenSlug={clusterSlug}
@@ -3026,7 +3030,6 @@ const ChatTranscript = memo(function ChatTranscript({
                               activePhaseStartedAt={delegatedAgentStartedAt}
                               carriedDurationMs={carriedDurationMs}
                               onPermissionDecision={onPermissionDecision}
-                              onClarificationAnswer={onClarificationAnswer}
                               completedLabel={delegatedAgentLabel}
                               stateFailed={responseInterrupted || responseFailed}
                               stateLabel={
@@ -3111,6 +3114,7 @@ const ChatTranscript = memo(function ChatTranscript({
                                   runId={msg.codexRun.runId}
                                   task={msg.codexRun.task}
                                   gardenSlug={msg.codexRun.gardenSlug}
+                                  showEdits={false}
                                   agentName="Codex"
                                   apiSlug="codex"
                                   persistedContent={msg.content}
@@ -3181,6 +3185,7 @@ const ChatTranscript = memo(function ChatTranscript({
                                   runId={msg.openCodeRun.runId}
                                   task={msg.openCodeRun.task}
                                   gardenSlug={msg.openCodeRun.gardenSlug}
+                                  showEdits={false}
                                   persistedContent={msg.content}
                                   persistedOutcome={msg.externalAgentOutcome}
                                   persistedActivity={msg.externalAgentActivity}
@@ -3836,6 +3841,7 @@ const ChatTranscript = memo(function ChatTranscript({
                                   runId={msg.rufloRun.runId}
                                   task={msg.rufloRun.task}
                                   gardenSlug={msg.rufloRun.gardenSlug}
+                                  showEdits={false}
                                   persistedContent={msg.content}
                                   persistedOutcome={msg.externalAgentOutcome}
                                   persistedEdits={msg.externalAgentEdits}
@@ -3922,6 +3928,11 @@ const ChatTranscript = memo(function ChatTranscript({
                             />
                           ) : null}
                           <InlineProposalCards ownerMessageId={msg.id ?? null} />
+                          {!externalRun && i === lastAssistantIndex && pendingClarification ? (
+                            <ClarificationCard key={pendingClarification.requestId} prompt={pendingClarification} onAnswer={onClarificationAnswer} />
+                          ) : null}
+                          {editingAssistantIndex !== i ? <TurnEditReview messages={messages} index={i}
+                            busy={delegatedAgentActive || responseStreaming || hasRunningExternalAgent(msg)} /> : null}
                           {!externalRun &&
                           !delegatedAgentActive &&
                           Boolean(visibleAssistantContent.trim() || branchForAssistant(msg, i)) &&
@@ -3993,6 +4004,7 @@ const ChatTranscript = memo(function ChatTranscript({
       ) : null}
       {messageDeleteDialog}
     </InlineArtifactCardsProvider>
+    </TurnEditReviewsProvider>
   );
 });
 
@@ -4972,6 +4984,10 @@ export default function WorkspaceClient({
     void fetchDocuments();
     setGraphRefreshVersion((value) => value + 1);
   });
+  const hasResumableUpload = uploadRecoveries.some(record => record.resumedJobId === null);
+  useEffect(() => {
+    if (hasResumableUpload) setSourceDocsExpanded(true);
+  }, [clusterSlug, hasResumableUpload]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -5571,6 +5587,7 @@ export default function WorkspaceClient({
     .filter((session) => session.temporary !== true && session.archived !== true)
     .map((session) => ({
     id: String(session.id),
+    memoryConversationId: session.isOwn === false ? null : session.conversationId ?? undefined,
     href: `/gardens/${encodeURIComponent(clusterSlug)}?chat=${encodeURIComponent(String(session.id))}`,
     title: session.title,
     // Same prefix the Terminal shows, minus the garden this rail already is.
@@ -5592,6 +5609,7 @@ export default function WorkspaceClient({
         ...sidebarChats,
         ...linkedChats.map((chat) => ({
           id: chat.id,
+          memoryConversationId: chat.id,
           href: `/gardens/${encodeURIComponent(clusterSlug)}?chat=${encodeURIComponent(chat.id)}`,
           title: chat.title,
           titlePrefix: chat.originLabel,
@@ -6563,7 +6581,7 @@ export default function WorkspaceClient({
         question, selection, attachments, model, reasoningEffort, ...voice,
         // The same modes as a composer send: a highlight question is a full
         // turn, so Super Agent and Personalize must reach it too.
-        superAgent: isSuperAgentEnabled(), yoloMode: isSuperAgentEnabled() || isYoloModeEnabled(),
+        superAgent: isSuperAgentEnabled(), yoloMode: isYoloModeEnabled(),
         adhdMode: isDirectModeEnabled(), personalize: isPersonalizeEnabled(),
         sourceResponse: messages.find((message, index) => messageSelectionSourceId(message, index) === selection.sourceMessageId)?.content,
         selectedDocumentSlugs, signal: run.controller.signal,
@@ -7379,10 +7397,10 @@ export default function WorkspaceClient({
         url,
         status: "importing",
         stage: newLinkScope === "site"
-          ? "Discovering website pages and importing their full text…"
+          ? "Discovering website pages and importing their full text."
           : newLinkScope === "section"
-            ? "Discovering this section and its listed articles…"
-            : "Fetching and converting page to Markdown…",
+            ? "Discovering this section and its listed articles."
+            : "Fetching and converting page to Markdown.",
         startedAt,
       },
       ...current,
@@ -15204,6 +15222,7 @@ if (careerOpsAgent) {
     let agentFailed = false;
     let agentCompleted = false;
     let agentReportedError = false;
+    let awaitingPermission = false;
     // Once the server has accepted a Garden turn, the response belongs to its
     // detached pump. A browser stream disappearing only retires this viewer; it
     // is not an assistant answer and must never be written into the transcript.
@@ -15319,6 +15338,7 @@ if (careerOpsAgent) {
                 uiResources?: unknown;
               }
             | { type: "permission"; description?: string; requestId?: string }
+            | { type: "blocked"; message: string }
             | { type: "error"; error?: string }
             | { type: "runtime"; backend: string; fallback: boolean }
             | { type: "verification"; verification: VerificationSummary }
@@ -15354,7 +15374,12 @@ if (careerOpsAgent) {
           // and its own submit would be refused.
           if (agentLaunchQueue.handleEvent(event, sessionId)) continue;
 
-          if (event.type === "sources") {
+          if (event.type === "blocked") {
+            awaitingPermission = true;
+            assistantMsg.content = event.message;
+            finalMessages = messagesWithAssistant();
+            updateChatMessages(sessionId, finalMessages);
+          } else if (event.type === "sources") {
             assistantMsg.sources = event.sources;
             finalMessages = messagesWithAssistant();
             updateChatMessages(sessionId, finalMessages);
@@ -15487,7 +15512,7 @@ if (careerOpsAgent) {
         setChatStreaming(sessionId, awaitedLaunchesRef.current.size > 0);
         // The transcript is already updated above. A delayed save must not
         // overwrite another turn the user starts while this write is pending.
-        await persistChatSession(sessionId, finalMessages, title, { updateLocal: false });
+        if (!awaitingPermission) await persistChatSession(sessionId, finalMessages, title, { updateLocal: false });
       }
       // Only a first turn names a chat, and the name it gets is generated on
       // the server during that turn, so this is the one send worth asking for.
@@ -15495,6 +15520,7 @@ if (careerOpsAgent) {
       if (
         !viewerDetached &&
         agentCompleted &&
+        !awaitingPermission &&
         !agentReportedError &&
         assistantMsg.content.trim()
       ) {
@@ -15606,6 +15632,7 @@ if (careerOpsAgent) {
   // The live upload row already shows progress for these recovery records.
   const visibleUploadRecoveries = uploadRecoveries.filter(
     (recovery) => !resumingRecoveryIds.has(recovery.recoveryId) &&
+      !(recovery.resumedJobId && hasLiveGardenUploadJob(recovery.resumedJobId)) &&
       !restoredUploads.some(upload => upload.jobId !== null && upload.jobId === recovery.resumedJobId),
   );
   const modalUploadRecoveryIds = selectedUploadTask?.recoveryIds ?? {};
@@ -15986,13 +16013,13 @@ if (careerOpsAgent) {
     const learnHumanizerRunning = learnHumanizerStatus === "running";
     const learnHumanizerRestoring = learnHumanizerStatus === "restoring_ai";
     const learnHumanizerStatusMessage = learnHumanizerRunning
-      ? "Humanizing completed lessons..."
+      ? "Humanizing completed lessons."
       : learnHumanizerRestoring
-        ? "Restoring the original AI lesson copy..."
+        ? "Restoring the original AI lesson copy."
         : learnHumanizerRequestBusy
           ? humanizerEnabled
-            ? "Starting Humanize..."
-            : "Starting AI-copy restore..."
+            ? "Starting Humanize."
+            : "Starting AI-copy restore."
           : null;
     const learnStatusBarActive = active || learnHumanizerActive;
     const proposedMap = learnState?.proposedLearningMap ?? null;
@@ -16100,8 +16127,8 @@ if (careerOpsAgent) {
       ? "Publication recovery is active."
       : startingLearnAction
       ? status === "failed"
-        ? "Starting Learn retry..."
-        : "Starting Learn..."
+        ? "Starting Learn retry."
+        : "Starting Learn."
       : status === "failed" ||
           status === "cancelled" ||
           staleReviewForExistingGarden
@@ -16560,7 +16587,7 @@ if (careerOpsAgent) {
                           {learnSyllabusGenerating ? (
                             <>
                               <Spinner className="h-3 w-3" />
-                              Writing syllabus…
+                              Writing syllabus.
                             </>
                           ) : (
                             <>
@@ -16611,7 +16638,7 @@ if (careerOpsAgent) {
                           {learnSyllabusUploading ? (
                             <>
                               <Spinner className="h-3 w-3" />
-                              Uploading syllabus…
+                              Uploading syllabus.
                             </>
                           ) : (
                             <>
@@ -16918,8 +16945,8 @@ if (careerOpsAgent) {
                     )}
                     {learnBusy
                       ? hasLearnUserInstruction || shouldAddNewLearnMaterial
-                        ? "Starting..."
-                        : "Repairing..."
+                        ? "Starting."
+                        : "Repairing."
                       : hasLearnUserInstruction
                         ? "Run request"
                         : shouldAddNewLearnMaterial
@@ -16974,18 +17001,18 @@ if (careerOpsAgent) {
                     ) : null}
                     {hasLearnUserInstruction && hasExistingLearnContent
                       ? learnBusy
-                        ? "Starting..."
+                        ? "Starting."
                         : "Run request"
                       : shouldRepairFromPrimaryAction
                         ? learnBusy
-                          ? "Repairing..."
+                          ? "Repairing."
                           : "Repair issues"
                       : status === "failed"
                         ? learnBusy
                           ? shouldRestartFailedPlanning ||
                             shouldReplanStaleMapBinding
-                            ? "Planning..."
-                            : "Retrying..."
+                            ? "Planning."
+                            : "Retrying."
                           : shouldRestartFailedPlanning ||
                               shouldReplanStaleMapBinding
                             ? "Restart planning"
@@ -16994,12 +17021,12 @@ if (careerOpsAgent) {
                           ? learnBusy
                             ? hasExistingLearnContent &&
                               job?.mode !== "update_sources"
-                              ? "Repairing..."
+                              ? "Repairing."
                               : job?.mode === "update_sources" ||
                                   shouldRestartCancelledPlanning ||
                                   shouldReplanStaleMapBinding
-                                ? "Planning..."
-                                : "Generating..."
+                                ? "Planning."
+                                : "Generating."
                             : hasExistingLearnContent &&
                                 job?.mode !== "update_sources"
                               ? "Repair issues"
@@ -17011,7 +17038,7 @@ if (careerOpsAgent) {
                           : status === "awaiting_confirmation" &&
                               shouldReplanStaleMapBinding
                             ? learnBusy
-                              ? "Planning..."
+                              ? "Planning."
                               : "Restart planning"
                             : (learnState?.buttonLabel ?? "Learn")}
                   </button>
@@ -17078,7 +17105,7 @@ if (careerOpsAgent) {
                     {learnCancelBusy ? (
                       <Spinner className="h-3.5 w-3.5" />
                     ) : null}
-                    {learnCancelBusy ? "Cancelling..." : "Cancel"}
+                    {learnCancelBusy ? "Cancelling." : "Cancel"}
                   </button>
                 )}
               </div>
@@ -17273,9 +17300,9 @@ if (careerOpsAgent) {
           >
             <span>
               {learnHumanizerRunning
-                ? "Rewriting naturally..."
+                ? "Rewriting naturally."
                 : learnHumanizerRestoring
-                  ? "Restoring AI copy..."
+                  ? "Restoring AI copy."
                   : "Rewrite naturally"}
             </span>
             <span
@@ -17337,7 +17364,7 @@ if (careerOpsAgent) {
                     {learnCancelBusy ? (
                       <Spinner className="h-3.5 w-3.5" />
                     ) : null}
-                    {learnCancelBusy ? "Cancelling..." : "Cancel"}
+                    {learnCancelBusy ? "Cancelling." : "Cancel"}
                   </button>
                 </div>
               </div>
@@ -18319,13 +18346,15 @@ if (careerOpsAgent) {
                               ? recovery.resumedState === "queued"
                                 ? "Queued — waiting to resume"
                                 : recovery.resumedState === "cancelling"
-                                  ? "Cancelling upload…"
+                                  ? "Cancelling upload."
                                   : recovery.resumedState == null
-                                    ? "Checking upload status…"
-                                    : "Resuming from the kept upload…"
+                                    ? "Checking upload status."
+                                    : "Resuming from the kept upload."
                               : recovery.failure.kind === "provider-quota"
                                 ? "Upload kept — the model was rate-limited or out of credits"
-                                : "Upload kept — processing failed"}
+                                : recovery.failure.kind === "interrupted"
+                                  ? "Upload interrupted. Your file is saved."
+                                  : "Upload kept — processing failed"}
                           </span>
                         </span>
                         {!resuming && (
@@ -18421,7 +18450,7 @@ if (careerOpsAgent) {
                                 : status === "error"
                                   ? error || "Upload failed"
                                   : status === "uploading"
-                                    ? step || "Uploading…"
+                                    ? step || "Uploading."
                                     : "Queued for upload"}
                             </span>
                           </span>
@@ -19010,7 +19039,7 @@ if (careerOpsAgent) {
               {isForking ? (
                 <>
                   <Spinner className="w-3.5 h-3.5" />
-                  Forking...
+                  Forking.
                 </>
               ) : (
                 <>
@@ -19081,7 +19110,7 @@ if (careerOpsAgent) {
             {isGenerating ? (
               <>
                 <Spinner className="w-3.5 h-3.5" />
-                Saving...
+                Saving.
               </>
             ) : (
               <>
@@ -20227,7 +20256,7 @@ onClearCareerOps={() => {
                   </label>
                   {savingLink ? (
                     <p className="text-xs text-gray-500">
-                      Converting link to Markdown...
+                      Converting link to Markdown.
                     </p>
                   ) : null}
                   <div className="flex justify-end">
@@ -20509,7 +20538,7 @@ onClearCareerOps={() => {
               <textarea
                 value={newNoteContent}
                 onChange={(e) => setNewNoteContent(e.target.value)}
-                placeholder="Write your markdown here…"
+                placeholder="Write your markdown here."
                 className="w-full h-full resize-none bg-gray-950/60 border border-gray-800 rounded-lg px-4 py-3 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-gray-700 transition-colors font-mono leading-relaxed"
               />
             </div>
@@ -20526,7 +20555,7 @@ onClearCareerOps={() => {
                 disabled={!newNoteTitle.trim() || isSavingNote}
                 className="neu-button-primary flex items-center gap-1.5 px-4 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {isSavingNote ? "Saving…" : "Save note"}
+                {isSavingNote ? "Saving." : "Save note"}
               </button>
             </div>
           </form>
@@ -20631,7 +20660,7 @@ onClearCareerOps={() => {
                 <input
                   value={promptSearch}
                   onChange={(e) => setPromptSearch(e.target.value)}
-                  placeholder="Search prompts…"
+                  placeholder="Search prompts."
                   className="w-full bg-gray-800 border border-gray-700 rounded-lg pl-9 pr-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-600 transition-colors"
                   autoFocus
                 />
@@ -20839,7 +20868,7 @@ onClearCareerOps={() => {
                   }
                   required
                   rows={5}
-                  placeholder="Write the full prompt text that will be inserted into the chat…"
+                  placeholder="Write the full prompt text that will be inserted into the chat."
                   className="w-full bg-gray-950 border border-gray-800 rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-600 transition-colors resize-none"
                 />
               </div>
@@ -21083,7 +21112,7 @@ onClearCareerOps={() => {
                     onChange={(e) => void selectImportGarden(e.target.value)}
                     className="w-full bg-gray-950 border border-gray-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-gray-600 transition-colors"
                   >
-                    <option value="">Choose a garden…</option>
+                    <option value="">Choose a garden.</option>
                     {otherGardens.map((g) => (
                       <option key={g.slug} value={g.slug}>{g.name}</option>
                     ))}

@@ -60,8 +60,13 @@ export function ensureConversationSchema(database: Database.Database): void {
       ON conversation_messages(conversation_id, order_index DESC);
     CREATE INDEX IF NOT EXISTS idx_conversation_messages_pending
       ON conversation_messages(conversation_id, status, role);
+    CREATE INDEX IF NOT EXISTS idx_pending_assistant_recovery
+      ON conversation_messages(conversation_id) WHERE role = 'assistant' AND status = 'pending';
     CREATE INDEX IF NOT EXISTS idx_conversation_messages_profile_evidence
       ON conversation_messages(conversation_id, role, status, id);
+    CREATE INDEX IF NOT EXISTS idx_conversation_messages_running_agent
+      ON conversation_messages(conversation_id, order_index)
+      WHERE json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.externalAgentOutcome') = 'running';
     -- Profile stats read a few scalars out of metadata, which averages 170 KB a
     -- message (1.7 GB here). A covering index on exactly those expressions let
     -- them run without touching it: 20.7 s -> under 1 s (2026-10-27). SQLite
@@ -271,6 +276,9 @@ export function ensureConversationSchema(database: Database.Database): void {
   database.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_sessions_conversation
       ON chat_sessions(conversation_id) WHERE conversation_id IS NOT NULL;
+    -- Recovery checks all session types, including inline turns.
+    CREATE INDEX IF NOT EXISTS idx_hermes_sessions_by_conversation
+      ON hermes_runtime_sessions(conversation_id) WHERE conversation_id IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_hermes_runtime_conversation
       ON hermes_runtime_sessions(conversation_id) WHERE conversation_id IS NOT NULL
       AND json_extract(runtime_metadata, '$.inlineTurnId') IS NULL;

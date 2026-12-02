@@ -67,7 +67,7 @@ export function BrowserHistoryPanel({ active, searches, navigate, closeButton, v
           </div>
         ))}
         {filtered.length > limit ? <button type="button" className="browser-library-clear" onClick={() => setLimit((value) => value + 100)}>Show more history</button> : null}
-        {!filtered.length && !error ? <div className="browser-library-empty"><span aria-hidden="true">↺</span><strong>{!ready ? "Loading history…" : query ? "No matching history" : "No browsing history yet"}</strong><small>{!ready ? "" : query ? "Try another title or URL." : visitedOnly ? "Websites you visit will appear here." : "Websites you visit and searches you make will appear here."}</small></div> : null}
+        {!filtered.length && !error ? <div className="browser-library-empty"><span aria-hidden="true">↺</span><strong>{!ready ? "Loading history." : query ? "No matching history" : "No browsing history yet"}</strong><small>{!ready ? "" : query ? "Try another title or URL." : visitedOnly ? "Websites you visit will appear here." : "Websites you visit and searches you make will appear here."}</small></div> : null}
       </div>
     </section>
   );

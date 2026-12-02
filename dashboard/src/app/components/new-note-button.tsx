@@ -242,7 +242,7 @@ export default function NewNoteButton({ clusterSlug: fixedSlug }: Props) {
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="Write your markdown here…"
+              placeholder="Write your markdown here."
               spellCheck={false}
               className="markdown-editor-textarea"
             />
@@ -253,7 +253,7 @@ export default function NewNoteButton({ clusterSlug: fixedSlug }: Props) {
                   Cancel
                 </button>
                 <button type="submit" disabled={!canSubmit} className="markdown-editor-save">
-                  {saving ? 'Saving…' : 'Save'}
+                  {saving ? 'Saving.' : 'Save'}
                 </button>
               </div>
             </div>

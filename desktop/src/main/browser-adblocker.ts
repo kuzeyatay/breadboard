@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { app, ipcMain, protocol, type IpcMainEvent, type OnBeforeRequestListenerDetails, type Session, type WebContents } from "electron";
@@ -127,11 +128,13 @@ export class BrowserAdBlocker {
   }
 
   attachPage(contents: WebContents, privateBrowsing = false): void {
+    if (contents.isDestroyed()) return;
     this.attachSession(contents.session, privateBrowsing);
-    if (this.pages.has(contents.id)) return;
+    const id = contents.id;
+    if (this.pages.has(id)) return;
     const page: Page = { contents, url: contents.getURL(), blocked: 0 };
-    this.pages.set(contents.id, page);
-    owners.set(contents.id, this);
+    this.pages.set(id, page);
+    owners.set(id, this);
     contents.on("did-start-navigation", (_event, url, inPlace, isMainFrame) => {
       if (!isMainFrame || inPlace) return;
       page.url = url;
@@ -142,9 +145,9 @@ export class BrowserAdBlocker {
       if (isMainFrame) page.url = url;
     });
     contents.on("did-navigate", (_event, url) => { page.url = url; });
-    contents.once("destroyed", () => {
-      owners.delete(contents.id);
-      this.pages.delete(contents.id);
+    onBrowserPageDestroyed(contents, () => {
+      owners.delete(id);
+      this.pages.delete(id);
       if (!this.pages.size && this.notificationTimer) {
         clearTimeout(this.notificationTimer);
         this.notificationTimer = undefined;

@@ -80,10 +80,11 @@ test("a fresh terminal opens blank while a renderer reload reattaches its select
   // fresh app window. The tab-scoped pointer is narrower: it only reattaches a
   // conversation when that same renderer session reloads underneath it.
   assert.match(terminal, /restoreLastConversation: false/);
-  assert.match(terminal, /readActiveTerminalChatId\(restoreOwnerKey\)/);
+  assert.match(terminal, /const activeChatOwnerKey = browserAssistantPresentation \? `browser:\$\{restoreOwnerKey\}` : restoreOwnerKey/);
+  assert.match(terminal, /readActiveTerminalChatId\(activeChatOwnerKey\)/);
   assert.match(
     terminal,
-    /openTerminalSession\([\s\S]*?savedSessionId,[\s\S]*?readActiveTerminalChatSnapshot\(restoreOwnerKey, savedSessionId\)/,
+    /openTerminalSession\([\s\S]*?savedSessionId,[\s\S]*?readActiveTerminalChatSnapshot\(activeChatOwnerKey, savedSessionId\)/,
   );
   assert.match(terminal, /window\.addEventListener\("pagehide", persist\)/);
   assert.match(
@@ -167,4 +168,26 @@ test("a detached Garden viewer cannot save its network error as the answer", () 
   assert.match(chatSessionRoute, /const runtimeOwnsMessages =/);
   assert.match(chatSessionRoute, /getActiveRuntimeRun\(runtimeSession\.id\)/);
   assert.match(chatSessionRoute, /const messagesToPersist = runtimeOwnsMessages \? undefined : messages/);
+});
+
+test("disconnecting ends the waiting HTTP reader and the chat still completes for a new viewer", { timeout: 2_000 }, async () => {
+  const { acquireDetachedEventPump } = await import("../src/lib/hermes/detached-event-pump.ts");
+  const gate = Promise.withResolvers();
+  const pump = acquireDetachedEventPump("disconnect-reader", async sink => {
+    sink.markConnected();
+    await gate.promise;
+    sink.emit(new TextEncoder().encode("finished"));
+  });
+  try {
+    const viewer = new AbortController();
+    const first = pump.response(viewer.signal).body.getReader();
+    await first.read(); // Consume the connected frame, then wait for the answer.
+    const pending = first.read();
+    viewer.abort();
+    assert.ok((await pending).done);
+    assert.ok((await pump.response(viewer.signal).body.getReader().read()).done);
+    const replacement = pump.response(new AbortController().signal);
+    gate.resolve();
+    assert.match(await replacement.text(), /finished/);
+  } finally { gate.resolve(); }
 });

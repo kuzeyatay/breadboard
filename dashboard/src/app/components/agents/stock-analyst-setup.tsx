@@ -108,7 +108,7 @@ export default function StockAnalystSetup() {
     setNotice(
       working === "install"
         ? "Building the environment. This takes several minutes — you can close this panel."
-        : `${done}…`,
+        : `${done}.`,
     );
     setDetail("");
     try {
@@ -203,7 +203,7 @@ export default function StockAnalystSetup() {
                 title={action.unlocks}
                 className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
               >
-                {running === action.id ? "Working…" : done ? `${action.label} ✓` : action.label}
+                {running === action.id ? "Working." : done ? `${action.label} ✓` : action.label}
               </button>
             );
           })}
@@ -215,7 +215,7 @@ export default function StockAnalystSetup() {
               title="Stops Stock Analyst. It restarts with your next question."
               className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
             >
-              {running === "stop" ? "Working…" : "Stop Stock Analyst"}
+              {running === "stop" ? "Working." : "Stop Stock Analyst"}
             </button>
           ) : null}
         </div>
@@ -277,7 +277,7 @@ export default function StockAnalystSetup() {
                     className="neu-button shrink-0 rounded-lg px-2 py-1 text-[11px] text-[var(--ink-heading)] disabled:opacity-50"
                   >
                     {running === `key:${credential.key}`
-                      ? "Saving…"
+                      ? "Saving."
                       : (keyDrafts[credential.key] ?? "").trim()
                         ? "Save"
                         : credential.set

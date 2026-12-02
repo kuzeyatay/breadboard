@@ -14,7 +14,7 @@ const fixture=await createBuzzFixture();
 const {root,call}=fixture;
 const output=path.join(root,'node_modules/.cache/organization-release');
 fs.mkdirSync(output,{recursive:true});
-const bundle=await esbuild.build({absWorkingDir:root,stdin:{resolveDir:root,loader:'tsx',contents:`import React from 'react'; import {createRoot} from 'react-dom/client'; import BuzzClient from './src/app/buzz/buzz-client'; import {applyAppTheme} from './src/lib/app-theme'; window.pickTheme=applyAppTheme; createRoot(document.getElementById('root')).render(<BuzzClient {...window.PROPS} />);`},bundle:true,write:false,outdir:output,platform:'browser',format:'iife',jsx:'automatic',loader:{'.css':'empty'}});
+const bundle=await esbuild.build({absWorkingDir:root,stdin:{resolveDir:root,loader:'tsx',contents:`import React from 'react'; import {createRoot} from 'react-dom/client'; import BuzzClient from './src/app/buzz/buzz-client'; import {applyAppTheme} from './src/lib/app-theme'; window.pickTheme=applyAppTheme; createRoot(document.getElementById('root')).render(<BuzzClient {...window.PROPS} />);`},bundle:true,write:false,outdir:output,platform:'browser',define:{'process.env.NODE_ENV':'"production"','process.env':'{}'},format:'iife',jsx:'automatic',loader:{'.css':'empty'}});
 const globalsPath=path.join(root,'src/app/globals.css');
 const globals=await postcss([tailwind({base:root})]).process(fs.readFileSync(globalsPath,'utf8'),{from:globalsPath});
 const font=fs.readFileSync(path.join(root,'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')).toString('base64');
@@ -26,6 +26,9 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost');const user=Number(req.headers['x-qa-user']||1);
     if(url.pathname==='/app.js'){res.setHeader('content-type','application/javascript');return res.end(js);}
     if(url.pathname==='/app.css'){res.setHeader('content-type','text/css');return res.end(css);}
+    if(url.pathname==='/api/crumbs' && url.searchParams.get('view')==='dm-chats'){
+      res.setHeader('content-type','application/json');return res.end(JSON.stringify({chats:[]}));
+    }
     if(url.pathname==='/api/crumbs'&&url.searchParams.get('view')==='feed'){
       // The crumbs room draws the Crumbs feed; one stored crumb is enough to see it there.
       res.setHeader('content-type','application/json');
@@ -36,8 +39,10 @@ const server=http.createServer(async(req,res)=>{
       const m=url.pathname.match(/^\/api\/buzz\/rooms\/([^/]+)(?:\/(members|messages|threads)(?:\/(\d+))?)?$/);
       let key,params={};
       if(m){params.roomId=m[1];if(m[2]==='threads'){key='thread';params.messageId=m[3];}else if(m[2]==='members'){key=m[3]?'member':'members';params.memberId=m[3];}else if(m[2]==='messages'){key=m[3]?'message':'messages';params.messageId=m[3];}else key='room';}
+      else if (/^\/api\/organizations\/\d+$/.test(url.pathname)) {key='organization';params.organizationId=url.pathname.split('/').pop();}
+      else if (/^\/api\/organizations\/\d+\/members$/.test(url.pathname)) {key='organizationMembers';params.organizationId=url.pathname.split('/')[3];}
       else key={'/api/buzz/rooms':'rooms','/api/buzz/inbox':'inbox','/api/buzz/people':'people','/api/buzz/search':'search','/api/organizations':'organizations','/api/organizations/invites':'invites'}[url.pathname];
-      if(!key){res.setHeader('content-type','application/json');return res.end('{}');}
+      if(!key){res.statusCode=404;res.setHeader('content-type','application/json');return res.end('{}');}
       let raw='';for await(const chunk of req)raw+=chunk;
       const result=await call(user,key,req.method,raw?JSON.parse(raw):undefined,params,url.search);
       res.statusCode=result.status;res.setHeader('content-type','application/json');return res.end(JSON.stringify(result.body));
@@ -56,7 +61,7 @@ try {
   const ownerContext=await browser.newContext({extraHTTPHeaders:{'x-qa-user':'1'},viewport:{width:1440,height:900},reducedMotion:'reduce'});
   const memberContext=await browser.newContext({extraHTTPHeaders:{'x-qa-user':'2'},viewport:{width:1440,height:900},reducedMotion:'reduce'});
   const owner=await ownerContext.newPage(), member=await memberContext.newPage();
-  for(const page of [owner,member]){page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);}
+  for(const page of [owner,member]){page.on('pageerror',error=>errors.push(error.stack ?? error.message));page.setDefaultTimeout(15000);}
   await owner.goto(origin);
   await owner.getByRole('button',{name:'Create an organization',exact:true}).click();
   await owner.getByRole('dialog').getByRole('textbox').fill('Product team');
@@ -80,6 +85,12 @@ try {
   await memberBox.waitFor();
   assert.equal(await member.getByRole('button',{name:'Room settings',exact:true}).count(),0);
   assert.equal(await member.getByRole('button',{name:'Add someone',exact:true}).count(),0);
+  assert.equal(await member.getByRole('button', {name:/^Promote .* to admin$/}).count(), 0);
+  const ownerSeat = (await call(2, 'members', 'GET', undefined, {roomId: room.publicId})).body.members.find(person => person.userId === 1);
+  assert.equal((await call(2, 'member', 'PATCH', {organizationRole:'admin'}, {roomId:room.publicId, memberId:ownerSeat.id})).status, 403);
+  const orgParams = {organizationId: String(room.organizationId)};
+  assert.equal((await call(2, 'organization', 'GET', undefined, orgParams)).body.canDelete, false);
+  assert.equal((await call(2, 'organization', 'DELETE', undefined, orgParams)).status, 403);
   await memberBox.fill('A draft that survives reload');
   await member.goto(`${origin}/?room=${room.publicId}`);
   await memberBox.waitFor();assert.equal(await memberBox.inputValue(),'A draft that survives reload');
@@ -139,7 +150,53 @@ try {
   await owner.getByRole('button',{name:'Toggle room navigation',exact:true}).click();
   await owner.getByRole('button',{name:'general',exact:true}).click();
   await owner.getByRole('textbox',{name:'Message #general',exact:true}).waitFor();
+  await owner.setViewportSize({width:1440,height:900});
+  // An admin can change the profile. Reopening as a member shows the saved values.
+  const setRole = role => call(1, 'organizationMembers', 'PATCH', {userId: 2, role}, orgParams);
+  await owner.goto(`${origin}/?room=${room.publicId}`);
+  const promote = owner.getByRole('complementary', {name:'Members'}).getByRole('button', {name:'Promote ben to admin'});
+  await promote.click();
+  await owner.getByText('ben is now an organization admin.', {exact:true}).waitFor();
+  await promote.waitFor({state:'hidden'});
+  await member.getByRole('button', {name:'Organization settings',exact:true}).click();
+  const memberSettings = member.getByRole('dialog');
+  await memberSettings.getByRole('textbox', {name:'Name'}).fill('Product studio');
+  const png = await member.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  await memberSettings.locator('input[type=file]').setInputFiles({name:'studio.png', mimeType:'image/png', buffer:Buffer.from(png, 'base64')});
+  await memberSettings.getByRole('button', {name:'Change picture'}).waitFor();
+  await memberSettings.getByRole('button', {name:'Save',exact:true}).click();
+  await memberSettings.waitFor({state:'hidden'});
+
+  assert.equal((await setRole('member')).status, 200);
+  assert.equal((await call(2, 'organization', 'PATCH', {name:'Unauthorized rename'}, orgParams)).status, 403);
+  assert.equal((await call(2, 'organization', 'PATCH', {image:null}, orgParams)).status, 403);
+  await member.getByRole('button', {name:'Organization settings',exact:true}).click();
+  await memberSettings.getByRole('button', {name:'Leave organization'}).waitFor();
+  await memberSettings.getByText('Product studio', {exact:true}).waitFor();
+  await memberSettings.getByRole('img', {name:'Organization picture'}).waitFor();
+  assert.equal(await memberSettings.locator('input').count(), 0);
+  assert.deepEqual((await memberSettings.getByRole('button').allTextContents()).map(text => text.trim()).sort(), ['Close', 'Leave organization']);
+  await memberSettings.getByRole('button', {name:'Leave organization'}).click();
+  await memberSettings.getByRole('heading', {name:'Leave Product studio?'}).waitFor();
+  await memberSettings.getByRole('button', {name:'Cancel'}).click();
+  assert.equal((await call(2, 'rooms')).body.organizations.length, 1);
+  assert.equal(await memberSettings.getByRole('button', {name:'Delete organization'}).count(), 0);
+  await memberSettings.getByRole('button', {name:'Leave organization'}).click();
+  await memberSettings.getByRole('button', {name:'Leave organization'}).click();
+  await member.getByRole('button', {name:'Create an organization'}).waitFor();
+  assert.equal((await call(2, 'rooms')).body.rooms.length, 0);
+  assert.equal((await call(1, 'rooms')).body.organizations.length, 1);
+  assert.equal((await call(1, 'members', 'GET', undefined, {roomId: room.publicId})).body.members.some(person => person.userId === 2), false);
+  await owner.getByRole('button', {name:'Organization settings',exact:true}).click();
+  const settings = owner.getByRole('dialog');
+  await settings.getByRole('button', {name:'Delete organization'}).click();
+  await settings.getByRole('button', {name:'Cancel'}).click();
+  await settings.getByRole('textbox', {name:'Name'}).waitFor();
+  await settings.getByRole('button', {name:'Delete organization'}).click();
+  await settings.getByRole('button', {name:'Delete for everyone'}).click();
+  await owner.getByRole('button', {name:'Create an organization'}).waitFor();
+  assert.deepEqual((await call(1, 'rooms')).body.organizations, []);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({passed:true,flow:'Two accounts; create/invite/accept/private room; permissions; draft/reload; offline retry/reload; reaction/edit; thread/agent; direct native agent/reload; light/dark/narrow navigation',runtime:'stubbed at execution boundary',screenshots:output}));
-} catch(error) { if(browser){for(const context of browser.contexts())for(const [index,page] of context.pages().entries())await page.screenshot({path:path.join(output,`failure-${context===browser.contexts()[0]?'owner':'member'}-${index}.png`)}).catch(()=>{});}throw error; }
+} catch(error) { console.error(errors); if(browser){for(const context of browser.contexts())for(const [index,page] of context.pages().entries())await page.screenshot({path:path.join(output,`failure-${context===browser.contexts()[0]?'owner':'member'}-${index}.png`)}).catch(()=>{});}throw error; }
 finally {await browser?.close();await new Promise(resolve=>server.close(resolve));fixture.close();}

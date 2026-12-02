@@ -36,7 +36,7 @@ function PronunciationEditor({ value, busy, onSave }: Props) {
       {error && <p id={`${id}-error`} role="alert" className="text-xs text-[var(--danger)]">{error}</p>}
       <button data-enter-submit type="button" disabled={busy || draft.trim() === value.trim()} onClick={() => void save()}
         className="neu-button rounded-xl border border-[var(--line)] bg-[var(--paper-raised)] px-3 py-2 text-sm text-[var(--ink)] disabled:opacity-45">
-        {busy ? 'Saving…' : 'Save pronunciations'}
+        {busy ? 'Saving.' : 'Save pronunciations'}
       </button>
   </div>;
 }

@@ -329,7 +329,7 @@ export default function InlineVibeTradingRun({
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {service === "starting"
                 ? "Starting the Vibe Trading service — the first run of a session loads its market-data and modelling libraries."
-                : "Preparing the run…"}
+                : "Preparing the run."}
             </p>
           ) : null}
           {service === "ready" && coldStart && !terminal ? (
@@ -389,7 +389,7 @@ export default function InlineVibeTradingRun({
               </ol>
             ) : (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {thinking || "Reading the request…"}
+                {thinking || "Reading the request."}
               </p>
             )}
           </section>

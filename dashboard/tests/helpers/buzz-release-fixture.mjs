@@ -53,12 +53,18 @@ export async function createBuzzFixture() {
     [/hermes\/agency-agents\.ts$/, 'agency'],
   ];
   const routePaths = {
+    crumbs: 'crumbs',
     rooms: 'buzz/rooms', room: 'buzz/rooms/[roomId]', members: 'buzz/rooms/[roomId]/members',
     member: 'buzz/rooms/[roomId]/members/[memberId]', messages: 'buzz/rooms/[roomId]/messages',
     message: 'buzz/rooms/[roomId]/messages/[messageId]', thread: 'buzz/rooms/[roomId]/threads/[messageId]',
     inbox: 'buzz/inbox', people: 'buzz/people', search: 'buzz/search', organizations: 'organizations', invites: 'organizations/invites',
+    organization: 'organizations/[organizationId]',
+    organizationMembers: 'organizations/[organizationId]/members',
   };
-  const entry = `export {default as db} from ${dbImport}; export * as store from '${path.join(root,'src/lib/buzz/store.ts').replaceAll('\\','/')}';` +
+  const entry = `export {default as db} from ${dbImport}; export * as store from '${path.join(root,'src/lib/buzz/store.ts').replaceAll('\\','/')}';
+    export { crumbs as crumbsClient, orgListener, drive } from "@/lib/crumbs/service.ts";
+    export * as upload from "@/app/api/chat-attachments/files/route.ts";
+    export * as download from "@/app/api/chat-attachments/files/[blobId]/view/route.ts";` +
     Object.entries(routePaths).map(([key, value]) => `export * as ${key} from '${path.join(root, 'src/app/api', value, 'route.ts').replaceAll('\\','/')}';`).join('\n');
   const outfile = path.join(scratch, 'routes.cjs');
   await esbuild.build({ absWorkingDir:root, stdin:{contents:entry,resolveDir:root,loader:'ts'}, bundle:true, platform:'node',format:'cjs',packages:'external',outfile,logLevel:'silent',

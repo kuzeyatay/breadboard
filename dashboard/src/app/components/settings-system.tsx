@@ -144,13 +144,13 @@ export default function SettingsSystem() {
           Changes save automatically for the next message or run. Maintenance prompts apply to this installation; other prompts apply to your account. Work already running keeps its instructions.
         </p>
         <span role="status" aria-live="polite" className="text-xs text-[var(--ink-muted)]">
-          {loading ? "Loading prompts…" : loadError ? "Prompts unavailable" : pending.some((item) => item.error || item.conflict || item.text.length > MAX_SYSTEM_PROMPT_LENGTH) ? "Some changes are not saved" : pending.length ? "Saving changes…" : "All changes saved"}
+          {loading ? "Loading prompts." : loadError ? "Prompts unavailable" : pending.some((item) => item.error || item.conflict || item.text.length > MAX_SYSTEM_PROMPT_LENGTH) ? "Some changes are not saved" : pending.length ? "Saving changes." : "All changes saved"}
         </span>
       </div>
       {loadError ? <div role="alert" className="text-sm text-[var(--ink)]">{loadError} <button type="button" className="underline" onClick={() => void load()}>Try again</button></div> : null}
       <label className="block text-sm text-[var(--ink-muted)]">
         <span className="sr-only">Search system prompts</span>
-        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search system prompts…"
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search system prompts."
           className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-[var(--ink)]" />
       </label>
       <div className="grid min-w-0 gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
@@ -183,7 +183,7 @@ export default function SettingsSystem() {
             className="min-h-64 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-mono text-sm leading-relaxed text-[var(--ink)] sm:min-h-80" />
           <div id="system-prompt-help" className="flex flex-wrap justify-between gap-2 text-xs text-[var(--ink-muted)]">
             <span>{draft.text.length.toLocaleString()} / {MAX_SYSTEM_PROMPT_LENGTH.toLocaleString()} characters</span>
-            <span>{draft.saving ? "Saving…" : dirty ? "Unsaved changes" : prompt.customized ? "Custom prompt · Applied" : "Using default"}</span>
+            <span>{draft.saving ? "Saving." : dirty ? "Unsaved changes" : prompt.customized ? "Custom prompt · Applied" : "Using default"}</span>
           </div>
           {draft.text.length > MAX_SYSTEM_PROMPT_LENGTH ? <p role="alert" className="text-sm text-[var(--ink)]">Shorten this prompt to save it.</p> : null}
           {draft.error ? <div role="alert" className="space-y-2 text-sm text-[var(--ink)]"><p>{draft.error}</p>

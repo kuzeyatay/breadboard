@@ -12,6 +12,7 @@ import { isBareProviderError } from "../provider-error.ts";
 import { leastPrivilegeDecision } from "./dispatch-core.ts";
 import { productSearchTurnEvent } from "../product-search/turn.ts";
 import db from "../db.ts";
+import { withSqliteWrite } from "../sqlite-concurrency.ts";
 import {
   persistAssistantProgress,
   readSavedAssistantProgress,
@@ -82,7 +83,7 @@ import {
   getActiveRuntimeRun,
   getRuntimeRun,
   parseRuntimeRunDispatch,
-  touchRuntimeRunHeartbeat,
+  queueRuntimeRunHeartbeat,
 } from "./run-store.ts";
 import {
   completeAssistantMessage,
@@ -252,6 +253,18 @@ function driveSessionEventPump(
   let runtime = getAgentRuntimeByKind(session.runtimeKind);
   const encoder = new TextEncoder();
   let runtimeSubscription = new AbortController();
+  let supervisionFailure: Error | undefined;
+  // Timer callbacks run outside the driver's try/catch. Transfer a poll error
+  // to the subscription, whose normal failure path owns the turn and its SSE.
+  const guardSessionPoll = (poll: () => void) => () => {
+    if (supervisionFailure) return;
+    try {
+      poll();
+    } catch (cause) {
+      supervisionFailure = new Error("Breadboard could not check this chat's session state. Please retry the turn.", { cause });
+      runtimeSubscription.abort(supervisionFailure);
+    }
+  };
 
   let assistantText = "";
   // Live drafts follow the user's Settings switch, read once per turn. Each
@@ -339,20 +352,22 @@ function driveSessionEventPump(
     if (saved.toolCalls.length || saved.progressNotes.length) sawTurnOutput = true;
   };
   const checkpointToolCalls = (now = Date.now()) => {
-    if (!toolCheckpointDirty || persisted || !streamRun || session.row.conversation_id === null) return;
+    if (!toolCheckpointDirty || toolCheckpointPending || persisted || !streamRun || session.row.conversation_id === null) return;
+    const run = streamRun;
+    const conversationId = session.row.conversation_id;
     toolCheckpointDirty = false;
+    toolCheckpointPending = true;
     lastToolCheckpointAt = now;
-    try {
-      if (getRuntimeRun(streamRun.id)?.status !== "active") return;
+    void withSqliteWrite(db, () => {
+      if (persisted || streamRun?.id !== run.id || getRuntimeRun(run.id)?.status !== "active") return;
       persistAssistantProgress({
-        conversationId: session.row.conversation_id,
-        clientMessageId: parseRuntimeRunDispatch(streamRun).clientMessageId ?? "",
+        conversationId,
+        clientMessageId: parseRuntimeRunDispatch(run).clientMessageId ?? "",
         toolCalls,
       });
-    } catch {
-      // A busy database gets another chance on the next supervisor tick.
+    }).catch(() => {
       toolCheckpointDirty = true;
-    }
+    }).finally(() => { toolCheckpointPending = false; });
   };
   let assistantMessageId = activeRunReference().messageId;
   let sawTurnOutput = false;
@@ -378,6 +393,7 @@ function driveSessionEventPump(
   // adoptSavedProgress), and the throttle for saving tool rows as they land.
   let savedProgressAdopted = false;
   let toolCheckpointDirty = false;
+  let toolCheckpointPending = false;
   let lastToolCheckpointAt = 0;
   // When the connection to the agent first broke during this turn, while the
   // pump is trying to attach again (see subscribeAcrossRebinds).
@@ -537,14 +553,14 @@ function driveSessionEventPump(
     // the orphan guard here, not while the runtime subscription itself is
     // still cold-starting.
     if (streamRun || dispatchDeadline !== null) return;
-    dispatchDeadline = setTimeout(() => {
+    dispatchDeadline = setTimeout(guardSessionPoll(() => {
       dispatchDeadline = null;
       streamRun ??= getActiveRuntimeRun(session.row.id);
       if (!streamRun) {
         abandonedBeforeDispatch = true;
         runtimeSubscription.abort();
       }
-    }, PRE_DISPATCH_STREAM_TIMEOUT_MS);
+    }), PRE_DISPATCH_STREAM_TIMEOUT_MS);
     dispatchDeadline.unref?.();
   };
 
@@ -650,7 +666,7 @@ function driveSessionEventPump(
     // out of endings — never emitting at all, or emitting and then going quiet
     // — and stamps the heartbeat that proves to every other process that this
     // run still has an owner.
-    const supervisor = setInterval(() => {
+    const supervisor = setInterval(guardSessionPoll(() => {
       const refreshed = persisted ? null : currentRuntimeIdentity(session.row.id);
       const active = activeRunReference();
       const submitted = active.submitted === true;
@@ -665,7 +681,7 @@ function driveSessionEventPump(
         now - lastHeartbeatWrittenAt >= RUN_HEARTBEAT_INTERVAL_MS
       ) {
         lastHeartbeatWrittenAt = now;
-        touchRuntimeRunHeartbeat(streamRun.id);
+        void queueRuntimeRunHeartbeat(streamRun.id);
       }
       // Tool rows are saved at most every few seconds: a long turn runs
       // hundreds of tools, and rewriting the whole list per tool is waste.
@@ -714,7 +730,7 @@ function driveSessionEventPump(
         },
       });
       runtimeSubscription.abort();
-    }, STREAM_SUPERVISOR_POLL_MS);
+    }), STREAM_SUPERVISOR_POLL_MS);
     const emitArtifactEvents = () => {
         if (!streamRun) return;
         for (const artifactEvent of listArtifactEventsAfter({
@@ -1187,6 +1203,7 @@ function driveSessionEventPump(
             markPumpConnected,
           );
         } catch (error) {
+          if (supervisionFailure) throw supervisionFailure;
           // An abort raised to hand over to the replacement is control flow,
           // not failure.
           if (!pendingRebind) {
@@ -1242,6 +1259,7 @@ function driveSessionEventPump(
               waitSignal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
             });
             // Stop, a supervisor timeout or a rebind landed during the wait.
+            if (supervisionFailure) throw supervisionFailure;
             if (silentStreamTimedOut || persisted) return;
             if (!pendingRebind) {
               // Its in-memory identity may not have survived a restart.
@@ -1256,6 +1274,7 @@ function driveSessionEventPump(
             }
           }
         }
+        if (supervisionFailure) throw supervisionFailure;
         if (!pendingRebind) return;
         session = pendingRebind;
         pendingRebind = null;
@@ -1284,6 +1303,7 @@ function driveSessionEventPump(
         emitArtifactEvents();
         emitAgentLaunchRequests();
         for await (const event of subscribeAcrossRebinds()) {
+          if (supervisionFailure) throw supervisionFailure;
           sawRuntimeEvent = true;
           lastRuntimeEventAt = Date.now();
           // A spent allowance is reported the same way for every provider, with
@@ -1629,13 +1649,17 @@ function driveSessionEventPump(
           if (
             session.row.conversation_id &&
             (event.type === "assistant.segment" ||
-              (event.type === "reasoning.status" && event.payload.detail)) &&
-            getRuntimeRun(streamRun.id)?.status === "active"
+              (event.type === "reasoning.status" && event.payload.detail))
           ) {
-            persistAssistantProgress({
-              conversationId: session.row.conversation_id,
-              clientMessageId: parseRuntimeRunDispatch(streamRun).clientMessageId ?? "",
-              ...(event.type === "reasoning.status" ? { reasoning } : { progressNotes: narrationSegments }),
+            const run = streamRun;
+            const conversationId = session.row.conversation_id;
+            await withSqliteWrite(db, () => {
+              if (getRuntimeRun(run.id)?.status !== "active") return;
+              persistAssistantProgress({
+                conversationId,
+                clientMessageId: parseRuntimeRunDispatch(run).clientMessageId ?? "",
+                ...(event.type === "reasoning.status" ? { reasoning } : { progressNotes: narrationSegments }),
+              });
             });
           }
           if (forwardEvent) emit(event);
@@ -1765,7 +1789,7 @@ function driveSessionEventPump(
       } finally {
         clearDispatchDeadline();
         clearInterval(supervisor);
-        if (abandonedBeforeDispatch || lostRunOwnership) {
+        if (abandonedBeforeDispatch || lostRunOwnership || (supervisionFailure && !streamRun)) {
           sink.close();
           return;
         }

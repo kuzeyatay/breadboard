@@ -140,8 +140,11 @@ test("old JSON vectors stay readable and are rewritten as float32 in the backgro
     .run("legacy", "fake-local", JSON.stringify([0.25, -0.5, 1]), 3, new Date().toISOString());
   ensureSemanticRetrievalSchema(database);
   assert.deepEqual([...storedVector("legacy", "fake-local", database)], [0.25, -0.5, 1]);
+  database.prepare("INSERT INTO semantic_embedding_cache(content_hash,model,vector_json,dimensions,created_at) VALUES('corrupt','fake-local','{',3,'')").run();
+  assert.equal(storedVector("corrupt", "fake-local", database), null);
   const result = await fillMissingEmbeddings({ provider: { model: "fake-local", embed: async () => [] }, budgetMs: 1_000, database });
   assert.equal(result.converted, 1);
+  assert.equal(database.prepare("SELECT 1 FROM semantic_embedding_cache WHERE content_hash='corrupt'").get(), undefined);
   const row = database.prepare("SELECT vector_json, vector_blob FROM semantic_embedding_cache WHERE content_hash = 'legacy'").get();
   assert.equal(row.vector_json, "");
   assert.equal(row.vector_blob.byteLength, 12, "three float32 values");

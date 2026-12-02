@@ -473,7 +473,7 @@ export async function executeRecallInstall({
     const changed = installedVersion(plan) !== RECALL_CLI_VERSION;
     if (changed) {
       working(
-        `Downloading the capture engine (${RECALL_CLI_PACKAGE}@${RECALL_CLI_VERSION})…`,
+        `Downloading the capture engine (${RECALL_CLI_PACKAGE}@${RECALL_CLI_VERSION}).`,
       );
       const result = await runNpm(plan, signal, timeoutMs, spawnImpl);
       if (result.logTail)

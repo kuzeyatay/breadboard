@@ -115,7 +115,7 @@ export default function FormsmithRequestForm({
             className="neu-inset flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--line-strong)] px-4 py-5 text-sm text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
           >
             <span aria-hidden className="text-lg text-[var(--botanical)]">＋</span>
-            {uploading ? "Uploading picture…" : "Choose a picture"}
+            {uploading ? "Uploading picture." : "Choose a picture"}
           </button>
         )}
         <input

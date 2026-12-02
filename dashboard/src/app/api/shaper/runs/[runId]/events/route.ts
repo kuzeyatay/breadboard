@@ -1,3 +1,4 @@
+import { pollRunEvents } from "@/lib/poll-run-events.ts";
 import { NextResponse } from "next/server";
 import { requireUserId, RouteError } from "@/lib/server-auth";
 import {
@@ -20,46 +21,10 @@ export async function GET(
     if (!(request.headers.get("accept") ?? "").includes("text/event-stream")) {
       return NextResponse.json({ ok: true, events: getFormsmithEventsSince(userId, runId, since) });
     }
-    const encoder = new TextEncoder();
-    let cursor = since;
-    let closed = false;
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const flush = (): boolean => {
-          for (const event of getFormsmithEventsSince(userId, runId, cursor)) {
-            controller.enqueue(encoder.encode(
-              `id: ${event.sequenceNumber}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-            ));
-            cursor = event.sequenceNumber;
-          }
-          return isFormsmithTerminal(userId, runId);
-        };
-        if (flush()) {
-          controller.close();
-          return;
-        }
-        const interval = setInterval(() => {
-          if (closed) return;
-          try {
-            const done = flush();
-            controller.enqueue(encoder.encode(": ping\n\n"));
-            if (done) {
-              clearInterval(interval);
-              controller.close();
-            }
-          } catch {
-            clearInterval(interval);
-            try { controller.close(); } catch { /* already closed */ }
-          }
-        }, 600);
-        request.signal.addEventListener("abort", () => {
-          closed = true;
-          clearInterval(interval);
-          try { controller.close(); } catch { /* already closed */ }
-        });
-      },
-      cancel() { closed = true; },
-    });
+    const stream = pollRunEvents(request.signal, since,
+      cursor => getFormsmithEventsSince(userId, runId, cursor),
+      () => isFormsmithTerminal(userId, runId),
+    );
     return new Response(stream, {
       headers: {
         "content-type": "text/event-stream",

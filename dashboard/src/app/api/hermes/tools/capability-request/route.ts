@@ -63,7 +63,9 @@ export async function POST(request: Request) {
       notifiable: conversation.temporary === 0 && !conversation.buzz_room_id &&
         (conversation.origin_label ?? "") !== "Voice",
     });
-    if (phase === "check" || verdict.status !== "grantable") return NextResponse.json(verdict);
+    if (verdict.status !== "grantable" || (phase === "check" && dispatch.teamApproval !== true)) {
+      return NextResponse.json(verdict);
+    }
     if (!decision) throw new ApiError(409, "capability_request_decision_missing", "This turn has no capability decision to widen.");
 
     const skill = escalationSkillFor(tool, args, openable);

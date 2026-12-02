@@ -164,7 +164,7 @@ export default function SavePromptDialog({
               disabled={saving || !title.trim() || !promptContent.trim()}
               className="neu-button-accent rounded-full border border-[var(--botanical-hover)] bg-[var(--botanical)] px-4 py-2 text-xs font-medium text-[var(--paper-raised)] transition hover:bg-[var(--botanical-hover)] disabled:cursor-not-allowed disabled:border-[var(--line)] disabled:bg-[var(--line)] disabled:text-[var(--ink-muted)]"
             >
-              {saving ? "Saving…" : "Save prompt"}
+              {saving ? "Saving." : "Save prompt"}
             </button>
           ) : null}
         </div>

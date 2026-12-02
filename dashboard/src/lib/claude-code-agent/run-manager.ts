@@ -11,6 +11,8 @@ import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
 import { managedPayloadTarget } from "../../../scripts/runtime-v2-bulk-paths.mjs";
 import { tierAllows, type AutonomyTier } from "../hermes/autonomy.ts";
 import { CLAUDE_CODE_AGENT_NAME } from "./identity.ts";
+import type { FileChange } from "../agent-edits/chat-edit-store.ts";
+import { isReviewableCodePath } from "../agent-edits/code-files.ts";
 
 export interface ClaudeCodeEvent {
   sequenceNumber: number;
@@ -38,7 +40,10 @@ interface RunState {
   answer: string;
   lastText: string;
   toolCount: number;
-  toolNames: Map<string, { tool: string; title: string }>;
+  toolNames: Map<string, { tool: string; title: string; finishCommand?: () => void }>;
+  recordChange?: (change: FileChange) => void;
+  beginCommand?: (command: string) => (() => void) | undefined;
+  workingDirectory?: string;
   startedAt: number;
   usage?: ChatTokenUsage;
   terminalResult?: ClaudeCodeTerminalResult;
@@ -121,6 +126,8 @@ function emit(run: RunState, type: string, payload: Record<string, unknown> = {}
 }
 
 function finish(run: RunState, result: ClaudeCodeTerminalResult): void {
+  for (const tool of run.toolNames.values()) tool.finishCommand?.();
+  run.toolNames.clear();
   if (run.terminalResult) return;
   run.terminalResult = result;
   run.cleanup();
@@ -153,19 +160,43 @@ export function ingestClaudeEvent(run: RunState, value: Record<string, unknown>)
       } else if (block.type === "tool_use") {
         const name = short(block.name, 120);
         const tool = name.startsWith("mcp__breadboard__") ? name.slice("mcp__breadboard__".length) : name;
-        run.toolNames.set(short(block.id, 200), { tool, title: toolTitle(name, (block.input ?? {}) as Record<string, unknown>) });
+        const input = (block.input ?? {}) as Record<string, unknown>;
+        const finishCommand = name === "Bash" && typeof input.command === "string" ? run.beginCommand?.(input.command) : undefined;
+        run.toolNames.set(short(block.id, 200), { tool, title: toolTitle(name, input), finishCommand });
         if (run.lastText) { emit(run, "reasoning.completed", { text: run.lastText }); run.lastText = ""; }
       }
     }
   } else if (value.type === "user") {
     for (const block of content) {
       if (block.type !== "tool_result") continue;
-      const known = run.toolNames.get(short(block.tool_use_id, 200)) ?? { tool: "tool", title: "" };
+      const callId = short(block.tool_use_id, 200);
+      const known = run.toolNames.get(callId);
+      run.toolNames.delete(callId);
+      known?.finishCommand?.();
+      const tool = known?.tool ?? "tool";
+      const receipt = value.tool_use_result as Record<string, unknown> | undefined;
+      if (run.recordChange && known && !block.is_error && (tool === "Write" || tool === "Edit") &&
+          receipt && typeof receipt.filePath === "string" && isReviewableCodePath(receipt.filePath) &&
+          short(receipt.filePath, 400) === known.title) {
+        const before = receipt.type === "create" ? null : receipt.originalFile;
+        let after = receipt.content;
+        if (tool === "Edit" && typeof before === "string" && typeof receipt.oldString === "string" &&
+            typeof receipt.newString === "string" && before.includes(receipt.oldString)) {
+          after = receipt.replaceAll ? before.split(receipt.oldString).join(receipt.newString)
+            : before.replace(receipt.oldString, () => receipt.newString as string);
+        }
+        if ((before === null || typeof before === "string") && typeof after === "string" &&
+            (before?.length ?? 0) <= 2_097_152 && after.length <= 2_097_152) {
+          const file = run.workingDirectory && path.isAbsolute(receipt.filePath)
+            ? path.relative(run.workingDirectory, receipt.filePath) : receipt.filePath;
+          run.recordChange({ path: file.replaceAll("\\", "/"), before, after });
+        }
+      }
       const summary = Array.isArray(block.content)
         ? (block.content as Array<Record<string, unknown>>).map((part) => short(part.text, 2_000)).join("\n")
         : short(block.content);
       run.toolCount += 1;
-      emit(run, "tool.completed", { ...known, summary: summary.slice(0, 2_000), status: block.is_error ? "failed" : "completed" });
+      emit(run, "tool.completed", { tool, title: known?.title ?? "", summary: summary.slice(0, 2_000), status: block.is_error ? "failed" : "completed" });
     }
   } else if (value.type === "result") {
     const usage = (value.usage ?? {}) as Record<string, unknown>;
@@ -193,6 +224,8 @@ export function userMessage(prompt: string, images: readonly string[]) {
 }
 
 export interface StartClaudeCodeRunInput {
+  recordChange?: RunState["recordChange"];
+  beginCommand?: RunState["beginCommand"];
   userId: number;
   task: string;
   prompt: string;
@@ -258,6 +291,7 @@ export function startRun(input: StartClaudeCodeRunInput): { runId: string; statu
   ];
   const runId = `ccrun_${randomUUID().replaceAll("-", "")}`;
   const run: RunState = {
+    workingDirectory: input.workingDirectory, recordChange: input.recordChange, beginCommand: input.beginCommand,
     runId, userId: input.userId, status: "running", sequence: 0, events: [], child: null, stderr: "",
     answer: "", lastText: "", toolCount: 0, toolNames: new Map(), startedAt: Date.now(),
     cleanup: () => fs.rmSync(configDirectory, { recursive: true, force: true }),

@@ -158,6 +158,7 @@ export async function runGardenInlineQuestion(input: {
       } else if (event.type === "sources") answer.sources = event.sources;
       else if (event.type === "usage") answer.usage = normalizeChatTokenUsage(event.usage) ?? undefined;
       else if (event.type === "verification") answer.verification = event.verification;
+      else if (event.type === "blocked") answer.content = event.message;
       else if (event.type === "error") throw new Error(event.error ?? "Could not answer this highlight.");
       publish();
     }

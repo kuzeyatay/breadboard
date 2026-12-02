@@ -126,17 +126,23 @@ export function invalidateSpotifyPlaybackEngine(userId: number, deviceId: string
   }
 }
 
+export function registeredSpotifyPlaybackEngine(userId: number) {
+  const registration = state.registrations.get(userId);
+  if (registration && Date.now() - registration.updatedAt <= DEVICE_FRESH_MS) {
+    return { ready: true, deviceId: registration.deviceId, status: "ready", error: null } as const;
+  }
+  if (registration) state.registrations.delete(userId);
+  return null;
+}
+
 export async function spotifyPlaybackEngineStatus(userId: number): Promise<{
   ready: boolean;
   deviceId: string | null;
   status: "ready" | "starting" | "unavailable";
   error: string | null;
 }> {
-  const registration = state.registrations.get(userId);
-  if (registration && Date.now() - registration.updatedAt <= DEVICE_FRESH_MS) {
-    return { ready: true, deviceId: registration.deviceId, status: "ready", error: null };
-  }
-  if (registration) state.registrations.delete(userId);
+  const registered = registeredSpotifyPlaybackEngine(userId);
+  if (registered) return registered;
   const runtime = await readSpotifyPlaybackRuntimeStatus(userId);
   return {
     ready: false,

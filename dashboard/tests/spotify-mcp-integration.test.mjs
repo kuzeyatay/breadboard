@@ -559,7 +559,7 @@ test("Spotify login lives in Connections and inline playback uses the managed en
   for (const action of ["pause", "resume", "previous", "next", "seek"]) {
     assert.match(playbackRoute, new RegExp(`action === "${action}"`));
   }
-  assert.match(player, /postAction\("resume"\)/);
+  assert.match(player, /managedPlaying \? "pause" : "resume"/);
   assert.match(player, /managedQueueLoaded/);
   assert.match(player, /applyManagedPlayback/);
   assert.match(player, /paletteFromCover/);
@@ -568,7 +568,7 @@ test("Spotify login lives in Connections and inline playback uses the managed en
   assert.match(playbackRoute, /spotifyCurrentPlaybackState/);
   assert.match(playbackRoute, /spotifyTargetDevice/);
   assert.match(playbackRoute, /activateSpotifyPhonePlayback/);
-  assert.match(playbackRoute, /playbackAfterChange/);
+  assert.match(playbackRoute, /ok: true, positionMs/);
   assert.match(playbackRoute, /spotifyQueueStep/);
   assert.match(playbackRoute, /body: \{ uris: step\.playbackUris \}/);
   assert.doesNotMatch(playbackRoute, /endpoint: `\/v1\/me\/player\/\$\{action\}`/);
@@ -599,8 +599,8 @@ test("Spotify login lives in Connections and inline playback uses the managed en
   assert.match(player, /setManagedQueueLoaded\(true\)/);
   assert.match(player, /window\.setTimeout\(\(\) => void load\(\), POLL_INTERVAL_MS\)/);
   assert.doesNotMatch(player, /setInterval\(\(\) => void load\(\), POLL_INTERVAL_MS\)/);
-  assert.match(player, /method: "POST"/);
-  assert.match(player, /method: "DELETE"/);
+  assert.match(player, /spotifyPlayerRequest\("engine", "POST"/);
+  assert.match(player, /spotifyPlayerRequest\("engine", "DELETE"/);
   assert.match(player, /ENGINE_VIEW_HEARTBEAT_MS/);
   assert.doesNotMatch(player, /spotify:\/\/|open\.spotify\.com|window\.open/);
 });

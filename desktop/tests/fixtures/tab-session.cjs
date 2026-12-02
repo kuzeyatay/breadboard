@@ -42,9 +42,10 @@ app.whenReady().then(async () => {
     return manager.tabs.stateFor(contents ?? manager.page(window));
   };
   const sender = (window) => {
-    const id = state(window).activeId;
-    return webContents.getAllWebContents().find(contents =>
-      manager.tabs.stateFor(contents).selfId === id && manager.tabs.windowFor(contents) === window && !contents.getURL().startsWith("file:"));
+    const host = manager.tabs.hosts.get(window.id);
+    // Shared browser chrome also reports the selected logical id. Only the
+    // selected page's own trusted contents can request an in-place replacement.
+    return host.tabs.find(tab => tab.id === host.activeId).contents;
   };
   const command = (window, value) => manager.tabs.handleCommand(sender(window), value);
   const highlight = (window, id) => {

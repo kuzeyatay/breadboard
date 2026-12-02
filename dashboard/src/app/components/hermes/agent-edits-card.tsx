@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { ExternalAgentEdits } from "@/lib/conversations/external-agent-runs.ts";
+import { isReviewableCodePath, type ReviewFile } from "@/lib/agent-edits/code-files.ts";
 
 /**
  * What a coding agent changed, and the way back. The file list and diffs are
@@ -9,16 +10,8 @@ import type { ExternalAgentEdits } from "@/lib/conversations/external-agent-runs
  * as long as the message exists.
  */
 
-interface EditedFile {
-  path: string;
-  status: "added" | "modified" | "deleted";
-  additions: number;
-  deletions: number;
-  binary: boolean;
-}
-
 interface EditsSummary {
-  files: EditedFile[];
+  files: ReviewFile[];
   filesChanged: number;
   additions: number;
   deletions: number;
@@ -58,24 +51,18 @@ function PatchView({ patch }: { patch: string }) {
   );
 }
 
-export default function AgentEditsCard({
-  gardenSlug,
-  edits,
-  agentName,
-}: {
+interface SnapshotProps {
   gardenSlug: string;
   edits: ExternalAgentEdits;
   agentName: string;
-}) {
-  const [summary, setSummary] = useState<EditsSummary | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [patches, setPatches] = useState<Record<string, string>>({});
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const [undoing, setUndoing] = useState(false);
-  const [undone, setUndone] = useState<{ restored: number; skipped: string[] } | null>(null);
-  const [error, setError] = useState("");
+}
 
+export default function AgentEditsCard(props: SnapshotProps) {
+  return <SnapshotReview key={JSON.stringify([props.gardenSlug, props.edits.before, props.edits.after])} {...props} />;
+}
+
+function SnapshotReview({ gardenSlug, edits, agentName }: SnapshotProps) {
+  const [summary, setSummary] = useState<EditsSummary | null>(null);
   const query = `gardenSlug=${encodeURIComponent(gardenSlug)}&before=${edits.before}&after=${edits.after}`;
 
   const loadSummary = useCallback(async () => {
@@ -103,55 +90,85 @@ export default function AgentEditsCard({
     };
   }, [loadSummary]);
 
-  async function openPatch(filePath: string) {
-    setOpenFile((current) => (current === filePath ? null : filePath));
-    if (patches[filePath]) return;
-    try {
-      const response = await fetch(`/api/agent-edits?${query}&path=${encodeURIComponent(filePath)}`);
-      const data = (await response.json().catch(() => ({}))) as {
-        patch?: string;
-        error?: string;
-      };
-      if (!response.ok || typeof data.patch !== "string") {
-        throw new Error(data.error ?? "That diff could not be read.");
-      }
-      setPatches((current) => ({ ...current, [filePath]: data.patch as string }));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That diff could not be read.");
+  async function readPatch(file: ReviewFile) {
+    const filePath = file.path;
+    const response = await fetch(`/api/agent-edits?${query}&path=${encodeURIComponent(filePath)}`);
+    const data = (await response.json().catch(() => ({}))) as {
+      patch?: string;
+      error?: string;
+    };
+    if (!response.ok || typeof data.patch !== "string") {
+      throw new Error(data.error ?? "That diff could not be read.");
     }
+    return data.patch;
   }
 
   async function undo() {
-    if (undoing) return;
-    setUndoing(true);
-    setError("");
-    try {
-      const response = await fetch("/api/agent-edits", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "undo", gardenSlug, ...edits }),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        restored?: string[];
-        skipped?: string[];
-        error?: string;
-      };
-      if (!response.ok || !Array.isArray(data.restored)) {
-        throw new Error(data.error ?? "These changes could not be reverted.");
-      }
-      setUndone({ restored: data.restored.length, skipped: data.skipped ?? [] });
-      setSummary(await loadSummary().catch(() => summary!));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "These changes could not be reverted.");
-    } finally {
-      setUndoing(false);
+    const response = await fetch("/api/agent-edits", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "undo", gardenSlug, ...edits }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      restored?: string[];
+      skipped?: string[];
+      error?: string;
+    };
+    if (!response.ok || !Array.isArray(data.restored)) {
+      throw new Error(data.error ?? "These changes could not be reverted.");
     }
+    return { restored: data.restored.length, skipped: data.skipped ?? [] };
   }
 
-  if (!summary || summary.filesChanged === 0) return null;
+  return summary?.files.some(file => isReviewableCodePath(file.path)) ? (
+    <EditReviewCard key={query} files={summary.files} readPatch={readPatch} undoChanges={undo} agentName={agentName} />
+  ) : null;
+}
 
-  const visible = expanded ? summary.files : summary.files.slice(0, COLLAPSED_FILE_COUNT);
-  const hidden = summary.files.length - visible.length;
+export function EditReviewCard<T extends ReviewFile & { id?: number }>({
+  files, readPatch, undoChanges, agentName, replyCode = false,
+}: {
+  files: T[];
+  readPatch: (file: T) => string | Promise<string>;
+  undoChanges?: () => Promise<{ restored: number; skipped: string[] }>;
+  agentName?: string;
+  replyCode?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [patches, setPatches] = useState<Record<string, string>>({});
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [undone, setUndone] = useState<{ restored: number; skipped: string[] } | null>(null);
+  const [error, setError] = useState("");
+  async function openPatch(file: T, key: string) {
+    setOpenFile(current => current === key ? null : key);
+    if (Object.hasOwn(patches, key)) return;
+    setError("");
+    try {
+      const patch = await readPatch(file);
+      setPatches(current => ({ ...current, [key]: patch }));
+    } catch (cause) {
+      setOpenFile(null);
+      setError(cause instanceof Error ? cause.message : "That diff could not be read.");
+    }
+  }
+  async function undo() {
+    if (!undoChanges || undoing) return;
+    setUndoing(true);
+    setError("");
+    try { setUndone(await undoChanges()); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "These changes could not be reverted."); }
+    finally { setUndoing(false); }
+  }
+  if (!files.length) return null;
+  const knownCounts = files.every(file => file.additions >= 0 && file.deletions >= 0);
+  const additions = files.reduce((total, file) => total + file.additions, 0);
+  const deletions = files.reduce((total, file) => total + file.deletions, 0);
+  const fileCount = new Set(files.map(file => file.path)).size;
+
+  const visible = expanded ? files : files.slice(0, COLLAPSED_FILE_COUNT);
+  const hidden = files.length - visible.length;
 
   return (
     <section className="bb-agent-run-card mt-[13px] space-y-[8px] p-[21px] text-[13px]">
@@ -159,22 +176,21 @@ export default function AgentEditsCard({
           about it. The label already says "files", so no icon repeats it. */}
       <header className="flex flex-wrap items-center gap-x-[8px] gap-y-[5px]">
         <p className="bb-agent-run-title min-w-0">
-          {undone ? "Reverted" : "Edited"} {countLabel(summary.filesChanged)}{" "}
-          {summary.filesChanged === 1 ? "file" : "files"}
-          <span className="ml-[8px] font-normal tabular-nums">
-            <span className="text-[var(--botanical)]">+{countLabel(summary.additions)}</span>{" "}
-            <span className="text-[var(--danger)]">-{countLabel(summary.deletions)}</span>
-          </span>
+          {replyCode ? "Code in this reply" : `${undone && !undone.skipped.length ? "Reverted" : "Edited"} ${countLabel(fileCount)} ${fileCount === 1 ? "file" : "files"}`}
+          {knownCounts && !replyCode ? <span className="ml-[8px] font-normal tabular-nums">
+            <span className="text-[var(--botanical)]">+{countLabel(additions)}</span>{" "}
+            <span className="text-[var(--danger)]">-{countLabel(deletions)}</span>
+          </span> : null}
         </p>
         <div className="ml-auto flex items-center gap-[5px]">
-          {!undone ? (
+          {undoChanges && !undone ? (
             <button
               type="button"
               onClick={undo}
               disabled={undoing}
               className="bb-agent-run-action"
             >
-              {undoing ? "Reverting…" : "Undo"}
+              {undoing ? "Reverting." : "Undo"}
             </button>
           ) : null}
           <button
@@ -194,19 +210,21 @@ export default function AgentEditsCard({
       <ul className="space-y-1">
         {visible.map((file) => {
           const { directory, name } = splitPath(file.path);
-          const open = openFile === file.path;
+          const key = String(file.id ?? file.path);
+          const open = openFile === key;
           return (
-            <li key={file.path}>
+            <li key={key}>
               <button
                 type="button"
-                onClick={() => openPatch(file.path)}
+                disabled={file.binary}
+                onClick={() => openPatch(file, key)}
                 aria-expanded={open}
                 className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-[var(--paper-strong)]"
               >
                 <span className="min-w-0 flex-1 truncate">
                   <span className="text-[var(--ink-muted)]">{directory}</span>
                   <span className="font-medium text-[var(--ink-heading)]">{name}</span>
-                  {file.status !== "modified" ? (
+                  {!replyCode && file.status !== "modified" ? (
                     <span className="ml-[8px] text-[11px] text-[var(--ink-muted)]">
                       {file.status}
                     </span>
@@ -215,27 +233,27 @@ export default function AgentEditsCard({
                 <span className="shrink-0 tabular-nums">
                   {file.binary ? (
                     <span className="text-[var(--ink-muted)]">binary</span>
-                  ) : (
+                  ) : !replyCode && file.additions >= 0 ? (
                     <>
                       <span className="text-[var(--botanical)]">+{countLabel(file.additions)}</span>{" "}
                       <span className="text-[var(--danger)]">-{countLabel(file.deletions)}</span>
                     </>
-                  )}
+                  ) : null}
                 </span>
               </button>
               {(open || reviewing) && !file.binary ? (
-                patches[file.path] ? (
-                  <PatchView patch={patches[file.path]} />
+                Object.hasOwn(patches, key) ? (
+                  <PatchView patch={patches[key] || "(Empty diff)"} />
                 ) : reviewing && !open ? (
                   <button
                     type="button"
-                    onClick={() => openPatch(file.path)}
+                    onClick={() => openPatch(file, key)}
                     className="bb-agent-run-label px-1 underline-offset-2 hover:underline"
                   >
-                    Show diff
+                    {replyCode ? "Show code" : "Show diff"}
                   </button>
                 ) : (
-                  <p className="bb-agent-run-label px-1">Loading diff…</p>
+                  <p className="bb-agent-run-label px-1">Loading diff.</p>
                 )
               ) : null}
             </li>

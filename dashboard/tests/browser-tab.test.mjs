@@ -179,7 +179,7 @@ test("browser home provides live dock data, search suggestions, and editable sho
   // The widget reads the engine's state through the browser Spotify route, which starts it server-side.
   assert.match(widgets, /\/api\/browser\/spotify/);
   assert.match(widgets, /const \[initializing, setInitializing\] = useState\(true\)/);
-  assert.match(widgets, /initializing \? "Loading Spotify…"/);
+  assert.match(widgets, /initializing \? "Loading Spotify\."/);
   assert.match(widgets, /data-loading=\{initializing\}/);
   assert.match(spotifyRoute, /spotifyPlaybackEngineStatus/);
   assert.match(spotifyRoute, /endpoint: "\/v1\/me\/player"/);

@@ -49,6 +49,7 @@ import {
 import type { BuzzMember, BuzzMessage } from "../types.ts";
 import type { RoomAttachment } from "../use-room.ts";
 import { CommandHub } from "@/app/components/hermes/command-hub";
+import { mentionedHandles } from "@/lib/bots/mentions";
 
 /** A file picked here: stored on this machine first, then sent with the message. */
 type PickedFile = { key: string; name: string; size: number } & (
@@ -84,12 +85,14 @@ export function Composer({
   roomId,
   threadId,
   messages,
+  maxLength = 12000,
+  direct = false,
 }: {
-  members: BuzzMember[];
+  members: (Pick<BuzzMember, "kind" | "displayName" | "handle" | "respondTo"> & { id: string | number })[];
   placeholder: string;
   disabled?: boolean;
   autoFocus?: boolean;
-  onSend: (body: string, attachments?: RoomAttachment[]) => boolean | void;
+  onSend: (body: string, attachments?: RoomAttachment[]) => boolean | void | Promise<boolean>;
   /**
    * Shows the attach button. `"linked"` is a room of an organization on
    * Crumbs: its files reach members on other machines through the sender's
@@ -100,6 +103,8 @@ export function Composer({
   roomId?: string;
   threadId?: number;
   messages?: BuzzMessage[];
+  maxLength?: number;
+  direct?: boolean;
 }) {
   const { isDark } = useTheme();
   const [value, setValue] = useState("");
@@ -186,11 +191,15 @@ export function Composer({
    * open the message. A message that names no one asks the room's Bread (or its
    * first agent), the agent that would otherwise not be asked at all.
    */
-  const insertCapability = (token: string) => {
-    const lead = /^(?:@[\w.-]+\s+)*/.exec(value)?.[0] ?? "";
+  const insertCapability = (token: string, replaceDraft = false) => {
+    const lead = /^(?:@[\p{L}\p{M}\p{N}_.-]+\s+)*/u.exec(value)?.[0] ?? "";
     const agent = members.find(member => member.kind === "agent" && member.handle.toLowerCase() === "bread") ?? members.find(member => member.kind === "agent");
-    const mentions = lead || (agent ? `@${agent.handle} ` : "");
-    const next = `${mentions}${token} ${value.slice(lead.length).replace(/^\s+/, "")}`;
+    const defaultMention = agent ? `@${agent.handle} ` : "";
+    const handles = members.filter(member => member.kind === "agent").map(member => member.handle);
+    const mentions = direct
+      ? lead + (mentionedHandles(replaceDraft ? lead : value, handles).length ? "" : defaultMention)
+      : lead || defaultMention;
+    const next = replaceDraft ? mentions + token : `${mentions}${token} ${value.slice(lead.length).replace(/^\s+/, "")}`;
     changeValue(next);
     requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(next.length, next.length); });
   };
@@ -217,13 +226,13 @@ export function Composer({
   }, [value]);
 
   const readMentionQuery = (text: string, caret: number) => {
-    const match = /(?:^|\s)@([a-z0-9-]*)$/i.exec(text.slice(0, caret));
+    const match = /(?:^|\s)@([\p{L}\p{M}\p{N}.-]*)$/u.exec(text.slice(0, caret));
     setMentionQuery(match ? match[1] : null);
   };
 
   const applyMention = (handle: string) => {
     const element = inputRef.current;
-    const open = /(^|\s)@[a-z0-9-]*$/i;
+    const open = /(^|\s)@[\p{L}\p{M}\p{N}.-]*$/u;
     // The caret is stale when the list was opened from the @ button while the
     // editor was not focused, so look for the open "@" at the caret, then at
     // the end of the draft, and otherwise add the mention at the end.
@@ -241,7 +250,7 @@ export function Composer({
   };
 
   const completion=useSentenceCompletion({conversationKey:cardScope,value,onChange:changeValue,roomId,threadId,
-    enabled:Boolean(roomId) && personalize && !disabled && mentionQuery===null,personalize});
+    enabled:Boolean(roomId || direct) && personalize && !disabled && mentionQuery===null,personalize: Boolean(roomId) && personalize});
   const insertAt = () => {
     const next = `${value}${/\s$/.test(value) || value === "" ? "" : " "}@`;
     changeValue(next);
@@ -317,10 +326,14 @@ export function Composer({
     });
   };
 
-  const submit = () => {
+  const submitting = useRef(false);
+  const submit = async () => {
     const text = value.trim();
-    if ((text === "" && !ready.length) || disabled || uploading) return;
-    if (onSend(text, ready.length ? ready : undefined) === false) return;
+    if ((text === "" && !ready.length) || disabled || uploading || submitting.current) return;
+    submitting.current = true;
+    try {
+      if (await onSend(text, ready.length ? ready : undefined) === false) return;
+    } finally { submitting.current = false; }
     changeValue("");
     setPicked([]);
     if (driveNotice === "connected") setDriveNotice(null);
@@ -410,7 +423,7 @@ export function Composer({
             autoFocus={autoFocus}
             placeholder={placeholder}
             aria-label={placeholder}
-            maxLength={12000}
+            maxLength={maxLength}
             aria-describedby={completion.text ? completion.descriptionId : undefined}
             aria-keyshortcuts={completion.text ? "Tab Escape Alt+I" : undefined}
             onFocus={event=>completion.onFocus(event.currentTarget)}
@@ -540,7 +553,17 @@ export function Composer({
               <CommandHub
                 open={capabilitiesOpen}
                 onOpenChange={setCapabilitiesOpen}
-                onSelect={item => { setCapabilitiesOpen(false); if (item.kind === "prompt") { changeValue(item.content ?? ""); inputRef.current?.focus(); return; } insertCapability(`/${item.token}`); }}
+                onSelect={item => {
+                  setCapabilitiesOpen(false);
+                  if (item.kind !== "prompt") { insertCapability(`/${item.token}`); return; }
+                  const prompt = item.content ?? "";
+                  if (direct && prompt && !mentionedHandles(prompt, members.filter(m => m.kind === "agent").map(m => m.handle)).length) {
+                    insertCapability(prompt, true);
+                  } else {
+                    changeValue(prompt);
+                    inputRef.current?.focus();
+                  }
+                }}
                 onSelectReference={token => { setCapabilitiesOpen(false); insertCapability(`/${token}`); }}
                 disabled={disabled}
                 compact

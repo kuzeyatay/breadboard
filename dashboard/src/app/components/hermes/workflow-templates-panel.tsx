@@ -265,7 +265,7 @@ export default function WorkflowTemplatesPanel({ onRunWorkflow, onNavigate, disa
           <input
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder="Search your workflows…"
+            placeholder="Search your workflows."
             className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)]"
           />
           {input ? (
@@ -289,7 +289,7 @@ export default function WorkflowTemplatesPanel({ onRunWorkflow, onNavigate, disa
         />
       ) : null}
 
-      {loading ? <div className="py-4 text-center text-xs text-[var(--ink-muted)]">Loading your workflows…</div> : null}
+      {loading ? <div className="py-4 text-center text-xs text-[var(--ink-muted)]">Loading your workflows.</div> : null}
 
       {!loading && !error && visibleItems.length ? (
         <div className="space-y-2">

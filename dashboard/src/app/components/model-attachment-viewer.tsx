@@ -32,7 +32,7 @@ const ModelViewer = dynamic(() => import("@/app/components/cad/model-viewer"), {
   ssr: false,
   loading: () => (
     <p className="flex h-full items-center justify-center text-sm text-[var(--ink-muted)]">
-      Loading the 3D viewer…
+      Loading the 3D viewer.
     </p>
   ),
 });

@@ -113,7 +113,7 @@ const stubs = {
   "@/lib/server-auth": "export async function requireUserId() { return 7; }",
   "@/lib/hermes/route-helpers.ts": "export * from '../hermes/route-core.ts';",
   "../hermes/route-core.ts": helpers,
-  "@/lib/spotify/playback-engine.ts": "export {getEngine as spotifyPlaybackEngineStatus} from 'test-fixture';",
+  "@/lib/spotify/playback-engine.ts": "import {engine} from 'test-fixture'; export const registeredSpotifyPlaybackEngine=()=>engine?.ready ? engine : null; export {getEngine as spotifyPlaybackEngineStatus} from 'test-fixture';",
   "./playback-engine.ts": "import {engine} from 'test-fixture'; export async function spotifyPlaybackEngineStatus() { return engine; } export {invalidateEngine as invalidateSpotifyPlaybackEngine} from 'test-fixture';",
   "./runtime-service.ts": "export {reconnectEngine as reconnectSpotifyPlaybackRuntime} from 'test-fixture';",
   "@/lib/spotify/runtime-service.ts": "export {controlLocal as controlSpotifyPlaybackRuntime} from 'test-fixture';",
@@ -163,6 +163,25 @@ const seek = positionMs => dock.POST(new Request("http://localhost/api/browser/s
 const control = body => dock.POST(new Request("http://localhost/api/browser/spotify", {
   method: "POST", body: JSON.stringify(body),
 }));
+
+test("scrubbing the visible remote song dispatches while a status read is pending", async () => {
+  const phone = phonePlayback();
+  dock.reset(phone);
+  await dock.spotifyCurrentPlaybackState(7);
+  const gate = Promise.withResolvers();
+  dock.delayStatus(gate.promise);
+  const reading = dock.spotifyCurrentPlaybackState(7);
+  const seeking = control({ action: "seek", positionMs: 12000, trackUri: phone.item.uri });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(dock.requests.some(r => r.endpoint.endsWith("/seek") && r.query.device_id === phone.device.id));
+    assert.equal((await seeking).status, 200);
+  } finally { gate.resolve(); await reading; }
+  dock.delayStatus(null);
+  const wrongTrack = await control({action:"seek", positionMs:1000, trackUri:"spotify:track:othertrack0123456789"});
+  assert.equal(wrongTrack.status, 409);
+  assert.equal(dock.requests.filter(r=>r.endpoint.endsWith("/seek")).length,1);
+});
 
 test("device discovery lists phones, TVs and computers without changing playback", async () => {
   dock.reset(phonePlayback());
@@ -230,7 +249,7 @@ test("resume and new music stay on the selected remote device while the local pl
     assert.equal(dock.requests[0].endpoint, "/v1/me/player/play");
     assert.equal(dock.requests[0].query.device_id, "phone-123");
     assert.equal(dock.reconnects.length, 0);
-    if (action.action === "resume") assert.equal(dock.engineReads.length, 0);
+    assert.equal(dock.engineReads.length, 0, "starting music on a remote device bypasses local runtime health checks");
   }
 });
 

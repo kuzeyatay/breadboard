@@ -29,14 +29,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ agen
     let closed = false;
     let inFlight = false;
     let interval: ReturnType<typeof setInterval> | null = null;
+    let onAbort: (() => void) | undefined;
+    const release = () => {
+      closed = true;
+      if (interval) clearInterval(interval);
+      if (onAbort) request.signal.removeEventListener("abort", onAbort);
+      interval = null;
+    };
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const close = () => {
           if (closed) return;
-          closed = true;
-          if (interval) clearInterval(interval);
-          interval = null;
+          release();
           try {
             controller.close();
           } catch {
@@ -44,10 +49,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ agen
           }
         };
         const flush = async () => {
-          if (closed || inFlight) return;
+          if (closed || inFlight || (controller.desiredSize ?? 0) <= 0) return;
           inFlight = true;
           try {
             const view = await readRunView(userId, agentId, runId, cursor);
+            if (closed) return;
             for (const event of view.events) {
               if (closed) return;
               controller.enqueue(
@@ -69,19 +75,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ agen
           }
         };
 
+        if (request.signal.aborted) { close(); return; }
+        onAbort = close;
+        request.signal.addEventListener("abort", close, { once: true });
         void flush().then(() => {
           if (!closed) interval = setInterval(() => void flush(), 600);
         });
 
-        request.signal.addEventListener("abort", () => {
-          close();
-        }, { once: true });
       },
-      cancel() {
-        closed = true;
-        if (interval) clearInterval(interval);
-        interval = null;
-      },
+      cancel: release,
     });
 
     return new Response(stream, {

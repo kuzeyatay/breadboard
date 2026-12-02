@@ -13,8 +13,10 @@
 // so this is the difference between a 20-second and a 2-second second run.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import net from "node:net";
 import {
   currentProject,
@@ -25,7 +27,7 @@ import {
 } from "./client.ts";
 import { readConfig } from "./config.ts";
 import { resolveLauncher } from "./runtime.ts";
-import { configRoot, dataRoot, workspaceRoot } from "./state-paths.ts";
+import { configRoot, dataRoot, plainOpensciencePath, workspaceRoot } from "./state-paths.ts";
 import { ensureWorkspace } from "./setup.ts";
 
 export interface OpenscienceService {
@@ -49,6 +51,24 @@ const runtimeGlobal = globalThis as typeof globalThis & {
 
 const READY_TIMEOUT_MS = 180_000;
 const READY_POLL_MS = 500;
+
+/** Leave space for the pinned CLI's atomic session record, PID and UUID. */
+const SESSION_TEMP_SUFFIX_LENGTH = "/storage/session/".length + 44 + 1 + 30 + ".json.4294967295.".length + 36 + ".tmp".length;
+
+export function openscienceCliDataDirectory(directory: string): string {
+  if (process.platform !== "win32" || directory.length + SESSION_TEMP_SUFFIX_LENGTH < 260) return directory;
+  // The CLI rejects extended-length paths. Windows' short name addresses
+  // the existing directory, including profiles and sessions written earlier.
+  const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");
+  const getShortPath = koffi.load("kernel32.dll").func("__stdcall", "GetShortPathNameW", "uint32", ["str16", "void *", "uint32"]);
+  const buffer = Buffer.alloc(32_768 * 2);
+  const length: number = getShortPath(directory, buffer, buffer.length / 2);
+  if (length > 0 && length < buffer.length / 2) {
+    const alias = plainOpensciencePath(buffer.toString("utf16le", 0, length * 2));
+    if (alias.length + SESSION_TEMP_SUFFIX_LENGTH < 260) return alias;
+  }
+  throw new Error("OpenScience cannot save sessions under this Windows profile. Choose a shorter Breadboard data directory.");
+}
 
 function preparedConfiguration(): { fingerprint: string; models: string[] } {
   const config = readConfig();
@@ -165,7 +185,7 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
     env: {
       ...process.env,
       OPENSCIENCE_CONFIG_DIR: configRoot(),
-      OPENSCIENCE_DATA_DIR: dataRoot(),
+      OPENSCIENCE_DATA_DIR: openscienceCliDataDirectory(dataRoot()),
       OPENSCIENCE_DISABLE_AUTOUPDATE: "1",
       NO_COLOR: "1",
     },
@@ -179,6 +199,7 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", collect);
   child.stderr?.on("data", collect);
+  child.on("error", error => collect(error.message));
   child.on("exit", () => {
     if (runtimeGlobal.__breadboardOpenscienceService?.child === child) {
       runtimeGlobal.__breadboardOpenscienceService = null;
@@ -187,6 +208,7 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
 
   const connection: Connection = { baseUrl: `http://127.0.0.1:${port}` };
   try {
+    await once(child, "spawn");
     await waitForReady(connection, child, () => log);
     const projectId = await ensureTrust(connection);
     const state: ServiceState = {

@@ -1,6 +1,7 @@
 import type { RecommendationEvidence } from './types.ts';
 import { cleanRecommendationText as text } from './types.ts';
 import { matchesEventTopic, topicWords } from './planning-context.ts';
+import { BROWSER_TITLE_SUFFIX, SEARCH_TITLE_SUFFIX } from './web-search.ts';
 
 export function recallTopicQuery(title: string): string {
   return topicWords(title).slice(0,4).join(' ');
@@ -34,15 +35,14 @@ export function recallRecommendationEvidence(hits: readonly RecallFrame[], calen
 export function webRecallEvidence(hits: readonly RecallFrame[], visitedTitles: readonly string[]): RecommendationEvidence[] {
   const known = new Set(visitedTitles.map(title => title.trim().toLowerCase()));
   const browserApp = /^(?:google chrome|chrome|chromium|microsoft edge|msedge|mozilla firefox|firefox|safari|brave(?: browser)?|vivaldi|opera|arc)(?:\.exe)?$/i;
-  const browserSuffix = /\s+[-–—|]\s+(?:Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Safari|Vivaldi|Opera|Breadboard)$/i;
   const pages = hits.flatMap(hit => {
     const window = hit.window?.trim() ?? '';
     if (!window || /^Private\s+—|\b(?:inprivate|incognito|private browsing)\b/i.test(window)) return [];
-    const page = window.replace(browserSuffix, '').trim();
+    const page = window.replace(BROWSER_TITLE_SUFFIX, '').trim();
     const app = hit.app?.trim() ?? '';
     const breadboardVisit = /\b(?:breadboard|electron)\b/i.test(app) && known.has(page.toLowerCase());
     if (!browserApp.test(app) && !breadboardVisit) return [];
-    const title = page.replace(/\s+-\s+(?:Google Search|Bing)$/i, '').trim();
+    const title = page.replace(SEARCH_TITLE_SUFFIX, '').trim();
     if (!title || /^(?:new tab|home|settings|downloads|history|about:blank)$/i.test(title)) return [];
     return [{ ...hit, window: title }];
   });

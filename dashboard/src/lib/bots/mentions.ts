@@ -33,7 +33,7 @@ export function botHandle(name: string): string {
 // Fenced code, inline code, and links (with or without a scheme).
 const QUOTED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\bhttps?:\/\/\S+|\bwww\.\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi;
 // "@" not glued to a word, address, or path before it.
-const MENTION = /(?<![\p{L}\p{N}_.@/\\+-])@([\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?)/giu;
+const MENTION = /(?<![\p{L}\p{N}_.@/\\+-])@([\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?)(?![\p{L}\p{M}\p{N}-]|\.[\p{L}\p{N}])/giu;
 
 /** Handles from `known` that `text` @mentions, in order of first mention, each once. */
 export function mentionedHandles(text: string, known: Iterable<string>): string[] {

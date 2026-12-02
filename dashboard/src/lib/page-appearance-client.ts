@@ -30,6 +30,10 @@ function endpoint(ownerKey: string, page: AppearancePage): string {
   return `/api/profile/page-appearance?${new URLSearchParams({ ownerKey, page })}`;
 }
 
+function sameBackground(a: SavedBackground, b: SavedBackground): boolean {
+  return a.background === b.background && a.nextChangeAt === b.nextChangeAt && a.rain === b.rain;
+}
+
 function changed() {
   window.dispatchEvent(new Event(PAGE_APPEARANCE_CHANGE_EVENT));
 }
@@ -63,13 +67,13 @@ export function hydratePageAppearance(ownerKey: string, page: AppearancePage): P
     if (!preferences || typeof preferences !== "object") throw new Error("Invalid appearance response.");
     for (const theme of ["light", "dark"] as const) {
       const original = savedBackground(before, theme);
-      const untouched = () => !state.touched.has(theme) && JSON.stringify(savedBackground(readPageAppearance(window.localStorage, ownerKey, page), theme)) === JSON.stringify(original);
+      const untouched = () => !state.touched.has(theme) && sameBackground(savedBackground(readPageAppearance(window.localStorage, ownerKey, page), theme), original);
       if (!untouched()) continue;
       let value = parseSavedBackground(preferences[theme]);
       if (!value && (original.background !== "none" || original.nextChangeAt !== null || original.rain)) {
         value = await persist(ownerKey, page, theme, original, true);
       }
-      if (!value || !untouched()) continue;
+      if (!value || sameBackground(value, original) || !untouched()) continue;
       const next = readPageAppearance(window.localStorage, ownerKey, page);
       restoreBackground(next, theme, value);
       window.localStorage.setItem(pageAppearanceKey(ownerKey, page), JSON.stringify(next));

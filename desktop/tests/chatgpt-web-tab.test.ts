@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as http from "node:http";
+import { EventEmitter } from "node:events";
 import type { AddressInfo } from "node:net";
 import {
   chatgptWebBootstrapUrl,
@@ -91,6 +92,26 @@ test("a tab request may ask for an idle lane's page to be closed", () => {
   assert.equal(isChatgptWebTabRequest({ foreground: false, close: "yes" }), false);
 });
 
+test("re-attaching browser notifications registers each page IPC handler once", async () => {
+  const { BrowserNotifications } = await import("../src/main/browser-notifications");
+  const notifications = new BrowserNotifications({} as never, () => undefined, () => false, () => {}, () => {});
+  const channels = new Set<string>();
+  const ipc = Object.assign(new EventEmitter(), { handle(channel: string) {
+    assert.ok(!channels.has(channel), `duplicate IPC handler: ${channel}`);
+    channels.add(channel);
+  } });
+  let destroyed = false;
+  const page = Object.assign(new EventEmitter(), { ipc, isDestroyed: () => destroyed });
+  notifications.attach(page as never);
+  notifications.attach(page as never);
+  assert.ok(channels.size > 0);
+  assert.equal(page.listenerCount("destroyed"), 1);
+  destroyed = true;
+  page.emit("destroyed");
+  notifications.attach(page as never);
+  assert.equal(page.listenerCount("destroyed"), 0);
+});
+
 test("the ChatGPT page's lent microphone is audio-only, chatgpt.com-only and taken back", async () => {
   const { BrowserNotifications } = await import("../src/main/browser-notifications");
   const preferences = { mediaPermission: () => "default", permission: () => "default" };
@@ -107,7 +128,13 @@ test("the ChatGPT page's lent microphone is audio-only, chatgpt.com-only and tak
     on: () => {},
   } as never);
   let url = "https://chatgpt.com/c/6ac60436";
-  const page = { isDestroyed: () => false, getURL: () => url, once: () => {} };
+  let destructionListeners = 0;
+  const page = { isDestroyed: () => false, getURL: () => url, once: () => { destructionListeners++; } };
+  for (let call = 0; call < 30; call++) {
+    notifications.allowMicrophone(page as never, "https://chatgpt.com", true);
+    notifications.allowMicrophone(page as never, "https://chatgpt.com", false);
+  }
+  assert.ok(destructionListeners <= 1, "voice sessions must not retain one callback per expired microphone grant");
   const asked = (mediaTypes: string[], requestingUrl = url) => new Promise<boolean>((resolve) =>
     request(page, "media", resolve, { requestingUrl, mediaTypes }));
 

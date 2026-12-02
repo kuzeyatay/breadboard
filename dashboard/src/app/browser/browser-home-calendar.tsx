@@ -126,7 +126,7 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
           <button type="button" className={styles.action} onClick={() => { setStatus("loading"); setRetry((value) => value + 1); }}>Try again</button>
         </div>
       ) : status === "loading" ? (
-        <p className={styles.note} role="status">Loading your upcoming events…</p>
+        <p className={styles.note} role="status">Loading your upcoming events.</p>
       ) : upcoming.length ? (
         <ul className={styles.calendarEvents} aria-label="Upcoming events">
           {upcoming.map((event) => {

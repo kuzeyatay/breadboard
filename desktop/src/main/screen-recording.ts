@@ -1,4 +1,4 @@
-import { BrowserWindow, desktopCapturer, ipcMain, Menu, nativeImage, screen, session, Tray, type WebContents } from "electron";
+import { BrowserWindow, desktopCapturer, ipcMain, Menu, nativeImage, screen, session, Tray, type Session, type WebContents } from "electron";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -15,7 +15,7 @@ interface Recording {
   file?: fs.FileHandle; ready: Promise<void>; resolveReady: () => void; rejectReady: (e: Error) => void;
   done: Promise<void>; resolveDone: () => void; finishing?: Promise<void>;
   deadline?: ReturnType<typeof setTimeout>; watchdog?: ReturnType<typeof setTimeout>;
-  tray?: Tray; writing: Promise<void>; started: number; releaseSource?: () => void;
+  tray?: Tray; writing: Promise<void>; started: number; releaseSource?: () => void; unregister?: () => void;
 }
 interface RecordingTab { contents: WebContents; prepare: () => Promise<() => void> }
 
@@ -103,16 +103,44 @@ export class ScreenRecordingManager {
     // Bound completed receipts in memory. Files remain available until claimed
     // by the chat artifact importer or discarded with their owning run.
     for (const [key, value] of this.records) if (this.records.size > 32 && value !== this.active) { void this.removeFile(value); this.records.delete(key); }
+    try {
+      // Preparation, page load and renderer IPC can remain pending after a
+      // window disappears. A terminal recording must always release start().
+      await Promise.race([this.initialize(record, isolatedSession, duration, fps), record.done]);
+      if (record.finishing || record.result.state !== "recording") throw new Error("Recording was cancelled during startup.");
+      clearTimeout(record.watchdog);
+      const pixels = Buffer.alloc(16 * 16 * 4);
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if ((x - 7.5) ** 2 + (y - 7.5) ** 2 <= 49) {
+        const offset = (y * 16 + x) * 4; pixels[offset] = 50; pixels[offset + 1] = 50; pixels[offset + 2] = 230; pixels[offset + 3] = 255;
+      }
+      record.tray = new Tray(nativeImage.createFromBitmap(pixels, { width: 16, height: 16 }));
+      record.tray.setToolTip("Breadboard is recording your screen");
+      record.tray.setContextMenu(Menu.buildFromTemplate([{ label: "Stop screen recording", click: () => { void this.stop(owner, id); } }]));
+      record.deadline = setTimeout(() => { void this.stop(owner, id); }, duration * 1000);
+      return { ...record.result };
+    } catch (error) {
+      await this.finish(record, error instanceof Error ? error.message : "Screen recording could not start.");
+      if (record.result.state === "complete") await this.removeFile(record);
+      this.records.delete(id);
+      throw new Error(record.result.error ?? "Recording stopped during startup.");
+    }
+  }
+
+  private async initialize(record: Recording, isolatedSession: Session, duration: number, fps: number): Promise<void> {
+    const { window } = record;
+    const { id } = record.result;
     const channel = `${CHANNEL}:${window.webContents.id}`;
     ipcMain.handle(channel, async (event, kind: string, data: unknown) => {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || record.finishing) throw new Error("Recorder is unavailable.");
       if (kind === "format") {
-        if (record.file || typeof data !== "string" || !/^video\/(mp4|webm)(;|$)/.test(data)) throw new Error("Invalid recording format.");
+        if (record.result.mimeType || typeof data !== "string" || !/^video\/(mp4|webm)(;|$)/.test(data)) throw new Error("Invalid recording format.");
         record.result.mimeType = data.split(";")[0];
-        record.result.filename = `${id}.${data.startsWith("video/mp4") ? "mp4" : "webm"}`;
+        const filename = `${id}.${data.startsWith("video/mp4") ? "mp4" : "webm"}`;
         record.writing = record.writing.then(async () => {
           await fs.mkdir(this.directory, { recursive: true });
-          record.file = await fs.open(path.join(this.directory, record.result.filename!), "wx", 0o600);
+          record.file = await fs.open(path.join(this.directory, filename), "wx", 0o600);
+          // Cleanup owns a path only after exclusive creation succeeds.
+          record.result.filename = filename;
         });
         await record.writing;
       } else if (kind === "ready") {
@@ -131,51 +159,50 @@ export class ScreenRecordingManager {
       else if (kind === "error") void this.finish(record, typeof data === "string" ? data.slice(0, 200) : "Screen capture failed.");
       else throw new Error("Unknown recorder event.");
     });
-    record.done.then(() => { ipcMain.removeHandler(channel); isolatedSession.setDisplayMediaRequestHandler(null); });
+    record.unregister = () => {
+      try { ipcMain.removeHandler(channel); }
+      finally { isolatedSession.setDisplayMediaRequestHandler(null); }
+    };
     isolatedSession.setDisplayMediaRequestHandler((request, callback) => {
-      const deny = () => {
-        try { callback({}); } catch { /* Electron 33 throws as well as denying a missing video source. */ }
-        void this.finish(record, "The capture source is unavailable or screen capture permission was denied.");
+      const chooseSource = async () => {
+        if (record.finishing || request.audioRequested || request.frame !== window.webContents.mainFrame) return;
+        if (record.result.sourceId.startsWith("tab:")) {
+          const tab = this.tabs().find(tab => `tab:${tab.contents.id}` === record.result.sourceId);
+          if (tab && !tab.contents.isDestroyed()) return tab.contents.mainFrame;
+          return;
+        }
+        const sources = await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } });
+        return sources.find(source => source.id === record.result.sourceId);
       };
-      if (request.frame !== window.webContents.mainFrame || request.audioRequested || record.result.state !== "starting") { deny(); return; }
-      const tab = this.tabs().find(tab => `tab:${tab.contents.id}` === record.result.sourceId);
-      if (tab && !tab.contents.isDestroyed()) { callback({ video: tab.contents.mainFrame }); return; }
-      void desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } }).then(sources => {
-        const source = sources.find(source => source.id === record.result.sourceId);
-        if (source && this.active === record) callback({ video: source }); else deny();
-      }).catch(deny);
+      void chooseSource().catch(() => undefined).then(source => {
+        try {
+          if (source && this.active === record && !record.finishing && record.result.state === "starting") {
+            callback({ video: source });
+            return;
+          }
+          callback({});
+        } catch { /* Electron can reject a reply if its source or frame has disappeared. */ }
+        void this.finish(record, "The capture source is unavailable or screen capture permission was denied.");
+      });
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", event => event.preventDefault());
     window.webContents.once("render-process-gone", () => { void this.finish(record, "The screen recorder stopped unexpectedly."); });
     window.once("closed", () => { if (!record.finishing) void this.finish(record, "The screen recorder closed unexpectedly."); });
     record.watchdog = setTimeout(() => { void this.finish(record, "Screen recording did not start in time. Check screen capture permissions."); }, 10_000);
-    try {
-      const tab = this.tabs().find(tab => `tab:${tab.contents.id}` === record.result.sourceId);
-      if (tab) {
-        const release = await tab.prepare();
-        if (record.finishing) release(); else record.releaseSource = release;
-      }
-      if (record.finishing || record.result.state !== "starting") throw new Error("Recording was cancelled during startup.");
-      await window.loadFile(path.join(__dirname, "../screen-recording/index.html"));
-      // A private renderer receives only this narrow IPC channel.
-      await window.webContents.executeJavaScript(`window.recordingHost.configure(${JSON.stringify(channel)})`);
-      void window.webContents.executeJavaScript(`(${recordScreen.toString()})(${duration}, ${fps})`, true).catch(() => this.finish(record, "The screen recorder could not initialize."));
-      await ready;
-      clearTimeout(record.watchdog);
-      const pixels = Buffer.alloc(16 * 16 * 4);
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if ((x - 7.5) ** 2 + (y - 7.5) ** 2 <= 49) {
-        const offset = (y * 16 + x) * 4; pixels[offset] = 50; pixels[offset + 1] = 50; pixels[offset + 2] = 230; pixels[offset + 3] = 255;
-      }
-      record.tray = new Tray(nativeImage.createFromBitmap(pixels, { width: 16, height: 16 }));
-      record.tray.setToolTip("Breadboard is recording your screen");
-      record.tray.setContextMenu(Menu.buildFromTemplate([{ label: "Stop screen recording", click: () => { void this.stop(owner, id); } }]));
-      record.deadline = setTimeout(() => { void this.stop(owner, id); }, duration * 1000);
-      return { ...record.result };
-    } catch (error) {
-      await this.finish(record, error instanceof Error ? error.message : "Screen recording could not start.");
-      throw new Error(record.result.error);
+    const tab = this.tabs().find(tab => `tab:${tab.contents.id}` === record.result.sourceId);
+    if (tab) {
+      const release = await tab.prepare();
+      if (record.finishing) { release(); return; }
+      record.releaseSource = release;
     }
+    await window.loadFile(path.join(__dirname, "../screen-recording/index.html"));
+    if (record.finishing) return;
+    // A private renderer receives only this narrow IPC channel.
+    await window.webContents.executeJavaScript(`window.recordingHost.configure(${JSON.stringify(channel)})`);
+    if (record.finishing) return;
+    void window.webContents.executeJavaScript(`(${recordScreen.toString()})(${duration}, ${fps})`, true).catch(() => this.finish(record, "The screen recorder could not initialize."));
+    await record.ready;
   }
 
   private owned(owner: string, id: unknown): Recording {
@@ -189,11 +216,14 @@ export class ScreenRecordingManager {
   }
   async stop(owner: string, id: unknown): Promise<RecordingResult> {
     const record = this.owned(owner, id);
-    if (!record.finishing && record.result.state !== "stopping") {
+    if (!record.finishing && record.result.state === "starting") {
+      await this.finish(record, "Recording was cancelled during startup.");
+    } else if (!record.finishing && record.result.state !== "stopping") {
       record.result.state = "stopping";
       clearTimeout(record.watchdog);
       record.watchdog = setTimeout(() => { void this.finish(record, "The screen recorder did not finish saving."); }, 5_000);
-      void record.window.webContents.executeJavaScript("window.stopScreenRecording?.()").catch(() => this.finish(record, "The screen recorder became unavailable."));
+      void Promise.resolve().then(() => record.window.webContents.executeJavaScript("window.stopScreenRecording?.()"))
+        .catch(() => this.finish(record, "The screen recorder became unavailable."));
     }
     await record.done;
     return { ...record.result };
@@ -201,8 +231,10 @@ export class ScreenRecordingManager {
   private finish(record: Recording, error?: string): Promise<void> {
     if (record.finishing) return record.finishing;
     record.finishing = Promise.resolve().then(async () => {
-      clearTimeout(record.deadline); clearTimeout(record.watchdog); record.tray?.destroy();
-      if (!record.window.isDestroyed()) record.window.destroy();
+      clearTimeout(record.deadline); clearTimeout(record.watchdog);
+      try { record.unregister?.(); } catch { /* Electron may already have disposed of the session. */ }
+      try { record.tray?.destroy(); } catch { /* The tray may already be gone during shutdown. */ }
+      try { if (!record.window.isDestroyed()) record.window.destroy(); } catch { error ??= "The screen recorder became unavailable."; }
       try { record.releaseSource?.(); } catch { /* The captured tab may already have closed. */ }
       try { await record.writing; } catch { error ??= "The recording could not be saved."; }
       try { await record.file?.close(); } catch { error ??= "The recording could not be saved."; }

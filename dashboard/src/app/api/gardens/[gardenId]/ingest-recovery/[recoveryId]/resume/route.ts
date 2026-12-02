@@ -114,9 +114,10 @@ export async function POST(
       let state: string | null = null;
       try {
         state = (await inspectRuntimeJobForStatus(authority, record.resumedJobId)).state;
-      } catch {
-        state = null;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
       }
+      if (state === "succeeded") throw new RouteError(409, "This document has already finished uploading");
       if (state && LIVE_STATES.has(state)) {
         throw new RouteError(409, "This upload is already being resumed");
       }

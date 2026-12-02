@@ -206,7 +206,7 @@ export function AgentManagerPanel({ onOpenAgentSettings, onChanged }: AgentManag
             <button type="button" className={controlClass} onClick={() => { void checkAgent(entry, undefined, true); void readOperation(entry.id).catch((failure) => setNotices((current) => ({ ...current, [entry.id]: failure.message }))); }}>Check status</button>
             {entry.hasSettings && onOpenAgentSettings && <button type="button" className={controlClass} onClick={() => onOpenAgentSettings(entry.id)}>Agent settings</button>}
           </div>
-          {(busy || operation || notices[entry.id]) && <div aria-live="polite" className="text-xs leading-5"><p className={operation?.state === "failed" || notices[entry.id] ? "text-red-600" : "text-[var(--ink-muted)]"}>{submitting.has(entry.id) ? "Submitting setup to Runtime…" : operation ? `${operation.finished ? "" : "Setup in progress · "}${operation.message}` : ""}</p>{notices[entry.id] && <p className="text-red-600">{notices[entry.id]}</p>}</div>}
+          {(busy || operation || notices[entry.id]) && <div aria-live="polite" className="text-xs leading-5"><p className={operation?.state === "failed" || notices[entry.id] ? "text-red-600" : "text-[var(--ink-muted)]"}>{submitting.has(entry.id) ? "Submitting setup to Runtime." : operation ? `${operation.finished ? "" : "Setup in progress · "}${operation.message}` : ""}</p>{notices[entry.id] && <p className="text-red-600">{notices[entry.id]}</p>}</div>}
         </article>;
       })}
       {!visible.length && <p className="p-4 text-sm text-[var(--ink-muted)]">No specialists match these filters.</p>}

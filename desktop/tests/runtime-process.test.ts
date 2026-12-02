@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
@@ -354,6 +356,73 @@ test("preserves a native startup exit code when stdout closes before the exit ev
   assert.equal(harness.runtime.state, "failed");
   assert.deepEqual(harness.child.killSignals, []);
   assert.deepEqual(lines, [], "pre-ready output must remain private");
+});
+
+test("releases ownership when the executable disappears after the preflight check", async (t) => {
+  const root = path.join(tmpdir(), randomUUID());
+  const runtime = new RuntimeProcess({
+    binDir: root,
+    bootstrap: { mode: "lean", appRoot: root, runtimeRoot: root, dataRoot: root, configRoot: root },
+    forcedShutdownTimeoutMs: 100,
+  }, { binaryExists: () => true });
+  const keepAlive = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(keepAlive));
+
+  await assert.rejects(runtime.start(), { code: "SPAWN_FAILED" });
+  assert.equal(runtime.pid, null);
+  assert.deepEqual(await runtime.stop(), { graceful: false, forced: false, exited: true });
+});
+
+test("a late ready record cannot reopen a runtime that is stopping", async () => {
+  const { runtime, child } = createHarness();
+  child.kill = () => true;
+  const started = runtime.start();
+  const stopped = runtime.stop();
+  sendReady(child);
+  // Allow the buffered handshake to be processed before the OS confirms exit.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const observed = runtime.state;
+  child.exit(null, "SIGKILL");
+  const [startResult] = await Promise.allSettled([started, stopped]);
+  assert.equal(observed, "stopping");
+  assert.equal(startResult.status, "rejected");
+  assert.equal(runtime.snapshot(), null);
+  assert.equal((await stopped).exited, true);
+});
+
+test("an expired startup deadline does not write to a closed pipe or leak a rejected promise", async (t) => {
+  const { runtime, child, bootstrapChunks } = createHarness();
+  child.stdin.destroy();
+  const startTime = Date.now();
+  let first = true;
+  t.mock.method(Date, "now", () => {
+    if (!first) return startTime + 2_000;
+    first = false;
+    return startTime;
+  });
+  await assert.rejects(runtime.start(), { code: "STARTUP_TIMEOUT" });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(bootstrapChunks.length, 0);
+});
+
+test("a stop timeout can be retried after OS exit without accepting pipe or signal errors as proof", async (t) => {
+  const { runtime, child } = createHarness();
+  const started = runtime.start();
+  sendReady(child);
+  await started;
+  child.kill = () => {
+    child.emit("error", new Error("signal failed"));
+    return false;
+  };
+  const keepAlive = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(keepAlive));
+
+  const first = runtime.stop();
+  assert.equal(runtime.stop(), first);
+  child.stdout.end();
+  assert.equal((await first).exited, false);
+  child.exit(0);
+  assert.equal((await runtime.stop()).exited, true);
 });
 
 test("bounds cleanup when startup stdout closes but the runtime stays alive", async () => {

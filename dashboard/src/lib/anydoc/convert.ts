@@ -306,7 +306,7 @@ export async function convertWithAnydoc({
     );
   }
 
-  onProgress?.("Converting the document with anydoc…");
+  onProgress?.("Converting the document with anydoc.");
   let rawMarkdown: string;
   try {
     rawMarkdown = await anydoc.toMarkdownBytes(bytes, format);

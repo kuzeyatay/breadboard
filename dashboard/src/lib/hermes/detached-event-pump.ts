@@ -40,21 +40,31 @@ class DetachedEventPump {
   start(onSettled: () => void): void {
     if (this.started) return;
     this.started = true;
-    void this.drive({
-      emit: (chunk) => this.emit(chunk),
-      markConnected: () => this.markConnected(),
-      reuseWhile: (check) => { this.reusable = check; },
-      close: () => this.close(),
-    })
+    const settle = () => {
+      this.close();
+      onSettled();
+      this.resolveSettled();
+    };
+    let driving: Promise<void>;
+    try {
+      driving = this.drive({
+        emit: (chunk) => this.emit(chunk),
+        markConnected: () => this.markConnected(),
+        reuseWhile: (check) => { this.reusable = check; },
+        close: () => this.close(),
+      });
+    } catch (error) {
+      // Session setup can throw before the driver returns its promise.
+      // Release the registry entry before the caller handles the failure.
+      settle();
+      throw error;
+    }
+    void driving
       .catch(() => {
         // The runtime-specific driver emits and audits its own error before it
         // settles. This guard still guarantees that attached responses close.
       })
-      .finally(() => {
-        this.close();
-        onSettled();
-        this.resolveSettled();
-      });
+      .finally(settle);
   }
 
   /** Join the server-owned driver without attaching an SSE viewer. */
@@ -85,8 +95,15 @@ class DetachedEventPump {
     let subscriber: Subscriber | null = null;
     const readable = new ReadableStream<Uint8Array>({
       start: (controller) => {
+        if (signal.aborted) {
+          controller.close();
+          return;
+        }
         const onAbort = () => {
-          if (subscriber) this.detach(subscriber);
+          if (!subscriber) return;
+          this.detach(subscriber);
+          subscriber = null;
+          controller.close();
         };
         subscriber = { controller, signal, onAbort };
 

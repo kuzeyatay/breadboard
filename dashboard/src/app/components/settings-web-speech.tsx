@@ -20,7 +20,7 @@ export default function SettingsWebSpeech({ web, voice, enabled, language, langu
 }) {
   const status = web?.error || (web?.configured
     ? "Signed in to chatgpt.com. Preview a voice to test it."
-    : "Checking the chatgpt.com sign-in…");
+    : "Checking the chatgpt.com sign-in.");
   return (
     <section className="space-y-4 rounded-2xl border border-[var(--line)] bg-[var(--paper-surface)] p-4" aria-label="OpenAI (web) speech">
       <div>

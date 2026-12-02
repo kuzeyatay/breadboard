@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import type { BrowserWindow, Session, WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { isBrowserMediaPermission, notificationOrigin, type BrowserMediaPermission } from "../shared/browser-preferences";
@@ -38,7 +39,7 @@ export class BrowserNotifications {
   private readonly pages = new Set<WebContents>();
   private readonly backgroundPages = new WeakSet<WebContents>();
   /** Pages lent the microphone outside the ordinary prompt: ChatGPT voice. */
-  private readonly microphonePages = new Map<WebContents, string>();
+  private readonly microphonePages = new WeakMap<WebContents, string>();
   private readonly sessions = new WeakSet<Session>();
   private readonly prompts = new Map<string, PermissionPrompt>();
   private readonly notices = new Map<string, Notice>();
@@ -126,9 +127,6 @@ export class BrowserNotifications {
     if (!allowed || contents.isDestroyed()) {
       this.microphonePages.delete(contents);
       return;
-    }
-    if (!this.microphonePages.has(contents)) {
-      contents.once("destroyed", () => this.microphonePages.delete(contents));
     }
     this.microphonePages.set(contents, origin);
   }
@@ -220,6 +218,7 @@ export class BrowserNotifications {
   }
 
   attach(contents: WebContents): void {
+    if (contents.isDestroyed() || this.pages.has(contents)) return;
     this.pages.add(contents);
     this.webPush?.attach(contents);
     const mainFrame = (event: { senderFrame: Electron.WebFrameMain | null }) => event.senderFrame === contents.mainFrame;
@@ -267,7 +266,7 @@ export class BrowserNotifications {
     const clear = () => this.clearForPage(contents);
     contents.on("did-start-navigation", (_event, _url, inPlace, isMainFrame) => { if (isMainFrame && !inPlace) clear(); });
     contents.on("render-process-gone", clear);
-    contents.once("destroyed", () => { clear(); this.pages.delete(contents); });
+    onBrowserPageDestroyed(contents, () => { clear(); this.pages.delete(contents); });
   }
 
   /** A closed site may receive notices, but cannot keep devices or prompt. */

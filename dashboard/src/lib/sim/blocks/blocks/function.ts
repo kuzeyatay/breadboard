@@ -100,7 +100,7 @@ try {
   // Re-throwing the error ensures the workflow knows this step failed.
   throw error;
 }`,
-        placeholder: 'Describe the function you want to create...',
+        placeholder: 'Describe the function you want to create.',
         generationType: 'javascript-function-body',
       },
     },

@@ -103,13 +103,25 @@ app.whenReady().then(async () => {
   for (let iteration = 0; iteration < 20; iteration++) {
     const [id, view] = iteration % 2 ? [thirdId, third] : [secondId, second];
     const mutations = [];
+    const raised = [];
+    const parent = window.contentView;
+    const addChildView = parent.addChildView;
+    parent.addChildView = function (child, ...args) {
+      raised.push(child);
+      return addChildView.call(this, child, ...args);
+    };
     const setBounds = view.setBounds;
     view.setBounds = function (bounds) { mutations.push(bounds); return setBounds.call(this, bounds); };
     command({ type: "activate", id });
+    parent.addChildView = addChildView;
     assert.equal(host.presentedId, id);
     assert.equal(host.pending, null);
     view.setBounds = setBounds;
     assert.equal(mutations.length, 0, "resident viewport does not change during selection");
+    assert.deepEqual(raised.map(child => child.webContents?.id), [view.webContents.id],
+      "only the incoming resident view needs to move");
+    assert.ok(parent.children.indexOf(view) > parent.children.indexOf(view === second ? third : second));
+    assert.ok(parent.children.indexOf(host.shell.view) > parent.children.indexOf(view));
     assert.equal(state().navigationPending, false);
     assert.equal(await view.webContents.executeJavaScript("document.querySelector('#draft').value"), "kept");
   }

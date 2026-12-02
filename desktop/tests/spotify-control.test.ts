@@ -4,6 +4,24 @@ import { sendSpotifyRequest } from "../src/main/spotify-control";
 
 const dashboardUrl = "http://127.0.0.1:12345/new-tab";
 const request = {resource:"player",method:"POST",body:{action:"pause",local:true}};
+test("inline controls bind one conversation to the playback route", async () => {
+  const base = { resource: "inline", conversation: "chat-1" };
+  for (const method of ["GET", "POST"]) {
+    const body = method === "POST" ? { action: "seek", positionMs: 2000 } : undefined;
+    await sendSpotifyRequest({ dashboardUrl, request: { ...base, method, body }, readCookies: async () => [],
+      fetch: async (target, init) => {
+        const url = new URL(String(target));
+        assert.equal(url.pathname, "/api/hermes/connections/spotify/playback");
+        if (body) assert.deepEqual(JSON.parse(String(init?.body)), { ...body, conversation: base.conversation });
+        else assert.equal(url.searchParams.get("conversation"), base.conversation);
+        return Response.json({ ok: true });
+      } });
+  }
+  for (const invalid of [{...base,method:"DELETE"}, {...base,method:"GET",conversation:"../other"},
+    {...base,method:"POST",body:{action:"seek",conversation:"other"}}]) {
+    await assert.rejects(sendSpotifyRequest({dashboardUrl,request:invalid,readCookies:async()=>[]}));
+  }
+});
 test("Spotify transport uses the sender's authenticated session and fixed local endpoint", async () => {
   let calls=0;
   const response=await sendSpotifyRequest({dashboardUrl,request,

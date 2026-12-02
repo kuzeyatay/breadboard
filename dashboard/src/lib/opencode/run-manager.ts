@@ -1,4 +1,5 @@
 import { systemPromptText } from "../system-prompts/service.ts";
+import { commandWriteTargets } from "../agent-edits/command-edits.ts";
 import { tmpdir } from "node:os";
 import { withApiAnythingMcp } from "../api-anything/agents.ts";
 import {
@@ -455,7 +456,7 @@ function tokenCount(value: unknown): number | undefined {
     : undefined;
 }
 
-function ingestOpenCodeEvent(run: RunState, value: Record<string, unknown>): void {
+export function ingestOpenCodeEvent(run: RunState, value: Record<string, unknown>): void {
   const sessionId = boundedText(value.sessionID, 240).trim();
   if (/^[A-Za-z0-9_-]+$/.test(sessionId)) run.sessionId = sessionId;
 
@@ -479,7 +480,15 @@ function ingestOpenCodeEvent(run: RunState, value: Record<string, unknown>): voi
         ? (part.state as Record<string, unknown>)
         : {};
     run.toolCount += 1;
+    const input = (state.input ?? {}) as Record<string, unknown>;
+    const metadata = (state.metadata ?? {}) as Record<string, unknown>;
+    const finished = state.status === undefined || state.status === "completed";
+    const reviewPaths = finished && part.tool === "apply_patch" && Array.isArray(metadata.files)
+      ? metadata.files.flatMap(file => [file?.filePath, file?.movePath]).filter(p => typeof p === "string")
+      : finished && (part.tool === "write" || part.tool === "edit") && typeof input.filePath === "string" ? [input.filePath]
+      : (finished || state.status === "error") && part.tool === "bash" && typeof input.command === "string" ? commandWriteTargets(input.command) : [];
     emit(run, "tool.completed", {
+      ...(reviewPaths.length ? { reviewPaths } : {}),
       tool: boundedText(part.tool, 120) || "tool",
       status: boundedText(state.status, 40) || "completed",
       title: boundedText(
@@ -756,8 +765,8 @@ export function startRuntimeWorkerRun(
           resumed: Boolean(resumeSessionId),
           error,
           summary: resumeSessionId
-            ? `The model provider is temporarily overloaded. Resuming this OpenCode session in ${Math.ceil(delayMs / 1_000)}s…`
-            : "The model request failed before OpenCode made changes. Retrying once…",
+            ? `The model provider is temporarily overloaded. Resuming this OpenCode session in ${Math.ceil(delayMs / 1_000)}s.`
+            : "The model request failed before OpenCode made changes. Retrying once.",
         });
         setTimeout(() => {
           if (run.status === "aborted") {

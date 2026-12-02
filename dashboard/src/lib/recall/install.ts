@@ -278,7 +278,7 @@ export async function startInstall(
       phase: "installing",
       message: recallDatabaseQuarantined(config)
         ? "Checking Recall's history…"
-        : `Downloading the capture engine (${config.cliPackage}@${config.cliVersion})…`,
+        : `Downloading the capture engine (${config.cliPackage}@${config.cliVersion}).`,
       startedAt,
     });
     try {

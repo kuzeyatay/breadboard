@@ -366,13 +366,13 @@ export default function SocialsManagerSettingsDialog({ onClose }: { onClose: () 
           ) : null}
           <div className="relative mt-3">
             <svg aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="11" cy="11" r="6.5" /><path strokeLinecap="round" d="m16 16 4 4" /></svg>
-            <input value={query} onChange={(event) => setQuery(event.target.value)} className="neu-control w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] py-2.5 pl-9 pr-3 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Search Instagram, LinkedIn, Threads…" aria-label="Search social networks" />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} className="neu-control w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] py-2.5 pl-9 pr-3 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Search Instagram, LinkedIn, Threads." aria-label="Search social networks" />
           </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {loading && !settings ? (
-            <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">Loading your accounts…</div>
+            <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">Loading your accounts.</div>
           ) : providers.length ? (
             <ul className="divide-y divide-[var(--line)]">
               {providers.map((provider) => {
@@ -427,7 +427,7 @@ export default function SocialsManagerSettingsDialog({ onClose }: { onClose: () 
                         }
                       >
                         {busy === provider.id
-                          ? "Connecting…"
+                          ? "Connecting."
                           : provider.connectionMode === "unavailable"
                             ? settings?.state === "running" ? "Not offered" : "Postiz offline"
                             : disabledMode

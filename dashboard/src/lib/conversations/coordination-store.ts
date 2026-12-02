@@ -5,6 +5,7 @@ import { ApiError } from "../hermes/route-core.ts";
 export const CHAT_MESSAGE_TTL_MS = 15 * 60_000;
 export const chatMessageClientId = (id: string) => `chat-message:${id}`;
 export interface CoordinatingChat {
+  buzz_room_id: number | null;
   id: number;
   public_id: string;
   user_id: number;

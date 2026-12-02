@@ -323,10 +323,10 @@ export default function MusicRecognitionButton({
           )}
           <span className="min-w-0 flex-1">
             {state === "requesting"
-              ? "Opening microphone…"
+              ? "Opening microphone."
               : state === "recording"
-                ? `Listening… ${secondsRemaining} ${secondsRemaining === 1 ? "second" : "seconds"} remaining`
-                : "Recognizing…"}
+                ? `Listening. ${secondsRemaining} ${secondsRemaining === 1 ? "second" : "seconds"} remaining`
+                : "Recognizing."}
           </span>
           <button
             type="button"

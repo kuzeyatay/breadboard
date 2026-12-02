@@ -36,9 +36,14 @@ const fixture = `
   export const track = { id:'0123456789abcdefghijAB', uri:'spotify:track:0123456789abcdefghijAB', name:'Shoot to Thrill', artists:[{name:'AC/DC'}], album:{name:'Back In Black',images:[]}, duration_ms:317000 };
   export const phone = {id:'phone-device-001',name:'My phone',type:'Smartphone',is_active:true,is_restricted:false};
   export const requests = [], leases = [], releases = [], audits = [];
+  export const localCommands = [];
+  export let localReply = {handled:false};
+  export function setLocalReply(result) { localReply = result; }
+  export function controlLocal(input) { localCommands.push(input); return localReply; }
   export let devices = [], playback = null, engine = null, failure = null, mismatch = false;
   export const tokens = {scope:'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-read-private playlist-modify-private'};
   export function reset(options = {}) {
+    localCommands.length = 0; localReply = {handled:false};
     requests.length = leases.length = releases.length = audits.length = 0;
     db.exec('DELETE FROM spotify_playback_intents');
     devices = options.phone ? [phone] : [];
@@ -59,6 +64,7 @@ const fixture = `
       return null;
     }
     if(endpoint === '/v1/me/player/pause') { if(playback) playback.is_playing = false; return null; }
+    if(endpoint === '/v1/me/player/seek') return null;
     if(endpoint === '/v1/me/player') return playback;
     if(endpoint === '/v1/me/library/contains') return [false];
     if(endpoint === '/v1/me/playlists' && method === 'POST') return {id:'playlist0123456789ABCD',uri:'spotify:playlist:playlist0123456789ABCD',name:body.name};
@@ -73,6 +79,7 @@ const helpers = `
   export const apiErrorResponse = error => Response.json({code:error.code,message:error.message}, {status:error.status ?? 500});
 `;
 const stubs = {
+  "@/lib/spotify/runtime-service.ts": "export {controlLocal as controlSpotifyPlaybackRuntime} from 'fixture';",
   "fixture": fixture,
   "server-only": "export {};",
   "next/server": "export const NextResponse = Response;",
@@ -94,7 +101,7 @@ const stubs = {
 };
 const bundle = await build({
   stdin: {
-    contents: `export {POST as tool} from './src/app/api/hermes/tools/spotify/route.ts'; export {GET as state,POST as control} from './src/app/api/hermes/connections/spotify/playback/route.ts'; export {getSpotifyPlaybackIntent} from './src/lib/spotify/service.ts'; export * from 'fixture';`,
+    contents: `export {POST as tool} from './src/app/api/hermes/tools/spotify/route.ts'; export {GET as state,POST as control} from './src/app/api/hermes/connections/spotify/playback/route.ts'; export {getSpotifyPlaybackIntent} from './src/lib/spotify/service.ts'; export {publishSpotifyPlayback} from './src/lib/spotify/playback-events.ts'; export * from 'fixture';`,
     resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "ts",
   },
   bundle: true, write: false, platform: "node", format: "esm",
@@ -106,6 +113,21 @@ const bundle = await build({
 const app = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
 const request = body => new Request("http://localhost/api/test", {method:"POST",body:JSON.stringify(body)});
 const play = args => app.tool(request({tool:"spotify_play",args:{query:"Shoot the Thrill AC/DC",...args}})).then(response=>response.json());
+
+test("inline seeks use the SDK and phone seeks acknowledge without a playback poll", async () => {
+  for (const target of ["inline","phone"]) {
+    app.reset({phone:true});
+    await play({target});
+    app.setLocalReply({handled:true,trackUri:app.track.uri,positionMs:45000,isPlaying:false});
+    app.requests.length = 0;
+    const response = await app.control(request({conversation:"chat",action:"seek",positionMs:45000}));
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{ok:true,positionMs:45000});
+    assert.equal(app.requests.filter(r=>r.endpoint==="/v1/me/player").length,0);
+    assert.equal(app.localCommands.length,target==="inline"?1:0);
+    assert.equal(app.requests.filter(r=>r.endpoint.endsWith("/seek")).length,target==="phone"?1:0);
+  }
+});
 
 for (const phone of [false,true]) {
   test(`an ordinary song request starts Breadboard with ${phone ? 'an active phone' : 'no phone'}`, async () => {
@@ -205,6 +227,35 @@ test('agent controls default to the inline player', async () => {
   assert.equal(spotifyPlaybackPrepared("spotify_play", (await response.json()).data), false);
   assert.equal(app.requests.find(r=>r.endpoint.endsWith('/pause')).query.device_id,'breadboard-device-001');
   assert.equal(app.releases.length,1,'transport commands must release temporary leases immediately');
+});
+
+test('inline queue skips use fresh local playback, preserve pause, and confirm the target device', async (t) => {
+  app.reset();
+  await play();
+  const {playback} = await (await app.state(new Request('http://localhost/api/test?conversation=chat'))).json();
+  const skip = () => app.control(request({conversation:'chat',action:'next',currentTrackId:playback.track.id}));
+  const paused = {...playback,isPlaying:false};
+  t.mock.timers.enable({apis:['Date']});
+  try {
+    app.publishSpotifyPlayback(7,playback.deviceId,paused);
+    app.requests.length = 0;
+    const result = await (await skip()).json();
+    assert.equal(result.playback.deviceId, playback.deviceId);
+    assert.equal(result.playback.isPlaying, false);
+    assert.deepEqual(app.requests.map(r=>r.endpoint),[
+      '/v1/me/player/play','/v1/me/player/pause','/v1/me/player','/v1/me/library/contains',
+    ]);
+
+    t.mock.timers.tick(6_001);
+    app.playback.is_playing = true;
+    app.requests.length = 0;
+    const fresh = await (await skip()).json();
+    assert.equal(fresh.playback.isPlaying,true);
+    assert.equal(app.requests[0].endpoint,'/v1/me/player','expired paused state must be checked before dispatch');
+    assert.equal(app.requests.some(r=>r.endpoint.endsWith('/pause')),false);
+  } finally {
+    app.publishSpotifyPlayback(7,playback.deviceId,null);
+  }
 });
 
 test('playlist creation stays silent unless playback is requested', async () => {

@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { prepareTurn, mergeSelectedTools } from "../src/lib/hermes/dispatch-core.ts";
+import { mergeSelectedTools } from "../src/lib/hermes/dispatch-core.ts";
+import { prepareChatTurn } from "../src/lib/hermes/turn-preflight.ts";
+import { turnApprovalPolicy } from "../src/lib/hermes/turn-approval-policy.ts";
 import { shouldAutoSelectGoal, goalCommandText } from "../src/lib/hermes/goal-intent.ts";
 import { turnCapabilitySelection } from "../src/lib/hermes/capability-usage.ts";
 import { RUNTIME_AGENT_PROFILES, modelLaunchableRuntimeAgents } from "../src/lib/hermes/capability-combinations.ts";
@@ -79,7 +81,7 @@ function request(superAgent, internalAgentContinuation = false) {
   }, "body"));
 }
 
-async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandResolution = null, workflowContinuation = null, availableSkills = [], connectionCatalog = [] } = {}) {
+async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandResolution = null, workflowContinuation = null, availableSkills = [], connectionCatalog = [], autonomyTier = "autonomous" } = {}) {
   const captured = { audits: [], inventoryLoads: [], registry: [], shortlistCalls: 0, titlePrompts: [] };
   const conversation = { id: 266, public_id: "conv_regression", title, surface: "garden_chat", active_agency_agent_slug: null };
   const session = {
@@ -115,7 +117,8 @@ async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandRe
     resolveSmallTalkReply: () => null,
     resolveAvailableHermesEngine: async () => ({ model: { modelID: payload.model }, selectedModelID: payload.model, variant: "max" }),
     getRuntimeSessionByChatSession: () => null, resolveConversationRuntime: async () => session,
-    listFilesystemGrants: () => [], prepareTurn, mergeSelectedTools, turnCapabilitySelection,
+    turnApprovalPolicy, listFilesystemGrants: () => [], getHermesUserSettings: () => ({ autonomyTier }),
+    prepareChatTurn, mergeSelectedTools, turnCapabilitySelection,
     resolveCommandMessage: async (_user, text, _workspace, context) => {
       assert.equal(context.workflowContinuation, workflowContinuation);
       return commandResolution ?? ({ userText: text, text, invocations: [] });
@@ -144,9 +147,11 @@ async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandRe
     retrieveTerminalGardenGrounding: async () => ({ context: "" }),
     suppliedEvidenceText: empty, gardenInstructionsContext: empty, gardenSourceInventoryContext: async () => "",
     composeMemoryContext: empty, renderSkillShortlistDirective, renderConnectionShortlistDirective, shortlistConnections, codexDriveDirective, codeWithoutRepositoryDirective, isCodeWritingRequest, gardenHasRepository: () => false, modelLaunchableRuntimeAgents, renderWatchVideoContext: empty,
-    gardenTurnContext: empty, openWorkflowContext: empty, ...quartzSelection,
+    gardenTurnContext: functions("lib/hermes/garden-chat-adapter.ts", ["gardenTurnContext"], {}, "gardenTurnContext"),
+    openWorkflowContext: empty, ...quartzSelection,
     composeHermesSystemPrompt: ({ stableAdditional, additional }) => [stableAdditional, additional].filter(Boolean).join("\n\n"),
     beginRuntimeRun: (input) => { captured.run = input; return { id: "run_regression" }; },
+    currentRunApprovalBypass: () => captured.run.dispatch.teamApproval === true,
     hermesMessageId: (id) => id,
     legacyGardenEventStream: async (_session, _signal, _prepared, _run, _client, _message, _web, start, recover) => {
       await start(session);
@@ -322,6 +327,28 @@ test("API Super Agent retains standing approval after runtime recovery without a
   const result = await dispatch(payload);
   assert.equal(result.firstStart.yoloMode, true);
   assert.equal(result.start.yoloMode, true);
+});
+
+test("a recovered Garden session reads the latest live approval setting", async () => {
+  const turn = await dispatch(request(true));
+  assert.equal(turn.start.currentApprovalBypass(), true);
+  turn.run.dispatch.teamApproval = false;
+  assert.equal(turn.start.currentApprovalBypass(), false);
+});
+
+test("a fresh Garden workspace can check a version without a folder approval under YOLO", async () => {
+  for (const superAgent of [false, true]) {
+    const payload = { ...request(superAgent), yoloMode: true,
+      messages: [{ role: "user", content: "What version of Node is installed?" }] };
+    const result = await dispatch(payload);
+    const submitted = result.audits.find(event => event.eventType === "message.submitted").payload;
+    assert.deepEqual(submitted.pendingPermissions, []);
+    assert.equal(result.firstStart.tools.terminal_execute_command, true);
+    assert.doesNotMatch(result.run.dispatch.system, /pending (?:the user's approval|permission requests):/i);
+    const supervised = await dispatch(payload, { autonomyTier: "supervised" });
+    assert.deepEqual(supervised.audits.find(event => event.eventType === "message.submitted").payload.pendingPermissions, []);
+    assert.equal(supervised.decision.authorizedRoots.length, 1, "only the chat workspace");
+  }
 });
 
 test("normal Garden turns and older clients do not inherit Super Agent privileges", async () => {

@@ -7,7 +7,7 @@ export class AutomationTabCleanup {
   constructor(private options: {
     owners: () => string[];
     finished: (owners: string[], signal: AbortSignal) => Promise<string[]>;
-    release: (owner: string) => void;
+    release: (owner: string) => Promise<void> | void;
   }) {}
 
   start(): void {
@@ -32,12 +32,15 @@ export class AutomationTabCleanup {
   private async check(): Promise<void> {
     const owners = [...new Set(this.options.owners())];
     for (let offset = 0; offset < owners.length; offset += 64) {
+      if (this.controller.signal.aborted) return;
       const batch = owners.slice(offset, offset + 64);
       // Unavailable/unknown is never evidence that a task has finished. Failed
       // requests leave ownership intact so the next tick can retry.
       const finished = await this.options.finished(batch, this.controller.signal);
-      if (this.controller.signal.aborted) return;
-      for (const owner of new Set(finished)) if (batch.includes(owner)) this.options.release(owner);
+      for (const owner of new Set(finished)) {
+        if (this.controller.signal.aborted) return;
+        if (batch.includes(owner)) await this.options.release(owner);
+      }
     }
   }
 }

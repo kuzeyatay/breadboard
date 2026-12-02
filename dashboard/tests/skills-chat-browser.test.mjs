@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
 import { summarizeCapabilityUse } from "../src/lib/hermes/capability-usage.ts";
@@ -91,10 +92,10 @@ test("skills install with explicit access and keep response usage in evidence", 
         const skills = url.searchParams.get("filter") === "all" || installed ? [candidate()] : [];
         return res.end(JSON.stringify({ skills, pagination: { page: 0, perPage: 50, total: skills.length, hasMore: false } }));
       }
-      if (url.pathname === "/api/hermes/commands") return res.end(JSON.stringify({ groups: { skills: [
+      if (url.pathname === "/api/hermes/commands") return res.end(JSON.stringify(commandCatalog({ skills: [
         { id: "skill:writing", token: "writing", slug: "writing", name: "Writing helper" },
         { id: "skill:watch", token: "watch", slug: "watch", name: "Watch" },
-      ] } }));
+      ] })));
       return res.end("{}");
     }
     res.setHeader("Content-Type", "text/html; charset=utf-8");

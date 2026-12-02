@@ -6,8 +6,12 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import {
   clearLearnSemanticChunks,
+  ensureSemanticRetrievalSchema,
+  fillMissingEmbeddings,
   headingAwareChunks,
   indexRetrievalGarden,
+  queryTermWeights,
+  readQueryTermWeights,
   reciprocalRankFusion,
   retrieveGraphRag,
 } from "../src/lib/semantic-retrieval.ts";
@@ -172,21 +176,139 @@ function makeRetrievalGarden() {
 }
 
 describe("semantic retrieval", () => {
-  test("batch index updates atomically preserve the previous FTS rows on failure", async (t) => {
+  test("idle vector maintenance resumes a bounded cache pass across restarts and revisits earlier writes", async t => {
     const { root, garden } = makeRetrievalGarden();
-    const database = new Database(":memory:");
+    const file = path.join(root, "maintenance.sqlite");
+    const queries = [];
+    let database = new Database(file, { verbose: sql => queries.push(sql) });
+    t.after(() => { if (database.open) database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden, database, embeddingProvider: null });
+    database.exec("DROP INDEX idx_semantic_chunks_garden_id");
+    const insert = database.prepare("INSERT INTO semantic_embedding_cache(content_hash, model, vector_json, vector_blob, dimensions, created_at) VALUES (?, 'fixture', ?, ?, 1, '')");
+    database.transaction(() => {
+      for (let i = 0; i < 500; i++) insert.run(String(i), "", Buffer.alloc(4));
+      insert.run("late", "[1]", null);
+    })();
+    let providerCalls = 0;
+    const provider = { model: "fixture", embed: async () => { providerCalls++; return []; } };
+    const slice = budgetMs => fillMissingEmbeddings({ database, provider, budgetMs });
+    assert.equal((await slice(0)).converted, 0);
+    assert.equal(database.prepare("SELECT last_rowid FROM semantic_vector_conversion_cursor").pluck().get(), 500);
+    database.close();
+    database = new Database(file, { verbose: sql => queries.push(sql) });
+    ensureSemanticRetrievalSchema(database);
+    assert.deepEqual(database.prepare("SELECT name FROM sqlite_master WHERE name IN ('idx_semantic_chunks_garden_id', 'idx_semantic_vectors_to_convert')").all(), []);
+    assert.equal((await slice(0)).converted, 1);
+    database.prepare("UPDATE semantic_embedding_cache SET vector_json = '[2]', vector_blob = NULL WHERE content_hash = '0'").run();
+    const result = await slice(30_000);
+    assert.equal(result.converted, 1);
+    assert.equal(providerCalls, 1);
+    assert.equal(result.embedded, 0);
+    assert.equal(result.remaining, 6);
+    assert.ok(!queries.some(sql => /count\(DISTINCT c\.content_hash\)|min\(c\.content\)/i.test(sql)), "missing-vector scans stay off the request connection");
+    await assert.rejects(fillMissingEmbeddings({ database, provider, budgetMs: 1_000, signal: AbortSignal.abort() }), { name: "AbortError" });
+  });
+
+  test("file-backed graph expansion matches the in-memory ranking on a populated database without a composite index", async t => {
+    const { root, garden } = makeRetrievalGarden();
+    const queries = [];
+    const memory = new Database(":memory:");
+    const file = new Database(path.join(root, "graph.sqlite"), { verbose: sql => queries.push(sql) });
+    t.after(() => { file.close(); memory.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden: { ...garden, slug: "outside" }, database: file, embeddingProvider: null });
+    file.exec("DROP INDEX idx_semantic_chunks_garden_id");
+    const search = database => retrieveGraphRag({ database, gardens: [garden], query: "How does a LIF model integrate current?", maxChunks: 4, embeddingProvider: null });
+    const expected = await search(memory);
+    const actual = await search(file);
+    const rankedPaths = result => result.chunks.map(chunk => [chunk.id, chunk.relationshipPaths]);
+    assert.deepEqual(rankedPaths(actual), rankedPaths(expected));
+    assert.ok(actual.chunks.some(chunk => chunk.relationshipPaths.some(relation => relation.includes("emits-when"))));
+    assert.ok(!queries.some(sql => /SELECT id, primary_concepts, supporting_concepts FROM semantic_chunks/i.test(sql)));
+  });
+
+  test("a read-only index caller cannot publish changes through a writable worker", async t => {
+    const { root, garden } = makeRetrievalGarden();
+    const file = path.join(root, "readonly.sqlite");
+    const writer = new Database(file);
+    t.after(() => { writer.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden: { ...garden, fingerprint: "initial" }, database: writer });
+    for (const readonly of [true, false]) {
+      const reader = new Database(file, { readonly });
+      if (!readonly) reader.pragma("query_only = ON");
+      try {
+        await assert.rejects(indexRetrievalGarden({ garden: { ...garden, fingerprint: "changed" }, database: reader }), /readonly|read.only/i);
+        assert.equal(writer.prepare("SELECT fingerprint FROM semantic_garden_fingerprints").pluck().get(), "initial");
+      } finally { reader.close(); }
+    }
+  });
+
+  test("cancelling an index after the first staged batch preserves the published Garden and releases the worker", async t => {
+    const { dashboardReadWorker } = await import("../src/lib/dashboard-read-worker.ts");
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(path.join(root, "cancel.sqlite"));
     t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden: { ...garden, fingerprint: "published" }, database });
+    const { chunks } = await retrieveGraphRag({ database, gardens: [garden], query: "threshold", embeddingProvider: null });
+    const staged = { ...chunks[0], pageHash: "staged", conceptTerms: [] };
+    const index = dashboardReadWorker("src/lib/semantic-index-worker.ts", "Test index");
+    const job = { file: database.name, garden: garden.slug, fingerprint: "replacement" };
+    const controller = new AbortController();
+    function* interrupted() {
+      yield [staged];
+      controller.abort();
+    }
+    await assert.rejects(index(job, controller.signal, interrupted()), { name: "AbortError" });
+    assert.equal(database.prepare("SELECT count(*) FROM semantic_chunks").pluck().get(), 6);
+    assert.equal(database.prepare("SELECT count(*) FROM semantic_chunks_fts").pluck().get(), 6);
+    assert.equal(database.prepare("SELECT fingerprint FROM semantic_garden_fingerprints").pluck().get(), "published");
+    assert.equal(await index(job, undefined, [[staged]].values()), 1);
+    assert.deepEqual(database.prepare("SELECT id FROM semantic_chunks_fts").pluck().all(), [staged.id]);
+    assert.equal(database.prepare("SELECT fingerprint FROM semantic_garden_fingerprints").pluck().get(), "replacement");
+  });
+
+  test("file-backed search ranks weighted passages in the worker within the requested gardens", async t => {
+    const { root, garden } = makeRetrievalGarden();
+    const queries = [];
+    const database = new Database(path.join(root, "search.sqlite"), { verbose: sql => queries.push(sql) });
+    t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden: { ...garden, slug: "outside" }, database, embeddingProvider: null });
+    const result = await retrieveGraphRag({ database, gardens: [garden], query: "threshold", embeddingProvider: null });
+    assert.ok(result.chunks.some(chunk => chunk.lexicalRank));
+    assert.ok(result.chunks.every(chunk => chunk.gardenSlug === garden.slug));
+    const target = database.prepare("SELECT id, content_hash FROM semantic_chunks WHERE garden_slug = ? ORDER BY id LIMIT 1").get(garden.slug);
+    database.prepare("INSERT INTO semantic_embedding_cache(content_hash, model, vector_json, dimensions, created_at) VALUES (?, 'fixture', '[1,0]', 2, 'now')").run(target.content_hash);
+    queries.length = 0;
+    const vector = await retrieveGraphRag({ database, gardens: [garden], query: "unmatchedquery",
+      indexEmbeddings: false, embeddingProvider: { model: "fixture", embed: async () => [[1, 0]] } });
+    assert.ok(vector.semanticUsed);
+    assert.equal(vector.chunks[0].id, target.id);
+    assert.ok(vector.chunks.every(chunk => chunk.gardenSlug === garden.slug));
+    assert.ok(!queries.some(sql => sql.includes("SELECT c.id, c.content_hash, e.vector_json")), "the request connection never scans the vector cache");
+    const expectedWeights = queryTermWeights("threshold cortex", [garden.slug], database);
+    queries.length = 0;
+    assert.deepEqual(await readQueryTermWeights("threshold cortex", [garden.slug], database), expectedWeights);
+    assert.ok(!queries.some(sql => sql.includes("semantic_chunks_fts MATCH")), "ranking linked evidence also reads term counts off-thread");
+    await assert.rejects(retrieveGraphRag({ database, gardens: [garden], query: "threshold", signal: AbortSignal.abort() }), { name: "AbortError" });
+  });
+  for (const storage of ["memory", "file"]) test(`batch index updates atomically preserve the previous FTS rows and fingerprint on failure (${storage})`, async (t) => {
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(storage === "memory" ? ":memory:" : path.join(root, "rollback.sqlite"));
+    t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    garden.fingerprint = "original";
     await indexRetrievalGarden({ garden, database });
     const before = database.prepare("SELECT id, content FROM semantic_chunks ORDER BY id").all();
     const ftsBefore = database.prepare("SELECT id, content FROM semantic_chunks_fts ORDER BY id").all();
     garden.knowledge.nodes[0].content += "\nUpdated content";
     garden.knowledge.nodes.pop();
+    garden.fingerprint = "updated";
     database.exec("CREATE TRIGGER reject_index_insert BEFORE INSERT ON semantic_chunks BEGIN SELECT RAISE(ABORT, 'test write failure'); END");
     await assert.rejects(indexRetrievalGarden({ garden, database }), /test write failure/);
     assert.deepEqual(database.prepare("SELECT id, content FROM semantic_chunks ORDER BY id").all(), before);
     assert.deepEqual(database.prepare("SELECT id, content FROM semantic_chunks_fts ORDER BY id").all(), ftsBefore);
+    assert.equal(database.prepare("SELECT fingerprint FROM semantic_garden_fingerprints").pluck().get(), "original");
     database.exec("DROP TRIGGER reject_index_insert");
     await indexRetrievalGarden({ garden, database });
+    assert.equal(database.prepare("SELECT fingerprint FROM semantic_garden_fingerprints").pluck().get(), "updated");
     assert.equal(database.prepare("SELECT count(*) n FROM semantic_chunks WHERE page_rel_path = 'sources/lecture.md'").get().n, 0);
     assert.deepEqual(database.prepare("SELECT id FROM semantic_chunks ORDER BY id").all(), database.prepare("SELECT id FROM semantic_chunks_fts ORDER BY id").all());
   });
@@ -301,7 +423,10 @@ $$`, { targetWords: 8, maxWords: 12, overlapWords: 0 });
 
   test("clears only scoped learner chunks, removing FTS rows before base rows", async (t) => {
     const { root, garden } = makeRetrievalGarden();
-    const database = new Database(":memory:");
+    const deletes = [];
+    const database = new Database(":memory:", { verbose: sql => {
+      if (/^DELETE FROM semantic_chunks_fts WHERE id IN/i.test(sql.trim())) deletes.push(sql);
+    } });
     t.after(() => {
       database.close();
       fs.rmSync(root, { recursive: true, force: true });
@@ -336,11 +461,13 @@ $$`, { targetWords: 8, maxWords: 12, overlapWords: 0 });
     const scoped = clearLearnSemanticChunks({
       gardenSlug: garden.slug,
       pageRelPaths: [
-        "learning/neurons/lif.md",
+        ...Array.from({ length: 1_000 }, (_, i) => `learning/absent-${i}.md`),
+        "LEARNING\\neurons\\lif.md",
         "learning/neurons/lif.md",
         "sources/lecture.md",
       ],
     }, database);
+    assert.equal(deletes.length, 1, "clearing 1,000 paths reads the full-text index only once");
     assert.deepEqual(scoped, {
       deletedChunks: targetChunks,
       deletedFtsRows: targetChunks,

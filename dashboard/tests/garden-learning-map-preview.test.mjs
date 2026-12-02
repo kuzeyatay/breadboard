@@ -242,3 +242,82 @@ test("Thought Topology rebuilds stay backgrounded and the sidebar keeps its grap
   assert.match(topologyRenderer, /compactSidebar && node\.kind !== "folder"/);
   assert.doesNotMatch(topologyRenderer, /waiting for its short explanation/);
 });
+test("the garden sidebar retries its initial summary, polls revisions and pauses when collapsed", { timeout: 45_000 }, async t => {
+  const { build } = await import("esbuild");
+  const { chromium, expect } = await import("@playwright/test");
+  const bundle = await build({
+    absWorkingDir: root, write: false, bundle: true, jsx: "automatic", tsconfig: "tsconfig.json",
+    define: { "process.env.NODE_ENV": '"production"' },
+    stdin: { resolveDir: root, loader: "tsx", contents: `
+      import {createRoot} from "react-dom/client";
+      import KnowledgeGraph from "./src/app/components/knowledge-graph";
+      createRoot(document.querySelector("main")).render(<KnowledgeGraph clusterSlug="fixture" refreshKey="1"/>);
+    ` },
+    plugins: [{ name: "fixture-navigation", setup(builder) {
+      builder.onResolve({ filter: /^(next\/link|\.\/link-context-menu|@\/app\/garden\/use-quartz-view-lease)$/ }, args =>
+        ({ path: args.path, namespace: "fixture-navigation" }));
+      builder.onLoad({ filter: /.*/, namespace: "fixture-navigation" }, args => ({
+        contents: args.path.endsWith("use-quartz-view-lease") ? "export const useQuartzViewLease = () => ({ready:true});" :
+          "export default function Link({children}) { return children; }",
+      }));
+    } }],
+  });
+  const executablePath = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(fs.existsSync);
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install();
+  const reads = [];
+  let online = false;
+  let published = true;
+  const publication = Promise.withResolvers();
+  let delayedPublicationReads = 0;
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<main></main><script src='/app.js'></script>" });
+    if (url.pathname === "/app.js") return route.fulfill({ contentType: "text/javascript", body: bundle.outputFiles[0].text });
+    if (url.searchParams.get("embed") === "graph") return route.fulfill({ contentType: "text/html", body: "<main>Fixture map</main>" });
+    reads.push(url.pathname + url.search);
+    if (url.pathname === "/api/knowledge-graph") {
+      if (!online) return route.fulfill({ status: 503, body: "" });
+      return route.fulfill({ json: url.searchParams.has("summary") ? {
+        revision: "r1", nodeCount: 2, stats: { documents: 2, textbookPages: 0, conceptPages: 0, links: 1 },
+      } : { revision: "r1" } });
+    }
+    if (url.pathname === "/api/thought-topology") return route.fulfill({ json: {
+      enabled: true, hasPublishedTopology: published, status: { state: "failed" },
+      topology: { sourceRevision: "older", build: { state: published ? "ready" : "building", contentFingerprint: "older" } },
+    } });
+    if (online) {
+      delayedPublicationReads++;
+      return publication.promise.then(() => route.fulfill({ json: { revision: "published" } }));
+    }
+    return route.fulfill({ json: { revision: "published" } });
+  });
+  await page.goto("https://garden.test/");
+  await expect.poll(() => reads.filter(url => url.includes("/api/knowledge-graph")).length).toBe(1);
+  online = true;
+  await page.clock.fastForward(5_100);
+  await expect(page.getByLabel("Uploaded source documents: 2")).toBeVisible();
+  assert.ok(delayedPublicationReads > 0);
+  publication.resolve();
+  await expect(page.locator("iframe[src*='embed=graph']")).toHaveCount(1);
+  await page.clock.fastForward(5_100);
+  await expect.poll(() => reads.filter(url => url.includes("revisionOnly=1")).length).toBe(1);
+  assert.equal(reads.filter(url => url.includes("knowledge-graph") && url.includes("summary=1")).length, 2);
+  assert.ok(reads.filter(url => url.includes("thought-topology")).every(url => url.includes("summary=1")));
+  await page.getByRole("button", { name: "Toggle the learning map" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Open learning map" })).toBeVisible();
+  const collapsedReads = reads.length;
+  await page.clock.fastForward(10_100);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(reads.length, collapsedReads);
+  await page.getByRole("button", { name: "Open learning map" }).click();
+  await expect(page.locator("iframe[src*='embed=graph']")).toHaveCount(1);
+  await expect.poll(() => reads.length).toBeGreaterThan(collapsedReads);
+  published = false;
+  await page.clock.fastForward(5_100);
+  await expect(page.getByText("Preview unavailable.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe[src*='embed=graph']")).toHaveCount(0);
+});

@@ -776,7 +776,7 @@ export default function SettingsAccounts() {
     .filter((group) => group.accounts.length > 0);
 
   if (loading) {
-    return <p className="text-sm text-[var(--ink-muted)]">Reading your accounts…</p>;
+    return <p className="text-sm text-[var(--ink-muted)]">Reading your accounts.</p>;
   }
 
   return (
@@ -796,7 +796,7 @@ export default function SettingsAccounts() {
                   disabled={busy !== null || pendingSignIn}
                   className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {busy === "add" ? "Starting…" : "Add another"}
+                  {busy === "add" ? "Starting." : "Add another"}
                 </button>
               </div>
             </div>
@@ -836,8 +836,8 @@ export default function SettingsAccounts() {
                         >
                           {activating
                             ? row.active
-                              ? "Trying…"
-                              : "Switching…"
+                              ? "Trying."
+                              : "Switching."
                             : row.active
                               ? "Try again"
                               : "Switch"}
@@ -856,7 +856,7 @@ export default function SettingsAccounts() {
                             disabled={busy !== null}
                             className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--danger)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
                           >
-                            {dropping ? "Signing out…" : "Confirm"}
+                            {dropping ? "Signing out." : "Confirm"}
                           </button>
                           <button
                             type="button"
@@ -903,7 +903,7 @@ export default function SettingsAccounts() {
                 disabled={busy !== null || pendingSignIn}
                 className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {busy === "login" ? "Starting…" : "Sign in"}
+                {busy === "login" ? "Starting." : "Sign in"}
               </button>
             </div>
           </li>
@@ -952,7 +952,7 @@ export default function SettingsAccounts() {
                       disabled={busy !== null || pendingSignIn}
                       className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
                     >
-                      {switching ? "Starting…" : "Switch"}
+                      {switching ? "Starting." : "Switch"}
                     </button>
                   )}
                   <button
@@ -968,7 +968,7 @@ export default function SettingsAccounts() {
                     }
                     className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {busy === "login" ? "Starting…" : "Add another"}
+                    {busy === "login" ? "Starting." : "Add another"}
                   </button>
                 </div>
               </div>
@@ -1006,7 +1006,7 @@ export default function SettingsAccounts() {
                             disabled={busy !== null || pendingSignIn}
                             className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
                           >
-                            {activating ? "Switching…" : "Switch"}
+                            {activating ? "Switching." : "Switch"}
                           </button>
                         ) : null}
                         {confirming ? (
@@ -1023,7 +1023,7 @@ export default function SettingsAccounts() {
                               disabled={busy !== null}
                               className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--danger)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
                             >
-                              {dropping ? "Signing out…" : "Confirm"}
+                              {dropping ? "Signing out." : "Confirm"}
                             </button>
                             <button
                               type="button"
@@ -1082,7 +1082,7 @@ export default function SettingsAccounts() {
                   disabled={!(provider.id === "claude" ? subscriptions?.claudeInstalled : proxyRunning) || busy !== null || pendingSignIn}
                   className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {busy === "login" ? "Starting…" : "Connect"}
+                  {busy === "login" ? "Starting." : "Connect"}
                 </button>
               </div>
             </li>
@@ -1106,7 +1106,7 @@ export default function SettingsAccounts() {
             disabled={claudeInstall.busy}
             className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
           >
-            {claudeInstall.busy ? "Installing Claude Code…" : "Install Claude Code"}
+            {claudeInstall.busy ? "Installing Claude Code." : "Install Claude Code"}
           </button>
           {claudeInstall.message ? (
             <span className={`text-[11px] ${claudeInstall.failed ? "text-red-400" : "text-[var(--ink-muted)]"}`}>{claudeInstall.message}</span>
@@ -1145,7 +1145,7 @@ export default function SettingsAccounts() {
               disabled={busy === "cancel"}
               className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:opacity-50"
             >
-              {busy === "cancel" ? "Cancelling…" : "Cancel"}
+              {busy === "cancel" ? "Cancelling." : "Cancel"}
             </button>
           </div>
         </div>

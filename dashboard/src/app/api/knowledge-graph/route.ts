@@ -83,12 +83,12 @@ export async function GET(request: Request) {
     // counts; the full graph below was 14 MB for a large garden.
     if (searchParams.get('summary') === '1') {
       const knowledge = await scanClusterKnowledgeCooperatively(contentPath, cluster.slug);
-      const nodeCount = knowledge.nodes.filter(
-        (node) =>
-          includeInternalConcepts ||
-          (node.type !== INTERNAL_CONCEPT_TYPE &&
-            !isLegacySubtopicRelPath(node.relPath, node.type)),
-      ).length;
+      let nodeCount = knowledge.nodes.length;
+      if (!includeInternalConcepts) {
+        for (const node of knowledge.nodes) {
+          if (node.type === INTERNAL_CONCEPT_TYPE || isLegacySubtopicRelPath(node.relPath, node.type)) nodeCount--;
+        }
+      }
       return NextResponse.json(
         { revision, nodeCount, stats: knowledge.stats },
         { headers: { 'Cache-Control': 'private, no-store' } },

@@ -125,6 +125,9 @@ test("local transport controls reach the SDK over the live bridge, with bounded 
     assert.equal((await control('pause')).handled,true);
     assert.ok(performance.now()-fastPause<700,'pause bypasses a stalled SDK status read');
     assert.equal((await control('next')).handled,true);
+    const secondSkip=performance.now();
+    assert.equal((await control('previous')).handled,true,'a second skip must not wait on metadata from the first');
+    console.log('Second skip acknowledged with SDK metadata stalled:',Math.round(performance.now()-secondSkip),'ms');
     await page.evaluate(()=>{window.stallState=false;window.finishState?.();});
     // No cloud service is available to the fake SDK. All observed controls
     // travel through the same client, gateway, SSE and SDK path as production.
@@ -133,7 +136,7 @@ test("local transport controls reach the SDK over the live bridge, with bounded 
     fs.writeFileSync(path.join(artifacts,"local-control-timings.json"),JSON.stringify({environment:"headless Chromium with mocked Spotify SDK; excludes audio/network latency",milliseconds:elapsed},null,2));
     assert.deepEqual(await control("pause",undefined,"other-device-001"),{handled:false});
     assert.deepEqual(await control("pause",undefined,"breadboard-device-001",8),{handled:false});
-    assert.equal((await page.evaluate(()=>window.calls)).length,7);
+    assert.equal((await page.evaluate(()=>window.calls)).length,8);
     await page.evaluate(()=>{window.delayConnect=true;window.sdkPlayer.listeners.not_ready({device_id:'breadboard-device-001'});});
     await expect.poll(()=>registrations.at(-1)).toEqual({ticket:'test-ticket',deviceId:'breadboard-device-001',ready:false});
     assert.deepEqual(await control('pause'),{handled:false},'offline IDs cannot dispatch local controls');
@@ -158,7 +161,9 @@ test("local transport controls reach the SDK over the live bridge, with bounded 
     assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call.name==="next").length,3,"a missing acknowledgement does not duplicate the skip");
     await page.evaluate(()=>{window.stallControl=false;});
     assert.equal((await control('pause')).handled,true,'a timed-out SDK command cannot poison the queue for every subsequent control');
-    await page.close();
+    // Close the browser process as well as the page so Chromium releases the
+    // underlying command stream before probing the disconnected bridge.
+    await browser.close();
     await expect.poll(async()=>await control("pause")).toEqual({handled:false});
     assert.throws(()=>runtime.controlSession({userId:7,deviceId:"breadboard-device-001",action:"seek",positionMs:-1}),/invalid/);
     assert.throws(()=>runtime.controlSession({userId:7,deviceId:"breadboard-device-001",action:"pause",positionMs:null,extra:true}),/invalid/);

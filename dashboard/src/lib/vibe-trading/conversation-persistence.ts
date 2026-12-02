@@ -11,14 +11,14 @@ function runningTurns(owner: Owner, database: Database.Database = db): Turn[] {
   return database.prepare(`
     SELECT message.conversation_id AS conversationId,
            message.client_message_id AS clientMessageId,
-           json_extract(message.metadata, '$.externalAgentRun.runId') AS runId
+           json_extract(CASE WHEN json_valid(message.metadata) THEN message.metadata END, '$.externalAgentRun.runId') AS runId
     FROM conversation_messages AS message
     JOIN conversations AS conversation ON conversation.id = message.conversation_id
     WHERE conversation.user_id = ? AND conversation.id = ?
-      AND message.role = 'assistant' AND json_valid(message.metadata)
-      AND json_extract(message.metadata, '$.externalAgent') = 1
-      AND json_extract(message.metadata, '$.externalAgentRun.kind') = 'vibe_trading'
-      AND json_extract(message.metadata, '$.externalAgentOutcome') = 'running'
+      AND message.role = 'assistant'
+      AND json_extract(CASE WHEN json_valid(message.metadata) THEN message.metadata END, '$.externalAgent') = 1
+      AND json_extract(CASE WHEN json_valid(message.metadata) THEN message.metadata END, '$.externalAgentRun.kind') = 'vibe_trading'
+      AND json_extract(CASE WHEN json_valid(message.metadata) THEN message.metadata END, '$.externalAgentOutcome') = 'running'
   `).all(owner.userId, owner.conversationId) as Turn[];
 }
 

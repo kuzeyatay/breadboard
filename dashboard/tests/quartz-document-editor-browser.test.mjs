@@ -169,14 +169,14 @@ test('formatted paste, Markdown typing, tables and IME composition work', async 
 }));
 test('uploads stay anchored and undo cancels a pending insertion', async () => fixture(async ({page,frame,document,uploads}) => {
   const picker=frame.locator('.bb-document-toolbar input[type=file]'); await page.keyboard.press('Control+Home');
-  await picker.setInputFiles({name:'one.png',mimeType:'image/png',buffer:Buffer.from('fixture')}); await frame.getByText('Uploading…',{exact:true}).waitFor();
+  await picker.setInputFiles({name:'one.png',mimeType:'image/png',buffer:Buffer.from('fixture')}); await frame.getByText('Uploading.',{exact:true}).waitFor();
   await page.keyboard.type('Beside upload ');
   await assertSoon(()=>uploads.length>0); await uploads.shift()('![First](/assets/one.png)');
-  await frame.getByText('Uploading…',{exact:true}).waitFor({state:'hidden'}); assert.match(await draft(frame),/one.png/);
-  await picker.setInputFiles({name:'cancel.png',mimeType:'image/png',buffer:Buffer.from('fixture')}); await frame.getByText('Uploading…',{exact:true}).waitFor();
+  await frame.getByText('Uploading.',{exact:true}).waitFor({state:'hidden'}); assert.match(await draft(frame),/one.png/);
+  await picker.setInputFiles({name:'cancel.png',mimeType:'image/png',buffer:Buffer.from('fixture')}); await frame.getByText('Uploading.',{exact:true}).waitFor();
   await page.keyboard.press('Control+z'); await assertSoon(()=>uploads.length>0); await uploads.shift()('![Cancelled](/assets/cancel.png)');
   await flush(frame); assert.doesNotMatch(document.body,/cancel.png/); assert.match(document.body,/one.png/); assert.match(document.body,/Beside upload/);
-  await page.keyboard.press('Control+Shift+z'); await frame.getByText('Uploading…',{exact:true}).waitFor({state:'hidden'});
+  await page.keyboard.press('Control+Shift+z'); await frame.getByText('Uploading.',{exact:true}).waitFor({state:'hidden'});
   await flush(frame); assert.match(document.body,/cancel.png/,'redo can intentionally restore the completed insertion');
 }));
 async function assertSoon(check) { const deadline=Date.now()+5000; while(!check() && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,20)); assert.ok(check()); }

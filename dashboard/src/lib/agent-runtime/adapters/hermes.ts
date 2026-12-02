@@ -114,8 +114,6 @@ interface HermesSessionState extends RuntimeSession {
   liveSessionId: string;
   model?: string;
   reasoningEffort?: string;
-  /** Last per-session approval-bypass value acknowledged by Hermes. */
-  yoloMode?: boolean;
   /**
    * Whether the current turn has a person who can answer a `clarify`
    * question. Set per run; false for delivery-channel and hook turns.
@@ -1333,11 +1331,12 @@ export class HermesRuntimeAdapter implements AgentRuntime {
 
   async resolveApproval(
     input: ResolveRuntimeApprovalInput,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const session = this.requireSession(input);
     await this.ensureSessionLease(session);
-    await this.client.request("approval.respond", {
+    const result = await this.client.request<{ resolved: number }>("approval.respond", {
       session_id: session.liveSessionId,
+      request_id: input.requestId,
       choice:
         input.decision === "reject"
           ? "deny"
@@ -1345,18 +1344,20 @@ export class HermesRuntimeAdapter implements AgentRuntime {
             ? "session"
             : "once",
     });
+    return result.resolved > 0;
   }
 
   async resolveClarification(
     input: ResolveRuntimeClarificationInput,
-  ): Promise<void> {
+  ): Promise<"answered" | "expired"> {
     const session = this.requireSession(input);
     await this.ensureSessionLease(session);
-    await this.client.request("clarify.respond", {
+    const result = await this.client.request<{ status: string }>("clarify.respond", {
       session_id: session.liveSessionId,
       request_id: input.requestId,
       answer: input.answer,
     });
+    return result.status === "expired" ? "expired" : "answered";
   }
 
   /**
@@ -1383,19 +1384,18 @@ export class HermesRuntimeAdapter implements AgentRuntime {
   }
 
   async setApprovalBypass(
-    input: RuntimeSessionReference & { enabled: boolean },
+    input: RuntimeSessionReference & { enabled: boolean; isCurrent?: () => boolean; currentApprovalBypass?: () => boolean },
   ): Promise<void> {
     const session = this.requireSession(input);
     await this.ensureSessionLease(session);
-    if (input.enabled === session.yoloMode) return;
-    // `yolo` is Hermes's session-scoped approval bypass. Reassert both the on
-    // and off state so Breadboard never inherits a global/runtime default.
+    if (input.isCurrent && !input.isCurrent()) throw new DOMException("Aborted", "AbortError");
+    const enabled = input.currentApprovalBypass?.() ?? input.enabled;
+    // Reassert the current run policy when Hermes reconnects or its process restarts.
     await this.client.request("config.set", {
       session_id: session.liveSessionId,
       key: "yolo",
-      value: input.enabled ? "1" : "0",
+      value: enabled ? "1" : "0",
     });
-    session.yoloMode = input.enabled;
   }
 
   async stopRun(input: RuntimeSessionReference): Promise<void> {

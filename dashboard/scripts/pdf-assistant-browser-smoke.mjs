@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { commandCatalog } from '../tests/helpers/command-catalog-fixture.mjs';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -15,11 +16,14 @@ const out = new URL('../.tmp-pdf-assistant-qa/', import.meta.url);
 await mkdir(out, { recursive: true });
 const pdf = await PDFDocument.create();
 const font = await pdf.embedFont(StandardFonts.Helvetica);
+const pageText = [];
 for (let n=1;n<=3;n++) {
   const page=pdf.addPage([612,792]);
+  const description = `This is physical page ${n}. The blue curve represents amplitude.`;
+  pageText.push(`[[Page ${n}]]\n${description}`);
   page.drawText(`Signals and systems - page ${n}`,{x:55,y:725,size:24,font});
   page.drawText('A signal carries information through a physical system.',{x:55,y:676,size:16,font});
-  page.drawText(`This is physical page ${n}. The blue curve represents amplitude.`,{x:55,y:643,size:14,font});
+  page.drawText(description,{x:55,y:643,size:14,font});
   page.drawLine({start:{x:65,y:410},end:{x:545,y:410},color:rgb(.2,.2,.2),thickness:1});
   page.drawLine({start:{x:65,y:305},end:{x:65,y:540},color:rgb(.2,.2,.2),thickness:1});
   for(let x=65;x<540;x+=4)page.drawLine({start:{x,y:410+Math.sin((x-65)/44)*85},end:{x:x+4,y:410+Math.sin((x+4-65)/44)*85},color:rgb(.15,.35,.8),thickness:3});
@@ -36,7 +40,8 @@ export function useAgentSession(surface, options) {
   const [connection,setConnection]=useState('idle');
   const [runState,setRunState]=useState('idle');
   const send=async(text,opts)=>{
-    window.qaSends??=[]; window.qaSends.push({text,attachments:opts.attachments,textSelection:opts.textSelection});
+    const attachments=opts.prepareAttachments ? await opts.prepareAttachments(new AbortController().signal) : opts.attachments;
+    window.qaSends??=[]; window.qaSends.push({text,attachments,textSelection:opts.textSelection});
     opts.onTurnStarted?.(); setConnection('streaming'); setRunState('running');setSessionId('conv_pdfqa');
     const id=crypto.randomUUID(); const question={id,clientMessageId:id,role:'user',content:text,createdAt:new Date().toISOString(),textSelection:opts.textSelection};
     const answer={id:id+'a',clientMessageId:id,role:'assistant',content:'The blue curve shows a periodic signal. Its amplitude changes over time, as illustrated in Figure 1 on PDF page 1.',createdAt:new Date().toISOString(),textSelection:opts.textSelection};
@@ -45,7 +50,7 @@ export function useAgentSession(surface, options) {
     await new Promise(r=>setTimeout(r,450));setConnection('idle');setRunState('idle');
   };
   const reset=()=>{setMessages([]);setSessionId(null);};
-  return {messages,sessionId,createdSessionId:sessionId,loadingSession:false,connection,runState,steerError:null,error:null,pendingPermission:null,pendingClarification:null,activities:[],send,reset,openSession:async()=>{},abort:async()=>{setConnection('idle');setRunState('idle');},steer:async()=>true,respondToPermission:async()=>{},respondToClarification:async()=>{},editAssistantMessage:async()=>true,deleteMessage:async()=>true};
+  return {messages,sessionId,createdSessionId:sessionId,ensureConversation:async()=>sessionId,loadingSession:false,connection,runState,steerError:null,error:null,pendingPermission:null,pendingClarification:null,activities:[],send,reset,openSession:async()=>{},abort:async()=>{setConnection('idle');setRunState('idle');},steer:async()=>true,respondToPermission:async()=>{},respondToClarification:async()=>{},editAssistantMessage:async()=>true,deleteMessage:async()=>true};
 }`;
 const stubs={
   'next/link': 'export default function Link({children,...props}) { return <a {...props}>{children}</a>; }',
@@ -56,7 +61,7 @@ const stubs={
   '@/app/components/navigation-progress': 'export function startNavigationProgress(){};export function cancelNavigationProgress(){}',
   './hermes/use-agent-session': sessionStub,
 };
-await build({absWorkingDir:root,stdin:{contents:`import {createRoot} from 'react-dom/client';import Viewer from './src/app/gardens/[clusterSlug]/pdf/[slug]/pdf-viewer-client';createRoot(document.getElementById('root')).render(<Viewer title="Signals and systems" browserTitle="signals.pdf" sourceUrl="/fixture.pdf" readOnly showNavbarFlowers={false}/>);`,resolveDir:root,loader:'tsx'},bundle:true,outfile:fileURLToPath(new URL('bundle.js',out)),platform:'browser',define:{'process.env':'{}'},format:'iife',jsx:'automatic',plugins:[{name:'boundaries',setup(b){b.onResolve({filter:/.*/},args=>Object.hasOwn(stubs,args.path)?{path:args.path,namespace:'stub'}:undefined);b.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:stubs[args.path],loader:'jsx',resolveDir:root}));}}]});
+await build({absWorkingDir:root,loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},stdin:{contents:`import {createRoot} from 'react-dom/client';import Viewer from './src/app/gardens/[clusterSlug]/pdf/[slug]/pdf-viewer-client';createRoot(document.getElementById('root')).render(<Viewer title="Signals and systems" browserTitle="signals.pdf" sourceUrl="/fixture.pdf" readOnly showNavbarFlowers={false}/>);`,resolveDir:root,loader:'tsx'},bundle:true,outfile:fileURLToPath(new URL('bundle.js',out)),platform:'browser',define:{'process.env':'{}'},format:'iife',jsx:'automatic',plugins:[{name:'boundaries',setup(b){b.onResolve({filter:/.*/},args=>Object.hasOwn(stubs,args.path)?{path:args.path,namespace:'stub'}:undefined);b.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:stubs[args.path],loader:'jsx',resolveDir:root}));}}]});
 const cssPath=root+'src/app/globals.css';
 const css=await postcss([tailwind({base:root})]).process(await readFile(cssPath,'utf8'),{from:cssPath});
 await writeFile(new URL('base.css',out),css.css);
@@ -89,12 +94,19 @@ const server=createServer(async(req,res)=>{
       res.writeHead(200,{'content-type':name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':'text/javascript'});res.end(await readFile(root+'node_modules/pdfjs-dist/legacy/'+path));return;
     }
     if(url.pathname.startsWith('/api/')){
-      let data={}; if(url.pathname==='/api/hermes/commands')data={groups:{skills:[],mcp:[],prompts:[],agents:[]},runtime:{enabled:true}};
+      let data={}; if(url.pathname==='/api/hermes/commands')data=commandCatalog();
       if(url.pathname==='/api/pdf-assistant/view-decision'){
         let body='';for await(const chunk of req)body+=chunk;viewRequests.push(JSON.parse(body));data={captureView};
       }
-      if(url.pathname==='/api/chat-attachments/documents'){for await(const _ of req){};uploads++;data={blobId:'doc_'+ 'a'.repeat(32),format:'pdf',sizeBytes:pdfBytes.length,text:''};}
+      if(url.pathname==='/api/chat-attachments/documents'){
+        const chunks=[];
+        for await(const chunk of req) chunks.push(chunk);
+        assert.deepEqual(Buffer.concat(chunks),Buffer.from(pdfBytes),'upload includes every byte of the fixture PDF');
+        uploads++;
+        data={blobId:'doc_'+ 'a'.repeat(32),format:'pdf',sizeBytes:pdfBytes.length,text:pageText.join('\n\n')};
+      }
       if(url.pathname==='/api/hermes/sessions')data={sessions:[]};
+      if(url.pathname==='/api/starred-messages')data={messages:[]};
       if(url.pathname==='/api/models')data={models:['gpt-5.4']};
       res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(data));return;
     }
@@ -105,9 +117,9 @@ const server=createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,channel:'msedge'});
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
-const errors=[];page.on('pageerror',error=>errors.push(error.message));
+const errors=[];page.on('pageerror',error=>errors.push(error.stack ?? error.message));
 async function selectText(needle){
-  await page.evaluate(needle=>{const spans=[...document.querySelectorAll('.textLayer span')];const span=spans.find(s=>s.textContent.includes(needle));if(!span)throw new Error('missing text: '+needle);const range=document.createRange();range.selectNodeContents(span);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);span.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));},needle);
+  await page.evaluate(needle=>{const spans=[...document.querySelectorAll('.textLayer span')];const span=spans.find(s=>s.textContent.includes(needle));if(!span)throw new Error('missing text: '+needle);const range=document.createRange();range.selectNodeContents(span);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);span.dispatchEvent(new KeyboardEvent('keyup',{key:'Shift',shiftKey:true,bubbles:true}));},needle);
   await page.getByRole('toolbar',{name:'Selected text actions'}).waitFor();
 }
 try{
@@ -121,6 +133,13 @@ try{
     assert.deepEqual(errors,[]);
     console.log('PASS: PDF.js modules and worker load from the document origin after the app bundle redirects; PDF renders and page navigation works.');
   }else{
+  await page.evaluate(()=>localStorage.setItem('breadboard:agent-mode','false'));
+  await page.route('**/api/hermes/sessions/conv_pdfqa/direct',async route=>{
+    const turn=route.request().postDataJSON();
+    assert.equal(turn.concurrentInline,true);
+    await page.evaluate(turn=>window.qaSends.push(turn),turn);
+    await route.fulfill({contentType:'text/event-stream',body:'data: {"type":"delta","text":"The figure shows a periodic signal."}\n\ndata: [DONE]\n\n'});
+  });
   await page.getByRole('button',{name:'Open PDF assistant',exact:true}).click();
   await page.getByRole('textbox',{name:'',exact:true}).count();
   assert.equal(await page.getByRole('button',{name:/Capture view|Preview current PDF screenshot/}).count(),0);
@@ -148,15 +167,17 @@ try{
   const turn=await page.evaluate(()=>window.qaSends[0]);
   assert.equal(turn.textSelection.mode,'chat');
   assert.ok(turn.attachments.some(a=>a.type==='image'&&a.dataUrl.startsWith('data:image/png;base64,')));
-  assert.ok(turn.attachments.some(a=>a.type==='document'&&a.text.includes('[PDF page 3]')));
+  assert.ok(turn.attachments.some(a=>a.type==='document'&&a.text.includes('This is physical page 3.')));
   assert.ok(turn.attachments.some(a=>a.type==='text'&&a.text.includes('"currentPage":1')));
   await page.waitForTimeout(700);
   await selectText('Figure 1. Periodic');
   await page.getByRole('button',{name:'Ask here',exact:true}).click();
-  await page.locator('#pdf-assistant-panel textarea').fill('What does this figure show?');
-  await page.locator('#pdf-assistant-panel textarea').press('Enter');
+  const inlineEditor=page.getByRole('textbox',{name:'Edit question about highlighted text'});
+  await inlineEditor.fill('What does this figure show?');
+  await inlineEditor.press('Enter');
   await page.waitForFunction(()=>window.qaSends?.length===2,{},{timeout:45000});
   await page.getByRole('dialog',{name:'Answer about highlighted text'}).waitFor();
+  await page.getByRole('dialog',{name:'Answer about highlighted text'}).getByText('The figure shows a periodic signal.').waitFor();
   await page.waitForTimeout(650);
   await page.screenshot({path:fileURLToPath(new URL('inline-answer.png',out))});
   assert.equal(uploads,1,'unchanged PDF bytes should reuse the stored document');
@@ -197,7 +218,7 @@ try{
     const root=document.querySelector('[data-chat-selectable-message]');
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const text=walker.nextNode();
     const range=document.createRange();range.setStart(text,0);range.setEnd(text,Math.min(text.length,30));getSelection().removeAllRanges();getSelection().addRange(range);
-    root.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    root.dispatchEvent(new KeyboardEvent('keyup',{key:'Shift',shiftKey:true,bubbles:true}));
   });
   await page.getByRole('toolbar',{name:'Selected text actions'}).waitFor();
   await page.getByRole('button',{name:'Highlight green',exact:true}).click();

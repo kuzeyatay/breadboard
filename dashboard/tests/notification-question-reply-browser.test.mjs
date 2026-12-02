@@ -157,9 +157,14 @@ test('notification replies respond immediately, recover failed drafts and answer
   assert.equal(replies.length, 3, 'IME confirmation must not send an answer');
   await page.screenshot({ path: path.join(output, 'center-free-text.png') });
   assert.equal(await page.locator('button input, button textarea, button button').count(), 0);
-  await freeText.press('Enter');
-  await form.waitFor({ state: 'hidden' });
-  await page.getByText('Sending answer…', { exact: true }).waitFor();
+  const finishAnswer = holdDelivery();
+  try {
+    await freeText.press('Enter');
+    await form.waitFor({ state: 'hidden' });
+    await page.getByText('Sending answer.', { exact: true }).waitFor();
+  } finally {
+    finishAnswer();
+  }
   await waitFor(() => answered, 'history answer was accepted');
   assert.equal(replies.at(-1).answer, 'Focus on recent work');
   assert.deepEqual(await page.evaluate(() => window.routes), []);

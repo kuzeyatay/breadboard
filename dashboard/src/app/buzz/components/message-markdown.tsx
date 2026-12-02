@@ -39,7 +39,7 @@ interface MdastNode {
  * prose, and a regex over the source does not.
  */
 function remarkMentions(handles: ReadonlySet<string>) {
-  const pattern = /(^|[^\w@.])@([a-z0-9][a-z0-9-]{0,39})/gi;
+  const pattern = /(^|[^\p{L}\p{M}\p{N}_@.])@([\p{L}\p{N}][\p{L}\p{M}\p{N}-]*(?:\.[\p{L}\p{N}][\p{L}\p{M}\p{N}-]*)*)/giu;
 
   const splitText = (node: MdastNode): MdastNode[] => {
     const value = node.value ?? "";

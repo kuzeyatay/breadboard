@@ -234,7 +234,7 @@ export default function ClimatePanel({
       )}
 
       {loading && !snapshot && (
-        <p className="px-2 py-6 text-center text-xs bb-wm-ink-muted">Reading the instruments…</p>
+        <p className="px-2 py-6 text-center text-xs bb-wm-ink-muted">Reading the instruments.</p>
       )}
 
       {indicators.length > 0 && (
@@ -259,7 +259,7 @@ export default function ClimatePanel({
       {weather.length === 0 ? (
         <p className="px-2 py-3 text-[0.66rem] bb-wm-ink-muted">
           {loading
-            ? "Reading conditions…"
+            ? "Reading conditions."
             : "No hubs pinned in the current window, so there is nowhere to read the clock."}
         </p>
       ) : (
@@ -284,7 +284,7 @@ export default function ClimatePanel({
       </p>
       {hazards.length === 0 ? (
         <p className="px-2 py-3 text-[0.66rem] bb-wm-ink-muted">
-          {loading ? "Reading alerts…" : "No alerts of the selected kinds are current."}
+          {loading ? "Reading alerts." : "No alerts of the selected kinds are current."}
         </p>
       ) : (
         <ul className="space-y-1">

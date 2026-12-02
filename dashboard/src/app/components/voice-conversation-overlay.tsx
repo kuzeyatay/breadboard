@@ -689,7 +689,7 @@ function BreadboardVoiceConversation({
     chunksRef.current = [];
     clearDeferredWork();
     requestAbortRef.current.add(controller);
-    setNote('Reconnecting voice…');
+    setNote('Reconnecting voice.');
     enterStage('opening');
     const previous = subscriptionRef.current;
     try {
@@ -751,7 +751,7 @@ function BreadboardVoiceConversation({
       await previous?.close();
       await subscriptionRetirement.current;
       if (session !== sessionRef.current) return;
-      setNote('Preparing speech…');
+      setNote('Preparing speech.');
       const cloudController = new AbortController();
       requestAbortRef.current.add(cloudController);
       const greetingChoice = greet ? prepareVoiceGreeting({

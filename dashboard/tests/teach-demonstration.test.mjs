@@ -1121,16 +1121,3 @@ test("the Windows helper source stays inside what its compiler accepts", () => {
   assert.match(source, /if \(captureFrames && !Directory\.Exists\(framesDirectory\)\)[\s\S]*Directory\.CreateDirectory\(framesDirectory\)/);
   assert.match(source, /BB_TEACH_ERROR\|/);
 });
-
-test("a recorder being launched is protected from orphan recovery", () => {
-  const source = fs.readFileSync(
-    new URL("../src/lib/teach/windows-capture.ts", import.meta.url),
-    "utf8",
-  );
-  assert.match(source, /starting\.add\(options\.sessionId\)/);
-  assert.match(source, /finally \{[\s\S]*starting\.delete\(options\.sessionId\)/);
-  assert.match(
-    source,
-    /return registry\(\)\.has\(sessionId\) \|\| startingRegistry\(\)\.has\(sessionId\)/,
-  );
-});

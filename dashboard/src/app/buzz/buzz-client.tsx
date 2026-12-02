@@ -20,7 +20,7 @@ import { CommunityRail } from "./components/community-rail";
 import { Composer } from "./components/composer";
 import { MembersPanel, type AddPersonOutcome } from "./components/members-panel";
 import { MessageRow } from "./components/message-row";
-import { AgentsView, InboxView, useRailViews } from "./components/rail-views";
+import { InboxView, useRailViews } from "./components/rail-views";
 import {
   NewCommunityDialog,
   NewRoomDialog,
@@ -547,7 +547,7 @@ function openCrumbs(roomPublicId: string) {
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <NoCommunity onCreate={() => setNewCommunityOpen(true)} />
           {railViews.error ? <p role="alert" className="p-4 text-sm">{railViews.error}</p> : null}
-          <InboxView activity={[]} invites={railViews.invites} loading={railViews.loading} onRefresh={() => void railViews.refresh()} onOpen={openHit} onRespondToInvite={respondToInvite} />
+          <InboxView activity={[]} directChats={railViews.directChats} dmError={railViews.dmError} invites={railViews.invites} loading={railViews.loading} onRefresh={() => void railViews.refresh()} onOpen={openHit} onRespondToInvite={respondToInvite} onMarkRead={markRead} />
         </div>
       ) : (
         <>
@@ -567,12 +567,7 @@ function openCrumbs(roomPublicId: string) {
             rooms={communityRooms}
             activeRoomId={roomId}
             view={view}
-            inboxCount={unreadTotal + railViews.invites.length}
-            agentCount={
-              new Set(
-                communityRooms.flatMap((entry) => entry.agentHandles),
-              ).size
-            }
+            inboxCount={unreadTotal + railViews.invites.length + railViews.directChats.reduce((n, chat) => n + chat.unread, 0)}
             onSelect={(next) => communityRooms.find((entry) => entry.publicId === next)?.slug === "crumbs" ? openCrumbs(next) : openRoom(next)}
             onCreateRoom={() => {
               setDialogError(null);
@@ -580,7 +575,7 @@ function openCrumbs(roomPublicId: string) {
             }}
             onOpenSettings={() => setOrganizationSettingsOpen(true)}
             onSearch={() => setSearchOpen(true)}
-            onOpenView={(next) => { setView(next); setNavigationOpen(false); }}
+            onOpenInbox={() => { setView("inbox"); setNavigationOpen(false); }}
             onOpenWorkspace={(slug) => window.location.assign(`/gardens/${encodeURIComponent(slug)}`)}
           /></div>
 
@@ -593,6 +588,8 @@ function openCrumbs(roomPublicId: string) {
               {railError || (view !== "room" && railViews.error) ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{railError ?? railViews.error} <button onClick={() => { void refreshRails(); void railViews.refresh(); }}>Retry</button></p> : null}
               {view === "inbox" ? (
                 <InboxView
+                  directChats={railViews.directChats}
+                  dmError={railViews.dmError}
                   activity={railViews.activity}
                   invites={railViews.invites}
                   loading={railViews.loading}
@@ -600,17 +597,6 @@ function openCrumbs(roomPublicId: string) {
                   onOpen={openHit}
                   onRespondToInvite={respondToInvite}
                   onMarkRead={markRead}
-                />
-              ) : view === "agents" ? (
-                <AgentsView
-                  agents={railViews.agents}
-                  loading={railViews.loading}
-                  onRefresh={() => void railViews.refresh()}
-                  onOpenRoom={openRoom}
-                  onRespondToChange={async (seat, respondTo) => {
-                    await setRespondTo(seat.roomPublicId, seat.member.id, respondTo);
-                    await railViews.refresh();
-                  }}
                 />
               ) : activeRoom ? (
                 <>
@@ -686,7 +672,9 @@ function openCrumbs(roomPublicId: string) {
               />
             ) : view === "room" && showMembers && activeRoom ? (
               <MembersPanel
+                key={roomId}
                 selfMemberId={room.selfMemberId}
+                organizationRoles={room.detail?.organizationRoles}
                 canManage={room.detail?.permissions.canManage ?? false}
                 members={room.members}
                 personas={personas}
@@ -696,6 +684,15 @@ function openCrumbs(roomPublicId: string) {
                 onAddPersona={(slug) => addMember({ personaSlug: slug })}
                 onAddPerson={(person) => addMember(person.did ? { did: person.did } : { userId: person.userId })}
                 onRemove={removeMember}
+                onPromote={async memberId => {
+                  if (!roomId) return;
+                  await requestJson(`/api/buzz/rooms/${roomId}/members/${memberId}`, {
+                    method: "PATCH",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ organizationRole: "admin" }),
+                  });
+                  await room.refresh();
+                }}
                 onRespondToChange={async (memberId, respondTo) => {
                   if (!roomId) return;
                   await setRespondTo(roomId, memberId, respondTo);
@@ -718,6 +715,18 @@ function openCrumbs(roomPublicId: string) {
         community={community}
         onOpenChange={setOrganizationSettingsOpen}
         onSaved={refreshRails}
+        onRemoved={(id, removeFromRail) => {
+          if (removeFromRail) {
+            const remaining = communities.filter(entry => entry.id !== id);
+            const nextId = remaining[0]?.id ?? null;
+            setCommunities(remaining);
+            setRooms(current => current.filter(entry => entry.organizationId !== id));
+            setCommunityId(nextId);
+            setRoomId(rooms.find(entry => entry.organizationId === nextId)?.publicId ?? null);
+            setThreadRootId(null);
+          }
+          void refreshRails();
+        }}
       />
       <NewRoomDialog
         open={newRoomOpen}

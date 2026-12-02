@@ -21,6 +21,8 @@
 // refused outright rather than merely hidden.
 
 import type { Dirent, Stats } from "node:fs";
+import { isReviewableCodePath } from "../agent-edits/code-files.ts";
+import type { FileChange } from "../agent-edits/chat-edit-store.ts";
 import { externalRuntimeFilesystem as fs, externalRuntimePortableRealpath } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 
@@ -242,6 +244,7 @@ export interface WorkspaceWriteResult {
 export function writeWorkspaceFile(
   workspaceDirectory: string,
   args: Record<string, unknown>,
+  onChange?: (change: FileChange) => void,
 ): WorkspaceWriteResult {
   const target = containedWorkspaceFile(workspaceDirectory, requiredString(args, "path"));
   const content = stringArgument(args, "content");
@@ -256,8 +259,13 @@ export function writeWorkspaceFile(
     throw new WorkspaceFileError("workspace_path_is_directory", `\`${target.relative}\` is a directory.`);
   }
   const created = !fs.existsSync(target.absolute);
+  let before: string | null | undefined;
+  if (onChange && isReviewableCodePath(target.relative)) {
+    try { before = created ? null : readText(target); } catch { /* No trustworthy text baseline. */ }
+  }
   fs.mkdirSync(path.dirname(target.absolute), { recursive: true });
   fs.writeFileSync(target.absolute, content, "utf8");
+  if (before !== undefined && before !== content) onChange?.({ path: target.relative, before, after: content });
   return { path: target.relative, bytes, created };
 }
 
@@ -278,6 +286,7 @@ export interface WorkspacePatchResult {
 export function patchWorkspaceFile(
   workspaceDirectory: string,
   args: Record<string, unknown>,
+  onChange?: (change: FileChange) => void,
 ): WorkspacePatchResult {
   const target = containedWorkspaceFile(workspaceDirectory, requiredString(args, "path"));
   const find = requiredString(args, "find");
@@ -309,6 +318,7 @@ export function patchWorkspaceFile(
     );
   }
   fs.writeFileSync(target.absolute, updated, "utf8");
+  if (isReviewableCodePath(target.relative) && original !== updated) onChange?.({ path: target.relative, before: original, after: updated });
   return { path: target.relative, replacements: replaceAll ? occurrences : 1, bytes };
 }
 

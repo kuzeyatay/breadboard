@@ -872,9 +872,10 @@
     "maximumActiveDashboardConnections": 32,
     "maximumDashboardJobConnections": 16,
     "maximumDashboardServiceConnections": 8,
+    "reservedDashboardServiceStatusConnections": 2,
     "minimumCrossRealmDashboardReserve": 8,
     "minimumLifecycleConnectionReserve": 8,
-    "requestPreludeDeadlineMs": 2000,
+    "requestPreludeDeadlineMs": 10000,
     "developmentRequestPreludeDeadlineMs": 60000,
     "requestReadDeadlineMs": 2000,
     "responseWriteDeadlineMs": 2000,
@@ -888,6 +889,7 @@
         "lookupJob",
         "cancelJobByIdempotencyKey",
         "submitLearnRecovery",
+        "storageMaintenance",
         "inspectJob",
         "replayJobEvents",
         "cancelJob",
@@ -913,6 +915,12 @@
     "submitLearnRecovery": {
       "method": "POST",
       "path": "/v1/internal/jobs/learn-recovery"
+    },
+    "storageMaintenance": {
+      "method": "POST",
+      "path": "/v1/internal/storage/maintenance",
+      "maximumRequestBodyBytes": 2,
+      "requestBody": "{}"
     },
     "inspectJob": { "method": "GET", "pathTemplate": "/v1/jobs/{jobId}" },
     "replayJobEvents": {

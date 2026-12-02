@@ -26,13 +26,26 @@ app.whenReady().then(async () => {
   const privateBrowser = session.fromPartition('private-cookie-restart-test');
   const file = path.join(browser.storagePath, BROWSER_SESSION_COOKIES_FILE);
   const logs = [];
+  const hadCheckpoint = fs.existsSync(file);
+  let startupFlushes = 0;
+  const flushStorageData = browser.flushStorageData.bind(browser);
+  browser.flushStorageData = () => { startupFlushes++; return flushStorageData(); };
   await restoreBrowserSession(browser, message => logs.push(message));
+  browser.flushStorageData = flushStorageData;
+  if (hadCheckpoint) assert.ok(startupFlushes > 0, 'restored checkpoints are written back');
   await restoreBrowserSession(privateBrowser, message => logs.push(message));
   assert.equal(privateBrowser.storagePath, null, 'private browser has no on-disk checkpoint');
   const read = () => browser.cookies.get({});
   const decoded = () => JSON.parse(safeStorage.decryptString(Buffer.from(fs.readFileSync(file, 'utf8'), 'base64')));
   const base = { url: 'https://login.example.test', value: 'fixture-secret-session', path: '/', secure: true, httpOnly: true, sameSite: 'lax' };
   if (phase === 'save') {
+    assert.equal(startupFlushes, 0, 'an empty browser starts without a synchronous storage flush');
+    // A partition can already contain session cookies even before its first checkpoint.
+    const populated = session.fromPartition('persist:already-populated-test');
+    await populated.cookies.set({ ...base, name: 'already-populated' });
+    await restoreBrowserSession(populated);
+    const firstCheckpoint = fs.readFileSync(path.join(populated.storagePath, BROWSER_SESSION_COOKIES_FILE), 'utf8');
+    assert.equal(JSON.parse(safeStorage.decryptString(Buffer.from(firstCheckpoint, 'base64'))).cookies[0].name, 'already-populated');
     assert.equal(safeStorage.isEncryptionAvailable(), true);
     await browser.cookies.set({ ...base, name: '__Host-login' });
     await browser.cookies.set({ ...base, name: 'shared', domain: '.example.test', path: '/account', sameSite: 'strict' });

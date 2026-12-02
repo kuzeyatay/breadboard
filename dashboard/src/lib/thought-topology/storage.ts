@@ -47,9 +47,14 @@ function atomicJson(filePath: string, value: unknown): void {
   }
 }
 
-export function readThoughtTopology(gardenDir: string): ThoughtTopology | null {
+function readPublishedTopology(gardenDir: string): ThoughtTopology | null {
   const value = readJson<ThoughtTopology>(path.join(gardenDir, TOPOLOGY_ARTIFACT_REL_PATH));
-  if (value?.schemaVersion !== THOUGHT_TOPOLOGY_SCHEMA_VERSION || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) return null;
+  return value?.schemaVersion === THOUGHT_TOPOLOGY_SCHEMA_VERSION && value.build && Array.isArray(value.nodes) && Array.isArray(value.edges) ? value : null;
+}
+
+export function readThoughtTopology(gardenDir: string): ThoughtTopology | null {
+  const value = readPublishedTopology(gardenDir);
+  if (!value) return null;
   // Published maps from before activity tracking have one recoverable event:
   // the source file's last edit. Reading a map never counts as an edit.
   const since = Date.now() - 7 * 86400000;
@@ -71,6 +76,53 @@ export function readThoughtTopologyCache(gardenDir: string): ThoughtTopologyCach
   return value?.schemaVersion === THOUGHT_TOPOLOGY_SCHEMA_VERSION && value.nodes && value.edges
     ? value
     : null;
+}
+
+/** Viewing a published map can fall back to its concepts and citations when
+ * the private scoring cache exceeds the read limit. Builders still surface
+ * that error so an oversized cache cannot be mistaken for a new one. */
+export function readThoughtTopologyCacheForMap(gardenDir: string): ThoughtTopologyCache | null {
+  try { return readThoughtTopologyCache(gardenDir); }
+  catch { return null; }
+}
+
+export function topologyArtifactStatus(topology: ThoughtTopology) {
+  const { state, generatedAt, contentFingerprint } = topology.build;
+  return {
+    complete: thoughtTopologyHasCompleteConnections(topology),
+    scoringVersion: typeof topology.scoringVersion === "string" ? topology.scoringVersion : "",
+    sourceRevision: typeof topology.sourceRevision === "string" ? topology.sourceRevision : "pending",
+    build: {
+      state: typeof state === "string" ? state : "degraded",
+      generatedAt: typeof generatedAt === "string" ? generatedAt : "",
+      contentFingerprint: typeof contentFingerprint === "string" ? contentFingerprint : undefined,
+    },
+  };
+}
+
+type ArtifactStatus = ReturnType<typeof topologyArtifactStatus>;
+const statusByGarden = new Map<string, { stamp: string; status: ArtifactStatus }>();
+
+/** Five-second sidebar polls need only a few fields from the published file.
+ * The writer atomically replaces it. Retain its status, without pages or chats. */
+export function readTopologyArtifactStatus(gardenDir: string): ArtifactStatus | null {
+  let stamp: string;
+  try {
+    const stat = fs.statSync(path.join(gardenDir, TOPOLOGY_ARTIFACT_REL_PATH));
+    stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch {
+    statusByGarden.delete(gardenDir);
+    return null;
+  }
+  const previous = statusByGarden.get(gardenDir);
+  if (previous?.stamp === stamp) return previous.status;
+  const topology = readPublishedTopology(gardenDir);
+  if (!topology) return null;
+  const status = topologyArtifactStatus(topology);
+  statusByGarden.delete(gardenDir);
+  statusByGarden.set(gardenDir, { stamp, status });
+  if (statusByGarden.size > 128) statusByGarden.delete(statusByGarden.keys().next().value!);
+  return status;
 }
 
 function replayBuildJournal(filePath: string, cache: ThoughtTopologyCache): void {

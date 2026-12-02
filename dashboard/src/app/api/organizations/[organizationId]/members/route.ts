@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireUserId, routeErrorResponse } from "@/lib/server-auth";
 import {
+  assertCanLeaveOrganization,
   inviteMember,
   removeMember,
   setMemberRole,
   type OrganizationRole,
 } from "@/lib/organizations/store";
+import { buzzBridge, crumbs } from "@/lib/crumbs/service";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +73,15 @@ export async function DELETE(
     const target = Number(
       new URL(request.url).searchParams.get("userId") ?? userId,
     );
-    removeMember(Number(organizationId), userId, target);
+    const id = Number(organizationId);
+    if (target === userId) {
+      const sharedId = buzzBridge.crumbsOrgOf(userId, id);
+      if (sharedId) {
+        assertCanLeaveOrganization(id, userId);
+        await crumbs.leaveOrg(userId, sharedId);
+      }
+    }
+    removeMember(id, userId, target);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return routeErrorResponse(error);

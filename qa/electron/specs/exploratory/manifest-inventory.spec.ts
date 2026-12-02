@@ -994,7 +994,7 @@ async function probeSkillsCatalog({
   const response = await catalogResponse;
 
   const list = locate(qa.page, SELECTORS.capabilities.publicSkills);
-  const loading = qa.page.getByText("Loading skills…", { exact: true });
+  const loading = qa.page.getByText("Loading skills.", { exact: true });
   await expect(loading).toBeHidden({ timeout: 30_000 });
   if (!response.ok() || !(await list.isVisible())) {
     await locate(qa.page, SELECTORS.capabilities.close).last().click();

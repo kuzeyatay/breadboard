@@ -90,7 +90,7 @@ export default function KeyboardShortcutsPanel() {
           type="search"
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder="Search shortcuts…"
+          placeholder="Search shortcuts."
           className="w-full rounded-lg border border-gray-700 bg-transparent py-2 pl-9 pr-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-gray-400"
         />
       </label>

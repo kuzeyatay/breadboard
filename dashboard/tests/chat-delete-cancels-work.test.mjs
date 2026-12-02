@@ -72,7 +72,7 @@ test("the running-run query reads the marker the history list already trusts", (
   // Same predicate as summarizeConversationMessages, which is what shows a chat
   // as busy — so what gets stopped is exactly what the person can see running.
   assert.match(cancelSource, /role = 'assistant'/);
-  assert.match(cancelSource, /json_extract\(metadata, '\$\.externalAgentOutcome'\) = 'running'/);
+  assert.match(cancelSource, /json_extract\((?:metadata|CASE WHEN json_valid\(metadata\) THEN metadata END), '\$\.externalAgentOutcome'\) = 'running'/);
   // A run its manager already retired is not an error on a delete path.
   assert.match(cancelSource, /} catch \{\s*return false;/);
 });

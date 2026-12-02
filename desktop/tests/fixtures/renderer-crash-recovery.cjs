@@ -222,9 +222,11 @@ app.whenReady().then(async () => {
   await crash(sharedHost.browserChrome.contents);
   await until(() => sharedHost.browserChrome.recovering, "controls recover during a cold tab handoff");
   const children = main.contentView.children;
-  assert.ok(children.indexOf(secondTab.browser.view) > children.indexOf(sharedHost.browserChrome.view),
-    "the outgoing website remains above the failed renderer during a pending handoff");
-  assert.equal(secondTab.browser.attached, true);
+  const visibleWebsite = sharedHost.pendingAtFront ? thirdTab : secondTab;
+  assert.ok(children.includes(sharedHost.browserChrome.view));
+  assert.ok(children.indexOf(visibleWebsite.browser.view) > children.indexOf(sharedHost.browserChrome.view),
+    "control recovery keeps the visible website above the failed renderer");
+  assert.equal(visibleWebsite.browser.attached, true);
   browserUnavailable = false;
   releaseWebsite(); releaseWebsite = null;
   await until(() => !sharedHost.pending && sharedHost.presentedId === thirdTab.id && thirdTab.browser.ready,

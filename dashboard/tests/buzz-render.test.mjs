@@ -32,7 +32,7 @@ fs.writeFileSync(
   entry,
   [
     'export { MessageRow } from "@/app/buzz/components/message-row";',
-    'export { AgentsView, InboxView } from "@/app/buzz/components/rail-views";',
+    'export { InboxView } from "@/app/buzz/components/rail-views";',
     'export { MembersPanel } from "@/app/buzz/components/members-panel";',
     'export { MessageMarkdown } from "@/app/buzz/components/message-markdown";',
     'export { Composer } from "@/app/buzz/components/composer";',
@@ -65,7 +65,6 @@ const require = module.createRequire(import.meta.url);
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const {
-  AgentsView,
   Composer,
   InboxView,
   MembersPanel,
@@ -227,11 +226,10 @@ test("the rail carries search, the primary menu, unread badges and the profile c
         activeRoomId: "elsewhere",
         view: "room",
         inboxCount: 3,
-        agentCount: 1,
         onSelect: () => {},
         onCreateRoom: () => {},
         onSearch: () => {},
-        onOpenView: () => {},
+        onOpenInbox: () => {},
       }),
     ),
   );
@@ -245,11 +243,8 @@ test("the rail carries search, the primary menu, unread badges and the profile c
   assert.match(html, /data-testid="channel-unread-dot-engineering"/);
   assert.match(html, /font-bold/, "an unread room is bold, not dimmed");
 
-  // Both primary rows open a real view, so both carry a handle to click. The
-  // third row upstream draws here — Projects — is deliberately absent rather
-  // than rendered dead.
   assert.match(html, /data-testid="rail-inbox"/);
-  assert.match(html, /data-testid="rail-agents"/);
+  assert.doesNotMatch(html, /data-testid="rail-agents"|>Agents</);
   assert.doesNotMatch(html, /Projects/);
 });
 
@@ -369,32 +364,6 @@ test("a pending invitation is answerable from the inbox, above the messages", ()
   // It outranks the messages — until it is answered, the rooms behind it
   // cannot be opened at all.
   assert.ok(html.indexOf('data-testid="inbox-invite"') < html.indexOf('data-testid="inbox-room"'));
-});
-
-test("the agents view groups one persona's rooms under one heading", () => {
-  const seat = (roomSlug, roomPublicId) => ({
-    member: agent,
-    roomPublicId,
-    roomName: roomSlug,
-    roomSlug,
-    organizationId: 1,
-  });
-  const html = renderToStaticMarkup(
-    React.createElement(AgentsView, {
-      agents: [seat("engineering", "r1"), seat("design", "r2")],
-      loading: false,
-      onRefresh: () => {},
-      onOpenRoom: () => {},
-      onRespondToChange: () => {},
-    }),
-  );
-  // One persona, two seats: the handle is named once and says how many rooms.
-  assert.equal(html.split("@researcher").length - 1, 1);
-  assert.match(html, /2 rooms/);
-  assert.match(html, /engineering/);
-  assert.match(html, /design/);
-  // The respond-to chips carry the sentence they abbreviate.
-  assert.match(html, /title="Answers when someone names it by handle"/);
 });
 
 /** The panel with one person, Bread, and one specialist seated. */

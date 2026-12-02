@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import ts from "typescript";
 import { chromium } from "playwright";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 
 test("Garden Stop works after restore, across chats, and through late worker registration", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
@@ -32,6 +33,7 @@ test("Garden Stop works after restore, across chats, and through late worker reg
     const hasRunningExternalAgent=m=>m.externalAgentOutcome==='running';
     window.requests=[];window.pending=[];window.resets=[];window.errors=[];
     window.fetch=async(url,init={})=>{
+      if (new URL(url, location.href).pathname === '/api/hermes/commands') return Response.json(${JSON.stringify(commandCatalog())});
       if(init.method==='POST'&&String(url).endsWith('/abort')){
         window.requests.push(String(url));return new Promise(resolve=>window.pending.push(resolve));
       }
@@ -66,6 +68,7 @@ test("Garden Stop works after restore, across chats, and through late worker reg
       ${declaration('chatTurnStreaming')}
       ${declaration('isStreaming')}
       const respondingToInlineSelection=config.inline;
+      ${declaration('pendingGoalTurn')}
       ${declaration('visibleAgentConnection')}
       ${declaration('stoppingGardenChat')}
       ${declaration('canStopGardenChat')}

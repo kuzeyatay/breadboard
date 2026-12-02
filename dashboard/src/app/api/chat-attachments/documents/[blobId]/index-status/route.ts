@@ -56,7 +56,7 @@ export async function GET(
               status.truncated ? " (first 300)" : ""
             }`
           : status.state === "pending"
-            ? "reading pages…"
+            ? "reading pages."
             : "",
     });
   } catch (error) {

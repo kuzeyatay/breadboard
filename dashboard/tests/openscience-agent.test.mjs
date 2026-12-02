@@ -145,16 +145,27 @@ test("a session title stays short and never empty", () => {
   assert.ok(long.length <= 80, `title was ${long.length} characters`);
 });
 
-test("the runtime state root is shallow enough for Windows to write a session", async () => {
+test("the CLI can address a session file inside a deep Windows data profile", { skip: process.platform !== "win32" }, async (t) => {
   // OpenScience writes each session through a temp file whose name carries the
   // session id, a pid and a uuid — roughly 90 characters on top of the data
   // root. Under a deep root that path passes Windows' limit and every session
   // creation fails with ENAMETOOLONG, which surfaces only as "Session not
   // found". This asserts the headroom that bug consumed.
-  const { stateRoot } = await import("../src/lib/openscience/runtime.ts");
+  const { openscienceCliDataDirectory } = await import("../src/lib/openscience/service.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "openscience-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "profile-name-that-exceeds-the-cli-limit".repeat(2), "openscience-state", "data");
+  fs.mkdirSync(directory, { recursive: true });
+  let cliPath;
+  try { cliPath = openscienceCliDataDirectory(directory); }
+  catch (error) {
+    // Volumes without short names must report the startup problem ahead of the first session write.
+    assert.match(error.message, /shorter Breadboard data directory/);
+    return;
+  }
+  assert.equal(fs.realpathSync.native(cliPath), fs.realpathSync.native(directory));
   const sessionPath = path.join(
-    stateRoot(),
-    "data",
+    cliPath,
     "storage",
     "session",
     `prj_${"0".repeat(32)}`,
@@ -164,6 +175,9 @@ test("the runtime state root is shallow enough for Windows to write a session", 
     sessionPath.length < 260,
     `a session file would be ${sessionPath.length} characters: ${sessionPath}`,
   );
+  fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
+  fs.writeFileSync(sessionPath, "session", { flag: "wx" });
+  assert.equal(fs.readFileSync(path.join(directory, path.relative(cliPath, sessionPath)), "utf8"), "session");
 });
 
 test("the service verifies the isolated workspace without provisioning it", async () => {
@@ -228,4 +242,10 @@ test("the temp directory is not mistaken for a configured state root", () => {
   return import("../src/lib/openscience/runtime.ts").then(({ stateRoot }) => {
     assert.equal(stateRoot({ OPENSCIENCE_STATE_ROOT: override }), path.resolve(override));
   });
+});
+
+test("Windows extended drive and UNC paths preserve their original location", async () => {
+  const { plainOpensciencePath } = await import("../src/lib/openscience/state-paths.ts");
+  assert.equal(plainOpensciencePath("\\\\?\\C:\\profile"), "C:\\profile");
+  assert.equal(plainOpensciencePath("\\\\?\\UNC\\server\\share\\profile"), "\\\\server\\share\\profile");
 });

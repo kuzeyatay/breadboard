@@ -154,7 +154,7 @@ export default function BrowserOrganizationPanel({ url, title, target, width: na
     {scope === "org:none" ? <div className={styles.card}>
       <ShieldCheck size={22} strokeWidth={1.4} />
       <p>No organizations yet</p>
-      <a className={styles.primary} href="/settings#crumbs" target="_blank" rel="noopener noreferrer">{account.signedIn ? "Create one" : "Sign in"}</a>
+      <a className={styles.primary} href={account.signedIn ? "/buzz" : "/settings#crumbs"} target="_blank" rel="noopener noreferrer">{account.signedIn ? "Create one" : "Sign in"}</a>
     </div> : pageUrl && scope ? <Discussion key={`${scope}:${pageUrl}:${annotationTargetKey(selected)}:${account.signedIn}`} scope={scope} audience={audience} target={selected} send={send} needsAccount={needsAccount} expired={account.needsSignIn} />
       : <div className={styles.empty}>{scope && "Open a web page to leave a crumb."}</div>}
     </>}

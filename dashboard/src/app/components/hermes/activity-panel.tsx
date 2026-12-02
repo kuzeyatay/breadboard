@@ -14,6 +14,7 @@ import {
 } from "@/lib/assistant-activity-timing";
 import type { ChatTokenUsage } from "@/lib/chat-token-usage";
 import { parseChatTimestamp } from "@/lib/chat-time-separators";
+import { formatClock } from "@/lib/meeting-notes/report";
 import type {
   ActivityItem,
   ClarificationPrompt,
@@ -36,7 +37,6 @@ interface Props {
   pendingPermission: PermissionPrompt | null;
   /** A question the model is blocked on; answered by a choice or typed text. */
   pendingClarification?: ClarificationPrompt | null;
-  onClarificationAnswer?: (answer: string) => void;
   usage?: ChatTokenUsage;
   /** Local preparation precedes the model call and is shown immediately. */
   preparationLabel?: string;
@@ -71,7 +71,6 @@ export default function ActivityPanel({
   connection,
   pendingPermission,
   pendingClarification = null,
-  onClarificationAnswer,
   usage,
   preparationLabel,
   responseDurationMs,
@@ -143,7 +142,7 @@ export default function ActivityPanel({
       : pendingClarification
         ? "Waiting for your answer"
         : stateLabel ?? (artifactState?.status === "running" ? artifactState.label : undefined) ??
-          liveActivity?.label ?? restoredActivityLabel ?? "Thinking");
+          liveActivity?.label ?? (restoredActivityLabel === "Waiting for your answer" ? "Thinking" : restoredActivityLabel) ?? "Thinking");
   // Tool, orchestration, answer-writing and artifact labels wait five seconds.
   // Compaction can begin before the first model call, so show it immediately.
   // A settled default returns to Thinking so AssistantResponseMeta renders the
@@ -303,15 +302,34 @@ export default function ActivityPanel({
           </div>
         </div>
       ) : null}
-
-      {pendingClarification && onClarificationAnswer ? (
-        <ClarificationCard
-          key={pendingClarification.requestId}
-          prompt={pendingClarification}
-          onAnswer={onClarificationAnswer}
-        />
-      ) : null}
     </section>
+  );
+}
+
+function ClarificationCountdown({ expiresAtMs }: { expiresAtMs: number }) {
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const update = () => {
+      window.clearTimeout(timer);
+      const remainingMs = Math.max(0, expiresAtMs - Date.now());
+      setSecondsLeft(Math.ceil(remainingMs / 1_000));
+      if (remainingMs > 0) timer = window.setTimeout(update, remainingMs % 1_000 || 1_000);
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [expiresAtMs]);
+
+  if (secondsLeft === null) return null;
+  return (
+    <span role="timer" className="text-xs tabular-nums text-[var(--ink-muted)]">
+      Breadboard continues in {formatClock(secondsLeft)}
+    </span>
   );
 }
 
@@ -320,7 +338,7 @@ export default function ActivityPanel({
  * typed here or in the composer, which routes a send to the same answer while
  * the question is open.
  */
-function ClarificationCard({
+export function ClarificationCard({
   prompt,
   onAnswer,
 }: {
@@ -337,9 +355,10 @@ function ClarificationCard({
   return (
     <div data-notification-message={JSON.stringify([`question:${prompt.requestId}`])}
       className="neu-surface-subtle mt-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-strong)] px-4 py-3.5">
-      <p className="text-sm font-medium text-[var(--ink-heading)]">
-        The agent has a question
-      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="text-sm font-medium text-[var(--ink-heading)]">The agent has a question</p>
+        {prompt.expiresAtMs !== undefined && <ClarificationCountdown expiresAtMs={prompt.expiresAtMs} />}
+      </div>
       <p className="mt-0.5 text-sm leading-6 text-[var(--ink)]">
         {prompt.question}
       </p>

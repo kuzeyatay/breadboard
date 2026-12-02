@@ -180,7 +180,7 @@ export default function MusicProducerSetup() {
       {healthError ? <p role="alert" className={mutedClass}>{healthError}</p> : <p role="status" className={mutedClass}>{health?.message ?? "Readiness has not been checked yet."}</p>}
       {health?.hardware ? <p className={mutedClass}>Acceleration: {health.hardware.cuda ? health.hardware.gpu ?? "NVIDIA CUDA" : health.hardware.mps ? "Apple MPS" : "CPU"}</p> : null}
       {dirty ? <p className={mutedClass}>Unsaved changes. Readiness reflects your saved provider.</p> : null}
-      <button type="button" className={buttonClass} disabled={checking || Boolean(action)} onClick={() => void check()}>{checking ? "Checking readiness…" : "Check readiness"}</button>
+      <button type="button" className={buttonClass} disabled={checking || Boolean(action)} onClick={() => void check()}>{checking ? "Checking readiness." : "Check readiness"}</button>
     </div>
 
     <form className="space-y-4" onSubmit={event => {
@@ -236,7 +236,7 @@ export default function MusicProducerSetup() {
             <p className={mutedClass}>Approve Resonant in Connected Apps with a workspace (<code>--root</code>), then save its name here. Add <code>--arrange</code> to a request to use it. The final WAV is imported into the conversation. Resonant is separately installed AGPL software.</p>
           </div>
         </details>
-        <div className="flex flex-wrap items-center gap-3"><button type="submit" className={primaryClass}>{action === "save" ? "Saving…" : "Save and test connection"}</button>{notice ? <p role="status" className={mutedClass}>{notice}</p> : null}</div>
+        <div className="flex flex-wrap items-center gap-3"><button type="submit" className={primaryClass}>{action === "save" ? "Saving." : "Save and test connection"}</button>{notice ? <p role="status" className={mutedClass}>{notice}</p> : null}</div>
       </fieldset>
     </form>
 
@@ -249,7 +249,7 @@ export default function MusicProducerSetup() {
         await request("/api/music-producer/setup", { method: "DELETE" });
         setJob(current => current ? { ...current, cancellationRequested: true } : current);
         setPollAttempt(current => current + 1);
-      })}>{job.cancellationRequested ? "Stopping setup…" : "Stop setup"}</button> : null}
+      })}>{job.cancellationRequested ? "Stopping setup." : "Stop setup"}</button> : null}
     </div> : null}
     {setupError ? <div className="space-y-2"><p role="alert" className={mutedClass}>{setupError} The last setup may still be running.</p><button type="button" className={buttonClass} disabled={Boolean(action)} onClick={() => setPollAttempt(current => current + 1)}>Retry setup status</button></div> : null}
     {draft.mode === "managed" && health?.stoppedGate ? <div className="space-y-2"><p className={mutedClass}>The stopped provider has an unfinished generation lock. Reset it before starting another track.</p><button type="button" className={buttonClass} disabled={locked || dirty} onClick={() => void perform("reset", async () => { await post("/api/music-producer/provider", { action: "clearStoppedGate" }); setNotice("Generation lock reset."); await check(); })}>Reset generation lock</button></div> : null}

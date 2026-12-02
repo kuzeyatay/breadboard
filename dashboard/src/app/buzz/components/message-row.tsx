@@ -219,7 +219,7 @@ function MessageRowImpl({
               {live ? (
                 <span className="inline-flex items-center gap-1.5 py-0.5 text-muted-foreground">
                   <BreadboardLoader className="size-3" />
-                  <span className="text-2xs">{message.authorName} is {message.body ? "writing" : "thinking"}…</span>
+                  <span className="text-2xs">{message.authorName} is {message.body ? "writing" : "thinking"}.</span>
                   {onStop ? (
                     <button type="button" aria-label="Stop response" title="Stop" onClick={onStop}
                       className="ml-0.5 flex size-5 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground">
@@ -244,7 +244,7 @@ function MessageRowImpl({
                 void onFetchFile(position).then(problem => setFetchNote(problem)).finally(() => setFetching(null));
               } : undefined}
             />
-            {fetching ? <p role="status" className="text-2xs text-muted-foreground">Fetching {fetching}…</p> : null}
+            {fetching ? <p role="status" className="text-2xs text-muted-foreground">Fetching {fetching}.</p> : null}
             {!fetching && fetchNote ? <p role="alert" className="text-2xs text-muted-foreground">{fetchNote}</p> : null}
             {!fetching && !fetchNote && unavailable.length ? <p className="text-2xs text-muted-foreground">{unavailable.map(file => `${file.name}: ${file.unavailable}`).join(" · ")} Press the file to try again.</p> : null}
           </div>

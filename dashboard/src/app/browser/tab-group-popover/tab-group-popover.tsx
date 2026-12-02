@@ -96,7 +96,7 @@ export default function TabGroupPopover() {
             <button disabled={busy} onClick={() => void act("new-subgroup")}>New subgroup</button>
             {!aiGroup && parents.length ? <label className={styles.parent}>Move into group
               <select value="" disabled={busy} onChange={event => { if (event.target.value) void moveInto(event.target.value); }}>
-                <option value="" disabled>Choose a group…</option>
+                <option value="" disabled>Choose a group.</option>
                 {parents.map(parent => <option key={parent.id} value={parent.id}>{tabGroupPath(groups, parent.id).map(group => group.name || "Unnamed group").join(" / ")}</option>)}
               </select>
             </label> : null}

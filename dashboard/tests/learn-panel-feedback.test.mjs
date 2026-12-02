@@ -43,7 +43,7 @@ test("Learn panel reports one failure message without redundant status or stage 
     workspaceSource,
     /status === "failed"\s*\|\|\s*status === "cancelled"\s*\|\|\s*staleReviewForExistingGarden/,
   );
-  assert.match(workspaceSource, /Starting Learn retry\.\.\./);
+  assert.match(workspaceSource, /Starting Learn retry\./);
   assert.doesNotMatch(workspaceSource, /Internal stage:/);
   assert.match(workspaceSource, /const stageMessage =/);
   assert.match(workspaceSource, /stageMessage \|\| null/);
@@ -115,7 +115,7 @@ test("completed Learn panel omits redundant status copy and internal identifiers
 test("an active Learn run shows one action instead of wrapping disabled actions", () => {
   assert.match(workspaceSource, /\{hasLearnData && !active && \(/);
   assert.match(workspaceSource, /\{showPrimaryAction && !active && \(/);
-  assert.match(workspaceSource, /\{active && \([\s\S]*?Cancelling\.\.\./);
+  assert.match(workspaceSource, /\{active && \([\s\S]*?Cancelling\./);
 });
 
 test("model call labels are plain text without a badge or status dot", () => {

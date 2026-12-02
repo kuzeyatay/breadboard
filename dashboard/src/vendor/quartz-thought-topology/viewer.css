@@ -60,7 +60,7 @@ html:is([saved-theme=dark],[data-theme=dark]) .graph :is(.graph-outer,.global-gr
 .graph [data-map-ready] ~ .thought-topology-controls {position:static;pointer-events:none}
 .graph [data-map-ready] ~ .thought-topology-controls .thought-topology-filter {pointer-events:auto}
 .graph [data-map-ready] ~ .thought-topology-controls .thought-topology-heading {display:none}
-.graph .thought-topology-filter .thought-topology-filter-toggle, .graph .map-assistant-toggle {
+.graph .thought-topology-filter .thought-topology-filter-toggle {
   min-height:32px;display:inline-flex;align-items:center;gap:6px;padding:5px 11px;font:600 12px/1.3 var(--bodyFont,system-ui);
   border:1px solid var(--map-border);border-radius:10px;background:var(--map-sheet);color:var(--map-ink);cursor:pointer
 }
@@ -75,7 +75,7 @@ html:is([saved-theme=dark],[data-theme=dark]) .graph :is(.graph-outer,.global-gr
 .graph .thought-topology-filter-summary {margin:0;font-variant-numeric:tabular-nums}
 .graph .thought-topology-filter-section {border-top:1px solid var(--map-border);padding-top:9px}
 .graph .thought-topology-filter-panel :is(input,select) {accent-color:var(--map-accent)}
-.graph .map-folder-search,.graph .map-assistant-compose input {box-sizing:border-box;width:100%;min-width:0;margin:3px 0;padding:7px 9px;font:inherit;border:1px solid var(--map-border);border-radius:7px;color:var(--map-ink);background:var(--map-paper)}
+.graph .map-folder-search {box-sizing:border-box;width:100%;min-width:0;margin:3px 0;padding:7px 9px;font:inherit;border:1px solid var(--map-border);border-radius:7px;color:var(--map-ink);background:var(--map-paper)}
 .graph .thought-topology-filter-folders li {position:relative}
 .graph .thought-topology-filter-folders li:has(> .map-only) > label {padding-right:38px}
 .graph .map-only {position:absolute;right:0;top:3px}
@@ -84,44 +84,27 @@ html:is([saved-theme=dark],[data-theme=dark]) .graph :is(.graph-outer,.global-gr
 .graph [data-map-ready] ~ .thought-inspector:before {display:none}
 .graph [data-map-ready] ~ .thought-inspector .thought-inspector-close {z-index:1}
 .graph [data-map-ready] ~ .thought-inspector h2 {letter-spacing:-.035em;line-height:1.18}
-.graph .map-assistant {position:absolute;right:12px;bottom:12px;z-index:18;color:var(--map-ink);font:13px/1.45 var(--bodyFont,system-ui)}
-.graph .map-assistant-toggle {
-  min-height:36px;padding:8px 16px;border:1px solid #374151;border-radius:0;
-  background:#030712;color:#f3f4f6;font:500 14px/20px var(--bodyFont,system-ui);box-shadow:none;
-}
-.graph .map-assistant-toggle:hover {border-color:#6b7280;background:#111827}
-.graph .map-assistant {right:20px;bottom:20px}
-
-.graph .map-assistant-panel {box-sizing:border-box;position:absolute;right:0;bottom:calc(100% + 8px);display:flex;flex-direction:column;gap:10px;width:min(340px,calc(100vw - 48px));max-height:min(60vh,440px);padding:14px;border-radius:14px;border:1px solid var(--map-border);background:var(--map-sheet);box-shadow:0 10px 30px #0002;transform-origin:bottom right}
-.graph .map-assistant-messages {min-height:0;overflow:auto;overscroll-behavior:contain}
-.graph .map-assistant-messages:empty {display:none}
-.graph .map-assistant-purpose {margin:0;color:var(--map-ink);font:13px/1.45 var(--bodyFont,system-ui)}
-.graph .map-assistant-messages p {margin:5px 0 10px}
-.graph .map-question {font-weight:650}
-.graph .map-source {display:grid;gap:3px;width:100%;padding:9px 0;text-align:left;color:inherit;background:none;border:0;border-top:1px solid var(--map-border);font:inherit;cursor:pointer}
-.graph .map-source small {color:var(--map-accent)}
-.graph .map-assistant-compose {display:flex;gap:5px;align-items:center}
-.graph .map-assistant-compose button,.graph .map-assistant-prompt {background:var(--map-paper);border:1px solid var(--map-border);border-radius:8px;padding:6px 9px;color:inherit;font:inherit;cursor:pointer}
-.graph .map-assistant-prompt {align-self:flex-start}
-.graph .thought-topology-filter .thought-topology-filter-panel,.graph .map-assistant-panel {
+.graph .map-clear-highlights {position:absolute;bottom:12px;left:12px;z-index:18;padding:6px 10px;color:var(--map-ink);background:var(--map-sheet);border:1px solid var(--map-border);cursor:pointer}
+.graph .map-clear-highlights[hidden] {display:none}
+.graph .thought-topology-filter .thought-topology-filter-panel {
   opacity:1;transform:translateY(0) scale(1);
   transition:opacity 150ms var(--map-ease),transform 190ms var(--map-ease),display 190ms allow-discrete
 }
-.graph .thought-topology-filter .thought-topology-filter-panel[hidden],.graph .map-assistant-panel[hidden] {
+.graph .thought-topology-filter .thought-topology-filter-panel[hidden] {
   display:none;opacity:0;transform:translateY(-4px) scale(.98)
 }
 @starting-style {
-  .graph .thought-topology-filter .thought-topology-filter-panel:not([hidden]),.graph .map-assistant-panel:not([hidden]) {opacity:0;transform:translateY(-4px) scale(.98)}
+  .graph .thought-topology-filter .thought-topology-filter-panel:not([hidden]) {opacity:0;transform:translateY(-4px) scale(.98)}
 }
 .graph .thought-topology-filter-panel[data-instant] {transition:none}
-.graph :is(.map-assistant,.thought-topology-filter,.thought-inspector) :focus-visible {outline:2px solid var(--map-accent);outline-offset:2px}
+.graph :is(.map-clear-highlights,.thought-topology-filter,.thought-inspector) :focus-visible {outline:2px solid var(--map-accent);outline-offset:2px}
 html.quartz-graph-preview .graph [data-map-ready] ~ .thought-inspector.open, html.quartz-graph-preview .graph [data-map-ready] ~ .thought-callout[aria-hidden=false] {display:block !important}
 /* The workspace places its 28px refresh button in the iframe's upper-left corner. */
 html.quartz-graph-preview .graph .map-overview {inset:8px 8px auto 44px;min-height:28px;align-content:center;max-width:none}
 html.quartz-graph-preview .graph .map-overview strong {font-size:13px}
 html.quartz-graph-preview .graph .map-overview span {display:none}
 @media(prefers-reduced-motion:reduce){
-  .graph .thought-topology-filter .thought-topology-filter-panel,.graph .map-assistant-panel,.graph [data-map-ready] ~ .thought-inspector {transition:none}
+  .graph .thought-topology-filter .thought-topology-filter-panel,.graph [data-map-ready] ~ .thought-inspector {transition:none}
 }
 
 .graph .thought-inspector .map-endpoint {background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;display:inline;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 22%,transparent);text-underline-offset:.14em}
@@ -149,10 +132,7 @@ html:not([data-theme=dark]):not([saved-theme=dark]) .graph :is(.graph-outer,.glo
 html:not([data-theme=dark]):not([saved-theme=dark]) .graph > .graph-outer:has(> [data-map-ready]) {
   border:1px solid var(--map-border);border-radius:10px;box-shadow:0 2px 6px #243c2e0a;
 }
-html:not([data-theme=dark]):not([saved-theme=dark]) .graph .map-assistant-toggle {
-  background:var(--map-sheet);border-color:var(--map-border);color:var(--map-ink);font-family:var(--bodyFont,system-ui);
-}
-html:not([data-theme=dark]):not([saved-theme=dark]) .graph .map-assistant-toggle:hover {background:#eef3ec;border-color:var(--map-accent)}
+
 html:not([data-theme=dark]):not([saved-theme=dark]) .graph :is(.graph-outer,.global-graph-outer):has(> [data-map-ready]) .thought-topology-filter[data-placement=surface] {
   inset:.65rem auto auto .65rem;align-items:flex-start
 }

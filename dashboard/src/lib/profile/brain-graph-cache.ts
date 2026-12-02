@@ -64,14 +64,15 @@ export function brainGraphSourceFingerprint(
 ): string {
   const contentRoot = process.env.QUARTZ_CONTENT_PATH;
   const gardens = gardensForScope(context, scope);
-  const parts: string[] = [contentRoot ? "root" : "no-root"];
+  const parts: string[] = [JSON.stringify([contentRoot, context.username, context.organizations, gardens,
+    context.writableGardens.map(garden => garden.id)])];
   // A new message can change a chat node before the next Garden build.
   // The existing scoped conversation index keeps this revision probe small.
   if (context.database && gardens.length) {
     try {
       const marker = context.database.prepare(
-        "SELECT MAX(cs.updated_at) AS at, COUNT(*) AS n FROM chat_sessions cs JOIN conversations c ON c.id=cs.conversation_id WHERE cs.user_id=? AND COALESCE(c.temporary,0)=0 AND cs.cluster_id IN (SELECT value FROM json_each(?))",
-      ).get(context.userId, JSON.stringify(gardens.map(g => g.id)));
+        "SELECT cs.id, cs.cluster_id, cs.conversation_id, cs.title, cs.updated_at, cs.topology_revision FROM chat_sessions cs JOIN conversations c ON c.id=cs.conversation_id WHERE cs.user_id=? AND COALESCE(c.temporary,0)=0 AND cs.cluster_id IN (SELECT value FROM json_each(?)) ORDER BY cs.id",
+      ).raw().all(context.userId, JSON.stringify(gardens.map(g => g.id)));
       parts.push(JSON.stringify(marker));
     } catch { /* Older stores fall back to the time-bounded cache. */ }
   }
@@ -88,7 +89,7 @@ export function brainGraphSourceFingerprint(
 
 export class BrainGraphCache {
   private readonly entries = new Map<string, BrainGraphCacheEntry>();
-  private readonly inFlight = new Map<string, Promise<BrainGraphResponse>>();
+  private readonly inFlight = new Map<string, { fingerprint: string; promise: Promise<BrainGraphResponse> }>();
   private readonly maxAgeMs: number;
   private readonly now: () => number;
   private readonly stat: NonNullable<BrainGraphCacheOptions["stat"]>;
@@ -105,13 +106,18 @@ export class BrainGraphCache {
     scope: BrainScope,
   ): BrainGraphResponse | null {
     const key = brainGraphCacheKey(context, scope);
+    if (!this.entries.has(key)) return null;
+    return this.lookup(key, brainGraphSourceFingerprint(context, scope, this.stat));
+  }
+
+  private lookup(key: string, fingerprint: string): BrainGraphResponse | null {
     const entry = this.entries.get(key);
     if (!entry) return null;
     if (this.now() - entry.builtAt > this.maxAgeMs) {
       this.entries.delete(key);
       return null;
     }
-    if (entry.fingerprint !== brainGraphSourceFingerprint(context, scope, this.stat)) {
+    if (entry.fingerprint !== fingerprint) {
       this.entries.delete(key);
       return null;
     }
@@ -129,26 +135,29 @@ export class BrainGraphCache {
     scope: BrainScope,
     builder: () => Promise<BrainGraphResponse>,
   ): Promise<BrainGraphResponse> {
-    const cached = this.peek(context, scope);
-    if (cached) return cached;
     const key = brainGraphCacheKey(context, scope);
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
     const fingerprint = brainGraphSourceFingerprint(context, scope, this.stat);
+    const cached = this.lookup(key, fingerprint);
+    if (cached) return cached;
+    const pending = this.inFlight.get(key);
+    if (pending?.fingerprint === fingerprint) return pending.promise;
     const attempt = builder().then((response) => {
-      this.remember(key, { fingerprint, builtAt: this.now(), response });
+      if (this.inFlight.get(key)?.promise === attempt && !response.warnings.some(warning => warning.code === "source_unavailable")) {
+        this.remember(key, { fingerprint, builtAt: this.now(), response });
+      }
       return response;
     });
-    this.inFlight.set(key, attempt);
+    this.inFlight.set(key, { fingerprint, promise: attempt });
     try {
       return await attempt;
     } finally {
-      if (this.inFlight.get(key) === attempt) this.inFlight.delete(key);
+      if (this.inFlight.get(key)?.promise === attempt) this.inFlight.delete(key);
     }
   }
 
   clear(): void {
     this.entries.clear();
+    this.inFlight.clear();
   }
 
   private remember(key: string, entry: BrainGraphCacheEntry): void {

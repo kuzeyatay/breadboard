@@ -300,7 +300,7 @@ export default function InlineMoneyPrinterRun({
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {service === "starting"
                 ? "Starting the MoneyPrinter service — the first run of a session loads its video and speech libraries."
-                : "Preparing the run…"}
+                : "Preparing the run."}
             </p>
           ) : null}
           {service === "ready" && coldStart && !terminal ? (

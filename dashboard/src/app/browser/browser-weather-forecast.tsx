@@ -115,7 +115,7 @@ export function WeatherForecastPopover({ name, latitude, longitude, pointerOpene
           </ol> : failed ? <div role="alert">
             <p className={styles.note}>The forecast is unavailable right now.</p>
             <button type="button" className={styles.action} onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Retry forecast</button>
-          </div> : <p className={styles.note} role="status">Getting the seven-day forecast…</p>}
+          </div> : <p className={styles.note} role="status">Getting the seven-day forecast.</p>}
           <footer className={styles.footer}><span>Daily high / low · °C</span><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></footer>
         </div>
       </Popover.Content>

@@ -358,7 +358,7 @@ export default function InlineGodsEyeRun({
           {!terminal ? (
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {phase[0]?.toUpperCase()}
-              {phase.slice(1)}…
+              {phase.slice(1)}.
             </p>
           ) : null}
           {showView && view ? <GodsEyeViewport view={view} parked={replaying} theme={theme} /> : null}

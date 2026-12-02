@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { UsageLimitProviderId } from "./usage-limit-wait.ts";
 import db from "../db.ts";
+import { withSqliteWrite } from "../sqlite-concurrency.ts";
 import { isRuntimeRunAbandoned } from "./run-liveness.ts";
 import { releaseBreadboardRun } from "./breadboard-use.ts";
 import type { TurnCapabilitySelection } from "./capability-usage.ts";
@@ -34,6 +35,8 @@ export interface RuntimeArtifactRequirement {
 export interface RuntimeRunDispatch {
   /** Server-resolved approval standing for durable assignments. */
   teamApproval?: boolean;
+  /** The owner delegated a bounded task whose approval policy is fixed. */
+  approvalModeFixed?: boolean;
   /** Someone can answer a card on this run (false for delivery-channel and scheduled turns). */
   interactive?: boolean;
   swarmWorker?: { runId: string; taskKey: string; workflowId?: string };
@@ -326,6 +329,22 @@ export function touchRuntimeRunHeartbeat(id: string, now = new Date()): boolean 
   return result.changes > 0;
 }
 
+const pendingHeartbeats = new Map<string, Promise<boolean>>();
+
+/** Multiple timer ticks during the same lock wait need just one fresh stamp. */
+export function queueRuntimeRunHeartbeat(id: string): Promise<boolean> {
+  const pending = pendingHeartbeats.get(id);
+  if (pending) return pending;
+  const write = withSqliteWrite(db, () => touchRuntimeRunHeartbeat(id));
+  pendingHeartbeats.set(id, write);
+  // Timers are fire-and-forget. A later tick can retry a failed write.
+  void write.then(() => pendingHeartbeats.delete(id), error => {
+    pendingHeartbeats.delete(id);
+    console.warn("[hermes] Run heartbeat could not be saved", (error as { code?: string })?.code ?? "database unavailable");
+  });
+  return write;
+}
+
 /**
  * Active runs nobody is driving any more. At most one row per runtime session
  * can be active, so this list is short and the staleness rule stays in one
@@ -386,6 +405,24 @@ export function parseRuntimeRunDispatch(
   } catch {
     return {};
   }
+}
+
+export function currentRunApprovalBypass(id: string): boolean {
+  const run = getRuntimeRun(id);
+  return run?.status === "active" && parseRuntimeRunDispatch(run).teamApproval === true;
+}
+
+/** Update only the run the user was viewing, including its continuation snapshots. */
+export function setRunApprovalBypass(id: string, enabled: boolean): void {
+  db.transaction(() => {
+    const run = getRuntimeRun(id);
+    if (run?.status !== "active") return;
+    const dispatch = parseRuntimeRunDispatch(run);
+    dispatch.teamApproval = enabled;
+    if (dispatch.goalMode) dispatch.goalMode.yoloMode = enabled;
+    if (dispatch.taskRecovery) dispatch.taskRecovery.yoloMode = enabled;
+    db.prepare("UPDATE hermes_runs SET dispatch_json = ? WHERE id = ?").run(JSON.stringify(dispatch), id);
+  }).immediate();
 }
 
 /**

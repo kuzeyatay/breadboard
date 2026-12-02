@@ -394,7 +394,7 @@ export default function ArtifactVideoStudio({
                 value={prompt}
                 maxLength={4000}
                 disabled={busy || !canEdit}
-                placeholder="Cut the pause before the demo, tighten the ending, and make it vertical…"
+                placeholder="Cut the pause before the demo, tighten the ending, and make it vertical."
                 onChange={(event) => setPrompt(event.target.value)}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -531,7 +531,7 @@ export default function ArtifactVideoStudio({
                               disabled={busy || reverting !== null}
                               onClick={() => void revertTo(version.version)}
                             >
-                              {reverting === version.version ? "Restoring…" : "Restore"}
+                              {reverting === version.version ? "Restoring." : "Restore"}
                             </button>
                           ) : null}
                         </div>

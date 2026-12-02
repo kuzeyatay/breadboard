@@ -2788,7 +2788,7 @@ async function ensureReferencedSourceArtifactsExtracted({
     if (!source?.sourcePdf) continue;
     const sortedPages = [...pageNumbers].sort((left, right) => left - right);
     onProgress?.(
-      `Rendering referenced source page${sortedPages.length === 1 ? "" : "s"} ${sortedPages.join(", ")}...`,
+      `Rendering referenced source page${sortedPages.length === 1 ? "" : "s"} ${sortedPages.join(", ")}.`,
     );
     const pageImageUrls = await ensureSourcePdfPageSnapshots({
       contentPath,

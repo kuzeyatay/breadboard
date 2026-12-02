@@ -11,7 +11,7 @@ export function useOptionalComponentInstall(id: string, onInstalled?: () => void
     if (busy) return;
     setBusy(true);
     setFailed(false);
-    setMessage("Downloading… this can take a while.");
+    setMessage("Downloading. This can take a while.");
     try {
       const started = await fetch("/api/optional-components", {
         method: "POST",

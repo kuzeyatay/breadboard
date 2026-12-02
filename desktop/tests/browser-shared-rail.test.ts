@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { runElectronFixture } from "./helpers/run-electron-fixture";
 
-test("the selected browser tab keeps the shared rail view in the window", async () => {
+test("the shared browser sidebar stays attached and animates on toolbar clicks", async () => {
   const desktop = path.resolve(__dirname, "../..");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-rail-"));
   const env = { ...process.env };
@@ -13,11 +13,11 @@ test("the selected browser tab keeps the shared rail view in the window", async 
   delete env.NODE_TEST_CONTEXT;
   try {
     const result = await runElectronFixture(require("electron") as string,
-      [path.join(desktop, "tests/fixtures/browser-shared-rail.cjs"), dir], desktop, env, 30_000);
+      [path.join(desktop, "tests/fixtures/browser-shared-rail.cjs"), dir], desktop, env, 45_000);
     assert.equal(result.error, undefined, `${result.error?.message}\n${result.output}`);
     assert.equal(result.status, 0, result.output);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

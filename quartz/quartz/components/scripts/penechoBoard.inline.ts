@@ -225,7 +225,7 @@ function buildPenechoCard(board: BoardReference): { card: HTMLElement; dispose: 
   const loadingIndicator = element("span", "penecho-board-loading-indicator")
   loadingIndicator.setAttribute("aria-hidden", "true")
   placeholder.appendChild(loadingIndicator)
-  placeholder.appendChild(element("p", "penecho-board-placeholder-text", "Starting whiteboard…"))
+  placeholder.appendChild(element("p", "penecho-board-placeholder-text", "Starting whiteboard."))
   const retry = element("button", "penecho-board-action", "Try again") as HTMLButtonElement
   retry.type = "button"
   retry.hidden = true
@@ -302,7 +302,7 @@ function buildPenechoCard(board: BoardReference): { card: HTMLElement; dispose: 
     if (frame || disposed) return Promise.resolve()
     if (mountPromise) return mountPromise
     mountPromise = (async () => {
-      setMessage("Starting whiteboard…", false, true)
+      setMessage("Starting whiteboard.", false, true)
       const resolution = await resolveServer(board.server, viewId)
       if (resolution.leaseAcknowledged) {
         if (disposed) {
@@ -338,7 +338,7 @@ function buildPenechoCard(board: BoardReference): { card: HTMLElement; dispose: 
         setMessage("The whiteboard server address is invalid.", true)
         return
       }
-      setMessage("Loading whiteboard…", false, true)
+      setMessage("Loading whiteboard.", false, true)
       const mountedFrame = element("iframe", "penecho-board-frame") as HTMLIFrameElement
       frame = mountedFrame
       mountedFrame.title = board.title

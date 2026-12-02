@@ -1,3 +1,4 @@
+import { connectAssistantDrawer } from "./publishedAssistantDrawer"
 import { normalizeQuartzChatLink } from "../../../../dashboard/src/lib/quartz-chat-link"
 // Client logic for the Breadboard Quartz page AI panel.
 //
@@ -7,6 +8,7 @@ import { normalizeQuartzChatLink } from "../../../../dashboard/src/lib/quartz-ch
 // URL — everything sensitive stays server-side.
 
 import { createAssistantWidgetHost } from "./assistantWidgets"
+import { replyCodeFiles } from "../../../../dashboard/src/lib/agent-edits/turn-review"
 import { formatAssistantModelChangeName } from "../../../../dashboard/src/lib/ai-models"
 import { mountChatLensRail } from "../../../../dashboard/src/lib/chat-lens-rail"
 
@@ -542,7 +544,7 @@ function setupPanel(root: HTMLElement) {
     if (!commandHub || !commandButton || !commandSearch || !commandStatus) return
     commandHub.hidden = false
     commandButton.setAttribute("aria-expanded", "true")
-    commandStatus.textContent = "Loading capabilities…"
+    commandStatus.textContent = "Loading capabilities."
     commandSearch.focus()
     try {
       const response = await fetch(`${dashboard}/api/quartz-ai/commands`, {
@@ -956,12 +958,13 @@ function setupPanel(root: HTMLElement) {
     answerEl.parentElement.insertBefore(note, answerEl)
   }
 
-  function renderAssistantContent(el: HTMLElement, text: string, resources?: unknown[]) {
+  function renderAssistantContent(el: HTMLElement, text: string, resources?: unknown[], completedRequest?: string) {
     if (resources) messageResources.set(el, widgetResources(resources))
     el.classList.add("breadboard-ai-markdown")
     if (
       widgetHost.render(el, {
         content: text,
+        codeRequest: completedRequest && replyCodeFiles(completedRequest, text).length ? completedRequest : undefined,
         uiResources: messageResources.get(el) ?? [],
         conversationPublicId: typeof state.sessionId === "string" ? state.sessionId : null,
       })
@@ -985,9 +988,11 @@ function setupPanel(root: HTMLElement) {
     // One rail build for the whole transcript rather than one per message.
     railSuspended = true
     try {
+      let request = ""
       for (const entry of entries) {
         const role = entry.role === "user" ? "user" : "assistant"
         const content = typeof entry.content === "string" ? entry.content : ""
+        if (role === "user") request = content
         const pending = role === "assistant" && entry.status === "pending"
         const resources =
           role === "assistant" && Array.isArray(entry.uiResources) ? entry.uiResources : []
@@ -1007,7 +1012,8 @@ function setupPanel(root: HTMLElement) {
           renderModelChanges(el)
         }
         if (role === "assistant" && (content || resources.length)) {
-          renderAssistantContent(el, content, resources)
+          renderAssistantContent(el, content, resources,
+            !pending && !["failed", "aborted", "interrupted"].includes(String(entry.status)) ? request : undefined)
           renderAnswerAttribution(el, entry.verification ?? entry.metadata?.verification)
         }
       }
@@ -1090,7 +1096,7 @@ function setupPanel(root: HTMLElement) {
     if (!historyBox || !historyToggle || !historyList || !historyStatus) return
     historyBox.hidden = false
     historyToggle.setAttribute("aria-expanded", "true")
-    historyStatus.textContent = "Loading history…"
+    historyStatus.textContent = "Loading history."
     historyList.replaceChildren()
     try {
       const sessions = await fetchSessions()
@@ -1409,6 +1415,7 @@ function setupPanel(root: HTMLElement) {
     assistantEl: HTMLElement,
     dispatch: (() => Promise<void>) | undefined,
     generation: number,
+    request: string,
   ) {
     const controller = new AbortController()
     abortController = controller
@@ -1480,9 +1487,9 @@ function setupPanel(root: HTMLElement) {
         } else if (event.type === "assistant.completed") {
           if (typeof event.payload?.replacementText === "string") {
             text = event.payload.replacementText
-            renderAssistantContent(assistantEl, text)
-            messages!.scrollTop = messages!.scrollHeight
           }
+          renderAssistantContent(assistantEl, text, undefined, request)
+          messages!.scrollTop = messages!.scrollHeight
           const usage = event.payload?.usage
           const total = Number(usage?.totalTokens ?? usage?.total_tokens)
           if (activityTitle && Number.isFinite(total) && total > 0) {
@@ -1559,7 +1566,8 @@ function setupPanel(root: HTMLElement) {
     try {
       // No dispatch callback: the durable turn already exists. This viewer is
       // only replaying/continuing its event stream.
-      await streamEvents(session.id, assistantEl, undefined, generation)
+      const request = session.messages.slice().reverse().find(entry => entry.role === "user")?.content
+      await streamEvents(session.id, assistantEl, undefined, generation, typeof request === "string" ? request : "")
     } catch (error) {
       if ((error as Error).name !== "AbortError" && generation === viewGeneration) {
         showError(
@@ -1669,7 +1677,7 @@ function setupPanel(root: HTMLElement) {
         detail: { highlightId: selectedHighlightId, pageSlug,
           chatLink: { chatId: String(state.sessionId), selectionId: clientMessageId, surface: "page" } },
       }))
-      await streamEvents(state.sessionId!, assistantEl, undefined, generation)
+      await streamEvents(state.sessionId!, assistantEl, undefined, generation, trimmed)
     } catch (error) {
       if ((error as Error).name === "AbortError") {
         if (generation !== viewGeneration || disposed) return
@@ -1788,6 +1796,6 @@ document.addEventListener("nav", () => {
   for (const root of Array.from(document.querySelectorAll<HTMLElement>(".breadboard-ai"))) {
     if (root.dataset.wired === "1") continue
     root.dataset.wired = "1"
-    setupPanel(root)
+    connectAssistantDrawer(root, () => setupPanel(root))
   }
 })

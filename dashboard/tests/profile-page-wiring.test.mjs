@@ -58,7 +58,7 @@ test("the page offers a back link, restarting, signing out, and inviting", () =>
   assert.match(client, /<BackLink[\s\S]*?fallbackHref="\/new-tab"/);
   assert.match(client, /function RestartBreadboardButton\(\)/);
   assert.match(client, /breadboardRestartControl\(\)/);
-  assert.match(client, />\{busy \? "Restarting…" : "Restart Breadboard"\}<\/span>/);
+  assert.match(client, />\{busy \? "Restarting\." : "Restart Breadboard"\}<\/span>/);
   assert.match(client, /<SignOutButton/);
   assert.match(read("src/app/components/sign-out-button.tsx"), /await signOutOfWorkspace\(\)/);
   assert.ok(

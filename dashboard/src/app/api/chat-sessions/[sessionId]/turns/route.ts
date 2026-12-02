@@ -2,6 +2,8 @@ import { getServerSession } from "next-auth/next";
 import { NextResponse } from "next/server";
 
 import { authOptions } from "@/lib/auth-options";
+import db from "@/lib/db";
+import { withSqliteWrite } from "@/lib/sqlite-concurrency";
 import { normalizeChatMessageAttachments } from "@/lib/chat-attachments";
 import { normalizeChatTextSelectionReference } from "@/lib/chat-text-selection";
 import {
@@ -14,12 +16,17 @@ import {
   presentConversationMessage,
   reserveConversationTurn,
   touchGardenPreDispatchTurn,
+  type ConversationRow,
 } from "@/lib/conversations/store";
 import { apiErrorResponse } from "@/lib/hermes/route-helpers";
 import { getRuntimeSessionByConversation } from "@/lib/hermes/runtime-store.ts";
 import { cancelRuntimeSessionWork } from "@/lib/hermes/session-cancel.ts";
 
 export const dynamic = "force-dynamic";
+
+function writeGardenTurn<T>(sessionId: number, userId: number, write: (conversation: ConversationRow) => T) {
+  return withSqliteWrite(db, () => write(ensureConversationForLegacyChatSession(sessionId, userId)));
+}
 
 function optionalCreatedAt(value: unknown): string {
   return typeof value === "string" && Number.isFinite(Date.parse(value))
@@ -93,11 +100,7 @@ export async function POST(
     const branchGroupId = typeof body.branchGroupId === "string"
       ? body.branchGroupId.trim().slice(0, 200) : "";
 
-    const conversation = ensureConversationForLegacyChatSession(
-      numericSessionId,
-      userId,
-    );
-    const turn = reserveConversationTurn({
+    const turn = await writeGardenTurn(numericSessionId, userId, conversation => reserveConversationTurn({
       conversation,
       clientMessageId,
       surface: "garden_chat",
@@ -117,7 +120,7 @@ export async function POST(
         ...(inlineSelection ? { inlineSelection } : {}),
         ...(textSelection ? { textSelection } : {}),
       },
-    });
+    }));
 
     return NextResponse.json({
       conversationId: turn.conversation.public_id,
@@ -151,11 +154,10 @@ export async function PATCH(
     if (!clientMessageId) {
       return NextResponse.json({ error: "clientMessageId is required" }, { status: 400 });
     }
-    const conversation = ensureConversationForLegacyChatSession(numericSessionId, userId);
-    const renewed = touchGardenPreDispatchTurn({
+    const renewed = await writeGardenTurn(numericSessionId, userId, conversation => touchGardenPreDispatchTurn({
       conversationId: conversation.id,
       clientMessageId,
-    });
+    }));
     return NextResponse.json({ renewed });
   } catch (error) {
     return apiErrorResponse(error);
@@ -200,14 +202,9 @@ export async function DELETE(
       );
     }
 
-    const conversation = ensureConversationForLegacyChatSession(
-      numericSessionId,
-      userId,
-    );
-    const message = cancelConversationTurn({
-      conversationId: conversation.id,
-      clientMessageId,
-    });
+    const { conversation, message } = await writeGardenTurn(numericSessionId, userId, conversation => ({
+      conversation, message: cancelConversationTurn({ conversationId: conversation.id, clientMessageId }),
+    }));
     if (!message) {
       return NextResponse.json({ error: "Turn not found" }, { status: 404 });
     }

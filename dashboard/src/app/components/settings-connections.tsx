@@ -202,7 +202,7 @@ export default function SettingsConnections() {
     );
     if (popup) popup.opener = null;
     setSpotifyBusy(true);
-    setConnectionsMessage("Opening Spotify sign-in…");
+    setConnectionsMessage("Opening Spotify sign-in.");
     try {
       const response = await fetch(SPOTIFY_CONNECTION_URL, { method: "POST" });
       const payload = (await response.json().catch(() => ({}))) as {
@@ -236,7 +236,7 @@ export default function SettingsConnections() {
   async function disconnectSpotify() {
     if (!window.confirm("Disconnect Spotify from Breadboard?")) return;
     setSpotifyBusy(true);
-    setConnectionsMessage("Disconnecting Spotify…");
+    setConnectionsMessage("Disconnecting Spotify.");
     try {
       const response = await fetch(SPOTIFY_CONNECTION_URL, { method: "DELETE" });
       if (!response.ok) {
@@ -265,7 +265,7 @@ export default function SettingsConnections() {
     const popup = window.open("about:blank", "_blank");
     if (popup) popup.opener = null;
     setConnectionsLoading(true);
-    setConnectionsMessage(`Opening ${integration.name} sign-in…`);
+    setConnectionsMessage(`Opening ${integration.name} sign-in.`);
     try {
       const response = await fetch("/api/hermes/composio", {
         method: "POST",
@@ -372,7 +372,7 @@ export default function SettingsConnections() {
                   aria-label={`${spotify?.connected ? "Reconnect" : "Connect"} Spotify`}
                 >
                   {spotifyBusy
-                    ? "Opening…"
+                    ? "Opening."
                     : spotify?.connected
                       ? "Reconnect"
                       : "Connect"}

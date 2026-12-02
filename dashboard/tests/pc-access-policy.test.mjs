@@ -19,7 +19,7 @@ function prepare(channel, options = {}) {
 
 for (const channel of ["telegram", "whatsapp"]) {
   test(`${channel} inherits the owner's standing approval and exposes real PC tools`, () => {
-    const { policy, tools } = prepare(channel, { savedYoloMode: true });
+    const { policy, tools } = prepare(channel, { superAgent: true, savedYoloMode: true });
     assert.equal(policy.interactive, false);
     assert.equal(policy.yoloMode, true);
     for (const name of ["terminal_execute_command", "computer_use", "breadboard_use"]) {
@@ -28,7 +28,7 @@ for (const channel of ["telegram", "whatsapp"]) {
   });
   test(`${channel} cannot manufacture standing approval or override an explicit opt-out`, () => {
     for (const options of [{}, { savedYoloMode: false }, { savedYoloMode: true, yoloMode: false }]) {
-      const { policy, tools } = prepare(channel, options);
+      const { policy, tools } = prepare(channel, { superAgent: true, ...options });
       assert.equal(policy.yoloMode, false);
       assert.equal(tools.terminal_execute_command, false);
       assert.equal(tools.computer_use, false);

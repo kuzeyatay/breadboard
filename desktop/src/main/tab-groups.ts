@@ -14,31 +14,51 @@ export function positionAiTabGroup<T extends GroupedTab>(host: GroupedHost<T>): 
 
 /** Every subtree is contiguous. Parents survive while any descendant has tabs. */
 export function normalizeTabGroups<T extends GroupedTab>(host: GroupedHost<T>): void {
-  const valid = new Set(host.groups.map(group => group.id));
-  for (const tab of host.tabs) if (tab.groupId && !valid.has(tab.groupId)) delete tab.groupId;
-  for (const group of host.groups) {
-    if (group.parentId && (!valid.has(group.parentId) || isInTabGroup(host.groups, group.parentId, group.id))) delete group.parentId;
+  if (!host.tabs.some(tab => tab.groupId)) {
+    host.groups = host.groups.filter(group => group.id === AI_TAB_GROUP_ID);
+    for (const group of host.groups) { delete group.parentId; delete group.split; }
+    return;
   }
-  const used = new Set(host.tabs.flatMap(tab => tabGroupPath(host.groups, tab.groupId).map(group => group.id)));
-  host.groups = host.groups.filter(group => group.id === AI_TAB_GROUP_ID || used.has(group.id));
-  const order = (tabs: T[], parentId?: string): T[] => {
-    const seen = new Set<string>();
-    const ordered: T[] = [];
-    for (const tab of tabs) {
-      const path = tabGroupPath(host.groups, tab.groupId);
-      const child = parentId ? path[path.findIndex(group => group.id === parentId) + 1] : path[0];
-      if (!child) ordered.push(tab);
-      else if (!seen.has(child.id)) {
-        seen.add(child.id);
-        ordered.push(...order(tabs.filter(member => isInTabGroup(host.groups, member.groupId, child.id)), child.id));
-      }
-    }
-    return ordered;
-  };
-  host.tabs = order(host.tabs);
-  positionAiTabGroup(host);
+  const groups = new Map(host.groups.map(group => [group.id, group]));
+  for (const tab of host.tabs) if (tab.groupId && !groups.has(tab.groupId)) delete tab.groupId;
   for (const group of host.groups) {
-    if (group.split && (host.groups.some(child => child.parentId === group.id) || host.tabs.filter(tab => tab.groupId === group.id).length !== 2)) delete group.split;
+    if (group.parentId && (!groups.has(group.parentId) || isInTabGroup(host.groups, group.parentId, group.id))) delete group.parentId;
+  }
+  // Place each subtree at its first member, keeping the order of its direct
+  // tabs and child subtrees. Each group is inserted into its parent only once.
+  type Block = Array<T | Block>;
+  const root: Block = [];
+  const blocks = new Map<string, Block>();
+  const directCounts = new Map<string, number>();
+  function blockFor(id: string): Block {
+    const existing = blocks.get(id);
+    if (existing) return existing;
+    const block: Block = [];
+    blocks.set(id, block);
+    const parent = groups.get(id)?.parentId;
+    if (id === AI_TAB_GROUP_ID && !parent) root.unshift(block);
+    else (parent ? blockFor(parent) : root).push(block);
+    return block;
+  }
+  for (const tab of host.tabs) {
+    if (!tab.groupId) { root.push(tab); continue; }
+    blockFor(tab.groupId).push(tab);
+    directCounts.set(tab.groupId, (directCounts.get(tab.groupId) ?? 0) + 1);
+  }
+  const ordered: T[] = [];
+  function append(block: Block) {
+    for (const entry of block) {
+      if (Array.isArray(entry)) append(entry);
+      else ordered.push(entry);
+    }
+  }
+  append(root);
+  host.tabs = ordered;
+  if (groups.get(AI_TAB_GROUP_ID)?.parentId) positionAiTabGroup(host);
+  host.groups = host.groups.filter(group => group.id === AI_TAB_GROUP_ID || blocks.has(group.id));
+  const parents = new Set(host.groups.map(group => group.parentId));
+  for (const group of host.groups) {
+    if (group.split && (directCounts.get(group.id) !== 2 || parents.has(group.id))) delete group.split;
   }
 }
 

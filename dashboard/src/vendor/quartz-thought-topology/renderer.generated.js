@@ -218,6 +218,10 @@ var require_rfdc = __commonJS({
   }
 });
 
+// ../dashboard/src/lib/topology-assistant-bridge.ts
+var MAP_REQUEST = "breadboard:map-assistant-request";
+var MAP_CHANGED = "breadboard:map-assistant-changed";
+
 // quartz/components/scripts/topologyPaint.mjs
 function mapTone(topicIndex, gardenIndex) {
   return (topicIndex ?? gardenIndex ?? 0) % 8;
@@ -263,7 +267,7 @@ function shortestPath(edges, start, end) {
   return path.reverse();
 }
 function answerMapQuestion(nodes, edges, question, context) {
-  const text = normalize(question);
+  const text = normalize(question).replace(/^find connections$/, context.selectedNodeId ? "find connections to this node" : "show strongest connections");
   const request = text.replace(/^(?:please |can you |could you )+/, "");
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const selected = byId.get(context.selectedNodeId ?? "");
@@ -293,7 +297,7 @@ function answerMapQuestion(nodes, edges, question, context) {
   }
   const relation = /\b(?:connect(?:s|ed|ing|ions?)?|relat(?:e[sd]?|ionships?|ions?)|links?|linked|paths?|bridges?|affinit(?:y|ies)|neighbou?rs?|overlap)\b/.test(text);
   const mapRequest = /^(?:what|which|where|how|why|are|is|do|does|find|show|list|tell|give|explain|trace|explore|connect|connections?|links?|paths?|strongest|cross|inter|count)\b/.test(request);
-  if (!relation || !mapRequest) return empty(scopeMessage);
+  if (!relation || !mapRequest) return { ...empty(scopeMessage), recognized: false };
   const mentions = nodes.map((n) => ({ node: n, title: normalize(n.title) })).filter((m) => m.title && !filler.has(m.title) && hasWord(text, m.title)).sort((a, b) => b.title.length - a.title.length);
   const named = mentions.filter((m, i) => !mentions.slice(0, i).some((other) => hasWord(other.title, m.title))).sort((a, b) => (" " + text + " ").indexOf(" " + a.title + " ") - (" " + text + " ").indexOf(" " + b.title + " ")).map((m) => m.node);
   if (!named.length && deictic && context.selectedEdge && /\b(link|connection|edge|they|these two|related|connected)\b/.test(text)) {
@@ -16016,7 +16020,7 @@ function analysisStatus(payload) {
   if (payload.build.state === "building" && payload.nodes.length === 0) {
     return {
       mode: "building",
-      notice: "Preparing Thought Topology\u2026",
+      notice: "Preparing Thought Topology.",
       detail: "The first analysis of this Garden is still running."
     };
   }
@@ -17173,6 +17177,7 @@ async function mountThoughtTopology(graph, fullSlug, config, payload, context, s
   }
 }
 async function mountThoughtTopologyScene(graph, fullSlug, config, payload, context, settings, onCleanup, onRendererInvalidated) {
+  let lastAssistantSelection;
   const preview = isPreviewSurface(config);
   const isGlobalGraph = graph.classList.contains("global-graph-container");
   const compactSidebar = !isGlobalGraph && Boolean(graph.closest(".right.sidebar"));
@@ -18697,6 +18702,7 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
   stage.addChild(accents);
   const resultNodes = /* @__PURE__ */ new Set(), resultEdges = /* @__PURE__ */ new Map();
   let answerPulseUntil = 0;
+  let answeringTurn = null;
   const freshNodes = /* @__PURE__ */ new Set(), freshEdges = /* @__PURE__ */ new Set();
   const now = Date.now();
   let history = activitySeenByHost.get(graph);
@@ -18724,7 +18730,9 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
   function drawAccents(time) {
     accents.clear();
     const waveAt = (until) => time < until && !reducedMotion ? (1 + Math.cos((until - time) / 140)) / 2 : 0.6;
-    const answerWave = waveAt(answerPulseUntil), arrivalWave = waveAt(arrivalPulseUntil);
+    const active = Boolean(answeringTurn && resultNodes.size);
+    const answerWave = active && !reducedMotion ? (1 + Math.cos(time / 180)) / 2 : waveAt(answerPulseUntil);
+    const arrivalWave = waveAt(arrivalPulseUntil);
     const drawLine = (e, wave) => {
       const a = screenOf(e.source.node), b = screenOf(e.target.node);
       accents.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: 1.3 + wave * 0.9, color: colors.text, alpha: 0.55 + 0.4 * wave });
@@ -18738,7 +18746,7 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
       const v = viewById.get(id3);
       if (!v) return;
       const p = screenOf(v.node);
-      accents.circle(p.x, p.y, 6 + wave * 3).stroke({ width: 1.7, color: tone(v.node), alpha: 0.85 });
+      accents.circle(p.x, p.y, Math.max(6, screenRadius(v.node) + 2) + wave * 3).stroke({ width: 1.7, color: tone(v.node), alpha: 0.85 });
     };
     if (settings.activity !== "off") {
       for (const [id3, count] of counts) {
@@ -18753,147 +18761,170 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
     if (time < arrivalPulseUntil) {
       for (const id3 of freshNodes) if (!resultNodes.has(id3)) ring(id3, arrivalWave);
     }
-    return time < arrivalPulseUntil || !reducedMotion && time < answerPulseUntil;
+    return time < arrivalPulseUntil || !reducedMotion && (active || time < answerPulseUntil);
   }
-  if (interactive && !preview && outer && outer.dataset.graphSurface !== "garden") {
-    let highlight2 = function(edges, nodes = []) {
+  if (interactive && !preview && outer) {
+    let addEdge2 = function(edge) {
+      const source = viewById.get(edge.source), target = viewById.get(edge.target);
+      if (!source || !target) return;
+      const hit = edgeById.get(edge.id) ?? { edge, source, target, kind: "semantic" };
+      resultEdges.set(edge.id, hit);
+      resultNodes.add(edge.source);
+      resultNodes.add(edge.target);
+    }, showResults2 = function(force) {
+      if (framedTurn || !resultNodes.size) return;
+      const nodes = [...resultNodes].map((id3) => viewById.get(id3).node);
+      const insets = currentInsets();
+      if (inspectorRoot?.classList.contains("open")) insets.left += Math.min(width * 0.4, inspectorRoot.offsetWidth);
+      if (!force && nodes.every((node) => {
+        const p = screenOf(node);
+        return p.x >= insets.left && p.x <= width - insets.right && p.y >= insets.top && p.y <= height - insets.bottom;
+      })) return;
+      framedTurn = true;
+      viewState = "focus";
+      applyTransform(fitTransform(
+        boundsOf(nodes.map((node) => projected(node)), 56),
+        { width, height },
+        insets,
+        { minScale: 0.01, maxScale: Math.max(fitK, Math.min(1.45, transform.k * 1.45)) }
+      ), true);
+    };
+    var addEdge = addEdge2, showResults = showResults2;
+    graph.dataset.assistantMap = "true";
+    const clear = element("button", "map-clear-highlights", "Clear highlights");
+    clear.type = "button";
+    clear.hidden = true;
+    outer.append(clear);
+    let eligible;
+    const baseNodes = /* @__PURE__ */ new Set();
+    const baseEdges = /* @__PURE__ */ new Map();
+    const canonical = (value) => value.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const titles = /* @__PURE__ */ new Map();
+    for (const node of plan.nodes) {
+      const title = canonical(node.title);
+      if (title) titles.set(title, titles.has(title) ? null : node.id);
+    }
+    const titlesByFirstWord = /* @__PURE__ */ new Map();
+    for (const [title, id3] of titles) {
+      if (!id3) continue;
+      const first = title.split(" ", 1)[0];
+      const group = titlesByFirstWord.get(first) ?? [];
+      group.push({ title, id: id3 });
+      titlesByFirstWord.set(first, group);
+    }
+    let framedTurn = false;
+    const keepCamera = () => {
+      framedTurn = true;
+    };
+    graph.addEventListener("pointerdown", keepCamera);
+    graph.addEventListener("wheel", keepCamera, { passive: true });
+    const reset = () => {
+      answeringTurn = null;
+      answerPulseUntil = 0;
+      baseNodes.clear();
+      baseEdges.clear();
       resultNodes.clear();
       resultEdges.clear();
-      for (const id3 of nodes) resultNodes.add(id3);
-      for (const edge of edges) {
-        resultEdges.set(edge.edge.id, edge);
-        resultNodes.add(edge.edge.source);
-        resultNodes.add(edge.edge.target);
-      }
-      if (resultNodes.size) {
-        const points2 = [...resultNodes].map((id3) => projected(viewById.get(id3).node));
-        const bounds = boundsOf(points2, 56);
-        const insets = currentInsets();
-        if (inspectorRoot?.classList.contains("open")) insets.left += Math.min(width * 0.4, inspectorRoot.offsetWidth);
-        if (!panel.hidden && width > 650) insets.right += Math.min(width * 0.38, panel.offsetWidth);
-        const next = fitTransform(bounds, { width, height }, insets, { minScale: 0.01, maxScale: Math.max(fitK, Math.min(1.45, transform.k * 1.45)) });
-        viewState = "focus";
-        applyTransform(next, true);
-      }
-      answerPulseUntil = resultNodes.size && !reducedMotion ? performance.now() + 2200 : 0;
+      clear.hidden = true;
       invalidate();
     };
-    var highlight = highlight2;
-    const host = element("div", "map-assistant");
-    const toggle = element("button", "map-assistant-toggle", "Assistant");
-    toggle.type = "button";
-    toggle.setAttribute("aria-expanded", "false");
-    const panel = element("section", "map-assistant-panel");
-    panel.hidden = true;
-    panel.setAttribute("aria-label", "Knowledge assistant");
-    const header = element("header", "map-filter-header");
-    const dismiss = element("button", "thought-topology-filter-link", "Close");
-    header.append(element("strong", void 0, "Knowledge assistant"), dismiss);
-    const messages = element("div", "map-assistant-messages");
-    messages.setAttribute("aria-live", "polite");
-    const purpose = element("p", "map-assistant-purpose", "Ask how nodes are connected. I\u2019ll highlight the nodes and links behind each answer.");
-    const form = element("form", "map-assistant-compose");
-    const input = element("input");
-    input.placeholder = "Ask about this map\u2026";
-    input.setAttribute("aria-label", "Ask about connections");
-    const send = element("button", void 0, "Ask");
-    send.type = "submit";
-    form.append(input, send);
-    const defaultPrompt = gardenSpheres && plan.edges.some((edge) => edge.crossFolder) ? "Find connections across Gardens" : "Show strongest connections";
-    const explore = element("button", "map-assistant-prompt", defaultPrompt);
-    panel.append(header, purpose, messages, explore, form);
-    host.append(panel, toggle);
-    outer.append(host);
-    const setOpen = (open) => {
-      panel.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-      if (open) {
-        explore.textContent = selectedNodeId ? "Find connections to this node" : selectedEdgeId ? "Explain this connection" : defaultPrompt;
-        input.focus();
-      } else toggle.focus();
-    };
-    toggle.onclick = () => setOpen(panel.hidden);
-    dismiss.onclick = () => setOpen(false);
-    panel.onkeydown = (e) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
+    clear.onclick = reset;
+    const handle = (event) => {
+      const detail = event.detail;
+      const action = detail.action;
+      if (action.kind === "suggestions") {
+        const selected = selectedNodeId && viewById.get(selectedNodeId)?.node;
+        detail.reply.suggestions = [
+          selectedEdgeId ? "Explain this connection" : selected ? "Find connections to this node" : gardenSpheres && plan.edges.some((edge) => edge.crossFolder) ? "Find connections across Gardens" : "Find connections",
+          selected ? "Tell me about " + selected.title : "Summarize this map"
+        ];
+        return;
       }
-    };
-    let eligible;
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const q = input.value.trim();
-      if (!q) return;
-      purpose.hidden = true;
-      eligible ??= planThoughtTopology(payload, { ...planOptions, maxConnectionsPerNode: 0 }).edges.filter((edge) => viewById.has(edge.source) && viewById.has(edge.target));
-      const found = answerMapQuestion(plan.nodes, eligible, q, {
-        selectedNodeId,
-        selectedEdge: selectedEdgeId ? edgeById.get(selectedEdgeId)?.edge : !selectedNodeId && resultEdges.size === 1 ? resultEdges.values().next().value?.edge : void 0,
-        multipleGardens: gardenSpheres,
-        visibleConnectionCount: shaderEdges.length
-      });
-      if (found.nodes.length || found.edges.length) clearSelection();
-      const hits = found.edges.map((edge) => edgeById.get(edge.id) ?? {
-        edge,
-        kind: "semantic",
-        source: viewById.get(edge.source),
-        target: viewById.get(edge.target),
-        alpha: 1,
-        alphaTarget: 1,
-        color: colors.edgeActive,
-        restColor: colors.edgeActive,
-        widthBoost: 0,
-        selected: false
-      });
-      messages.replaceChildren(element("p", "map-question", q));
-      const answer = element("p", "map-answer");
-      appendMathText(answer, found.text);
-      messages.append(answer);
-      highlight2(hits, found.nodes.map((node) => node.id));
-      for (const node of found.nodes) {
-        const button = element("button", "map-source", node.title);
-        button.type = "button";
-        button.onclick = () => {
-          setOpen(false);
-          openNodeInspector(viewById.get(node.id));
-          highlight2([], [node.id]);
-        };
-        messages.append(button);
+      if (action.kind === "clear") {
+        reset();
+        return;
       }
-      for (const hit of hits) {
-        const button = element("button", "map-source");
-        button.type = "button";
-        const arrow = hit.kind === "hierarchy" || hit.edge.direction === "directed" ? " \u2192 " : " \u2194 ";
-        button.append(
-          element("strong", void 0, hit.source.node.title + arrow + hit.target.node.title),
-          element("small", void 0, connectionMeta(hit)),
-          element("span", void 0, inspectorConnectionExplanation(hit))
-        );
-        button.onclick = () => {
-          setOpen(false);
-          edgeById.set(hit.edge.id, hit);
-          selectEdge(hit);
-          highlight2([hit]);
-        };
-        messages.append(button);
-      }
-      if (resultNodes.size) {
-        const clear = element("button", "thought-topology-filter-link", "Clear highlights");
-        clear.onclick = () => {
-          highlight2([]);
-          clear.remove();
-        };
-        messages.append(clear);
-      }
-      input.value = "";
-      messages.scrollTop = 0;
+      if (action.kind === "begin") {
+        const previousEdge = resultEdges.size === 1 ? resultEdges.values().next().value?.edge : void 0;
+        reset();
+        answeringTurn = action.turn;
+        framedTurn = false;
+        eligible ??= planThoughtTopology(payload, { ...planOptions, maxConnectionsPerNode: 0 }).edges.filter((edge) => viewById.has(edge.source) && viewById.has(edge.target));
+        const found = answerMapQuestion(plan.nodes, eligible, action.question, {
+          selectedNodeId,
+          selectedEdge: selectedEdgeId ? edgeById.get(selectedEdgeId)?.edge : !selectedNodeId ? previousEdge : void 0,
+          multipleGardens: gardenSpheres,
+          visibleConnectionCount: shaderEdges.length
+        });
+        for (const node of found.nodes) {
+          baseNodes.add(node.id);
+          resultNodes.add(node.id);
+        }
+        const lines2 = found.edges.map((edge) => {
+          baseEdges.set(edge.id, edge);
+          addEdge2(edge);
+          return viewById.get(edge.source).node.title + " \u2194 " + viewById.get(edge.target).node.title + " \u2014 " + inspectorConnectionExplanation(resultEdges.get(edge.id));
+        });
+        if (found.recognized !== false) detail.reply.answer = [found.text, ...lines2.map((line) => "\u2022 " + line)].join("\n\n");
+        const selected = selectedNodeId && viewById.get(selectedNodeId)?.node;
+        detail.reply.context = [
+          selected ? "Selected: " + selected.title + ". " + selected.summary.text : "",
+          detail.reply.answer,
+          "Visible pages: " + plan.nodes.slice(0, 24).map((node) => node.title).join(", ")
+        ].filter(Boolean).join("\n").slice(0, 12e3);
+        showResults2(true);
+      } else if (action.kind === "answer" && answeringTurn === action.turn) {
+        resultNodes.clear();
+        resultEdges.clear();
+        for (const id3 of baseNodes) resultNodes.add(id3);
+        for (const edge of baseEdges.values()) addEdge2(edge);
+        const words = " " + canonical(action.text) + " ";
+        const cited = /* @__PURE__ */ new Set();
+        for (const source of action.sources) {
+          const id3 = viewById.has(source) ? source : titles.get(canonical(source));
+          if (id3) {
+            cited.add(id3);
+            resultNodes.add(id3);
+          }
+        }
+        const readingSources = cited.size > 1 && !action.text.trim();
+        for (const word of new Set(words.split(" "))) {
+          for (const { title, id: id3 } of titlesByFirstWord.get(word) ?? []) {
+            if (words.includes(" " + title + " ")) {
+              cited.add(id3);
+              resultNodes.add(id3);
+            }
+          }
+        }
+        if (cited.size > 1) {
+          const passages = action.text.split(/[.!?\n]+/).filter((line) => /connect|link|relat|path|↔|→|bridge|depend|shar|deriv|impli|follows from|based on/i.test(line)).map((line) => " " + canonical(line) + " ");
+          for (const edge of eligible ?? []) {
+            if (!cited.has(edge.source) || !cited.has(edge.target)) continue;
+            if (readingSources) {
+              addEdge2(edge);
+              continue;
+            }
+            const a = canonical(viewById.get(edge.source).node.title), b = canonical(viewById.get(edge.target).node.title);
+            if (passages.some((line) => line.includes(" " + a + " ") && line.includes(" " + b + " "))) addEdge2(edge);
+          }
+        }
+        showResults2(false);
+      } else if (action.kind === "finish" && answeringTurn === action.turn) {
+        answeringTurn = null;
+        answerPulseUntil = resultNodes.size && !reducedMotion ? performance.now() + 2200 : 0;
+      } else return;
+      clear.hidden = !resultNodes.size;
+      invalidate();
     };
-    explore.onclick = () => {
-      input.value = explore.textContent ?? defaultPrompt;
-      form.requestSubmit();
-    };
-    onCleanup(() => host.remove());
+    graph.addEventListener(MAP_REQUEST, handle);
+    onCleanup(() => {
+      delete graph.dataset.assistantMap;
+      graph.removeEventListener(MAP_REQUEST, handle);
+      graph.removeEventListener("pointerdown", keepCamera);
+      graph.removeEventListener("wheel", keepCamera);
+      clear.remove();
+      window.dispatchEvent(new Event(MAP_CHANGED));
+    });
   }
   if (interactive) {
     let hoverFrame = 0;
@@ -19272,6 +19303,11 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
       dimension: "3d",
       viewport: { x: transform.x, y: transform.y, width, height, scale: transform.k }
     };
+    const selection = JSON.stringify([selectedNodeId, selectedEdgeId]);
+    if (graph.dataset.assistantMap && lastAssistantSelection !== selection) {
+      lastAssistantSelection = selection;
+      window.dispatchEvent(new Event(MAP_CHANGED));
+    }
     const graphWindow = window;
     graphWindow.__breadboardGraphContext = detail;
     window.dispatchEvent(new CustomEvent("breadboard:graph-context", { detail }));
@@ -19358,7 +19394,7 @@ async function mountThoughtTopologyScene(graph, fullSlug, config, payload, conte
         selectedConnectionId: selectedEdgeId,
         highlightedNodes: [...resultNodes],
         highlightedEdges: [...resultEdges.keys()],
-        answerPulseActive: time < answerPulseUntil,
+        answerPulseActive: !reducedMotion && (Boolean(answeringTurn && resultNodes.size) || time < answerPulseUntil),
         freshNodeCount: freshNodes.size,
         freshEdgeCount: freshEdges.size,
         selectedNodeId,

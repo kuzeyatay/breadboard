@@ -184,7 +184,7 @@ export const EvaluatorBlock: BlockConfig<EvaluatorResponse> = {
       id: 'model',
       title: 'Model',
       type: 'combobox',
-      placeholder: 'Type or select a model...',
+      placeholder: 'Type or select a model.',
       required: true,
       defaultValue: 'claude-sonnet-5',
       options: getModelOptions,

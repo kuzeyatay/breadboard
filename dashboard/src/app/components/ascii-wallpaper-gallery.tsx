@@ -29,14 +29,14 @@ export default function AsciiWallpaperGallery({selected,loading,onSelect}: {sele
   return <section className={styles.gallery} aria-label="ASCII backgrounds">
     <p className={styles.hint}>Animated art from ASCII Magic. Select a scene to use it as your background.</p>
     <div className={styles.filters}>
-      <label className={styles.search}><Search size={16} aria-hidden="true" /><input aria-label="Search ASCII backgrounds" placeholder="Search scenes, rain, space…" value={query} maxLength={100} onChange={event=>{setQuery(event.target.value);setLimit(PAGE_SIZE);}} /></label>
+      <label className={styles.search}><Search size={16} aria-hidden="true" /><input aria-label="Search ASCII backgrounds" placeholder="Search scenes, rain, space." value={query} maxLength={100} onChange={event=>{setQuery(event.target.value);setLimit(PAGE_SIZE);}} /></label>
       <select aria-label="ASCII category" value={category} onChange={event=>{setCategory(event.target.value);setLimit(PAGE_SIZE);}}>
         <option value="all">All categories</option>
         {catalog?.categories.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </div>
     {error ? <p role="alert" className={styles.hint}>Couldn’t load the ASCII library. <button type="button" onClick={()=>setRetry(value=>value+1)}>Retry</button></p> :
-      !catalog ? <p className={styles.hint} role="status">Loading ASCII library…</p> :
+      !catalog ? <p className={styles.hint} role="status">Loading ASCII library.</p> :
       <p className={styles.hint} role="status">{pieces.length ? `${pieces.length} ${pieces.length===1?'scene':'scenes'}` : 'No matching scenes. Try another search.'}</p>}
     <div className={`browser-wallpaper-grid ${styles.grid}`}>
       {pieces.slice(0,limit).map(piece=>{
@@ -49,7 +49,7 @@ export default function AsciiWallpaperGallery({selected,loading,onSelect}: {sele
             <AsciiArtwork slug={piece.slug} preview animate={animated===piece.slug} />
             {isSelected && <span className="browser-wallpaper-check"><Check aria-hidden="true" /></span>}
           </span>
-          <span><strong>{piece.name}</strong><small>{loading===id ? 'Applying…' : catalog?.categories.find(c=>c.id===piece.category)?.name}</small></span>
+          <span><strong>{piece.name}</strong><small>{loading===id ? 'Applying.' : catalog?.categories.find(c=>c.id===piece.category)?.name}</small></span>
         </button>;
       })}
     </div>

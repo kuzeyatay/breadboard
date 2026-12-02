@@ -20,6 +20,6 @@ for (const kind of ["document", "browser"]) test(`a ${kind} tab recovers a late 
     assert.equal(result.status, 0, result.output);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

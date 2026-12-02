@@ -99,7 +99,7 @@ test("the rendered tab bar survives UI replacement and a failed shell read", { t
     window.state = { ...window.state, tabs: window.state.tabs.map(tab => ({ ...tab, loading: false })) };
     window.publish();
   });
-  await page.locator(".bb-tab .bb-loader").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelectorAll(".bb-tab .bb-loader").length === 0);
   await page.locator('[data-tab-id="2"] .bb-tab-favicon').waitFor({ state: "attached" });
   assert.equal(await page.locator('.bb-tab[data-loading="true"]').count(), 0);
   const dragRegion = draggable => page.locator(`.desktop-title-bar[data-window-drag="${draggable}"]`);

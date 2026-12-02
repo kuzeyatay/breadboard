@@ -2,7 +2,7 @@ import type { CapabilityDecision } from "../hermes/capability-policy.ts";
 import type { SwarmAuthority, SwarmExecutor } from "./types.ts";
 
 export interface SwarmWorkerScope { runId: string; taskKey: string; attemptId: string; authority: SwarmAuthority; executor: SwarmExecutor }
-const ORCHESTRATION = new Set(["agent_launch", "delegate_task", "chat_send", "chat_send_message", "chat_wait", "messaging_send", "save_memory"]);
+const ORCHESTRATION = new Set(["agent_launch", "delegate_task", "chat_send", "chat_send_message", "chat_wait", "bread_dm_send", "messaging_send", "save_memory"]);
 
 export function workerToolAllowed(scope: SwarmWorkerScope, tool: string): boolean {
   if (ORCHESTRATION.has(tool) || !scope.authority.allowedTools.includes(tool)) return false;

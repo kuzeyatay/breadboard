@@ -122,7 +122,7 @@ function LockDialog({ mode, hasPassword, close, update, done }: { mode: Mode | n
       </>}
       {error && <p className={styles.lockError} role="alert">{error}</p>}
       <button className={styles.primaryButton} data-tone={mode?.kind === "remove" ? "danger" : undefined} disabled={busy}>
-        {busy ? "Saving…" : mode?.kind === "remove" ? "Remove lock" : mode?.kind === "password" ? "Change password" : "Lock website"}</button>
+        {busy ? "Saving." : mode?.kind === "remove" ? "Remove lock" : mode?.kind === "password" ? "Change password" : "Lock website"}</button>
     </form>
   </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }

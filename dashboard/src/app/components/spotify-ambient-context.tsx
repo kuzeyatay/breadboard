@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalS
 import { spotifyAmbientStore, type SpotifyAmbientInput, type SpotifyAmbientSource } from "@/lib/spotify/ambient-store";
 
 const SourceContext = createContext<SpotifyAmbientSource | null>(null);
-const PublishContext = createContext<((source: SpotifyAmbientInput | null) => void) | null>(null);
+const PublishContext = createContext<((source: SpotifyAmbientInput | null, observedAt?: number) => void) | null>(null);
 const serverSource = () => null;
 
 /** Share lighting across this account's Terminal pages, not playback controls. */
@@ -17,7 +17,7 @@ export function SpotifyAmbientProvider({ children, ownerKey = "local" }: { child
 export function useSpotifyAmbientSource() { return useContext(SourceContext); }
 
 /** Reuse the dock's live samples, including its optimistic pause/resume state. */
-export function usePublishSpotifyAmbient(source: SpotifyAmbientInput | null, enabled = true, sampleRevision?: number) {
+export function usePublishSpotifyAmbient(source: SpotifyAmbientInput | null, enabled = true, sampleRevision?: number, observedAt?: number) {
   const publish = useContext(PublishContext);
   const imageUrl = source?.imageUrl ?? null;
   const name = source?.name ?? "";
@@ -28,11 +28,11 @@ export function usePublishSpotifyAmbient(source: SpotifyAmbientInput | null, ena
   useEffect(() => {
     if (!enabled || !publish) return;
     const next = present ? { imageUrl, name, artist, playing } : null;
-    const signature = JSON.stringify([next, sampleRevision]);
+    const signature = JSON.stringify([next, sampleRevision, observedAt]);
     // Reactivating an old dock must not publish its stale sample over the song
     // another Terminal has already reported. Wait for a real playback change.
     if (previous.current?.publish === publish && previous.current.signature === signature) return;
     previous.current = { publish, signature };
-    publish(next);
-  }, [publish, enabled, present, imageUrl, name, artist, playing, sampleRevision]);
+    publish(next, observedAt);
+  }, [publish, enabled, present, imageUrl, name, artist, playing, sampleRevision, observedAt]);
 }

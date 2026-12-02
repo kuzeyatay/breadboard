@@ -379,7 +379,7 @@ export default function SettingsProviders() {
                       disabled={busy !== null}
                       className="neu-button-accent rounded-lg border border-[var(--botanical-hover)] bg-[var(--botanical)] px-3 py-1.5 text-xs font-medium text-[var(--paper-raised)] transition hover:bg-[var(--botanical-hover)] disabled:opacity-55"
                     >
-                      {busy === provider.id ? "Saving…" : "Save"}
+                      {busy === provider.id ? "Saving." : "Save"}
                     </button>
                     <button
                       type="button"
@@ -387,7 +387,7 @@ export default function SettingsProviders() {
                       disabled={busy !== null || !provider.configured}
                       className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
                     >
-                      {busy === `verify:${provider.id}` ? "Checking…" : "Test connection"}
+                      {busy === `verify:${provider.id}` ? "Checking." : "Test connection"}
                     </button>
                     <button
                       type="button"

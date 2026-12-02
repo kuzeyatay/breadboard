@@ -571,7 +571,7 @@ async function createSourceModelCompletionWithHttp502Retry(input: {
       const delayMs = sourceModelHttp502RetryDelayMs(retryNumber);
       input.onProgress?.(
         `${locallyTimedOut ? "Model request timed out" : "HTTP 502"}; ` +
-          `automatically retrying ${input.stageLabel} (retry ${retryNumber})...`,
+          `automatically retrying ${input.stageLabel} (retry ${retryNumber}).`,
       );
       await waitForSourceModelHttp502Retry(delayMs, input.checkpoint);
     } finally {
@@ -1056,7 +1056,7 @@ export async function ensureSourcePdfPageSnapshots(
       : 1200;
     for (const pageNumber of missingPages) {
       checkpoint?.();
-      onProgress?.(`Rendering source PDF page ${pageNumber}...`);
+      onProgress?.(`Rendering source PDF page ${pageNumber}.`);
       const screenshot = await parser.getScreenshot({
         partial: [pageNumber],
         desiredWidth: renderWidth,
@@ -3440,7 +3440,7 @@ async function requestSourceFormulaPageReview(
     options.checkCancelled?.();
     const requestPayload = sourceFormulaReviewAttemptPayload(basePayload, repairHistory);
     options.onProgress?.(
-      `Reviewing source formulas on ${evidence.sourceId} p.${evidence.pageNumber} (${semanticAttempt}/${SOURCE_FORMULA_REVIEW_MAX_SEMANTIC_ATTEMPTS})...`,
+      `Reviewing source formulas on ${evidence.sourceId} p.${evidence.pageNumber} (${semanticAttempt}/${SOURCE_FORMULA_REVIEW_MAX_SEMANTIC_ATTEMPTS}).`,
     );
     let rawResponse = "";
     {
@@ -13234,7 +13234,7 @@ async function prescanUncachedPages(args: {
     } catch {
       // Left uncached: the sequential loop scans this page with its own retries.
     }
-    args.onProgress?.(`Pre-scanning pages for figures (${index}/${pending.length})...`);
+    args.onProgress?.(`Pre-scanning pages for figures (${index}/${pending.length}).`);
   });
   if (args.reviewFigureCrops) await prereviewFigureCrops(args);
 }
@@ -13353,7 +13353,7 @@ async function prereviewFigureCrops(args: {
     } catch {
       // Left unreviewed: the sequential loop reviews this page itself.
     }
-    args.onProgress?.(`Pre-checking figure crops (${index}/${pending.length})...`);
+    args.onProgress?.(`Pre-checking figure crops (${index}/${pending.length}).`);
   });
 }
 
@@ -13461,7 +13461,7 @@ export async function extractSourceVisuals(
         ),
       );
       if (!canRecoverMissingTopologySnapshot) continue;
-      onProgress?.(`Restoring missing canonical PDF page ${pageNumber} for topology evidence...`);
+      onProgress?.(`Restoring missing canonical PDF page ${pageNumber} for topology evidence.`);
       pngBuffer = await renderCurrentSourcePdfPageForTopologyInvalidation(options, pageNumber);
       persistCurrentSourcePdfPageSnapshot(diskPath, pngBuffer);
       fingerprint = sha256(pngBuffer);
@@ -13612,7 +13612,7 @@ export async function extractSourceVisuals(
       ) &&
       !renderedMissingTopologySnapshot
     ) {
-      onProgress?.(`Refreshing canonical PDF page ${pageNumber} before invalidating topology evidence...`);
+      onProgress?.(`Refreshing canonical PDF page ${pageNumber} before invalidating topology evidence.`);
       pngBuffer = await renderCurrentSourcePdfPageForTopologyInvalidation(options, pageNumber);
       persistCurrentSourcePdfPageSnapshot(diskPath, pngBuffer);
       fingerprint = sha256(pngBuffer);
@@ -13851,7 +13851,7 @@ export async function extractSourceVisuals(
       try {
         detections = validateDetectionRecords(cached.detections);
         reusedCachedScan = true;
-        onProgress?.(`Reusing saved visual scan for page ${pageNumber || "?"}...`);
+        onProgress?.(`Reusing saved visual scan for page ${pageNumber || "?"}.`);
       } catch {
         // A corrupt or legacy cache entry is never evidence of a completed scan.
         delete sourceCache[pageUrl];
@@ -13859,7 +13859,7 @@ export async function extractSourceVisuals(
     }
     if (!reusedCachedScan) {
       try {
-        onProgress?.(`Scanning page ${pageNumber || "?"} for figures...`);
+        onProgress?.(`Scanning page ${pageNumber || "?"} for figures.`);
         detections = await detectVisualsOnPage(
           client,
           model,
@@ -13961,7 +13961,7 @@ export async function extractSourceVisuals(
         // No saved review and this run may not request one: keep the plain
         // detector crops, as before the review existed.
       } else if (!receipt) {
-        onProgress?.(`Checking figure crops on page ${pageNumber || "?"} against the page...`);
+        onProgress?.(`Checking figure crops on page ${pageNumber || "?"} against the page.`);
         receipt = await reviewFigureCropsOnPage({
           model,
           pageImage: pageBuffer(),

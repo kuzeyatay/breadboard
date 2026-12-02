@@ -1,0 +1,5 @@
+The Breadboard Windows installer uses 7za.exe from 7-Zip 21.07.
+Copyright (C) 1999-2021 Igor Pavlov. 7-Zip is licensed under the GNU LGPL.
+
+Project and source code: https://www.7-zip.org/
+License information: https://github.com/ip7z/7zip/blob/21.07/DOC/License.txt

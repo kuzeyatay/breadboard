@@ -21,6 +21,7 @@
 // its own config defaults to.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
@@ -130,6 +131,7 @@ async function reachable(url: string): Promise<boolean> {
     const response = await fetch(new URL("/api/v1/tasks?page=1&page_size=1", url), {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
     });
+    void response.body?.cancel().catch(() => undefined);
     return response.ok;
   } catch {
     return false;
@@ -170,7 +172,7 @@ function lastLines(text: string, lines = 6): string {
 }
 
 function kill(child: ChildProcess | null | undefined): void {
-  if (!child) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
     child.kill();
   } catch {
@@ -229,8 +231,10 @@ async function start(options: StartOptions): Promise<MoneyPrinterService> {
   };
   child.stdout?.on("data", append);
   child.stderr?.on("data", append);
+  child.on("error", error => append(error.message));
 
   try {
+    await once(child, "spawn");
     await waitForReady(child, url, () => log);
   } catch (error) {
     kill(child);

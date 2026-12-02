@@ -453,7 +453,7 @@ test("the inline Socials Manager card restores every durable post after chat rem
   assert.match(card, /post\.artifactId/);
   assert.match(card, /post\.calendarEventId/);
   assert.match(card, /post\.remoteId/);
-  assert.match(card, /Restoring saved posts…/);
+  assert.match(card, /Restoring saved posts\./);
   assert.match(session, /ensureConversation: \(clientMessageId\?: string\) => Promise<string>/);
   assert.match(
     terminal,

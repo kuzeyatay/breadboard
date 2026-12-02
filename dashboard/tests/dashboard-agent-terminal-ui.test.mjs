@@ -522,10 +522,10 @@ test("a message queues while its chat is still loading", () => {
   // answer in flight changes the ordinary invitation into follow-up copy.
   assert.match(
     runtime,
-    /runInFlight && !respondingToInlineSelection\s*\? "Follow up\."\s*: \(placeholder \?\? "Ask the agent…"\)/,
+    /runInFlight && !respondingToInlineSelection\s*\? "Follow up\."\s*: \(placeholder \?\? "Ask the agent\."\)/,
   );
   assert.doesNotMatch(runtime, /conversationLoading \? "Follow up\."/);
-  assert.doesNotMatch(runtime, /loadingTranscript \? "Loading this chat…"/);
+  assert.doesNotMatch(runtime, /loadingTranscript \? "Loading this chat\."/);
   assert.match(runtime, /loading=\{conversationLoading\}/);
   assert.match(composer, /\(isSending \|\| loading\) && !canQueueFollowUp/);
   assert.match(composer, /const queueHeld = loading \|\| runInFlight/);

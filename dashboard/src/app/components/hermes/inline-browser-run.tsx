@@ -401,7 +401,7 @@ export default function InlineBrowserRun({
             events={events}
             imageUrl={(screenshotId) => `/api/ui-tars/agents/${agentId}/runs/${runId}/screenshots/${screenshotId}`}
             alt={controlsDesktop ? "Actual desktop screenshot" : "Browser screenshot"}
-            emptyLabel={terminal ? "No screenshot was captured" : "Waiting for the first screenshot…"}
+            emptyLabel={terminal ? "No screenshot was captured" : "Waiting for the first screenshot."}
           />
           {pending ? (
             <div className="bb-agent-run-output absolute inset-x-[13px] bottom-[13px] p-[13px]">

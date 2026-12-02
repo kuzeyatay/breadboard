@@ -227,7 +227,7 @@ export default function SettingsRecall() {
   );
 
   if (status === null) {
-    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking…</p>;
+    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking.</p>;
   }
   if (!status.enabled) {
     return (
@@ -311,7 +311,7 @@ export default function SettingsRecall() {
             disabled={busy !== null || installing}
             onClick={() => void post("/api/recall/install", undefined, "install")}
           >
-            {installing ? "Installing…" : "Install"}
+            {installing ? "Installing." : "Install"}
           </button>
         </section>
       ) : null}
@@ -328,7 +328,7 @@ export default function SettingsRecall() {
                 <button type="button" className={secondaryButton}
                   disabled={busy !== null || installing || status.process.running}
                   onClick={() => void post("/api/recall/install", undefined, "repair")}>
-                  {installing ? "Repairing…" : "Repair history"}
+                  {installing ? "Repairing." : "Repair history"}
                 </button>
               </>
             )}

@@ -86,16 +86,34 @@ async function syncGarden(db: Db, root: string, garden: string) {
     DO UPDATE SET stamp = excluded.stamp, title = excluded.title, kind = excluded.kind RETURNING id`);
   const deleteFts = db.prepare("DELETE FROM launcher_search_fts WHERE rowid = ?");
   const insertFts = db.prepare("INSERT INTO launcher_search_fts(rowid, title, body) VALUES (?, ?, ?)");
-  // Bound file handles and yield while reading. Only changed pages are read or
-  // reindexed; simultaneous queries share this refresh.
+  const replacePage = db.transaction((relative: string, stamp: string, title: string, kind: string, body: string) => {
+    const row = upsert.get(root, garden, relative, stamp, title, kind) as { id: number };
+    deleteFts.run(row.id);
+    insertFts.run(row.id, title, body);
+  });
+  // Stat in batches, but read and commit each changed document separately.
+  // A directory of books must not retain 16 bodies or lock other writers for
+  // the whole batch. A cancelled worker resumes from the committed stamps.
   for (let offset = 0; offset < files.length; offset += 16) {
-    const changes = await Promise.all(files.slice(offset, offset + 16).map(async file => {
+    const entries = await Promise.all(files.slice(offset, offset + 16).map(async file => {
       const relative = path.relative(directory, file).replace(/\\/g, "/");
-      const stat = await fs.promises.stat(file);
+      const stat = await fs.promises.lstat(file).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (!stat?.isFile()) return null;
       const stamp = `${stat.mtimeMs}:${stat.size}`;
       seen.add(relative);
-      if (existing.get(relative)?.stamp === stamp) return null;
-      const markdown = await fs.promises.readFile(file, "utf8");
+      return existing.get(relative)?.stamp === stamp ? null : { file, relative, stamp };
+    }));
+    for (const entry of entries) {
+      if (!entry) continue;
+      const { file, relative, stamp } = entry;
+      const markdown = await fs.promises.readFile(file, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (markdown === null) { seen.delete(relative); continue; }
       const front = markdown.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
       let metadata: Record<string, unknown> = {};
       if (front) {
@@ -107,25 +125,17 @@ async function syncGarden(db: Db, root: string, garden: string) {
         body.match(/^#\s+(.+)$/m)?.[1] ?? path.basename(file, ".md").replace(/[-_]/g, " ");
       const kind = metadata.knowledge_type === "source-document" || relative.startsWith("sources/") ? "file" : "note";
       const tags = Array.isArray(metadata.tags) ? metadata.tags.filter(tag => typeof tag === "string").join(" ") : "";
-      return { relative, stamp, title, kind, body: `${body}\n${tags}` };
-    }));
-    db.transaction(() => {
-      for (const change of changes) {
-        if (!change) continue;
-        const row = upsert.get(root, garden, change.relative, change.stamp, change.title, change.kind) as { id: number };
-        deleteFts.run(row.id);
-        insertFts.run(row.id, change.title, change.body);
-      }
-    })();
+      replacePage(relative, stamp, title, kind, `${body}\n${tags}`);
+    }
   }
   const remove = db.prepare("DELETE FROM launcher_search_pages WHERE id = ?");
-  db.transaction(() => {
-    for (const [relative, row] of existing) {
-      if (seen.has(relative)) continue;
-      deleteFts.run(row.id);
-      remove.run(row.id);
-    }
-  })();
+  const removePage = db.transaction((id: number) => {
+    deleteFts.run(id);
+    remove.run(id);
+  });
+  for (const [relative, row] of existing) {
+    if (!seen.has(relative)) removePage(row.id);
+  }
 }
 
 export interface IndexedSearchPage { garden: string; path: string; title: string; kind: "note" | "file"; excerpt: string }
@@ -135,10 +145,19 @@ export function searchIndexedPages(db: Db, root: string, gardens: string[], term
   ensureIndex(db);
   // Terms are tokens, never user-authored FTS syntax; all scope values are bound.
   const query = terms.map(term => `"${term.replace(/"/g, '""')}"*`).join(" AND ");
+  const previewTerm = terms.reduce((longest, term) => term.length > longest.length ? term : longest);
+  // Drive the join from the ranked FTS cursor. SQLite can stop after enough
+  // authorized pages match, without sorting and excerpting every candidate.
+  // FTS5's best-window snippet can take minutes on a book with thousands of
+  // matches. For long bodies take a short window near a literal match instead.
   return db.prepare(`SELECT p.garden, p.path, p.title, p.kind,
-    snippet(launcher_search_fts, 1, '', '', '…', 36) AS excerpt
-    FROM launcher_search_fts JOIN launcher_search_pages p ON p.id = launcher_search_fts.rowid
-    WHERE launcher_search_fts MATCH ? AND p.root = ? AND p.kind = ? AND p.garden IN (${gardens.map(() => "?").join(",")})
-    ORDER BY bm25(launcher_search_fts, 8.0, 1.0), p.id LIMIT ?
-  `).all(query, root, kind, ...gardens, limit) as IndexedSearchPage[];
+    CASE WHEN length(CAST(body AS BLOB)) <= 16384
+      THEN snippet(launcher_search_fts, 1, '', '', '…', 36)
+      ELSE substr(body, max(1, instr(lower(body), ?) - 55), 384)
+    END AS excerpt
+    FROM launcher_search_fts CROSS JOIN launcher_search_pages p ON p.id = launcher_search_fts.rowid
+    WHERE launcher_search_fts MATCH ? AND rank MATCH 'bm25(8.0, 1.0)'
+      AND p.root = ? AND p.kind = ? AND p.garden IN (${gardens.map(() => "?").join(",")})
+    ORDER BY rank LIMIT ?
+  `).all(previewTerm.toLowerCase(), query, root, kind, ...gardens, limit) as IndexedSearchPage[];
 }

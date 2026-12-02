@@ -5,7 +5,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { chromium, expect } from "@playwright/test";
 
-test("hidden workspace pages defer theme painting and catch up when shown", { timeout: 30_000 }, async (t) => {
+async function themeFixture(t) {
   const root = path.resolve(import.meta.dirname, "..");
   const bundle = await build({
     absWorkingDir: root,
@@ -14,10 +14,12 @@ test("hidden workspace pages defer theme painting and catch up when shown", { ti
       import {createRoot} from 'react-dom/client';
       import Runtime from './src/app/components/app-theme-runtime';
       import {usePageAppearance} from './src/app/components/use-page-appearance';
+      import {markStartupHydrated} from './src/app/components/startup-readiness';
       import {applyAppTheme} from './src/lib/app-theme';
       function App() {
         const appearance = usePageAppearance('theme-test', 'new-tab');
-        return <><Runtime/><output>{appearance.theme}</output></>;
+        React.useEffect(markStartupHydrated, []);
+        return <><Runtime/><output data-wallpaper={appearance.wallpaper?.src} data-tone={appearance.wallpaperTone}>{appearance.theme}</output></>;
       }
       window.pickTheme = applyAppTheme;
       createRoot(document.getElementById('root')).render(<App/>);
@@ -46,7 +48,12 @@ test("hidden workspace pages defer theme painting and catch up when shown", { ti
     window.fetch = async () => new Response("{}", { headers: { "Content-Type": "application/json" } });
     localStorage.setItem("breadboard:theme", "light");
   });
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  return { page, errors, mount: () => page.addScriptTag({ content: bundle.outputFiles[0].text }) };
+}
+
+test("hidden workspace pages defer theme painting and catch up when shown", { timeout: 30_000 }, async (t) => {
+  const { page, errors, mount } = await themeFixture(t);
+  await mount();
   await expect.poll(() => page.evaluate(() => window.themeCalls.length)).toBeGreaterThan(0);
   await expect(page.locator("output")).toHaveText("light");
   const callsBefore = await page.evaluate(() => {
@@ -98,5 +105,43 @@ test("hidden workspace pages defer theme painting and catch up when shown", { ti
   await expect(page.locator("output")).toHaveText("dark");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   assert.equal(await page.evaluate(() => window.themeCalls.at(-1).schedule.mode), "sun");
+  assert.deepEqual(errors, []);
+});
+
+test("Terminal waits for saved appearance and decoded wallpaper before its first ready frame", async (t) => {
+  const { page, mount, errors } = await themeFixture(t);
+  const wallpaper = "/browser-wallpapers/alpine-dawn.webp";
+  let releaseImage;
+  await page.route("**" + wallpaper, route => {
+    releaseImage = () => route.fulfill({ contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="black"/></svg>' });
+  });
+  await page.evaluate(() => {
+    const previousFetch = window.fetch;
+    window.fetch = (url, init) => !String(url).startsWith("/api/profile/page-appearance") ? previousFetch(url, init) : new Promise(resolve => {
+      window.releasePreferences = () => resolve(Response.json({ preferences: {
+        light: { background: "alpine-dawn", nextChangeAt: null },
+      } }));
+    });
+    window.readyFrames = [];
+    function inspectFrame() {
+      if (document.documentElement.dataset.breadboardStartup === "ready") {
+        const output = document.querySelector("output");
+        window.readyFrames.push([output?.dataset.wallpaper, output?.dataset.tone]);
+      }
+      requestAnimationFrame(inspectFrame);
+    }
+    requestAnimationFrame(inspectFrame);
+  });
+  await mount();
+  await page.waitForFunction(() => typeof window.releasePreferences === "function");
+  await expect(page.locator("html")).toHaveAttribute("data-breadboard-startup", "loading");
+  await page.evaluate(() => window.releasePreferences());
+  await expect.poll(() => typeof releaseImage).toBe("function");
+  await expect(page.locator("html")).toHaveAttribute("data-breadboard-startup", "loading");
+  await releaseImage();
+  await page.waitForFunction(() => window.readyFrames.length >= 2);
+  const frames = await page.evaluate(() => window.readyFrames);
+  for (const frame of frames) assert.deepEqual(frame, [wallpaper, "dark"]);
   assert.deepEqual(errors, []);
 });

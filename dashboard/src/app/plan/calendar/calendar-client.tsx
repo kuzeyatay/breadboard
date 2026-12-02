@@ -616,7 +616,7 @@ export default function CalendarClient({
         </h1>
 
         <div className="relative z-10 ml-auto flex items-center gap-3">
-          {loading && <span className="text-xs text-gray-500">Loading…</span>}
+          {loading && <span className="text-xs text-gray-500">Loading.</span>}
 
           <div className="neu-segmented flex items-center gap-0.5 rounded-lg border">
             {VIEW_OPTIONS.map((option) => (

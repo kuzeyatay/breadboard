@@ -37,6 +37,9 @@ async function load(relative) {
             /[\\\\/]\\.venv[\\\\/]/u.test(candidate) ? state().environmentReady : state().cloneExists;
           export const externalRuntimeReadUtf8 = () => 'version = "1.0.0"';
           export const externalRuntimeStat = () => ({size: 1});
+          export const externalRuntimeFilesystem = {
+            existsSync: externalRuntimePathExists, statSync: externalRuntimeStat, readFileSync: externalRuntimeReadUtf8,
+          };
         `,
         "runtime-agent-service.ts": `${stateSource}
           export const withRuntimeAgentServiceLease = async (id, reason, fn) => {
@@ -76,8 +79,19 @@ function reset(overrides = {}) {
   };
 }
 
+function useFixtureClone(t, id) {
+  const key = id.toUpperCase().replaceAll("-", "_") + "_ROOT";
+  const previous = process.env[key];
+  process.env[key] = path.resolve("/fixture", id);
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+}
+
 for (const id of ["vibe-trading", "stock-analyst", "deer-flow"]) {
-  test(`${id} requires managed Python even when its registered controller is ready`, async () => {
+  test(`${id} requires managed Python even when its registered controller is ready`, async (t) => {
+    useFixtureClone(t, id);
     reset();
     const runtime = await load(`src/lib/${id}/runtime.ts`);
     for (const lifecycle of ["available-but-stopped", "ready", "healthy"]) {
@@ -97,7 +111,8 @@ for (const id of ["vibe-trading", "stock-analyst", "deer-flow"]) {
   });
 }
 
-test("MoneyPrinter missing clone or Python returns unavailable without starting a service", async () => {
+test("MoneyPrinter missing clone or Python returns unavailable without starting a service", async (t) => {
+  useFixtureClone(t, "money-printer");
   reset();
   const runtime = await load("src/lib/money-printer/runtime-service.ts");
   for (const cloneExists of [false, true]) {

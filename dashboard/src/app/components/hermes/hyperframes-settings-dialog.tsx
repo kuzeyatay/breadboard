@@ -188,7 +188,7 @@ export default function HyperframesSettingsDialog({ onClose }: { onClose: () => 
                   status?.ready ? "bg-[var(--botanical)]" : "bg-amber-500"
                 }`}
               />
-              {status?.ready ? "Ready to make videos" : loading ? "Checking…" : "Setup needed"}
+              {status?.ready ? "Ready to make videos" : loading ? "Checking." : "Setup needed"}
             </span>
             <button
               type="button"
@@ -209,7 +209,7 @@ export default function HyperframesSettingsDialog({ onClose }: { onClose: () => 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {loading && !status ? (
             <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">
-              Checking the video toolchain…
+              Checking the video toolchain.
             </div>
           ) : status ? (
             <ul className="divide-y divide-[var(--line)]">
@@ -228,7 +228,7 @@ export default function HyperframesSettingsDialog({ onClose }: { onClose: () => 
                     disabled={installing}
                     className="neu-button shrink-0 rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                   >
-                    {installing ? "Installing…" : "Install"}
+                    {installing ? "Installing." : "Install"}
                   </button>
                 )}
               </Row>

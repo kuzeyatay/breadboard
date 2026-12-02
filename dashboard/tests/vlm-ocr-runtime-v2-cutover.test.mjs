@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -48,6 +49,7 @@ async function loadRouteModule() {
         name: "vlm-ocr-route-stubs",
         setup(build) {
           const stubs = new Map([
+            ["server-only", "server-only"],
             ["next/server", "next-server"],
             ["@/lib/vlm-ocr/config", "config"],
             ["@/lib/vlm-ocr/server", "server"],
@@ -55,6 +57,10 @@ async function loadRouteModule() {
             ["@/lib/supervisor-control", "supervisor"],
           ]);
           build.onResolve({ filter: /.*/ }, (args) => {
+            if (args.importer.endsWith("optional-components.ts") &&
+                ["./managed-setup-job.ts", "../supervisor-control.ts"].includes(args.path)) {
+              return { path: "setup-jobs", namespace: "vlm-ocr-route-stub" };
+            }
             const stub = stubs.get(args.path);
             return stub
               ? { path: stub, namespace: "vlm-ocr-route-stub" }
@@ -63,6 +69,13 @@ async function loadRouteModule() {
           build.onLoad(
             { filter: /.*/, namespace: "vlm-ocr-route-stub" },
             (args) => {
+              if (args.path === "server-only") return { loader: "js", contents: "" };
+              if (args.path === "setup-jobs") return { loader: "js", contents: `
+                export class ManagedSetupExecutionError extends Error {}
+                export function inspectRuntimeJob() { throw new Error("Status attempted to inspect a setup job"); }
+                export function submitManagedSetupJob() { throw new Error("Status attempted to start a setup job"); }
+                export function readManagedSetupResult() { throw new Error("Status attempted to read a setup job"); }
+              ` };
               if (args.path === "next-server") {
                 return {
                   loader: "js",
@@ -213,7 +226,7 @@ test("a managed worker only waits for its pre-acquired Runtime endpoint", async 
 
   assert.equal(probes, 2);
   assert.deepEqual(progress, [
-    "Waiting for the local OCR model server…",
+    "Waiting for the local OCR model server.",
     "Local OCR model server is ready.",
   ]);
 });
@@ -276,7 +289,28 @@ test("an unavailable external or manual endpoint fails without local fallback", 
   });
 });
 
-test("status polling keeps a stopped managed service selectable without starting it", async () => {
+function modelDirectory(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-ocr-status-"));
+  const keys = ["BREADBOARD_DATA_DIR", "BREADBOARD_BULK_DATA_DIR", "VLM_OCR_MODEL_PATH", "VLM_OCR_HF_REPO"];
+  const previous = new Map(keys.map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const key of keys) delete process.env[key];
+  process.env.BREADBOARD_DATA_DIR = root;
+  const models = path.join(root, "runtime-v2", "toolchains", "vlm-ocr-models");
+  fs.mkdirSync(models, { recursive: true });
+  return models;
+}
+
+test("status polling keeps a stopped managed service selectable without starting it", async t => {
+  const models = modelDirectory(t);
+  fs.writeFileSync(path.join(models, "HunyuanOCR-Q8_0.gguf"), "fixture");
+  fs.writeFileSync(path.join(models, "mmproj-HunyuanOCR-Q8_0.gguf"), "fixture");
   const state = freshRouteState({
     managed: true,
     ok: false,
@@ -296,6 +330,16 @@ test("status polling keeps a stopped managed service selectable without starting
     { type: "probe" },
     { type: "snapshot", serviceId: "vlm-ocr" },
   ]);
+});
+
+test("an interrupted OCR install with only the projector leaves cold start unavailable", async t => {
+  const models = modelDirectory(t);
+  fs.writeFileSync(path.join(models, "mmproj-HunyuanOCR-Q8_0.gguf"), "fixture");
+  freshRouteState({ managed: true, ok: false, service: { id: "vlm-ocr", state: "available-but-stopped" } });
+  const body = await (await route.GET()).json();
+  assert.equal(body.serviceState, "installation-unavailable");
+  assert.equal(body.available, false);
+  assert.equal(body.autoStart, false);
 });
 
 test("installation-unavailable and external status remain truthful", async () => {

@@ -209,7 +209,7 @@ export default function SettingsWhatsApp({
   const allowedValue = allowedDraft ?? (status?.allowedNumbers ?? []).join(", ");
 
   if (status === null) {
-    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking…</p>;
+    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking.</p>;
   }
   if (!status.available) {
     return (
@@ -278,7 +278,7 @@ export default function SettingsWhatsApp({
             <p className="py-16 text-sm text-[var(--ink-muted)]">
               {state === "installing"
                 ? "Installing the WhatsApp bridge — this happens once and takes a minute."
-                : "Generating a QR code…"}
+                : "Generating a QR code."}
             </p>
           )}
           <ol className="space-y-1 text-center text-xs text-[var(--ink-muted)]">
@@ -305,7 +305,7 @@ export default function SettingsWhatsApp({
               className="neu-button-accent inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
             >
               <MessageBubbleIcon className="h-4 w-4" />
-              {busy === "pair" ? "Starting…" : "Link with QR code"}
+              {busy === "pair" ? "Starting." : "Link with QR code"}
             </button>
           ) : connected ? (
             <button
@@ -314,7 +314,7 @@ export default function SettingsWhatsApp({
               disabled={busy !== null}
               className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-60"
             >
-              {busy === "disconnect" ? "Stopping…" : "Disconnect"}
+              {busy === "disconnect" ? "Stopping." : "Disconnect"}
             </button>
           ) : (
             <button
@@ -323,7 +323,7 @@ export default function SettingsWhatsApp({
               disabled={busy !== null}
               className="neu-button-accent rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
             >
-              {busy === "connect" ? "Connecting…" : "Connect"}
+              {busy === "connect" ? "Connecting." : "Connect"}
             </button>
           )}
           {status.paired ? (
@@ -334,7 +334,7 @@ export default function SettingsWhatsApp({
               className="neu-button rounded-lg border border-[color-mix(in_srgb,var(--danger)_32%,var(--line))] px-3 py-2 text-sm text-[var(--danger)] disabled:opacity-60"
               title="Remove the linked device and delete its credentials"
             >
-              {busy === "unlink" ? "Removing…" : "Unlink device"}
+              {busy === "unlink" ? "Removing." : "Unlink device"}
             </button>
           ) : null}
         </div>
@@ -387,7 +387,7 @@ export default function SettingsWhatsApp({
                 disabled={busy !== null || allowedDraft === null}
                 className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-60"
               >
-                {busy === "allowed" ? "Saving…" : "Save"}
+                {busy === "allowed" ? "Saving." : "Save"}
               </button>
             </div>
           </div>

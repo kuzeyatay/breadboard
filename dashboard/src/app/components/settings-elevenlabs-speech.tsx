@@ -90,7 +90,7 @@ export default function SettingsElevenLabsSpeech({ credentials, voiceId, model, 
           <input aria-label="ElevenLabs API key" type="password" autoComplete="new-password" spellCheck={false} className={`${fieldClass} mt-1`} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={credentials?.hasStoredKey ? "Enter a replacement key" : "Paste your API key"} disabled={busy || savingKey || credentials?.canStore === false} />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={buttonClass} disabled={busy || savingKey || !apiKey.trim() || credentials?.canStore === false} onClick={() => void saveCredential()}>{savingKey ? "Saving…" : "Save API key"}</button>
+          <button type="button" className={buttonClass} disabled={busy || savingKey || !apiKey.trim() || credentials?.canStore === false} onClick={() => void saveCredential()}>{savingKey ? "Saving." : "Save API key"}</button>
           {credentials?.hasStoredKey ? <button type="button" className={buttonClass} disabled={busy || savingKey} onClick={() => void saveCredential(true)}>Remove saved key</button> : null}
           <a className="text-xs text-[var(--ink-muted)] underline underline-offset-2" href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">Get an API key</a>
         </div>
@@ -112,7 +112,7 @@ export default function SettingsElevenLabsSpeech({ credentials, voiceId, model, 
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={buttonClass} disabled={!configured || loadingVoices} onClick={() => void loadVoices()}>{loadingVoices ? "Loading voices…" : "Refresh voices"}</button>
+          <button type="button" className={buttonClass} disabled={!configured || loadingVoices} onClick={() => void loadVoices()}>{loadingVoices ? "Loading voices." : "Refresh voices"}</button>
           {nextCursor ? <button type="button" className={buttonClass} disabled={loadingVoices} onClick={() => void loadVoices(nextCursor)}>Load more voices</button> : null}
         </div>
         <label className="block text-xs text-[var(--ink-muted)]">Spoken language

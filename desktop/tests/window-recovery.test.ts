@@ -107,19 +107,19 @@ app.whenReady().then(async () => {
   trace("dashboard shown");
   const dashboardWindow = manager.window;
   const startedOnTheDashboard =
-    (await dashboardWindow.webContents.executeJavaScript("document.title")) === "fixture dashboard";
+    (await manager.page(dashboardWindow).executeJavaScript("document.title")) === "fixture dashboard";
 
   // Every probe below reads the main process, never the renderer: the window
   // under test spends this run with a renderer that has been killed, and
   // executeJavaScript against one of those never settles at all.
   const urlOf = (window) =>
-    !window || window.isDestroyed() ? "" : window.webContents.getURL();
+    !window || window.isDestroyed() ? "" : manager.page(window).getURL();
   const showingRecoveryScene = (window) => urlOf(window).includes("recovery.html");
   const showingDashboard = (window) => urlOf(window).startsWith(dashboardUrl);
   const titleOf = async (window) => {
     if (!window || window.isDestroyed()) return null;
     return Promise.race([
-      window.webContents.executeJavaScript("document.title").catch(() => null),
+      manager.page(window).executeJavaScript("document.title").catch(() => null),
       new Promise((resolve) => setTimeout(() => resolve(null), 2_000)),
     ]);
   };
@@ -138,7 +138,7 @@ app.whenReady().then(async () => {
   // starts, and every retry it makes from here is held open by the server.
   mode = "hang";
   trace("server hanging; crashing the dashboard renderer");
-  dashboardWindow.webContents.forcefullyCrashRenderer();
+  manager.page(dashboardWindow).forcefullyCrashRenderer();
   await waitFor(
     () => showingRecoveryScene(dashboardWindow),
     "the reconnect scene never appeared",
@@ -157,7 +157,7 @@ app.whenReady().then(async () => {
   // and the discarded one reports here. Forcing it makes the race deterministic
   // rather than dependent on how Chromium retires that process.
   trace("crashing the retired window's renderer with a request in flight");
-  dashboardWindow.webContents.forcefullyCrashRenderer();
+  manager.page(dashboardWindow).forcefullyCrashRenderer();
   await waitFor(
     () => showingRecoveryScene(dashboardWindow),
     "the reconnect scene did not come back after its own renderer died",

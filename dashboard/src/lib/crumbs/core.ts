@@ -3,6 +3,7 @@
 // indexer) and encrypted organizations (ciphertext in the organization store,
 // keys on this machine). Routes bind this to the real database in service.ts;
 // tests drive it against local services.
+import { filesOf, type ChatFile } from "./chat-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { aiFlagSite, annotationPageUrl, annotationTargetKey, normalizeAnnotationTarget, passageLink } from "../browser-annotations.ts";
@@ -12,6 +13,7 @@ import type { Fetcher } from "./atproto-oauth.ts";
 import * as crypto from "./crypto.ts";
 import * as store from "./store.ts";
 import { shortHandle } from "./handle.ts";
+import { createDirectMessages } from "./direct-messages.ts";
 import type { CrumbsAccount, CrumbsVisibility } from "./store.ts";
 import { feedEnabled, isFeedInteraction, rankFeed, recordFeedAction, setFeedEnabled, type InterestSource } from "./feed-ranking.ts";
 
@@ -34,11 +36,10 @@ export interface AiFlagState { site: string | null; count: number; mine: boolean
 export interface CrumbsOrg { id: string; name: string; role: "admin" | "member"; ready: boolean }
 export interface CrumbsRoom { id: string; name: string; own: boolean; fixed: boolean }
 export interface CrumbsChatMessage { id: string; author: string; handle: string | null; avatar: string | null; did: string; body: string; createdAt: string; own: boolean; agent?: boolean; /** Which agent answered, when it is one every member knows by the same name (Bread). */ persona?: string; parent?: string; unverified?: boolean; /** Set when the message is a crumb: what it is about. */ crumb?: ChatCrumb; /** Files shared with it, each encrypted in the sender's Google Drive. */ files?: ChatFile[] }
-/** Where a shared file's ciphertext is in Google Drive, and the key that opens it. Only ever sent inside an encrypted message. */
-export interface ChatFile { drive: string; key: string; name: string; size: number }
+export type { ChatFile } from "./chat-files.ts";
 export interface ChatCrumb { target: BrowserAnnotationTarget; body: string; source: string | null }
 /** What the organization store's live stream says: never content, only that something changed and where. */
-export type OrgSignal = { kind: "ready" } | { kind: "message"; org: string; index: string; id: string } | { kind: "membership" | "keys"; org: string };
+export type OrgSignal = { kind: "ready" } | { kind: "dm" } | { kind: "message"; org: string; index: string; id: string } | { kind: "membership" | "keys"; org: string };
 /** A change to a message already sent, relayed like a message. `target` is that message's id. */
 export type ChatEvent = { id: string; did: string; target: string; createdAt: string } & ({ kind: "edit"; body: string } | { kind: "delete" } | { kind: "react"; emoji: string; on: boolean });
 export interface CrumbsStatus {
@@ -134,8 +135,8 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     return indexer.startsWith("https://") ? `${indexer.replace(/\/$/, "")}/client-metadata.json` : undefined;
   }
   async function startSignIn(userId: number, input: { handle?: unknown; signup?: boolean; origin: string; returnTo?: unknown }) {
-    const handle = input.signup ? undefined : normalizeHandle(input.handle);
-    if (!input.signup && !handle) throw new CrumbsError(400, "Enter your handle, like name.bsky.social.");
+    const handle = input.signup ? undefined : fullHandle(input.handle);
+    if (!input.signup && !handle) throw new CrumbsError(400, "Enter your handle.");
     // Loopback redirects must use the IP literal; the port is the dashboard's own.
     const origin = new URL(input.origin);
     const redirectUri = `http://127.0.0.1:${origin.port || "80"}/api/crumbs/oauth/callback`;
@@ -212,6 +213,11 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
   }
 
   /** Every account on the network, as Bluesky's search knows them. It misses accounts that never set up a Bluesky profile. */
+  /** A handle as typed: a bare name ("ada") is an account on the server new accounts are made on, as the UI shows it. */
+  const fullHandle = (value: unknown): string | null => {
+    const text = String(value ?? "").trim().replace(/^@/, "");
+    return normalizeHandle(text && !text.includes(".") ? `${text}.${new URL(signupServer()).hostname}` : text);
+  };
   async function networkSearch(q: string): Promise<CrumbsPerson[]> {
     try {
       const response = await fetcher(`${appview()}/xrpc/app.bsky.actor.searchActorsTypeahead?q=${encodeURIComponent(q)}&limit=6`, { signal: AbortSignal.timeout(6000) });
@@ -240,12 +246,10 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     const q = String(query ?? "").trim().replace(/^@/, "").slice(0, 100);
     if (q.length < 2) return [];
     // A name typed without a domain is tried as a handle on the server new accounts are made on.
-    const handle = normalizeHandle(q.includes(".") ? q : `${q}.${new URL(signupServer()).hostname}`);
-    const [found, exact] = await Promise.all([
-      // An indexer from before people search answers 404: fall back to the whole network.
-      scope === "network" ? networkSearch(q) : indexer<{ people: CrumbsPerson[] }>(`/search?q=${encodeURIComponent(q)}&limit=6`).then(data => data.people, () => networkSearch(q)),
-      handle ? byHandle(handle) : null,
-    ]);
+    const handle = fullHandle(q);
+    // Crumbs scope lists only accounts the indexer knows as Crumbs accounts: never the rest of the network.
+    if (scope === "crumbs") return indexer<{ people: CrumbsPerson[] }>(`/search?q=${encodeURIComponent(q)}&limit=6`).then(data => data.people, () => []);
+    const [found, exact] = await Promise.all([networkSearch(q), handle ? byHandle(handle) : null]);
     return exact && !found.some(person => person.did === exact.did) ? [...found, exact].slice(-6) : found;
   }
 
@@ -385,8 +389,8 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     const me = account(userId);
     let did = String(who ?? "");
     if (!isDid(did)) {
-      const handle = normalizeHandle(who);
-      if (!handle) throw new CrumbsError(400, "Enter a handle, like name.bsky.social.");
+      const handle = fullHandle(who);
+      if (!handle) throw new CrumbsError(400, "Enter a handle.");
       did = await resolveHandle(fetcher, handle).then(identity => identity.did).catch(error => { throw new CrumbsError(404, error.message); });
     }
     if (did === me.did) throw new CrumbsError(400, "That is you.");
@@ -710,9 +714,9 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
   }
 
   async function addOrgMember(userId: number, orgId: string, who: unknown, role: unknown) {
-    const handle = normalizeHandle(who);
+    const handle = fullHandle(who);
     const did = isDid(who) ? who : handle ? await resolveHandle(fetcher, handle).then(identity => identity.did).catch(error => { throw new CrumbsError(404, error.message); }) : null;
-    if (!did) throw new CrumbsError(400, "Enter a handle, like name.bsky.social.");
+    if (!did) throw new CrumbsError(400, "Enter a handle.");
     await orgStore(userId, "POST", `/orgs/${orgId}/members`, { did, role: role === "admin" ? "admin" : "member" });
     // Hand the keys to whatever devices the new member already has.
     const { detail, keys } = await openOrg(userId, orgId);
@@ -726,6 +730,17 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     return orgDetail(userId, orgId);
   }
   async function leaveOrg(userId: number, orgId: string) { await orgStore(userId, "DELETE", `/orgs/${orgId}/members/me`); store.forgetOrgKeys(db, userId, orgId); }
+  async function promoteOrgMember(userId: number, orgId: string, did: string) {
+    await orgStore(userId, "POST", `/orgs/${orgId}/promote`, { did });
+  }
+  async function orgPermissions(userId: number, orgId: string) {
+    const { role, members } = await orgStore<OrgDetail>(userId, "GET", `/orgs/${orgId}`);
+    return {
+      canEdit: role === "admin",
+      canDelete: role === "admin",
+      canLeave: role === "member" || members.filter(member => member.role === "admin").length > 1,
+    };
+  }
   async function deleteOrg(userId: number, orgId: string) { await orgStore(userId, "DELETE", `/orgs/${orgId}`); store.forgetOrgKeys(db, userId, orgId); }
   async function dismissOrgReport(userId: number, orgId: string, reportId: unknown) { await orgStore(userId, "DELETE", `/orgs/${orgId}/reports/${encodeURIComponent(String(reportId))}`); return orgDetail(userId, orgId); }
 
@@ -794,7 +809,8 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     const { keys } = await readyOrg(userId, orgId);
     const rooms = (await channelMessages(userId, orgId, keys, ROOMS_CHANNEL)).filter(item => item.plain.kind === "room" && typeof item.plain.name === "string" && item.verified)
       .map(item => ({ id: item.message.id, name: item.plain.name!.slice(0, 60), own: item.message.sender === me.did, fixed: false }));
-    return [GENERAL, ...rooms];
+    // Members who made their own "general" talk there; listing the built-in General beside it shows two of them.
+    return rooms.some(room => room.name.trim().toLowerCase() === GENERAL.id) ? rooms : [GENERAL, ...rooms];
   }
   /**
    * The organization's name and picture as its admins last set them, or nulls
@@ -855,17 +871,6 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
     return { admin: detail.role === "admin", events, messages: opened.filter(item => item.plain.kind === "chat" && typeof item.plain.body === "string" && (item.plain.body !== "" || filesOf(item.plain.files).files)).map(({ message, plain, verified }) => ({
       id: message.id, author: plain.author?.displayName || shortHandle(plain.author?.handle) || "A member", handle: plain.author?.handle ?? null, avatar: plain.author?.avatar ?? null, did: message.sender,
       body: plain.body!, createdAt: message.createdAt, own: message.sender === me.did, ...(plain.agent ? { agent: true } : {}), ...(plain.agent && typeof plain.persona === "string" && /^[a-z0-9-]{1,40}$/.test(plain.persona) ? { persona: plain.persona } : {}), ...(typeof plain.parent === "string" ? { parent: plain.parent } : {}), ...crumbOf(plain.crumb), ...filesOf(plain.files), ...(verified ? {} : { unverified: true }) })) };
-  }
-  /** File references another member sent, checked like anything typed here. */
-  function filesOf(value: unknown): { files?: ChatFile[] } {
-    if (!Array.isArray(value)) return {};
-    const files = value.slice(0, 10).flatMap((raw): ChatFile[] => {
-      const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-      return typeof item.drive === "string" && /^[a-zA-Z0-9_-]{10,200}$/.test(item.drive) && typeof item.key === "string" && /^[A-Za-z0-9_-]{43}$/.test(item.key)
-        && typeof item.name === "string" && item.name.trim() && typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0
-        ? [{ drive: item.drive, key: item.key, name: item.name.slice(0, 240), size: Math.floor(item.size) }] : [];
-    });
-    return files.length ? { files } : {};
   }
   /**
    * The page indexes a room's messages are filed under, one per key this
@@ -1057,7 +1062,9 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
       `Page: ${url}\n\nPage text (for context):\n${page.slice(0, 8000)}\n\nComments by passage:\n${lines.join("\n").slice(0, 16_000)}`) };
   }
 
-  return { status, startSignIn, finishSignIn, signOut, typeahead, aiFlags, aiFlag, readPublic, writePublic, feed, followedOnPage, follows, follow, deleteMine, claimHandle,
+  const dm = createDirectMessages({ account, ensureDevice, devicesOf, profiles, typeahead, complete, transport: orgStore,
+    fail: (status, message) => new CrumbsError(status, message) });
+  return { dm, status, startSignIn, finishSignIn, signOut, typeahead, aiFlags, aiFlag, readPublic, writePublic, feed, followedOnPage, follows, follow, deleteMine, claimHandle,
     setFeedPreference(userId: number, value: unknown) {
       if (typeof value !== "boolean") throw new CrumbsError(400, "Choose a feed preference.");
       setFeedEnabled(db, userId, value);
@@ -1070,7 +1077,7 @@ export function createCrumbs({ db, fetcher = fetch as Fetcher, complete, ensureS
         throw new CrumbsError(400, "Invalid feed activity.");
       recordFeedAction(db, userId, { id, kind, title: title.slice(0, 300), url, text: text.slice(0, 1200), author: id.split("/")[2]! });
     },
-    listNotes, addNote, deleteNote, rateNote, listRooms, createRoom, deleteRoom, readOrgProfile, writeOrgProfile, readChat, sendChat, sendChatEvent, chatIndexes, streamOrgEvents, deleteChat, reportChat, listOrgs, createOrg, orgDetail, addOrgMember, removeOrgMember, leaveOrg, deleteOrg, dismissOrgReport, readOrg, writeOrg, ai,
+    listNotes, addNote, deleteNote, rateNote, listRooms, createRoom, deleteRoom, readOrgProfile, writeOrgProfile, readChat, sendChat, sendChatEvent, chatIndexes, streamOrgEvents, deleteChat, reportChat, listOrgs, createOrg, orgDetail, orgPermissions, addOrgMember, promoteOrgMember, removeOrgMember, leaveOrg, deleteOrg, dismissOrgReport, readOrg, writeOrg, ai,
     setDefaultVisibility(userId: number, value: unknown) {
       const visibility = String(value);
       if (visibility !== "private" && visibility !== "public" && !/^org:[a-zA-Z0-9-]{8,64}$/.test(visibility)) throw new CrumbsError(400, "Choose who sees your crumbs by default.");

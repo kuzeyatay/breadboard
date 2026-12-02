@@ -7,6 +7,7 @@ import AssistantMessageActions from "@/app/components/assistant-message-actions"
 import AssistantResponseMeta from "@/app/components/assistant-response-meta";
 import ChatMarkdown from "@/app/components/chat-markdown";
 import AgentEditsCard from "@/app/components/hermes/agent-edits-card";
+import { parseExternalAgentEdits } from "@/lib/conversations/external-agent-runs.ts";
 import {
   normalizeChatTokenUsage,
   type ChatTokenUsage,
@@ -115,6 +116,7 @@ export default function InlineRufloRun({
   persistedContent = "",
   persistedOutcome,
   persistedEdits,
+  showEdits = true,
   onTerminal,
   onRetry,
 }: {
@@ -126,6 +128,7 @@ export default function InlineRufloRun({
   persistedOutcome?: ExternalAgentOutcome;
   /** Snapshots bracketing the run, so its edits stay reviewable and undoable. */
   persistedEdits?: ExternalAgentEdits;
+  showEdits?: boolean;
   onTerminal?: (result: {
     outcome: ExternalAgentTerminalOutcome;
     content: string;
@@ -173,9 +176,10 @@ export default function InlineRufloRun({
    * stored with the turn and the edits stay revertable after a reload.
    */
   const reportTerminal = useCallback(
-    async (outcome: ExternalAgentTerminalOutcome, content: string) => {
-      let finalized: ExternalAgentEdits | undefined;
-      if (gardenSlug) {
+    async (outcome: ExternalAgentTerminalOutcome, content: string, receipt?: unknown) => {
+      let finalized = parseExternalAgentEdits(receipt) ?? undefined;
+      if (finalized) setEdits(finalized);
+      else if (gardenSlug) {
         try {
           const response = await fetch("/api/agent-edits", {
             method: "POST",
@@ -291,7 +295,7 @@ export default function InlineRufloRun({
         if (!reportedRef.current) {
           reportedRef.current = true;
           notifyTaskCompleted(`Ruflo swarm finished: ${task}`, { runId });
-          void reportTerminal("completed", summary);
+          void reportTerminal("completed", summary, payload.edits);
         }
       }
       if (event.type === "run.failed" || event.type === "run.aborted") {
@@ -308,7 +312,7 @@ export default function InlineRufloRun({
         setFailure(message);
         if (!reportedRef.current) {
           reportedRef.current = true;
-          void reportTerminal(outcome, message);
+          void reportTerminal(outcome, message, payload.edits);
         }
       }
     },
@@ -493,7 +497,7 @@ export default function InlineRufloRun({
           {terminalContent}
         </p>
       ) : null}
-      {terminal && (edits ?? persistedEdits) && gardenSlug ? (
+      {showEdits && terminal && (edits ?? persistedEdits) && gardenSlug ? (
         <AgentEditsCard
           gardenSlug={gardenSlug}
           // History can land after the card mounts; the stored bracket is the

@@ -75,7 +75,7 @@ test('the real composer waits for uploads before sending or queueing a complete 
   await begin('first.txt'); await begin('second.txt');
   await draft.fill('Read both files');
   await page.getByRole('button',{name:'Queue message',exact:true}).click();
-  await page.getByText('Message queued — waiting for files…',{exact:true}).waitFor();
+  await page.getByText('Message queued — waiting for files.',{exact:true}).waitFor();
   await draft.press('Enter'); await draft.press('Enter');
   await finish('first.txt');
   assert.deepEqual(await sent(),[],'finishing one overlapping upload must not send');

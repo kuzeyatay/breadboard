@@ -8,6 +8,7 @@ import { openDatabase } from "./lib/db.mjs";
 import { HttpError, rateLimit, requireAdmin, serve } from "./lib/http.mjs";
 import { authenticate } from "./lib/auth.mjs";
 import { isDid } from "./lib/atproto.mjs";
+import { directMessageApi, directMessageSchema } from "./lib/direct-messages.mjs";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS orgs (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, created_at TEXT NOT NULL, epoch INTEGER NOT NULL,
@@ -43,6 +44,7 @@ export function settings(env = process.env) {
 
 export async function createOrgStore({ db, config = settings(), auth = authenticate }) {
   await db.exec(SCHEMA);
+  await db.exec(directMessageSchema);
 
   // Live signals. Each member's Breadboard keeps one `GET /orgs/stream` open and
   // is told *that* something changed in one of its organizations: which
@@ -121,6 +123,7 @@ export async function createOrgStore({ db, config = settings(), auth = authentic
     const { did, device } = await auth(request);
     rateLimit(`org:${did}`, 600);
     const parts = path.split("/").filter(Boolean);
+    if (parts[0] === "dm") return directMessageApi(db, request, did, device, signalDids);
     if (parts[0] !== "orgs") throw new HttpError(404, "Not found.");
     if (parts.length === 2 && parts[1] === "stream" && method === "GET") {
       rateLimit(`org-stream:${did}`, 30);
@@ -165,6 +168,17 @@ export async function createOrgStore({ db, config = settings(), auth = authentic
       return { deleted: true };
     }
 
+    if (section === "promote" && method === "POST") {
+      await membership(orgId, did, true);
+      if (!isDid(body.did) || body.did === did) throw new HttpError(400, "Choose another organization member.");
+      const updated = await db.run(
+        "UPDATE members SET role='admin' WHERE org_id=? AND did=? AND EXISTS (SELECT 1 FROM members actor WHERE actor.org_id=? AND actor.did=? AND actor.role='admin')",
+        [orgId, body.did, orgId, did],
+      );
+      if (!updated.changes) throw new HttpError(404, "Organization member not found.");
+      await signal(orgId, { kind: "membership" });
+      return { did: body.did, role: "admin" };
+    }
     if (section === "members" && method === "POST") {
       await membership(orgId, did, true);
       if (!isDid(body.did)) throw new HttpError(400, "Send the member's account.");

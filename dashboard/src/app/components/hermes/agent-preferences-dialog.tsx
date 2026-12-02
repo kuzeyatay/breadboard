@@ -61,7 +61,7 @@ function AgentPicker({ task, options, onChange }: { task: AgentPreferenceTask; o
     {expanded ? <div id={`agent-picker-${task.id}`} className="overflow-hidden rounded-lg border border-[var(--line)]">
       <div className="relative border-b border-[var(--line)]">
         <Search size={14} className="absolute left-3 top-3 text-[var(--ink-muted)]" />
-        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search all agents…" aria-label={`Search agents for ${task.name}`} className={`${field} rounded-none border-0 pl-9`} />
+        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search all agents." aria-label={`Search agents for ${task.name}`} className={`${field} rounded-none border-0 pl-9`} />
       </div>
       <div className="max-h-48 overflow-y-auto overscroll-contain" role="group" aria-label={`Available agents for ${task.name}`}>
         {available.map((agent) => <button key={agent.command} type="button" disabled={task.agents.length >= MAX_PREFERENCE_AGENTS}
@@ -152,7 +152,7 @@ export default function AgentPreferencesDialog({ onClose, returnFocusTo }: { onC
                 {!settings.enabled ? <span className="rounded-full bg-[var(--paper-surface)] px-2 py-1 text-[10px] text-[var(--ink-muted)]">Inactive</span> : null}</div>
               <p className="text-xs leading-5 text-[var(--ink-muted)]">Choose a preferred agent for each task, or leave it to Breadboard. Requests in chat take priority. {settings.enabled ? "" : "You can edit while this is off."}</p>
               {notice ? <p className="text-xs text-[var(--ink-muted)]">{notice}</p> : null}
-              <input data-enter-newline value={taskQuery} onChange={(event) => setTaskQuery(event.target.value)} aria-label="Filter task preferences" placeholder="Find a task: music, stocks, video…" className={field} />
+              <input data-enter-newline value={taskQuery} onChange={(event) => setTaskQuery(event.target.value)} aria-label="Filter task preferences" placeholder="Find a task: music, stocks, video." className={field} />
               <div className="divide-y divide-[var(--line)]">
               {settings.tasks.filter((task) => `${task.name} ${task.when}`.toLowerCase().includes(taskQuery.toLowerCase())).map((task) => <details key={task.id} className="group/task py-1">
                 <summary className="cursor-pointer rounded-lg py-2 text-sm font-medium text-[var(--ink-heading)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]">
@@ -162,7 +162,7 @@ export default function AgentPreferencesDialog({ onClose, returnFocusTo }: { onC
                 <div className="flex items-center gap-2"><input aria-label="Task name" value={task.name} maxLength={100} placeholder="Task name" onChange={(event) => updateTask(task.id, { name: event.target.value })} className={`${field} font-medium`} />
                   <button type="button" className={iconButton} aria-label={`Remove ${task.name || "task"} rule`} onClick={() => update({ tasks: settings.tasks.filter((item) => item.id !== task.id) })}><X size={14} /></button></div>
                 <label className="block space-y-1"><span className="text-xs text-[var(--ink-muted)]">For requests like</span>
-                  <textarea value={task.when} maxLength={800} rows={2} placeholder="Describe the request this preference applies to…" onChange={(event) => updateTask(task.id, { when: event.target.value })} className={`${field} resize-y leading-5`} /></label>
+                  <textarea value={task.when} maxLength={800} rows={2} placeholder="Describe the request this preference applies to." onChange={(event) => updateTask(task.id, { when: event.target.value })} className={`${field} resize-y leading-5`} /></label>
                 <AgentPicker task={task} options={agents} onChange={(choices) => updateTask(task.id, { agents: choices })} />
                 </div>
               </details>)}
@@ -192,7 +192,7 @@ export default function AgentPreferencesDialog({ onClose, returnFocusTo }: { onC
           {error ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error} {!settings ? <button type="button" onClick={() => setReload((value) => value + 1)} className="underline">Retry</button> : null}</p> : null}
           <div className="flex items-center justify-between gap-3"><p role="status" className="text-[11px] text-[var(--ink-muted)]">{status || (dirty ? "Unsaved changes" : "Changes apply to future messages.")}</p>
             <div className="flex shrink-0 gap-2"><button type="button" disabled={saving} onClick={onClose} className="rounded-lg px-3 py-2 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-surface)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]">{dirty ? "Cancel" : "Done"}</button>
-              <button data-enter-submit type="button" disabled={!dirty || saving} onClick={() => void save()} className="rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--botanical)] disabled:opacity-40 active:scale-[0.97]">{saving ? "Saving…" : "Save changes"}</button></div>
+              <button data-enter-submit type="button" disabled={!dirty || saving} onClick={() => void save()} className="rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--botanical)] disabled:opacity-40 active:scale-[0.97]">{saving ? "Saving." : "Save changes"}</button></div>
           </div>
         </footer>
       </Dialog.Content>

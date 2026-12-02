@@ -203,7 +203,7 @@ export default function ComfyUiImagePanel({
   }
 
   if (loading && !status) {
-    return <p className="text-xs text-[var(--ink-muted)]">Looking for ComfyUI…</p>;
+    return <p className="text-xs text-[var(--ink-muted)]">Looking for ComfyUI.</p>;
   }
 
   const state = status?.state ?? "unavailable";
@@ -271,7 +271,7 @@ export default function ComfyUiImagePanel({
               disabled={acting !== null}
               onClick={() => void act("setup")}
             >
-              {acting === "setup" ? "Starting the install…" : "Set up ComfyUI"}
+              {acting === "setup" ? "Starting the install." : "Set up ComfyUI"}
             </button>
           </>
         ) : null}
@@ -283,7 +283,7 @@ export default function ComfyUiImagePanel({
             disabled={acting !== null}
             onClick={() => void act("start")}
           >
-            {acting === "start" ? "Starting…" : "Start ComfyUI"}
+            {acting === "start" ? "Starting." : "Start ComfyUI"}
           </button>
         ) : null}
 
@@ -513,7 +513,7 @@ export default function ComfyUiImagePanel({
         disabled={busy || noModels || !prompt.trim() || !checkpoint || !canCreateImages}
         onClick={render}
       >
-        {rendering ? "Rendering…" : "Render with ComfyUI"}
+        {rendering ? "Rendering." : "Render with ComfyUI"}
       </button>
       <button
         type="button"

@@ -51,7 +51,7 @@ export default {
     },
     search: {
       title: "Căutare",
-      searchBarPlaceholder: "Introduceți termenul de căutare...",
+      searchBarPlaceholder: "Introduceți termenul de căutare.",
     },
     tableOfContents: {
       title: "Cuprins",

@@ -111,7 +111,7 @@ test("approving resumes the original task without the user restating it", () => 
 
 test("Garden sends Super Agent and its automatic-approval mode with the turn", () => {
   assert.match(assistant, /const superAgentEnabled = isSuperAgentEnabled\(\)/);
-  assert.match(assistant, /const yoloModeEnabled = superAgentEnabled \|\| isYoloModeEnabled\(\)/);
+  assert.match(assistant, /const yoloModeEnabled = isYoloModeEnabled\(\)/);
   assert.match(assistant, /superAgent: superAgentEnabled/);
   assert.match(assistant, /yoloMode: yoloModeEnabled/);
   assert.match(adapter, /superAgent: payload\.superAgent === true|const superAgent = payload\.superAgent === true/);
@@ -134,13 +134,9 @@ test("the reported recordings request reaches Super Agent without a permission p
 });
 
 test("Garden auto-grants YOLO preflight server-side before it can become a blank pause", () => {
-  assert.ok(
-    adapter.indexOf("if (prepared.blocked && yoloMode)") <
-      adapter.indexOf("if (prepared.blocked)"),
-  );
-  assert.match(adapter, /scope: "one_time"/);
-  assert.match(adapter, /const regranted = prepareTurn\(/);
-  assert.match(adapter, /revokeFilesystemGrant\(userId, grantId\)/);
+  const prepare = adapter.indexOf("const preflight = prepareChatTurn(");
+  assert.ok(prepare >= 0 && prepare < adapter.indexOf("if (prepared.blocked)"));
+  assert.match(adapter, /commandBypass/);
 });
 
 test("a Garden preflight cannot be submitted to the cancelled run's permission endpoint", () => {
@@ -155,7 +151,7 @@ test("a Garden preflight cannot be submitted to the cancelled run's permission e
 
 test("a supervised pause is durable and is not rewritten as a completed blank answer", () => {
   assert.match(adapter, /metadata: \{ pendingPermissions: prepared\.pendingPermissions \}/);
-  assert.match(assistant, /if \(pendingApproval\)[\s\S]*publishInlineAnswer\('pending'/);
+  assert.match(assistant, /if \(awaitingPermission\)[\s\S]*updateSessionMessages\(session\.id, pausedMessages, sessionTitle\);\s*return;/);
   assert.match(assistant, /permissionRequestFromMessages/);
   assert.match(chatSessionsRoute, /pendingPermissions/);
   assert.match(chatSessionsRoute, /runtimeError/);
@@ -182,7 +178,7 @@ test("one-time and remembered scopes are both offered", () => {
 /* ------------------------------------------------------------------ */
 
 test("the adapter plans the turn instead of using the legacy surface gate", () => {
-  assert.match(adapter, /prepareTurn/);
+  assert.match(adapter, /prepareChatTurn/);
   assert.doesNotMatch(
     adapter,
     /decideCapabilityMode/,
@@ -212,7 +208,7 @@ const turnService = read("dashboard/src/lib/conversations/turn-service.ts");
 
 test("the terminal route delegates to the canonical turn planner", () => {
   assert.match(terminalRoute, /startConversationTurn/);
-  assert.match(turnService, /prepareTurn/);
+  assert.match(turnService, /prepareChatTurn/);
   assert.match(turnService, /listFilesystemGrants/);
   assert.doesNotMatch(
     terminalRoute,

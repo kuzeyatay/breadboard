@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import type { ChatNotificationRecord, ChatNotificationTarget } from "../chat-notification-inbox.ts";
 import { isRuntimeRunAbandoned } from "../hermes/run-liveness.ts";
 import { saveRuntimeClarification, clearRuntimeClarification } from "../hermes/chat-runtime-control.ts";
+import { clarificationExpired, type ClarificationPrompt } from "../hermes/clarification.ts";
 
 /** Questions have their own receipts: reading one must not dismiss the final answer. */
 export function ensureQuestionNotificationSchema(database: Database.Database): void {
@@ -22,15 +23,12 @@ export function ensureQuestionNotificationSchema(database: Database.Database): v
   `);
 }
 
-export function recordQuestionNotification(database: Database.Database, input: {
+export function recordQuestionNotification(database: Database.Database, input: ClarificationPrompt & {
   runtimeSessionId: number;
   runId: string;
-  requestId: string;
-  question: string;
-  choices: string[];
 }): void {
   ensureQuestionNotificationSchema(database);
-  if (!input.question.trim() || !input.requestId) return;
+  if (!input.question.trim() || !input.requestId || clarificationExpired(input)) return;
   // Controls must survive a closed chat, including chats that do not notify.
   // An old replay must not revive a question already answered or expired.
   const receipt = database.prepare(`SELECT resolved FROM chat_question_notifications
@@ -106,10 +104,10 @@ export function listPendingQuestionNotifications(database: Database.Database, us
     request_id: string; runtime_session_id: number; dispatch_json: string;
   }>;
   return rows.filter(row => !isRuntimeRunAbandoned(row)).flatMap(row => {
-    let pending: { requestId?: unknown; question?: unknown; choices?: unknown } | null | undefined;
+    let pending: Partial<ClarificationPrompt> | null | undefined;
     try { pending = JSON.parse(row.dispatch_json)?.pendingClarification; } catch { /* legacy run */ }
     // A replaced or cleared question must never offer controls for a later request.
-    if (pending === null || (pending !== undefined && pending.requestId !== row.request_id)) return [];
+    if (pending === null || (pending !== undefined && (pending.requestId !== row.request_id || clarificationExpired(pending)))) return [];
     const clarification = { sessionId: row.runtime_session_id, requestId: row.request_id,
       question: typeof pending?.question === 'string' ? pending.question : row.question,
       choices: Array.isArray(pending?.choices) ? pending.choices.filter((choice): choice is string => typeof choice === 'string') : [] };

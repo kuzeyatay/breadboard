@@ -1026,7 +1026,7 @@ export function WorkflowBlockView({
                         onDeployChild?.()
                       }}
                     >
-                      {isDeploying ? 'Deploying...' : !childIsDeployed ? 'undeployed' : 'redeploy'}
+                      {isDeploying ? 'Deploying.' : !childIsDeployed ? 'undeployed' : 'redeploy'}
                     </Badge>
                   </Tooltip.Trigger>
                   <Tooltip.Content>

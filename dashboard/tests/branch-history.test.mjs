@@ -47,6 +47,23 @@ test("recreated and branched runtime histories retain the main chat and label in
   assert.equal(messages[2].content, "Why?", "model context must not modify saved message text");
 });
 
+test("nested regenerations keep the earliest visible identity through repeated rewinds", () => {
+  const rows = [];
+  let visible = [];
+  for (let i = 0; i < 2500; i++) {
+    const group = i % 23 === 0 ? "m" + (i % 83) : null;
+    const role = i % 2 ? "assistant" : "user";
+    const message = row(i, "m" + (i % 137), role, "", i, group ? JSON.stringify({ branchGroupId: group }) : null);
+    if (role === "user" && group) {
+      const start = visible.findIndex(m => m.client_message_id === group || JSON.parse(m.metadata)?.branchGroupId === group);
+      if (start >= 0) visible = visible.slice(0, start);
+    }
+    visible.push(message);
+    rows.push(message);
+  }
+  assert.deepEqual(projectConversationBranchMessages(rows), visible);
+});
+
 test("session restoration replaces regenerated siblings instead of displaying every retry", () => {
   const branchMetadata = JSON.stringify({ branchGroupId: "turn-2" });
   const attempts = [

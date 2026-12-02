@@ -109,7 +109,7 @@ export default function SettingsStorage({ active = true }: { active?: boolean })
       {!!status.inventory?.skippedEntries && <p className="text-xs">{status.inventory.skippedEntries} inaccessible or redirected entries were skipped.</p>}
       <div className="flex flex-wrap gap-2">
         <button disabled={busy} className="rounded-md border border-[var(--border)] px-3 py-2 disabled:opacity-50"
-          onClick={() => void update("/api/storage/maintenance", "POST", { action: "clean" })}>{busy ? "Working…" : "Clean disposable files now"}</button>
+          onClick={() => void update("/api/storage/maintenance", "POST", { action: "clean" })}>{busy ? "Working." : "Clean disposable files now"}</button>
         <button disabled={busy} className="rounded-md border border-[var(--border)] px-3 py-2 disabled:opacity-50"
           onClick={() => void update("/api/storage/maintenance", "POST", { action: "scan" })}>Refresh measurements</button>
         <button disabled={busy || status.compaction?.phase === "running" || status.compaction?.phase === "pending"}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import KnowledgeIcon from "./knowledge-icon";
 import { ChartNoAxesColumn, Clapperboard, Hand, LayoutGrid, Palette } from "lucide-react";
 import VSCodeIcon from "./vscode-icon";
@@ -21,7 +21,9 @@ import { tabDropTarget, tabGroupDropTarget, tabSplitDropTarget, type TabDropRect
 import { useDesktopTabs } from "./use-desktop-tabs";
 import BreadboardLoader from "./breadboard-loader";
 import { isMacPlatform } from "@/app/buzz/lib/platform";
-import { isInTabGroup, isTabGroupHidden, tabGroupPath } from "@/lib/desktop-tab-groups";
+import { isInTabGroup, tabGroupPath } from "@/lib/desktop-tab-groups";
+
+const EMPTY_GROUPS: DesktopTabGroup[] = [];
 
 /** How far a press travels before it is a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 6;
@@ -111,15 +113,25 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   const suppressGroupClick = useRef<string | null>(null);
   const stateRef = useRef(state);
   useLayoutEffect(() => { stateRef.current = state; }, [state]);
-  const groups = state.groups ?? [];
+  const groups = state.groups ?? EMPTY_GROUPS;
   const ariaShortcutModifier = isMacPlatform() ? "Meta" : "Control";
-  const visibleTabs = state.tabs.filter(tab => !isTabGroupHidden(groups, tab.groupId));
-  const layoutKey = JSON.stringify([
+  const groupPaths = useMemo(() => new Map(groups.map(group => [group.id, tabGroupPath(groups, group.id)])), [groups]);
+  const { visibleTabs, groupCounts } = useMemo(() => {
+    const visibleTabs: DesktopTabView[] = [];
+    const groupCounts = new Map<string, number>();
+    for (const tab of state.tabs) {
+      const path = (tab.groupId && groupPaths.get(tab.groupId)) || EMPTY_GROUPS;
+      for (const group of path) groupCounts.set(group.id, (groupCounts.get(group.id) ?? 0) + 1);
+      if (!path.some(group => group.collapsed)) visibleTabs.push(tab);
+    }
+    return { visibleTabs, groupCounts };
+  }, [state.tabs, groupPaths]);
+  const layoutKey = useMemo(() => JSON.stringify([
     state.tabs.map(tab => [tab.id, tab.groupId]),
     groups.map(group => [group.id, group.parentId, group.name, group.collapsed]),
-  ]);
-  const activeGroup = tabGroupPath(groups, state.tabs.find(tab => tab.id === state.activeId)?.groupId)
-    .find(group => group.collapsed)?.id;
+  ]), [state.tabs, groups]);
+  const activeGroupId = state.tabs.find(tab => tab.id === state.activeId)?.groupId;
+  const activeGroup = activeGroupId && groupPaths.get(activeGroupId)?.find(group => group.collapsed)?.id;
 
   function updateDrag(next: DragState | null) {
     // Keep gesture state synchronous even before React renders its preview.
@@ -159,6 +171,10 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   }
 
   useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (strip?.dataset.pointerSelection && strip.dataset.pointerSelection !== String(state.activeId)) {
+      delete strip.dataset.pointerSelection;
+    }
     revealActiveTab();
   }, [state.activeId, activeGroup]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -277,14 +293,17 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     };
     // Match native browsers: selection starts on press, without waiting for
     // the person's mouse-up. Anchor/close buttons stop propagation themselves.
-    if (!groupId && tab.id !== state.activeId) void sendDesktopTabsCommand({ type: "activate", id: tab.id });
+    if (!groupId && tab.id !== state.activeId) {
+      if (stripRef.current) stripRef.current.dataset.pointerSelection = String(tab.id);
+      void sendDesktopTabsCommand({ type: "activate", id: tab.id });
+    }
   }
 
   function measureDrag(current: DragState, target: HTMLElement): DragState {
     const elements = Array.from(stripRef.current?.querySelectorAll<HTMLElement>("[data-tab-id], [data-group-marker]") ?? []);
-    const members = new Set(stateRef.current.tabs.filter(tab => current.groupId && isInTabGroup(stateRef.current.groups ?? [], tab.groupId, current.groupId)).map(tab => tab.id));
+    const members = current.groupId ? new Set(stateRef.current.tabs.filter(tab => isInTabGroup(stateRef.current.groups ?? [], tab.groupId, current.groupId!)).map(tab => tab.id)) : undefined;
     const draggedElements = current.groupId ? elements.filter(element => isInTabGroup(stateRef.current.groups ?? [], element.dataset.groupMarker, current.groupId!) ||
-      (element.dataset.tabId !== undefined && members.has(Number(element.dataset.tabId)))) : [target];
+      (element.dataset.tabId !== undefined && members?.has(Number(element.dataset.tabId)))) : [target];
     return {
       ...current,
       width: draggedElements.reduce((width, element) => {
@@ -368,19 +387,19 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     void sendDesktopTabsCommand({ type: "tab-menu", id: tab.id, x: Math.max(0, x), y: Math.max(0, y) });
   }
 
-  const groupTarget = state.tabs.find(tab => tab.id === drag?.drop?.groupTargetId);
+  const groupTarget = drag?.drop?.groupTargetId === undefined ? undefined : state.tabs.find(tab => tab.id === drag.drop?.groupTargetId);
   const dropGroup = groups.find(group => group.id === (drag?.drop?.nestGroupId ?? groupTarget?.groupId));
   const draggedGroup = groups.find(group => group.id === drag?.groupId);
   const dropColor = TAB_GROUP_COLORS[draggedGroup?.color ?? dropGroup?.color ?? "blue"];
-  const sourceIndex = state.tabs.findIndex(tab => tab.id === drag?.id);
-  const sourceCount = drag?.groupId ? state.tabs.filter(tab => isInTabGroup(groups, tab.groupId, drag.groupId!)).length : 1;
+  const sourceIndex = drag ? state.tabs.findIndex(tab => tab.id === drag.id) : -1;
+  const sourceCount = drag?.groupId ? groupCounts.get(drag.groupId) ?? 0 : 1;
   const draggedWidth = drag?.width ?? 0;
   const previewReorder = drag?.dragging && drag.drop && drag.drop.groupTargetId === undefined && !drag.drop.nestGroupId &&
     (drag.groupId || state.tabs.slice(Math.min(sourceIndex, drag.target), Math.max(sourceIndex, drag.target) + 1).every(tab => !tab.groupId));
   const markerX = (drag?.drop?.markerX ?? 0) - (previewReorder && sourceIndex < drag.target ? draggedWidth : 0);
 
   function renderGroupMarker(group: DesktopTabGroup, tab?: DesktopTabView, shift = 0) {
-    const path = tabGroupPath(groups, group.id);
+    const path = groupPaths.get(group.id) ?? EMPTY_GROUPS;
     const idleAi = group.id === AI_TAB_GROUP_ID && !state.tabs.some(tab => tab.aiOpened || tab.browser?.aiOpened);
     const groupDragging = drag?.dragging && drag.groupId && isInTabGroup(groups, group.id, drag.groupId);
     return <button key={group.id} type="button" className="bb-tab-group" data-group-marker={group.id}
@@ -395,7 +414,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       data-reordering={drag?.dragging ? "true" : undefined}
       data-drop-target={drag?.groupReady && dropGroup?.id === group.id ? "true" : undefined}
       style={{ "--group-color": TAB_GROUP_COLORS[group.color], transform: `translateX(${groupDragging ? drag?.offset ?? 0 : shift}px)` } as CSSProperties} aria-expanded={idleAi ? undefined : !group.collapsed}
-      aria-label={idleAi ? "Open AI tabs" : `${group.collapsed ? "Expand" : "Collapse"} ${group.name || "tab group"}, ${state.tabs.filter(tab => isInTabGroup(groups, tab.groupId, group.id)).length} tabs`}
+      aria-label={idleAi ? "Open AI tabs" : `${group.collapsed ? "Expand" : "Collapse"} ${group.name || "tab group"}, ${groupCounts.get(group.id) ?? 0} tabs`}
       title={group.id === AI_TAB_GROUP_ID ? "Pages opened by Breadboard · Right-click to manage" : `${path.map(group => group.name || "Tab group").join(" / ")} · Drag onto a group to nest; right-click to manage`}
       onPointerDown={event => { if (tab && group.id !== AI_TAB_GROUP_ID) onTabPointerDown(event, tab, group.id); }}
       onPointerMove={onTabPointerMove}
@@ -428,11 +447,12 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 4-4 4 4 4" {...STROKE} /></svg>
       </button>
       <div ref={stripRef} className="bb-tabstrip-scroll" role="tablist" aria-label="Browser tabs">
-      {groups.filter(group => group.id === AI_TAB_GROUP_ID && !state.tabs.some(tab => isInTabGroup(groups, tab.groupId, group.id))).map(group => renderGroupMarker(group))}
+      {groups.filter(group => group.id === AI_TAB_GROUP_ID && !groupCounts.has(group.id)).map(group => renderGroupMarker(group))}
       {state.tabs.map((tab, index) => {
-        const group = groups.find(group => group.id === tab.groupId);
-        const path = tabGroupPath(groups, tab.groupId);
-        const previousPath = tabGroupPath(groups, state.tabs[index - 1]?.groupId);
+        const path = (tab.groupId && groupPaths.get(tab.groupId)) || EMPTY_GROUPS;
+        const group = path.at(-1);
+        const previousId = state.tabs[index - 1]?.groupId;
+        const previousPath = (previousId && groupPaths.get(previousId)) || EMPTY_GROUPS;
         const groupStyle = group ? { "--group-color": TAB_GROUP_COLORS[group.color] } as CSSProperties : undefined;
         const dragging = drag?.dragging === true && (drag.groupId ? isInTabGroup(groups, tab.groupId, drag.groupId) : drag.id === tab.id);
         const shift = previewReorder && !dragging ? sourceIndex < drag.target && index >= sourceIndex + sourceCount && index < drag.target + sourceCount ? -draggedWidth
@@ -490,7 +510,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
             data-dragging={dragging ? "true" : undefined}
             data-reordering={drag?.dragging ? "true" : undefined}
             data-grouped={group ? "true" : undefined}
-            data-split-visible={group?.split && state.tabs.find(member => member.id === state.activeId)?.groupId === group.id ? "true" : undefined}
+            data-split-visible={group?.split && activeGroupId === group.id ? "true" : undefined}
             data-group-end={group && state.tabs[index + 1]?.groupId !== group.id ? "true" : undefined}
             data-group-target={drag?.groupReady && drag.drop?.groupTargetId === tab.id ? "true" : undefined}
             style={{ ...groupStyle,
@@ -513,6 +533,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
               void sendDesktopTabsCommand({ type: "close", id: tab.id });
             }}
           >
+            <span className="bb-tab-selection" aria-hidden="true" />
             <span className="bb-tab-glyph" aria-hidden="true">
               {tab.loading && !learning ? (
                 <BreadboardLoader className="bb-tab-loader" />

@@ -109,7 +109,7 @@ function hasCargo() {
 }
 
 function buildFromSource() {
-  console.log(`Building the audio analyzer from ${cloneRoot}…`);
+  console.log(`Building the audio analyzer from ${cloneRoot}.`);
   const build = spawnSync("cargo", ["build", "--release"], {
     cwd: cloneRoot,
     stdio: "inherit",
@@ -195,7 +195,7 @@ async function download() {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), "audio-analyzer-"));
   const archive = path.join(staging, asset.file);
   try {
-    console.log(`Downloading ${asset.file} (${VERSION})…`);
+    console.log(`Downloading ${asset.file} (${VERSION}).`);
     const response = await fetch(`${RELEASE_BASE}/${asset.file}`, { redirect: "follow" });
     if (!response.ok) {
       console.error(`The release download failed with HTTP ${response.status}.`);

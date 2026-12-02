@@ -21,7 +21,7 @@ export default function Resource2SkillSettingsDialog({ onClose }: { onClose: () 
   }, []);
   useEffect(() => { void load(); }, [load]);
   async function install(action: "install-runtime" | "install-web" | "install-blender") {
-    setBusy(true); setNotice("Installing in Breadboard's isolated environment…");
+    setBusy(true); setNotice("Installing in Breadboard's isolated environment.");
     try {
       const response = await fetch("/api/resource2skill/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
       const data = await response.json() as { status?: Status; message?: string; error?: string };

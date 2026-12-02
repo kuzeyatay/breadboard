@@ -629,7 +629,7 @@ document.addEventListener("nav", () => {
     noteEditor.setAttribute("role", "group")
     noteEditor.setAttribute("aria-label", "Highlight note editor")
     noteEditor.innerHTML = `
-      <textarea class="bb-highlight-note-input" rows="3" maxlength="4000" placeholder="Write a note about this highlight…" aria-label="Note about highlighted text"></textarea>
+      <textarea class="bb-highlight-note-input" rows="3" maxlength="4000" placeholder="Write a note about this highlight." aria-label="Note about highlighted text"></textarea>
       <div class="bb-highlight-note-actions">
         <button type="button" data-highlight-action="remove-note" class="bb-highlight-note-remove" hidden>Remove note</button>
         <button type="button" data-highlight-action="cancel-note">Cancel</button>
@@ -826,7 +826,7 @@ document.addEventListener("nav", () => {
     answerRun.disabled = false
     answerRun.removeAttribute("aria-busy")
     answerStatus.textContent = pending
-      ? (answer.answer ? "Answering…" : "Thinking…")
+      ? (answer.answer ? "Answering." : "Thinking.")
       : answer.state === "error"
         ? "Answer incomplete"
         : answer.responseDurationMs !== undefined
@@ -1259,9 +1259,9 @@ document.addEventListener("nav", () => {
       if (!answer) return
       answerRun.setAttribute("aria-label", "Stopping this answer")
       answerRun.setAttribute("aria-busy", "true")
-      answerRun.setAttribute("title", "Stopping…")
+      answerRun.setAttribute("title", "Stopping.")
       answerRun.disabled = true
-      answerStatus.textContent = "Stopping…"
+      answerStatus.textContent = "Stopping."
       if (window.parent !== window) {
         window.parent.postMessage(
           {
@@ -1431,7 +1431,7 @@ document.addEventListener("nav", () => {
       if (!item) continue
       const question = document.createElement("strong"), content = document.createElement("p")
       question.textContent = answer.question
-      content.textContent = answer.answer || (answer.state === "error" ? "Answer incomplete" : "Thinking…")
+      content.textContent = answer.answer || (answer.state === "error" ? "Answer incomplete" : "Thinking.")
       item.append(question, content)
     }
   }

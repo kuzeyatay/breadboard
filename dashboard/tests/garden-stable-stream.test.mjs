@@ -84,6 +84,7 @@ test("Garden recovery gets one idempotent canonical pending answer", () => {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE VIEW conversation_message_reads AS SELECT * FROM conversation_messages;
     CREATE TABLE chat_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       session_id INTEGER NOT NULL,
@@ -158,7 +159,7 @@ test("both Garden surfaces use the stable text projection", () => {
   assert.match(adapter, /preDispatchHeartbeat/u);
   assert.match(
     adapter,
-    /setInterval\([\s\S]*touchRuntimeRunHeartbeat\(runId\)[\s\S]*RUN_HEARTBEAT_INTERVAL_MS/u,
+    /setInterval\([\s\S]*queueRuntimeRunHeartbeat\(runId\)[\s\S]*RUN_HEARTBEAT_INTERVAL_MS/u,
   );
   assert.match(adapter, /clearInterval\(heartbeat\)/u);
   assert.match(workspace, /applyGardenStableTextEvent/u);
@@ -166,7 +167,7 @@ test("both Garden surfaces use the stable text projection", () => {
   assert.match(workspace, /assistantVisibleContent/u);
   assert.match(assistant, /assistantVisibleContent/u);
   assert.match(workspace, /progressNotes=\{thinkingUpdates\}/u);
-  assert.match(assistant, /progressNotes=\{message\.progressNotes\}/u);
+  assert.match(assistant, /progressNotes=\{hideNotes \? \[\] : delegatedThinkingUpdates\(message\)\}/u);
 });
 
 test("reasoning remains available after the final answer and respects replacement snapshots", () => {

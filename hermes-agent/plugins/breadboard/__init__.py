@@ -3568,6 +3568,21 @@ _TOOLS: tuple[tuple[str, str, str, dict[str, Any]], ...] = (
         ),
     ),
     (
+        "bread_dm_send",
+        "/api/hermes/tools/chat-coordination",
+        "chat_coordination",
+        _schema(
+            "bread_dm_send",
+            "When the user asks you to message another person's Bread, send a private Inbox DM to their exact Crumbs handle. Use only for an explicitly requested message. The receipt confirms delivery to the inbox. Their Bread can answer there when their app is open.",
+            {
+                "handle": {"type": "string", "description": "The recipient's exact handle, e.g. ada or ada.bsky.social."},
+                "message": {"type": "string", "minLength": 1, "maxLength": 8000},
+                "request_id": {"type": "string", "maxLength": 100, "description": "Reuse this ID when retrying the same send."},
+            },
+            ["handle", "message", "request_id"],
+        ),
+    ),
+    (
         "chat_list",
         "/api/hermes/tools/chat-coordination",
         "chat_coordination",

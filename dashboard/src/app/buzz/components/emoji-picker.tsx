@@ -160,7 +160,7 @@ export function EmojiPicker({
                 }
               }
             }}
-            placeholder="Search emoji…"
+            placeholder="Search emoji."
             className="h-7 w-full rounded-lg bg-muted/50 px-2 text-xs outline-hidden placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>

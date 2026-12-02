@@ -17,6 +17,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 
 interface Props {
+  className?: string;
   collapsed: boolean;
   onToggle: () => void;
   /** Accessible name of the control itself. */
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export default function RailDivider({
+  className = "",
   collapsed,
   onToggle,
   name,
@@ -58,7 +60,7 @@ export default function RailDivider({
       title={title}
       className={`group relative z-[2] flex w-2 shrink-0 items-center justify-center border-0 bg-transparent p-0 ${
         resizable ? "cursor-col-resize" : "cursor-pointer"
-      }`}
+      } ${className}`}
     >
       <span
         aria-hidden

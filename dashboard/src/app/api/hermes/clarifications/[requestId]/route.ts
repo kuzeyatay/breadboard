@@ -62,7 +62,7 @@ export async function POST(
     );
 
     const session = authorizeRuntimeReference(userId, body.sessionId);
-    await getAgentRuntimeByKind(session.runtimeKind).resolveClarification({
+    const outcome = await getAgentRuntimeByKind(session.runtimeKind).resolveClarification({
       externalSessionId: session.externalSessionId,
       liveSessionId: session.liveSessionId,
       workspaceKey: session.workspaceKey,
@@ -75,11 +75,14 @@ export async function POST(
     // Close the card in every view of this chat, including ones reopened later
     // from the stream's replay buffer, which still holds the original question.
     publishToEventPump(`hermes:${session.row.id}`, new TextEncoder().encode(encodeSseEvent({
-      type: "clarify.answered",
+      type: outcome === "expired" ? "clarify.expired" : "clarify.answered",
       sessionId: session.hermesSessionId,
       timestamp: new Date().toISOString(),
       payload: { requestId },
     })));
+    if (outcome === "expired") {
+      throw new ApiError(410, "clarification_expired", "The agent is no longer waiting for this answer.");
+    }
     const activeRun = getActiveRuntimeRun(session.row.id);
     const courseCorrectionTargetClientMessageId = activeRun
       ? parseRuntimeRunDispatch(activeRun).clientMessageId

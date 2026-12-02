@@ -83,7 +83,7 @@ test("new gardens appear immediately in their cluster, with duplicate submission
   await dialog.getByPlaceholder("What's this garden about?").fill("Signals and learning");
   // Two submissions in one event turn must still produce only one write.
   await dialog.locator("form").evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
-  await dialog.getByRole("button", { name: "Creating...", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Creating.", exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Cancel", exact: true }).isDisabled(), true);
   assert.deepEqual(requests, [{ name: "Neuro Comp", description: "Signals and learning", folder: "EE year 2" }]);
   const cluster = { id: 51, user_id: 7, name: "Neuro Comp", slug: "neuro-comp", description: "Signals and learning",
@@ -101,14 +101,14 @@ test("new gardens appear immediately in their cluster, with duplicate submission
   await page.getByRole("button", { name: "New garden inside Semester 1", exact: true }).click();
   await dialog.getByPlaceholder("My garden").fill("Retry garden");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await dialog.getByRole("button", { name: "Creating...", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Creating.", exact: true }).waitFor();
   assert.equal(requests.length, 2);
   await pendingRoute.fulfill({ status: 500, json: { error: "Couldn't save the garden. Try again." } });
   await dialog.getByText("Couldn't save the garden. Try again.").waitFor();
   assert.equal(await dialog.getByPlaceholder("My garden").inputValue(), "Retry garden");
   assert.equal(await dialog.getByRole("button", { name: "Create", exact: true }).isEnabled(), true);
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await dialog.getByRole("button", { name: "Creating...", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Creating.", exact: true }).waitFor();
   assert.equal(requests.length, 3);
   assert.equal(requests[2].folder, "EE year 2/Semester 1");
   await pendingRoute.fulfill({ status: 201, json: { cluster: { ...cluster, id: 52, slug: "retry-garden", name: "Retry garden", folder: "EE year 2/Semester 1" } } });

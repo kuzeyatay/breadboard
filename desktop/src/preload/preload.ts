@@ -290,6 +290,7 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserTerminalAccess) as Promise<{ port: number; token: string } | null>,
     captureWorkspaceView: (): Promise<string | null> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.captureWorkspaceView) as Promise<string | null>,
+    spotifyInlineTransport: true,
     spotifyRequest: (request: Record<string, unknown>): Promise<{ status: number; body: string }> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.spotifyRequest, request) as Promise<{ status: number; body: string }>,
     readTerminalData: (id: string, path: string): Promise<{ status: number; body: string }> =>

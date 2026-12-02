@@ -72,7 +72,7 @@ export interface GardenUploadRecovery {
   filename: string;
   sizeBytes: number;
   failedAt: number;
-  failure: { message: string; kind: "provider-quota" | "runtime" };
+  failure: { message: string; kind: "provider-quota" | "runtime" | "interrupted" };
   lastStep: string;
   request: {
     parseWithVlm: boolean;
@@ -141,6 +141,7 @@ interface QueuedUploadRecord {
   file: File;
   options: GardenUploadTaskOptions;
   requestId: string | null;
+  interrupted?: boolean;
   attempts: number;
   createdAt: number;
 }
@@ -191,9 +192,10 @@ async function runQueueStore<T>(
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const request = run(db.transaction(QUEUE_STORE, mode).objectStore(QUEUE_STORE));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      const transaction = db.transaction(QUEUE_STORE, mode);
+      const request = run(transaction.objectStore(QUEUE_STORE));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => resolve(null);
     } catch {
       resolve(null);
     } finally {
@@ -202,8 +204,8 @@ async function runQueueStore<T>(
   });
 }
 
-function persistQueuedUpload(record: QueuedUploadRecord): void {
-  void queueStore("readwrite", (store) => store.put(record));
+function persistQueuedUpload(record: QueuedUploadRecord) {
+  return queueStore("readwrite", (store) => store.put(record));
 }
 
 async function readQueuedUploads(): Promise<QueuedUploadRecord[]> {
@@ -217,13 +219,13 @@ function dropQueuedUpload(file: File): void {
   void queueStore("readwrite", (store) => store.delete(id));
 }
 
-function markQueuedUploadRequest(file: File, requestId: string): void {
+async function markQueuedUploadRequest(file: File, requestId: string): Promise<void> {
   const id = fileQueueIds.get(file);
   const record = id ? liveQueueRecords.get(id) : undefined;
   if (!record) return;
   const next = { ...record, requestId };
   liveQueueRecords.set(record.id, next);
-  persistQueuedUpload(next);
+  await persistQueuedUpload(next);
 }
 
 /** Start the files as one sequential task, keeping each in the durable queue. */
@@ -233,7 +235,7 @@ function startQueuedFiles(
   options: GardenUploadTaskOptions,
 ): string {
   for (const record of records) {
-    const queued = { ...record, clusterSlug, options, requestId: null };
+    const queued = { ...record, clusterSlug, options, requestId: null, interrupted: false };
     fileQueueIds.set(record.file, record.id);
     liveQueueIds.add(record.id);
     liveQueueRecords.set(record.id, queued);
@@ -242,13 +244,9 @@ function startQueuedFiles(
   return startTask(clusterSlug, records.map((record) => record.file), options, {});
 }
 
-/**
- * Queue again whatever a closed app left behind for this garden: files that
- * never started, and files whose Runtime job no longer exists. A file whose
- * job is still known is left to the restored-upload follower, which hands it
- * back through `settleRestoredGardenUpload`.
- */
-export async function resumeQueuedGardenUploads(clusterSlug: string): Promise<void> {
+/** Untouched files keep their place. An interrupted submission waits for Resume. */
+export async function restoreQueuedGardenUploads(clusterSlug: string) {
+  const interrupted: { requestId: string; filename: string }[] = [];
   const leftovers = (await readQueuedUploads())
     .filter((record) => record.clusterSlug === clusterSlug && !liveQueueIds.has(record.id))
     .filter((record) => !record.requestId || !runtimeIngestRecoveryRecord(record.requestId))
@@ -256,6 +254,17 @@ export async function resumeQueuedGardenUploads(clusterSlug: string): Promise<vo
   const groups = new Map<string, QueuedUploadRecord[]>();
   for (const record of leftovers) {
     if (liveQueueIds.has(record.id)) continue;
+    if (record.requestId) {
+      if (record.interrupted) {
+        interrupted.push({ requestId: record.requestId, filename: record.file.name });
+      } else {
+        // A crash can land between settling the browser identity and deleting
+        // the saved file. Look up the original submission before offering it again.
+        beginRuntimeIngestRecovery({ requestId: record.requestId, clusterSlug,
+          filename: record.file.name, fileKey: gardenUploadFileKey(record.file), startedAt: record.createdAt });
+      }
+      continue;
+    }
     if (record.attempts >= MAX_QUEUED_REPLAYS) {
       void queueStore("readwrite", (store) => store.delete(record.id));
       sinkToast(clusterSlug, {
@@ -269,28 +278,29 @@ export async function resumeQueuedGardenUploads(clusterSlug: string): Promise<vo
   for (const group of groups.values()) {
     startQueuedFiles(clusterSlug, group, group[0].options);
   }
+  return interrupted;
 }
 
-/**
- * A restored upload's job ended. When the app closed under it (the job never
- * arrived, or the Runtime abandoned it on restart) and the file is still in
- * the queue, upload it again instead of showing a dead row. Returns whether
- * it was queued again; otherwise the queued copy is released.
- */
-export async function settleRestoredGardenUpload(
-  requestId: string,
-  interrupted: boolean,
-): Promise<boolean> {
-  const record = (await readQueuedUploads()).find((item) => item.requestId === requestId);
+async function savedGardenUpload(clusterSlug: string, requestId: string) {
+  return (await readQueuedUploads()).find(item =>
+    item.clusterSlug === clusterSlug && item.requestId === requestId && !liveQueueIds.has(item.id));
+}
+
+export async function pauseSavedGardenUpload(clusterSlug: string, requestId: string) {
+  const record = await savedGardenUpload(clusterSlug, requestId);
   if (!record) return false;
-  // The mount-time resume already queued it again; the row is in hand.
-  if (liveQueueIds.has(record.id)) return true;
-  if (!interrupted || record.attempts >= MAX_QUEUED_REPLAYS) {
-    void queueStore("readwrite", (store) => store.delete(record.id));
-    return false;
-  }
-  startQueuedFiles(record.clusterSlug, [{ ...record, attempts: record.attempts + 1 }], record.options);
-  return true;
+  return (await persistQueuedUpload({ ...record, interrupted: true })) !== null;
+}
+
+export async function releaseSavedGardenUpload(clusterSlug: string, requestId: string) {
+  const record = await savedGardenUpload(clusterSlug, requestId);
+  if (record) await queueStore("readwrite", store => store.delete(record.id));
+}
+
+export async function resumeInterruptedGardenUpload(clusterSlug: string, requestId: string) {
+  const record = await savedGardenUpload(clusterSlug, requestId);
+  if (!record || liveQueueIds.has(record.id)) return;
+  startQueuedFiles(clusterSlug, [record], record.options);
 }
 
 export function gardenUploadFileKey(f: File): string {
@@ -378,6 +388,13 @@ function updateTask(
 export function hasLiveGardenUploadRequest(requestId: string): boolean {
   for (const ids of recoveryRequestIds.values()) {
     if (ids.has(requestId)) return true;
+  }
+  return false;
+}
+
+export function hasLiveGardenUploadJob(jobId: string): boolean {
+  for (const jobs of runtimeJobIds.values()) {
+    if (jobs.has(jobId)) return true;
   }
   return false;
 }
@@ -640,7 +657,7 @@ async function runUploadTask(
 
     const key = gardenUploadFileKey(file);
     setTaskStatuses((current) => ({ ...current, [key]: "uploading" }));
-    setTaskSteps((current) => ({ ...current, [key]: "Starting…" }));
+    setTaskSteps((current) => ({ ...current, [key]: "Starting." }));
 
     const usesVlm = options.parseWithVlm && VLM_PARSE_FILE_RE.test(file.name);
     // anydoc always runs server-side; model OCR overrides the text layer.
@@ -668,7 +685,8 @@ async function runUploadTask(
       startedAt: Date.now(),
     });
     recoveryRequestIds.get(taskId)?.add(requestId);
-    markQueuedUploadRequest(file, requestId);
+    await markQueuedUploadRequest(file, requestId);
+    if (abortController.signal.aborted) break;
     let runtimeJobId: string | null = null;
     let terminalOutcome = false;
     const continueRuntimeRecovery = () => {
@@ -838,6 +856,7 @@ async function runUploadTask(
             } else if (event.type === "result") {
               result = event;
             } else if (event.type === "error") {
+              if (event.reconnect === true) continue;
               if (event.canceled) canceledEvent = true;
               streamError =
                 typeof event.error === "string" ? event.error : "Upload failed";

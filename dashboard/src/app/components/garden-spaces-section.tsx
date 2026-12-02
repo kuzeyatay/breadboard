@@ -45,7 +45,7 @@ export default function GardenSpacesSection({ clusterSlug, selection }: {
       setFiles(body.files ?? []); setError("");
     } catch {
       // A dropped connection retries by itself; a list already shown stays, only a first load says so.
-      setFiles(current => { if (current === null) setError("Spaces could not be loaded yet. Trying again…"); return current ?? []; });
+      setFiles(current => { if (current === null) setError("Spaces could not be loaded yet. Trying again."); return current ?? []; });
       window.clearTimeout(retryTimer.current);
       retryTimer.current = window.setTimeout(() => void load(), 3_000);
     }
@@ -133,7 +133,7 @@ export default function GardenSpacesSection({ clusterSlug, selection }: {
     </div>
     {expanded && <div id="garden-spaces-items" className="bb-neu-accordion-panel border-t border-gray-800">
       {error && <p role="alert" className="px-4 py-3 text-[11px] text-red-300">{error} <button type="button" className="underline" onClick={() => void load()}>Retry</button></p>}
-      {files === null ? <p className="px-4 py-3 text-[11px] text-gray-600">Loading…</p>
+      {files === null ? <p className="px-4 py-3 text-[11px] text-gray-600">Loading.</p>
         : !files.length ? <p className="px-4 py-3 text-[11px] leading-relaxed text-gray-600">Docs, pages, whiteboards, designs and videos made for this garden show up here. Use + to make one.</p>
         // The same row as Documents: selector, name with its file type, then kind and time, between dividers.
         : <>

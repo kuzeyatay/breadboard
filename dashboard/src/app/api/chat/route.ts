@@ -1,3 +1,4 @@
+import { providerEventStream } from "@/lib/provider-event-stream.ts";
 import { modelVerification, providerReplyVerification, type VerificationSummary } from '@/lib/hermes/evidence';
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
@@ -557,6 +558,7 @@ export async function POST(request: Request) {
         ...(activeMarkdownContext?.slug ? { pageId: activeMarkdownContext.slug } : {}),
         sourceContext: councilSourceContext,
       }, userId),
+      { signal: request.signal },
     ).withResponse();
 
     const sourceNames = Array.from(
@@ -570,106 +572,102 @@ export async function POST(request: Request) {
       sourceNames.unshift(activeMarkdownContext.title || activeMarkdownContext.slug);
     }
 
-    const readable = new ReadableStream({
-      async start(controller) {
-        const encoder = new TextEncoder();
-        const emittedImageIds = new Set<string>();
-        let usageEmitted = false;
-        function emit(payload: SsePayload) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    const readable = providerEventStream(request.signal, stream.controller, async send => {
+      const emittedImageIds = new Set<string>();
+      let usageEmitted = false;
+      function emit(payload: SsePayload) {
+        send(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+
+      // Assistant prose carries no em dashes; the reasoning stream is left as
+      // the model wrote it.
+      const emDash = createEmDashFilter();
+
+      function emitText(type: 'delta' | 'thinking', text: string) {
+        const filtered = type === 'delta' ? emDash.push(text) : text;
+        if (!filtered) return;
+        const chunkSize = 24000;
+        for (let index = 0; index < filtered.length; index += chunkSize) {
+          emit({ type, text: filtered.slice(index, index + chunkSize) });
         }
+      }
 
-        // Assistant prose carries no em dashes; the reasoning stream is left as
-        // the model wrote it.
-        const emDash = createEmDashFilter();
-
-        function emitText(type: 'delta' | 'thinking', text: string) {
-          const filtered = type === 'delta' ? emDash.push(text) : text;
-          if (!filtered) return;
-          const chunkSize = 24000;
-          for (let index = 0; index < filtered.length; index += chunkSize) {
-            emit({ type, text: filtered.slice(index, index + chunkSize) });
-          }
+      function emitImagesFromUnknown(value: unknown) {
+        for (const image of imageGenerationItemsFromUnknown(value)) {
+          if (emittedImageIds.has(image.id)) continue;
+          emittedImageIds.add(image.id);
+          emitText('delta', emittedImageMarkdown(image.result));
         }
+      }
 
-        function emitImagesFromUnknown(value: unknown) {
-          for (const image of imageGenerationItemsFromUnknown(value)) {
-            if (emittedImageIds.has(image.id)) continue;
-            emittedImageIds.add(image.id);
-            emitText('delta', emittedImageMarkdown(image.result));
-          }
-        }
+      function emitUsageFromResponse(value: unknown) {
+        if (usageEmitted) return;
+        const payload = chatTokenUsageEventFromResponse(value);
+        if (!payload) return;
+        usageEmitted = true;
+        emit(payload);
+      }
 
-        function emitUsageFromResponse(value: unknown) {
-          if (usageEmitted) return;
-          const payload = chatTokenUsageEventFromResponse(value);
-          if (!payload) return;
-          usageEmitted = true;
-          emit(payload);
-        }
+      emit({ type: 'runtime', backend: 'legacy-chatmock', fallback: legacyFallback, mode: runtime.mode });
+      emit({ type: 'sources', sources: sourceNames });
 
-        emit({ type: 'runtime', backend: 'legacy-chatmock', fallback: legacyFallback, mode: runtime.mode });
-        emit({ type: 'sources', sources: sourceNames });
+      // Images were already recovered from the finished item; the answer text
+      // beside them was not. See lib/responses-stream-text.ts.
+      let answerModel: string | undefined;
+      let failed = false;
+      const answerRecovery = createResponseTextRecovery();
+      const thinkingRecovery = createResponseTextRecovery();
 
-        // Images were already recovered from the finished item; the answer text
-        // beside them was not. See lib/responses-stream-text.ts.
-        let answerModel: string | undefined;
-        let failed = false;
-        const answerRecovery = createResponseTextRecovery();
-        const thinkingRecovery = createResponseTextRecovery();
-
-        try {
-          for await (const event of stream as AsyncIterable<ResponseStreamEvent>) {
-            if ('response' in event && event.response?.model) answerModel = event.response.model;
-            if (event.type === 'response.output_text.delta') {
-              answerRecovery.recordStreamed(event.output_index, event.delta);
-              emitText('delta', event.delta);
-            } else if (
-              event.type === 'response.reasoning_summary_text.delta' ||
-              event.type === 'response.reasoning_text.delta'
-            ) {
-              thinkingRecovery.recordStreamed(event.output_index, event.delta);
-              emitText('thinking', event.delta);
-            } else if (event.type === 'response.output_item.done') {
-              emitImagesFromUnknown([event.item]);
-              const missingThinking = thinkingRecovery.missingFrom(
-                event.output_index,
-                reasoningTextFromOutputItem(event.item),
-              );
-              if (missingThinking) emitText('thinking', missingThinking);
-              const missingAnswer = answerRecovery.missingFrom(
-                event.output_index,
-                assistantTextFromOutputItem(event.item),
-              );
-              if (missingAnswer) emitText('delta', missingAnswer);
-            } else if (event.type === 'response.completed') {
-              emitImagesFromUnknown(event.response.output);
-              emitUsageFromResponse(event.response);
-            } else if (event.type === 'response.incomplete') {
-              emitUsageFromResponse(event.response);
-            } else if (event.type === 'response.failed') {
-              failed = true;
-              const response = event.response as unknown as JsonRecord | undefined;
-              const error = response?.error as JsonRecord | undefined;
-              if (typeof error?.message === 'string' && error.message.trim()) {
-                emitText('delta', `\n\n${error.message.trim()}`);
-              }
-              emitUsageFromResponse(event.response);
+      try {
+        for await (const event of stream as AsyncIterable<ResponseStreamEvent>) {
+          if ('response' in event && event.response?.model) answerModel = event.response.model;
+          if (event.type === 'response.output_text.delta') {
+            answerRecovery.recordStreamed(event.output_index, event.delta);
+            emitText('delta', event.delta);
+          } else if (
+            event.type === 'response.reasoning_summary_text.delta' ||
+            event.type === 'response.reasoning_text.delta'
+          ) {
+            thinkingRecovery.recordStreamed(event.output_index, event.delta);
+            emitText('thinking', event.delta);
+          } else if (event.type === 'response.output_item.done') {
+            emitImagesFromUnknown([event.item]);
+            const missingThinking = thinkingRecovery.missingFrom(
+              event.output_index,
+              reasoningTextFromOutputItem(event.item),
+            );
+            if (missingThinking) emitText('thinking', missingThinking);
+            const missingAnswer = answerRecovery.missingFrom(
+              event.output_index,
+              assistantTextFromOutputItem(event.item),
+            );
+            if (missingAnswer) emitText('delta', missingAnswer);
+          } else if (event.type === 'response.completed') {
+            emitImagesFromUnknown(event.response.output);
+            emitUsageFromResponse(event.response);
+          } else if (event.type === 'response.incomplete') {
+            emitUsageFromResponse(event.response);
+          } else if (event.type === 'response.failed') {
+            failed = true;
+            const response = event.response as unknown as JsonRecord | undefined;
+            const error = response?.error as JsonRecord | undefined;
+            if (typeof error?.message === 'string' && error.message.trim()) {
+              emitText('delta', `\n\n${error.message.trim()}`);
             }
+            emitUsageFromResponse(event.response);
           }
-        } catch (error) {
-          failed = true;
-          const message =
-            error instanceof Error ? error.message : 'Something went wrong while streaming the response.';
-          emitText('delta', `\n\n${message}`);
-        } finally {
-          const held = emDash.flush();
-          if (held) emit({ type: 'delta', text: held });
-          emit({ type: 'verification', verification: failed ? modelVerification(null) : providerReplyVerification(providerResponse.headers, answerModel) });
-          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-          controller.close();
         }
-      },
+      } catch (error) {
+        failed = true;
+        const message =
+          error instanceof Error ? error.message : 'Something went wrong while streaming the response.';
+        emitText('delta', `\n\n${message}`);
+      } finally {
+        const held = emDash.flush();
+        if (held) emit({ type: 'delta', text: held });
+        emit({ type: 'verification', verification: failed ? modelVerification(null) : providerReplyVerification(providerResponse.headers, answerModel) });
+        send('data: [DONE]\n\n');
+      }
     });
 
     return new Response(readable, {

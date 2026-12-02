@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import {
   persistComposerSwitch,
   registerComposerSwitch,
@@ -33,7 +33,30 @@ function applyYoloMode(next: boolean): void {
 
 export function setYoloModeEnabled(next: boolean): void {
   applyYoloMode(next);
+  window.dispatchEvent(new Event("breadboard:yolo-mode-selected"));
   persistComposerSwitch("yoloMode", next);
+}
+
+/** Hydrating a preference or opening a different chat must never change a running turn. */
+export function useLiveYoloSwitch(session: RefObject<string | number | null>, run: RefObject<string | null>) {
+  const pending = useRef(Promise.resolve());
+  useEffect(() => {
+    function sync() {
+      const sessionId = session.current;
+      const runId = run.current;
+      if (!sessionId || !runId) return;
+      const enabled = isYoloModeEnabled();
+      pending.current = pending.current.then(async () => {
+        await fetch(`/api/hermes/sessions/${sessionId}/yolo`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled, runId }),
+        });
+      }).catch(() => undefined);
+    }
+    window.addEventListener("breadboard:yolo-mode-selected", sync);
+    return () => window.removeEventListener("breadboard:yolo-mode-selected", sync);
+  }, [session, run]);
+  return pending;
 }
 
 // Hydrated from the account on load: the localStorage copy belongs to one

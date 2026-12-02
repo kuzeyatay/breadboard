@@ -4,11 +4,12 @@ import { ensureVideoTranscriptionSchema } from "./scriberr/job-store.ts";
 import { ensureBuzzSchema } from "./buzz/schema.ts";
 import { databaseDir } from "./runtime-paths.ts";
 import { ensureConversationSchema } from "./conversations/schema.ts";
+import { ensureChatEditsSchema } from "./agent-edits/chat-edit-store.ts";
 import { ensureProposalOwnershipSchema } from "./hermes/proposal-ownership.ts";
 import { ensureDocumentSkillSchema } from "./document-skills/schema.ts";
 import { ensureOrganizationSchema } from "./organizations/schema.ts";
 import { ensureArtifactSchema } from "./hermes/artifact-schema.ts";
-import { ensureThoughtTopologySchema } from "./thought-topology/schema.ts";
+import { ensureThoughtTopologySchema, ensureTopologyChatRevisions } from "./thought-topology/schema.ts";
 import { ensureMem0Schema } from "./mem0/schema.ts";
 import { ensureMemoryTreeSchema } from "./memory-tree/schema.ts";
 import { ensureUITarsSchema } from "./ui-tars/schema.ts";
@@ -882,6 +883,7 @@ ensureColumn("chat_messages", "proposal", "proposal TEXT");
 // preserve every user-visible transcript without a destructive migration.
 ensureMcpOAuthSchema(db);
 ensureConversationSchema(db);
+ensureChatEditsSchema(db);
 ensureProposalOwnershipSchema(db);
 // Bookkeeping mapping durable memories to their mem0 semantic-index entries.
 // Must follow the conversation schema: it references durable_memories(id).
@@ -895,6 +897,7 @@ ensureArtifactSchema(db);
 // their rollout state; every Garden inserted after this schema is installed is
 // enabled by default.
 ensureThoughtTopologySchema(db);
+ensureTopologyChatRevisions(db);
 
 // Additive UI-TARS runtime-agent tables (agents, runs, normalized events,
 // approvals, artifacts) + server-only provider-key storage. Safe to re-apply.

@@ -80,6 +80,20 @@ test('existing pending receipts and temporary chats also restore answer controls
   assert.equal(readChatRuntimeControl(db,42),null);
 });
 
+test('a reopened chat uses the original question deadline even before the expiry event arrives', t => {
+  const db = database(t);
+  db.exec('ALTER TABLE hermes_runtime_sessions ADD COLUMN chat_session_id INTEGER; UPDATE hermes_runtime_sessions SET chat_session_id=42 WHERE id=3');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const expiresAtMs = Date.now() + 10_000;
+  recordQuestionNotification(db, { runtimeSessionId: 3, runId: 'run3', requestId: 'timed',
+    question: 'Which chapter?', choices: [], expiresAtMs });
+  t.mock.timers.tick(9_000);
+  assert.equal(readChatRuntimeControl(db,42).pendingClarification.expiresAtMs, expiresAtMs);
+  t.mock.timers.tick(1_000);
+  assert.equal(readChatRuntimeControl(db,42).pendingClarification, null);
+  assert.deepEqual(listPendingQuestionNotifications(db,1), []);
+});
+
 test('pending questions notify before a response completes, with the exact chat and choices', t => {
   const db = database(t);
   ask(db); ask(db,2); ask(db,3);

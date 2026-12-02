@@ -3,7 +3,7 @@ if (typeof window !== "undefined") {
 }
 
 import { emptyIngestTokenUsage, type IngestTokenUsage } from "@/lib/ingest-token-usage";
-import { committedFailedIngestionResult } from "@/lib/runtime-v2/ingest-recovery-store";
+import { committedFailedIngestionResult, listIngestRecoveries } from "@/lib/runtime-v2/ingest-recovery-store";
 import {
   RuntimeJobControlError,
   inspectRuntimeJob,
@@ -656,7 +656,7 @@ export function createRuntimeIngestSseResponse(input: {
           if (job.state === "queued" || job.state === "admitted") {
             const step = job.stage === "waiting-memory"
               ? "Waiting for memory. Processing will continue automatically when enough is available."
-              : job.state === "queued" ? "Queued for document processing" : "Starting the document reader…";
+              : job.state === "queued" ? "Queued for document processing" : "Starting the document reader.";
             if (step !== latestStep) {
               latestStep = step;
               send({ type: "progress", step, elapsedMs: Date.now() - input.startedAt });
@@ -762,27 +762,32 @@ export function createRuntimeIngestSseResponse(input: {
               committedResult = null;
             }
           }
-          if (committedResult) send({ type: "result", ...committedResult });
-          else send(
-            terminalErrorEvent(
-              job,
-              tokenUsage,
-              Date.now() - input.startedAt,
-              failure,
-              replayResourceExhaustion,
-              input.parseWithVlm === true,
-            ),
-          );
+          if (committedResult) {
+            send({ type: "result", ...committedResult });
+          } else if (job.state === "interrupted" || job.state === "uncertain") {
+            const gardenId = input.authority.gardenId;
+            const saved = gardenId && listIngestRecoveries({ gardenId }).find(record =>
+              record.failedJobId === job.jobId && record.userId === input.authority.userId);
+            send({
+              type: "error", interrupted: true, retryable: false, tokenUsage,
+              error: "Document processing was interrupted.",
+              ...(saved ? { recoveryId: saved.recoveryId } : {}),
+            });
+          } else {
+            send(terminalErrorEvent(job, tokenUsage, Date.now() - input.startedAt,
+              failure, replayResourceExhaustion, input.parseWithVlm === true));
+          }
         }
       } catch (error) {
         if (!disconnected) {
-          send(
-            runtimeControlErrorEvent(
-              error,
-              resolvedModel ?? "",
-              Date.now() - input.startedAt,
-            ),
-          );
+          const event = runtimeControlErrorEvent(error, resolvedModel ?? "", Date.now() - input.startedAt);
+          // This stream already has a durable job. Losing the runtime during
+          // shutdown ends the connection without deciding the upload's outcome.
+          if (error instanceof RuntimeJobControlError &&
+              (error.code === "RUNTIME_UNAVAILABLE" || error.code === "RUNTIME_INTERNAL_ERROR")) {
+            event.reconnect = true;
+          }
+          send(event);
         }
       } finally {
         if (!disconnected) {

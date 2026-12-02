@@ -150,20 +150,20 @@ function main() {
 
   const python = sf3dPythonPath();
   if (!fs.existsSync(python)) {
-    process.stdout.write("[sf3d] creating the Stable Fast 3D virtualenv on Python 3.12…\n");
+    process.stdout.write("[sf3d] creating the Stable Fast 3D virtualenv on Python 3.12.\n");
     run("uv", ["venv", "--python", "3.12", venvDir]);
   }
 
   // SF3D's own instructions pin these two: setuptools 70+ removed the distutils
   // shim its extension builds still rely on.
-  process.stdout.write("[sf3d] pinning build tooling…\n");
+  process.stdout.write("[sf3d] pinning build tooling.\n");
   run("uv", ["pip", "install", "--python", python, "setuptools==69.5.1", "wheel"]);
 
   const cuda = haveNvidiaGpu();
   process.stdout.write(
     cuda
-      ? "[sf3d] NVIDIA GPU detected — installing the CUDA build of torch…\n"
-      : "[sf3d] no NVIDIA GPU detected — installing the CPU build of torch (texture baking will not run)…\n",
+      ? "[sf3d] NVIDIA GPU detected — installing the CUDA build of torch.\n"
+      : "[sf3d] no NVIDIA GPU detected — installing the CPU build of torch (texture baking will not run).\n",
   );
   run("uv", [
     "pip", "install", "--python", python,
@@ -171,7 +171,7 @@ function main() {
     ...TORCH_SPEC,
   ]);
 
-  process.stdout.write("[sf3d] installing Stable Fast 3D and compiling its extensions…\n");
+  process.stdout.write("[sf3d] installing Stable Fast 3D and compiling its extensions.\n");
   // `--no-build-isolation` is required, not a speed-up: the two extension
   // setup.py files import torch, and an isolated build environment would not
   // have the torch that was just installed.

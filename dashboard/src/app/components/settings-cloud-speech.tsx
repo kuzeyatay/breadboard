@@ -32,12 +32,12 @@ export default function SettingsCloudSpeech({ cloud, voice, enabled, language, r
         </p>
       </div>
       <div className="space-y-2">
-        <p role="status" className="text-xs leading-5 text-[var(--ink)]">{cloud?.error || (cloud?.configured ? "ChatGPT connected. Preview a voice to check the connection." : "Checking the subscription connection…")}</p>
+        <p role="status" className="text-xs leading-5 text-[var(--ink)]">{cloud?.error || (cloud?.configured ? "ChatGPT connected. Preview a voice to check the connection." : "Checking the subscription connection.")}</p>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={buttonClass} disabled={busy} onClick={() => void onCredentialsChanged()}>Re-check connection</button>
           {cloud?.reason === "runtime_missing" ? (
             <button type="button" className={buttonClass} disabled={busy || install.busy} onClick={() => void install.start()}>
-              {install.busy ? "Installing Codex…" : "Install Codex"}
+              {install.busy ? "Installing Codex." : "Install Codex"}
             </button>
           ) : null}
         </div>

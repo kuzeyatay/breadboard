@@ -58,7 +58,7 @@ import { relayOrganizations } from "../crumbs/service.ts";
  * ordinary attachments: they open here like any file, and in an organization
  * on Crumbs they reach the other members the way every shared file does.
  */
-async function runArtifacts(meta: { conversationId?: number; turnClientMessageId?: string; actingUserId?: number; runId?: string; conversationPublicId?: string }) {
+export async function runArtifacts(meta: { conversationId?: number; turnClientMessageId?: string; actingUserId?: number; runId?: string; conversationPublicId?: string }) {
   if (!meta.conversationId || !meta.actingUserId || !meta.conversationPublicId) return [];
   const answerId = (db.prepare("SELECT id FROM conversation_messages WHERE conversation_id = ? AND client_message_id = ? AND role = 'assistant'")
     .get(meta.conversationId, meta.turnClientMessageId) as { id: number } | undefined)?.id ?? null;
@@ -86,6 +86,8 @@ async function runArtifacts(meta: { conversationId?: number; turnClientMessageId
 // database nor a model so it can be exercised directly. Re-exported here so
 // callers have one import for "post a message and wake whoever it names".
 export { mentionedHandles, resolveResponders } from "./mentions.ts";
+import { roomCapabilityTokens } from "./mentions.ts";
+export { roomCapabilityTokens };
 
 /** How much of the room a member is shown before it answers. */
 const TRANSCRIPT_DEPTH = 40;
@@ -213,15 +215,6 @@ export interface StartMemberReplyResult {
  * The placeholder exists before the model is called so the room shows the
  * member as answering immediately, and so a reload has a row to re-attach to.
  */
-/**
- * The "/capability" selectors that follow a room message's leading @mentions,
- * in the same shape the Terminal sends them at the head of its message.
- */
-export function roomCapabilityTokens(body: string): string {
-  const afterMentions = body.replace(/^\s*(?:@[\w.-]+\s+)*/, "");
-  return /^(?:\/[a-z0-9][a-z0-9_.:-]*(?:\s+|$))+/i.exec(afterMentions)?.[0].trim() ?? "";
-}
-
 export async function startMemberReply(input: {
   room: BuzzRoom;
   memberId: number;
@@ -334,7 +327,7 @@ export async function startMemberReply(input: {
       surface: "dashboard_terminal",
       // A room member answers with the tools and memory it would have anywhere
       // else; nothing about Buzz narrows that.
-      yoloMode: input.switches?.yoloMode === true,
+      yoloMode: input.switches?.yoloMode,
       personalize: false,
       ...(input.switches?.superAgent ? { superAgent: true } : {}),
       ...(input.switches?.adhdMode ? { adhdMode: true } : {}),

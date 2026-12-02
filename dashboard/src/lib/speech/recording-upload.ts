@@ -134,15 +134,15 @@ export function readRecordingEvents(buffer: string): {
 export function describeRecordingProgress(event: RecordingTranscriptionEvent): string {
   switch (event.stage) {
     case "preparing":
-      return "Reading the recording…";
+      return "Reading the recording.";
     case "extracting":
-      return "Pulling the audio out…";
+      return "Pulling the audio out.";
     case "transcribing":
       return event.parts > 1
-        ? `Transcribing part ${event.part} of ${event.parts}…`
-        : "Transcribing…";
+        ? `Transcribing part ${event.part} of ${event.parts}.`
+        : "Transcribing.";
     case "waiting-for-model":
-      return `Preparing the ${event.model} speech model…`;
+      return `Preparing the ${event.model} speech model.`;
     case "done":
       return "Done.";
     case "error":

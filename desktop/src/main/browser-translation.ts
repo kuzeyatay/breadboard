@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import { randomUUID } from "node:crypto";
 import type { WebContents, WebFrameMain } from "electron";
 import { isTranslationLanguage, translationSite, type BrowserTranslationState } from "../shared/browser-preferences";
@@ -49,7 +50,7 @@ export class BrowserTranslation {
         ...this.state, status: "error", error: "Translation paused when navigation stopped. Retry to continue.",
       });
     });
-    contents.once("destroyed", () => { this.reset(); this.cache.clear(); });
+    onBrowserPageDestroyed(contents, () => { this.reset(); this.cache.clear(); });
     // A popup can already have its first document when it is adopted by a tab.
     queueMicrotask(() => {
       if (!contents.isDestroyed() && !contents.isLoadingMainFrame()) this.autoTranslate();

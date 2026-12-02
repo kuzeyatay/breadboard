@@ -86,7 +86,7 @@ function formatElapsed(seconds: number): string {
 
 /** What the tutor can see, said in one line a learner can act on. */
 function materialLine(material: MaterialSnapshot | null): string {
-  if (!material) return "Working out what is in scope…";
+  if (!material) return "Working out what is in scope.";
   if (material.rootCount === 0) {
     return `${material.scopeLabel} has no files on disk, so this answer comes from the conversation alone.`;
   }
@@ -453,7 +453,7 @@ export default function InlineDeepTutorRun({
             </section>
           ) : !answer ? (
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
-              {stage || (thought ? "Thinking it through…" : "Starting the tutoring turn…")}
+              {stage || (thought ? "Thinking it through." : "Starting the tutoring turn.")}
             </p>
           ) : null}
 

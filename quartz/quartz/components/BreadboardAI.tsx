@@ -15,8 +15,8 @@ import script from "./scripts/breadboardAI.inline"
 import styles from "./styles/breadboardAI.scss"
 import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
 
-function dashboardUrl(): string {
-  return process.env.BREADBOARD_DASHBOARD_URL ?? "http://localhost:3000"
+function dashboardUrl(): string | undefined {
+  return process.env.BREADBOARD_DASHBOARD_URL || undefined
 }
 
 const BreadboardAI: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
@@ -25,24 +25,13 @@ const BreadboardAI: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
   const gardenId = slug.split("/")[0] ?? ""
   const pageTitle = String(fileData.frontmatter?.title ?? "")
 
-  // Do not render on generated pages that have no garden context.
-  if (
-    !gardenId ||
-    slug === "index" ||
-    slug === "404" ||
-    slug === "tags" ||
-    slug.startsWith("tags/")
-  ) {
-    return null
-  }
-
   return (
     <div
       class="breadboard-ai"
       hidden
       data-dashboard={dashboardUrl()}
       data-garden={gardenId}
-      data-page={slug}
+      data-page={slug || "index"}
       data-title={pageTitle}
     >
       <button
@@ -215,7 +204,7 @@ const BreadboardAI: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
             <textarea
               class="breadboard-ai-input"
               rows={1}
-              placeholder="Ask about this page…"
+              placeholder="Ask about this page."
               aria-label="Ask about this page"
             ></textarea>
             <div class="breadboard-ai-composer-row">

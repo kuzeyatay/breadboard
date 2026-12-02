@@ -100,7 +100,7 @@ test("real pointer gestures group, reorder, cancel, collapse and edit groups", {
   let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-    const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 600 }, reducedMotion: "no-preference" });
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -113,6 +113,12 @@ test("real pointer gestures group, reorder, cancel, collapse and edit groups", {
       const rect = Element.prototype.getBoundingClientRect;
       const style = window.getComputedStyle;
       window.tabMeasurements = 0;
+      window.selectionTransitions = [];
+      document.addEventListener("transitionrun", event => {
+        if (event.target.matches(".bb-tab-selection")) {
+          window.selectionTransitions.push([event.target.parentElement.dataset.tabId, event.propertyName]);
+        }
+      });
       Element.prototype.getBoundingClientRect = function () {
         if (this.closest('.bb-tabstrip')) window.tabMeasurements++;
         return rect.call(this);
@@ -132,7 +138,20 @@ test("real pointer gestures group, reorder, cancel, collapse and edit groups", {
     await page.mouse.up();
     assert.equal(await page.evaluate(() => window.state.activeId), 3, "a click selects its tab");
     assert.equal(await page.evaluate(() => window.tabMeasurements), 0, "clicks do no drag layout work");
-    await page.evaluate(() => { window.restoreMeasurements(); window.reset(); });
+    await page.evaluate(() => window.restoreMeasurements());
+    await page.waitForFunction(() => window.selectionTransitions.length >= 2 &&
+      [...document.querySelectorAll(".bb-tab-selection")].every(face => !face.getAnimations().length));
+    assert.deepEqual(await page.evaluate(() => window.selectionTransitions.sort()), [["1", "opacity"], ["3", "opacity"]]);
+    const activeFace = page.locator('[aria-selected="true"] > .bb-tab-selection');
+    const faceState = face => [face.parentElement.dataset.tabId, getComputedStyle(face).opacity, face.getAnimations().length];
+    await page.locator('[data-tab-id="3"]').focus();
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await activeFace.evaluate(faceState), ["4", "1", 0], "keyboard switches settle immediately");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.mouse.click(clickTab.x + 25, clickTab.y + 10);
+    assert.deepEqual(await activeFace.evaluate(faceState), ["3", "1", 0], "reduced motion switches settle immediately");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(() => window.reset());
     const backgroundTab = page.locator('[data-tab-id="3"]');
     await backgroundTab.click({ button: "right" });
     assert.equal(await page.evaluate(() => window.commands.at(-1).type), "tab-menu");

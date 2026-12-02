@@ -161,6 +161,7 @@ type DesktopTabsAction =
   | { type: "browser-notifications-enabled"; enabled: boolean }
   | { type: "browser-organization-enabled"; enabled: boolean }
   | { type: "browser-rail-hidden"; hidden: boolean }
+  | { type: "browser-toggle-rail" }
   | { type: "browser-notification-permission"; origin: string; permission: "default" | "granted" | "denied" }
   | { type: "browser-media-permission"; origin: string; media: ("microphone" | "camera" | "location")[]; permission: "default" | "granted" | "denied" }
   | { type: "browser-app-link"; origin: string; scheme: string; allowed: boolean }
@@ -195,6 +196,7 @@ type DesktopTabsAction =
   | { type: "browser-agent"; runId: string; url?: string }
   | { type: "browser-agent-close"; runId: string }
   | { type: "browser-navigate"; input: string }
+  | { type: "browser-google-attachment"; query?: string }
   | { type: "browser-stop" }
   | { type: "browser-menu"; x: number; y: number; profileLabel: string }
   | { type: "browser-open-settings" }

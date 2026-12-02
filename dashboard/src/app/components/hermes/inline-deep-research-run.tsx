@@ -387,7 +387,7 @@ export default function InlineDeepResearchRun({
         });
       }
       if (run.status === "running") {
-        setNote("Stopping after the current step…");
+        setNote("Stopping after the current step.");
       }
     } catch (cause) {
       stopPendingRef.current = false;

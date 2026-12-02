@@ -148,7 +148,7 @@ export async function parsePagesWithVlm({
             if (isAbort(error) || !isRetryableTransportFailure(error)) throw error;
             if (attempt >= PAGE_TRANSPORT_RETRIES) throw error;
             onProgress?.(
-              `Recovering the local OCR model server for ${page.label} (${attempt + 1}/${PAGE_TRANSPORT_RETRIES})…`,
+              `Recovering the local OCR model server for ${page.label} (${attempt + 1}/${PAGE_TRANSPORT_RETRIES}).`,
             );
             await ensureServer(config, onProgress);
           }
@@ -200,7 +200,7 @@ export async function parsePagesWithVlm({
 
       completed += 1;
       onProgress?.(
-        `Parsing with the VLM (${progressOffset + completed}/${progressTotal ?? selected.length} pages)…`,
+        `Parsing with the VLM (${progressOffset + completed}/${progressTotal ?? selected.length} pages).`,
       );
     }
   };

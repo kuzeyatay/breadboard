@@ -562,7 +562,7 @@ export default function SettingsSpeech() {
   }
 
   if (loading && !draft) {
-    return <p className="py-4 text-sm text-[var(--ink-muted)]">Checking speech settings…</p>;
+    return <p className="py-4 text-sm text-[var(--ink-muted)]">Checking speech settings.</p>;
   }
 
   if (!draft) {
@@ -632,7 +632,7 @@ export default function SettingsSpeech() {
       : model.downloaded
         ? "Downloaded"
         : model.downloading
-          ? "Downloading… this continues in the background"
+          ? "Downloading. This continues in the background"
           : "Not downloaded";
     return (
       <div className="flex items-center justify-between gap-3">
@@ -656,7 +656,7 @@ export default function SettingsSpeech() {
             onClick={() => void downloadModel(model.model_name)}
             disabled={Boolean(working)}
           >
-            {working === model.model_name ? "Starting…" : "Download"}
+            {working === model.model_name ? "Starting." : "Download"}
           </button>
         )}
       </div>
@@ -734,7 +734,7 @@ export default function SettingsSpeech() {
             className={secondaryButton}
             disabled={loading || preparing}
           >
-            {preparing ? "Starting…" : status?.available ? "Re-check" : "Start"}
+            {preparing ? "Starting." : status?.available ? "Re-check" : "Start"}
           </button>
         </div>
         {!status?.available ? (
@@ -845,7 +845,7 @@ export default function SettingsSpeech() {
               </div>
               {saveState !== "idle" ? (
                 <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
-                  {saveState === "saving" ? "Saving…" : "Saved"}
+                  {saveState === "saving" ? "Saving." : "Saved"}
                 </span>
               ) : null}
             </div>
@@ -890,7 +890,7 @@ export default function SettingsSpeech() {
                             disabled={!rowReady || Boolean(working && working !== "playing")}
                             title={rowReady ? "Hear this voice" : `${rowModel?.display_name} has to finish downloading first`}
                           >
-                            {working === "preview" && active ? "Preparing…" : working === "playing" && active ? "Stop" : "Play"}
+                            {working === "preview" && active ? "Preparing." : working === "playing" && active ? "Stop" : "Play"}
                           </button>
                         ) : (
                           <button
@@ -949,7 +949,7 @@ export default function SettingsSpeech() {
                   onClick={working === "playing" ? stopSpeechPlayback : () => void previewVoice()}
                   disabled={Boolean(working && working !== "playing")}
                 >
-                  {working === "preview" ? "Preparing…" : working === "playing" ? "Stop" : "Try it"}
+                  {working === "preview" ? "Preparing." : working === "playing" ? "Stop" : "Try it"}
                 </button>
               </div>
             ) : null}
@@ -1019,7 +1019,7 @@ export default function SettingsSpeech() {
                               onClick={() => void addBuiltInVoice(voice)}
                               disabled={Boolean(working)}
                             >
-                              {working === `preset:${voice.voice_id}` ? "Adding…" : "Use"}
+                              {working === `preset:${voice.voice_id}` ? "Adding." : "Use"}
                             </button>
                           </li>
                         ))
@@ -1075,7 +1075,7 @@ export default function SettingsSpeech() {
                     ) : null}
                     <div className="flex justify-end">
                       <button type="button" className={primaryButton} onClick={() => void createClonedVoice()} disabled={Boolean(working)}>
-                        {working === "create" ? "Saving recording…" : repairProfile ? "Finish clone" : "Create voice"}
+                        {working === "create" ? "Saving recording." : repairProfile ? "Finish clone" : "Create voice"}
                       </button>
                     </div>
                   </div>

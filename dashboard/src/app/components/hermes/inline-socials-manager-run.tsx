@@ -296,8 +296,8 @@ export default function InlineSocialsManagerRun({
                     : "",
                 )
                 .filter(Boolean)
-                .join(", ")}…`
-            : "Writing…",
+                .join(", ")}.`
+            : "Writing.",
         );
       }
       // Drafting and any artwork each report what they spent as they land, so
@@ -461,7 +461,7 @@ export default function InlineSocialsManagerRun({
         body: "{}",
       });
       if (!response.ok) throw new Error(String(response.status));
-      setNote("Stopping…");
+      setNote("Stopping.");
     } catch (cause) {
       setError((cause as Error).message);
     }
@@ -584,7 +584,7 @@ export default function InlineSocialsManagerRun({
                   : status === "aborted"
                     ? "Drafting stopped"
                     : "Drafting failed"
-                : (note ?? "Drafting…")}
+                : (note ?? "Drafting.")}
             </p>
             {stack ? (
               <p className="bb-agent-run-label inline-flex items-center gap-1.5">
@@ -644,7 +644,7 @@ export default function InlineSocialsManagerRun({
                   </button>
                 ) : imagingId === post.id ? (
                   <p className="bb-agent-run-inset bb-agent-run-label p-[13px]">
-                    Drawing an image for this post…
+                    Drawing an image for this post.
                   </p>
                 ) : null}
 
@@ -744,7 +744,7 @@ export default function InlineSocialsManagerRun({
                       }}
                       className="bb-agent-run-action"
                     >
-                      {imagingId === post.id ? "Drawing…" : "Edit"}
+                      {imagingId === post.id ? "Drawing." : "Edit"}
                     </button>
                     <button
                       type="button"
@@ -763,7 +763,7 @@ export default function InlineSocialsManagerRun({
 
           {hydratedRunId !== runId && !posts.length ? (
             <p className="bb-agent-run-output bb-agent-run-text p-[13px] text-[var(--ink-muted)]">
-              Restoring saved posts…
+              Restoring saved posts.
             </p>
           ) : null}
 

@@ -106,17 +106,16 @@ test("Hermes YOLO follows the per-turn switch without leaking a lasting grant", 
     yoloWrites.map((request) => request.params),
     [
       { session_id: "live-yolo", key: "yolo", value: "1" },
+      { session_id: "live-yolo", key: "yolo", value: "1" },
       { session_id: "live-yolo", key: "yolo", value: "0" },
     ],
   );
-  assert.equal(
-    requests.filter((request) => request.method === "prompt.submit").length,
-    3,
-  );
-  assert.ok(
-    requests.indexOf(yoloWrites[0]) <
-      requests.findIndex((request) => request.method === "prompt.submit"),
-  );
+  // Each turn reasserts its own policy before submission, including the
+  // first turn after a reconnect with the same setting as its predecessor.
+  const policyAndPrompts = requests.filter(r => yoloWrites.includes(r) || r.method === "prompt.submit");
+  assert.deepEqual(policyAndPrompts.map(r => r.method), [
+    "config.set", "prompt.submit", "config.set", "prompt.submit", "config.set", "prompt.submit",
+  ]);
 });
 
 test("Hermes receives the Breadboard PowerShell execution contract", async () => {

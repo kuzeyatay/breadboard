@@ -589,6 +589,7 @@ export function normalizeHermesEvent(
       const question = asString(payload.question)?.trim() ?? "";
       const requestId = asString(payload.request_id) ?? asString(payload.id);
       if (!question || !requestId) return [];
+      const expiresAtMs = asNumber(payload.expires_at_ms);
       const choices = Array.isArray(payload.choices)
         ? payload.choices
             .filter((value): value is string => typeof value === "string")
@@ -600,7 +601,7 @@ export function normalizeHermesEvent(
         type: "clarify.requested",
         sessionId: publicSessionId,
         timestamp,
-        payload: { requestId, question, choices },
+        payload: { requestId, question, choices, ...(expiresAtMs !== undefined ? { expiresAtMs } : {}) },
       }];
     }
 

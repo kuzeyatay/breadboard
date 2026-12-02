@@ -239,6 +239,11 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
 
         const remote = await crumbs.listRooms(userId, org.id);
         const links = db.prepare("SELECT * FROM crumbs_buzz_rooms WHERE user_id=? AND org_id=?").all(userId, org.id) as RoomLink[];
+        // The built-in General steps aside when members made their own "general" (see listRooms). Its room here
+        // is archived, never deleted, so what was written in it stays on this machine.
+        if (!remote.some(room => room.id === "general")) for (const link of links) {
+          if (link.channel === "general") db.prepare("UPDATE buzz_rooms SET archived_at=COALESCE(archived_at, datetime('now')) WHERE id=? AND organization_id=?").run(link.room_id, mapped.id);
+        }
         for (const room of remote) {
           if (links.some(link => link.channel === room.id)) continue;
           // A room this machine already has under that name is the same room, not a second one.
@@ -249,7 +254,12 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         // A room made on the Organization page inside this community is announced to the other members.
         const unlinked = db.prepare("SELECT id, name FROM buzz_rooms WHERE organization_id=? AND archived_at IS NULL AND id NOT IN (SELECT room_id FROM crumbs_buzz_rooms)").all(mapped.id) as Array<{ id: number; name: string }>;
         for (const local of unlinked) {
-          const known = new Set((await crumbs.listRooms(userId, org.id)).map(room => room.id));
+          const listedNow = await crumbs.listRooms(userId, org.id);
+          const linkedNow = new Set((db.prepare("SELECT channel FROM crumbs_buzz_rooms WHERE user_id=? AND org_id=?").all(userId, org.id) as Array<{ channel: string }>).map(row => row.channel));
+          // A room the organization already has under that name (General, above all) is this room, not a new one.
+          const named = listedNow.find(room => !linkedNow.has(room.id) && room.name.toLowerCase() === local.name.toLowerCase());
+          if (named) { db.prepare("INSERT INTO crumbs_buzz_rooms(room_id, user_id, org_id, channel) VALUES(?,?,?,?)").run(local.id, userId, org.id, named.id); continue; }
+          const known = new Set(listedNow.map(room => room.id));
           const created = (await crumbs.createRoom(userId, org.id, local.name)).find(room => !known.has(room.id));
           if (created) db.prepare("INSERT INTO crumbs_buzz_rooms(room_id, user_id, org_id, channel) VALUES(?,?,?,?)").run(local.id, userId, org.id, created.id);
         }
@@ -431,6 +441,13 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
         db.prepare("INSERT INTO crumbs_buzz_people(room_id, did, member_id, avatar) VALUES(?,?,?,?) ON CONFLICT(room_id, did) DO UPDATE SET avatar=COALESCE(excluded.avatar, avatar)").run(roomId, did, memberId, avatar);
         return memberId;
       };
+      // Everyone in the organization is in each of its rooms, not only those who have written there,
+      // so a room nobody else has used yet still lists them (and nobody is offered as someone to add).
+      const roster = await orgMembers(userId, link.org_id);
+      for (const member of roster) {
+        if (member.did === me.did || member.waitingForKey) continue;
+        seatOf(member.did, member.displayName || shortHandle(member.handle) || "Someone", member.handle, member.avatar);
+      }
       for (const message of messages) {
         const key = twinKey(message);
         const twin = localOf.get(message.id) ? null : twinOf(roomId, message.id, key, message.createdAt);
@@ -473,6 +490,19 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
           else applyReaction(target.message_id, seatOf(event.did, reactorName(roomId, event), null, null), event);
         }
         db.prepare("UPDATE crumbs_buzz_rooms SET pulled_at=? WHERE room_id=? AND pulled_at<?").run(event.createdAt, roomId, event.createdAt);
+      }
+      // Old messages can name people who have since left. Only current members
+      // belong in the room roster, so former members can be invited again.
+      if (roster.length) {
+        const current = new Set(roster.map(member => member.did));
+        const peers = db.prepare("SELECT did, member_id FROM crumbs_buzz_people WHERE room_id=?").all(roomId) as Array<{ did: string; member_id: number }>;
+        const departed = peers.filter(peer => !current.has(peer.did));
+        if (departed.length) db.transaction(() => {
+          for (const peer of departed) {
+            db.prepare("DELETE FROM crumbs_buzz_people WHERE room_id=? AND did=?").run(roomId, peer.did);
+            db.prepare("DELETE FROM buzz_room_members WHERE room_id=? AND id=? AND user_id IS NULL").run(roomId, peer.member_id);
+          }
+        })();
       }
     });
   }
@@ -536,24 +566,29 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     } catch { return []; }
   };
 
-  /**
-   * The files of a message about to be sent, each uploaded once. `null` means
-   * one could not go up yet and the message should wait. A file that can never
-   * go (Drive not connected, link sharing forbidden, too large) is left out, so
-   * the rest of the message still reaches people.
-   */
+  async function shareFile(userId: number, file: { blobId: string; name: string; sizeBytes?: number }): Promise<ChatFile> {
+    const lookup = () => db.prepare("SELECT drive, key FROM crumbs_buzz_files WHERE user_id=? AND blob_id=?").get(userId, file.blobId) as Pick<ChatFile, "drive" | "key"> | undefined;
+    let ref = lookup();
+    if (!ref) {
+      if (!files) throw new CrumbsError(503, "File sharing is unavailable.");
+      await once(`file:${userId}:${file.blobId}`, async () => {
+        const uploaded = await files.upload(userId, file);
+        db.prepare("INSERT OR IGNORE INTO crumbs_buzz_files(user_id, blob_id, drive, key) VALUES(?,?,?,?)").run(userId, file.blobId, uploaded.drive, uploaded.key);
+      });
+      ref = lookup()!;
+    }
+    return { ...ref, name: file.name, size: file.sizeBytes ?? 0 };
+  }
+
+  /** Rooms wait on transient upload failures and can still post text when a file is permanently unavailable. */
   async function outgoingFiles(userId: number, metadata: string | null): Promise<ChatFile[] | null> {
     const attached = attachmentsOf(metadata).filter(item => typeof item.blobId === "string");
     if (!attached.length) return [];
     const out: ChatFile[] = [];
     for (const item of attached) {
-      const known = db.prepare("SELECT drive, key FROM crumbs_buzz_files WHERE user_id=? AND blob_id=?").get(userId, item.blobId) as { drive: string; key: string } | undefined;
-      if (known) { out.push({ drive: known.drive, key: known.key, name: item.name, size: item.sizeBytes ?? 0 }); continue; }
       if (!files) continue;
       try {
-        const ref = await files.upload(userId, { blobId: item.blobId!, name: item.name });
-        db.prepare("INSERT OR REPLACE INTO crumbs_buzz_files(user_id, blob_id, drive, key) VALUES(?,?,?,?)").run(userId, item.blobId, ref.drive, ref.key);
-        out.push(ref);
+        out.push(await shareFile(userId, { blobId: item.blobId!, name: item.name, sizeBytes: item.sizeBytes }));
       } catch (error) {
         if (files.retryable(error)) return null;
       }
@@ -666,6 +701,7 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
    * keys on this machine, so only that room is fetched.
    */
   async function handleSignal(userId: number, event: OrgSignal): Promise<number[] | null> {
+    if (event.kind === "membership") membersKnown.delete(event.org);
     if (event.kind === "ready" || event.kind === "membership" || event.kind === "keys") { await syncAll(userId); return null; }
     if (event.kind !== "message") return [];
     const links = db.prepare("SELECT * FROM crumbs_buzz_rooms WHERE user_id=? AND org_id=?").all(userId, event.org) as RoomLink[];
@@ -774,14 +810,45 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
       .map(person => ({ did: person.did, handle: person.handle!, displayName: person.displayName }));
   }
 
-  /** Who is in an organization on Crumbs, remembered briefly: the people picker asks on every keystroke. */
-  const membersKnown = new Map<string, { at: number; dids: string[] }>();
-  async function memberDids(userId: number, orgId: string): Promise<string[]> {
+  /** Who is in an organization on Crumbs, remembered briefly: the people picker asks on every keystroke, and every room sync seats them. */
+  type OrgMember = { did: string; role: "admin" | "member"; handle: string | null; displayName: string | null; avatar: string | null; waitingForKey: boolean };
+  const membersKnown = new Map<string, { at: number; members: OrgMember[] }>();
+  async function orgMembers(userId: number, orgId: string): Promise<OrgMember[]> {
     const known = membersKnown.get(orgId);
-    if (known && Date.now() - known.at < 30_000) return known.dids;
-    const dids = (await crumbs.orgDetail(userId, orgId).catch(() => null))?.members.map(member => member.did) ?? [];
-    membersKnown.set(orgId, { at: Date.now(), dids });
-    return dids;
+    if (known && Date.now() - known.at < 30_000) return known.members;
+    const detail = await crumbs.orgDetail(userId, orgId).catch(() => null);
+    if (!detail) return known?.members ?? [];
+    const members = detail.members.map(member => ({ did: member.did, role: member.role, handle: member.handle, displayName: member.displayName, avatar: member.avatar, waitingForKey: Boolean(member.waitingForKey) }));
+    membersKnown.set(orgId, { at: Date.now(), members });
+    return members;
+  }
+  const memberDids = async (userId: number, orgId: string) => (await orgMembers(userId, orgId)).map(member => member.did);
+
+  function sharedRoomPeople(roomId: number) {
+    return db.prepare(`SELECT m.id, COALESCE(p.did, a.did) AS did FROM buzz_room_members m
+      LEFT JOIN crumbs_buzz_people p ON p.room_id=m.room_id AND p.member_id=m.id
+      LEFT JOIN crumbs_accounts a ON a.user_id=m.user_id
+      WHERE m.room_id=? AND m.kind='human'`).all(roomId) as Array<{ id: number; did: string | null }>;
+  }
+
+  function roomOrganizationRoles(userId: number, organizationId: number, roomId: number) {
+    const sharedId = crumbsOrgOf(userId, organizationId);
+    if (!sharedId) {
+      const people = db.prepare(`SELECT m.id, o.role FROM buzz_room_members m
+        JOIN organization_members o ON o.user_id=m.user_id AND o.organization_id=?
+        WHERE m.room_id=? AND m.kind='human'`).all(organizationId, roomId) as Array<{ id: number; role: string }>;
+      return Object.fromEntries(people.map(person => [person.id, person.role]));
+    }
+    // Room sync already fetched the shared roster. A local mirror's owner may only be a member there.
+    const roles = new Map(membersKnown.get(sharedId)?.members.map(member => [member.did, member.role]));
+    return Object.fromEntries(sharedRoomPeople(roomId).map(person => [person.id, person.did && roles.get(person.did)]));
+  }
+
+  async function promoteSharedMember(userId: number, sharedId: string, roomId: number, memberId: number) {
+    const did = sharedRoomPeople(roomId).find(person => person.id === memberId)?.did;
+    if (!did) throw new CrumbsError(404, "Shared organization member not found.");
+    await crumbs.promoteOrgMember(userId, sharedId, did);
+    membersKnown.delete(sharedId);
   }
 
   /**
@@ -810,7 +877,7 @@ export function createBuzzBridge({ db, crumbs, files }: { db: Database.Database;
     return row?.public_id ?? null;
   }
 
-  return { syncOrganizations, syncRoom, syncAll, memberAvatars, listInvites, answerInvite, personName, fetchFile, updateOrganization, localOrganizations, connectOrganization, crumbsRoomOf, crumbsOrgOf, findPeople, addPerson, recordChange, handleSignal, hasOutgoing,
+  return { syncOrganizations, syncRoom, syncAll, memberAvatars, roomOrganizationRoles, promoteSharedMember, listInvites, answerInvite, personName, fetchFile, shareFile, updateOrganization, localOrganizations, connectOrganization, crumbsRoomOf, crumbsOrgOf, findPeople, addPerson, recordChange, handleSignal, hasOutgoing,
     isLinked: (roomId: number) => Boolean(linkOf(roomId)) };
 }
 export type BuzzBridge = ReturnType<typeof createBuzzBridge>;

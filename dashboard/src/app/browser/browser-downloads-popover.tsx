@@ -64,7 +64,7 @@ export default function BrowserDownloadsPopover() {
             : item.active ? <button type="button" className={styles.iconAction} disabled={busy} title="Cancel download" aria-label={`Cancel ${item.filename}`} onClick={() => void act({ type: "cancel", id: item.id })}><X size={17} /></button> : null}
         </article>;
       })}
-      {!items.length && !snapshot.error ? <div className={styles.empty}><Download size={25} aria-hidden="true" /><span>{ready ? "No downloads yet" : "Loading downloads…"}</span><small>Files you download will appear here.</small></div> : null}
+      {!items.length && !snapshot.error ? <div className={styles.empty}><Download size={25} aria-hidden="true" /><span>{ready ? "No downloads yet" : "Loading downloads."}</span><small>Files you download will appear here.</small></div> : null}
     </div>
     {error || snapshot.error ? <div className={styles.error} role="alert">{error || snapshot.error}<button type="button" onClick={() => { setError(null); void refresh(); }}>Try again</button></div> : null}
     <button type="button" className={styles.showAll} onClick={() => void sendDesktopTabsCommand({ type: "browser-downloads-show-all" })}>Show all downloads</button>

@@ -64,7 +64,7 @@ export default function AssistantResponseEditor({
           disabled={saving || !draft.trim()}
           className="rounded-full bg-[var(--botanical)] px-3 py-1 text-xs font-medium text-[var(--paper-raised)] transition-[background-color,transform] duration-150 hover:bg-[var(--botanical-hover)] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[var(--line)] disabled:text-[var(--ink-muted)]"
         >
-          {saving ? "Saving…" : "Save"}
+          {saving ? "Saving." : "Save"}
         </button>
       </div>
     </form>

@@ -7208,6 +7208,7 @@ fn write_hermes_runtime_config(
             "      - garden_get_source_excerpt\n",
             "      - document_skill_read\n",
             "      - chat_search\n",
+            "      - bread_dm_send\n",
             "      - browser_terminal\n",
             "      - weather_forecast\n",
             "      - garden_get_source_figure\n",
@@ -7223,7 +7224,8 @@ fn write_hermes_runtime_config(
             "  tool_use_enforcement: false\n",
             // Retry transient provider failures without restarting the turn.
             "  api_max_retries: 3\n",
-            "  image_input_mode: native\n"
+            "  image_input_mode: native\n",
+            "  clarify_timeout: 300\n"
         ),
         model, chatmock
     );
@@ -10595,6 +10597,7 @@ mod tests {
                 "      - garden_get_source_excerpt\n",
                 "      - document_skill_read\n",
                 "      - chat_search\n",
+                "      - bread_dm_send\n",
                 "      - browser_terminal\n",
                 "      - weather_forecast\n",
                 "      - garden_get_source_figure\n",
@@ -10609,7 +10612,8 @@ mod tests {
                 "  coding_context: off\n",
                 "  tool_use_enforcement: false\n",
                 "  api_max_retries: 3\n",
-                "  image_input_mode: native\n"
+                "  image_input_mode: native\n",
+                "  clarify_timeout: 300\n"
             )
         );
         for secret in [

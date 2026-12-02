@@ -1437,7 +1437,7 @@ export async function extractChatAttachments(
     const results: Awaited<ReturnType<typeof extractChatAttachments>>[] = new Array(files.length);
     let next = 0;
     let completed = 0;
-    const report = () => options.onStatus?.(`Preparing files (${completed}/${files.length})…`);
+    const report = () => options.onStatus?.(`Preparing files (${completed}/${files.length}).`);
     report();
     await Promise.all(Array.from({ length: Math.min(3, files.length) }, async () => {
       while (next < files.length) {
@@ -1479,7 +1479,7 @@ export async function extractChatAttachments(
         options.onStatus?.(
           `Uploading ${file.name}${
             file.size ? ` (${formatVideoSize(file.size)})` : ""
-          }…`,
+          }.`,
         );
         attachments.push(await attachVideoFile(file, videoFormat));
         options.onStatus?.("");
@@ -1492,7 +1492,7 @@ export async function extractChatAttachments(
       const audioFormat = audioAttachmentFormat(file.name);
       if (audioFormat) {
         options.onStatus?.(
-          `Uploading ${file.name}${file.size ? ` (${formatVideoSize(file.size)})` : ''}…`,
+          `Uploading ${file.name}${file.size ? ` (${formatVideoSize(file.size)})` : ''}.`,
         );
         attachments.push(await attachAudioFile(file, audioFormat));
         options.onStatus?.('');
@@ -1504,7 +1504,7 @@ export async function extractChatAttachments(
       // four formats and throw the file away.
       const documentFormat = documentAttachmentFormat(file.name);
       if (documentFormat) {
-        options.onStatus?.(`Reading ${file.name}…`);
+        options.onStatus?.(`Reading ${file.name}.`);
         const stored = await attachDocumentFile(file, documentFormat, undefined, options.isHandwriting?.(file) ?? false);
         // Keep compatibility with older servers that only stored the original.
         if (stored.type === 'document' && !stored.text) {

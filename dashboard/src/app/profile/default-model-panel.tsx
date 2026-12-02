@@ -145,11 +145,11 @@ function ModelPreferencePanel({ kind }: { kind: "default" | "fallback" }) {
         </select>
       </label>
       <p role="status" className="mt-2 text-xs text-gray-400">
-        {saving ? "Saving…" : ready
+        {saving ? "Saving." : ready
           ? `${saved ? "Saved. " : ""}${model === NO_MODEL_SENTINEL
             ? isFallback ? "Fallback/background model is disabled." : "No model will be selected at startup."
             : `${formatAssistantModelName(model)} is your ${modelLabel}.`}`
-          : error ? `${title} unavailable.` : "Loading…"}
+          : error ? `${title} unavailable.` : "Loading."}
       </p>
       {error ? (
         <div className="mt-2 text-xs text-[#a45f56]">
@@ -166,7 +166,7 @@ function ModelPreferencePanel({ kind }: { kind: "default" | "fallback" }) {
         </div>
       ) : null}
       {modelsLoading ? (
-        <p className="mt-2 text-[10px] text-gray-600">Refreshing the model list…</p>
+        <p className="mt-2 text-[10px] text-gray-600">Refreshing the model list.</p>
       ) : null}
     </section>
   );

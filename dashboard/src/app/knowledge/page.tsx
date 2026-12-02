@@ -44,7 +44,7 @@ export default async function KnowledgePage({
         </div>
       </header>
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-4 sm:px-5 sm:py-6">
-        <BrainMapPanel initialScope={initialScope} />
+        <BrainMapPanel initialScope={initialScope} userId={userId} />
       </main>
     </div>
   );

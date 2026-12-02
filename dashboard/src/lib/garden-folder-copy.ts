@@ -16,28 +16,7 @@ export function isAutomaticGardenFolder(folder: string): boolean {
   return AUTOMATIC_GARDEN_FOLDERS.has(folder.replace(/\\/g, "/").toLowerCase());
 }
 
-/** Existing disk paths must retain spaces, punctuation and case. */
-export function existingGardenFolder(clusterDir: string, value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new GardenFilesystemError("folder is required", 400);
-  }
-  const folder = value.replace(/\\/g, "/");
-  if (folder.split("/").some(part => !part || part === "." || part === ".." || part.includes(":"))) {
-    throw new GardenFilesystemError("Invalid folder path", 400);
-  }
-  const root = fs.realpathSync.native(clusterDir);
-  let current = clusterDir;
-  for (const part of folder.split("/")) {
-    current = path.join(current, part);
-    if (!fs.existsSync(current)) throw new GardenFilesystemError("Folder not found", 404);
-    const stat = fs.lstatSync(current);
-    const resolved = fs.realpathSync.native(current);
-    if (stat.isSymbolicLink() || !stat.isDirectory() || !resolved.startsWith(root + path.sep)) {
-      throw new GardenFilesystemError("Invalid folder path", 400);
-    }
-  }
-  return folder;
-}
+export { existingGardenFolder } from "./garden-directory.ts";
 
 export function readGardenFolderTitle(dir: string, fallback: string): string {
   for (const file of ["_index.md", "index.md"]) {

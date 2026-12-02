@@ -109,7 +109,7 @@ function CitySearch({ cities, save, query, setQuery }: {
     <>
       <label className={styles.search}>
         <Search aria-hidden="true" />
-        <input aria-label="Find a city to add" placeholder="Add a city…" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input aria-label="Find a city to add" placeholder="Add a city." value={query} onChange={(event) => setQuery(event.target.value)} />
         {query && <button type="button" className={styles.iconButton} onClick={() => setQuery("")} aria-label="Clear city search"><X /></button>}
       </label>
       {query.trim() && <div className={styles.searchResults} aria-label="Matching cities">
@@ -214,7 +214,7 @@ export function WorldWeather({ cities, save, localWeather, localWeatherUnavailab
           <button type="button" className={styles.weatherLocation} data-weather-location-trigger
             aria-label={`Show seven-day forecast for ${name}`} disabled={!hasCoordinates}
             onPointerDown={() => setPointerOpened(true)} onKeyDown={() => setPointerOpened(false)}>
-            <span className={styles.cityName}><strong>{name}</strong><small>{weather?.condition ?? (reading === "unavailable" ? "Unavailable right now" : "Getting weather…")}</small>{weather && <small>Feels like {weather.apparentC}°</small>}</span>
+            <span className={styles.cityName}><strong>{name}</strong><small>{weather?.condition ?? (reading === "unavailable" ? "Unavailable right now" : "Getting weather.")}</small>{weather && <small>Feels like {weather.apparentC}°</small>}</span>
             <span className={styles.weatherIcon}>{weather ? <WeatherIcon kind={weatherKind(weather.code)} isDay={weather.isDay} /> : <CloudSun aria-hidden="true" />}</span>
             <strong className={styles.weatherTemperature}>{weather ? `${weather.temperatureC}°` : "–°"}</strong>
           </button>
@@ -290,8 +290,8 @@ export function NetworkDetails({ network }: { network: DockNetwork }) {
       <div><dt>Data saver</dt><dd>{network.saveData === null ? "Not available" : network.saveData ? "On" : "Off"}</dd></div>
     </dl>
     <div className={styles.connectionCheck}>
-      <div><strong>Breadboard reachability</strong><p role="status">{check.state === "checking" ? "Checking app response…" : check.state === "ready" ? `Responded in ${check.ms} ms` : check.state === "failed" ? "No response. Try again in a moment." : "See how quickly the app responds."}</p></div>
-      <button type="button" className={styles.action} onClick={() => void checkConnection()} disabled={check.state === "checking"}>{check.state === "checking" ? "Checking…" : "Check now"}</button>
+      <div><strong>Breadboard reachability</strong><p role="status">{check.state === "checking" ? "Checking app response." : check.state === "ready" ? `Responded in ${check.ms} ms` : check.state === "failed" ? "No response. Try again in a moment." : "See how quickly the app responds."}</p></div>
+      <button type="button" className={styles.action} onClick={() => void checkConnection()} disabled={check.state === "checking"}>{check.state === "checking" ? "Checking." : "Check now"}</button>
     </div>
     <footer className={styles.footer}>Device estimates, not a speed test. The check measures this app’s response.</footer>
   </>;

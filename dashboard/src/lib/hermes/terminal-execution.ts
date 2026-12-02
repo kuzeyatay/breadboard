@@ -135,6 +135,7 @@ const DEFAULT_RUNTIME_CONTROL: TerminalRuntimeControl = {
 };
 
 interface RunningCommand {
+  finishEdits?: () => void;
   id: string;
   command: string;
   runtimeSessionId: number;
@@ -188,7 +189,13 @@ function clearTimers(record: RunningCommand): void {
   record.abandonTimer = null;
 }
 
+function finishCommandEdits(record: RunningCommand): void {
+  if (record.latest.startedAt != null) record.finishEdits?.();
+  record.finishEdits = undefined;
+}
+
 function forget(record: RunningCommand): void {
+  finishCommandEdits(record);
   clearTimers(record);
   if (record.collectTimer) clearTimeout(record.collectTimer);
   record.collectTimer = null;
@@ -729,6 +736,7 @@ function armAbandonment(record: RunningCommand): void {
         }
       })
       .finally(() => {
+        finishCommandEdits(record);
         record.collectTimer = setTimeout(
           () => forget(record),
           COLLECTABLE_AFTER_EXIT_MS,
@@ -766,8 +774,10 @@ async function awaitSlice(
 
 export interface TerminalCommandRuntimeOptions
   extends TerminalAuthorizationOptions {
+  beginEdits?: () => (() => void) | undefined;
   runtimeSessionId: number;
   runtimeAuthority: RuntimeJobAuthority;
+  headless?: boolean;
   signal?: AbortSignal;
   /** Wall-clock this command asked for, clamped by `resolveMaxRuntimeMs`. */
   maxRuntimeMs?: number;
@@ -790,9 +800,11 @@ export async function runAuthorizedTerminalCommand(
   const control = options.runtimeControl ?? DEFAULT_RUNTIME_CONTROL;
   const previous = activeCommands.get(options.runtimeSessionId);
   if (previous && !TERMINAL_JOB_STATES.has(previous.latest.state)) {
-    await previous.control.cancel(previous.authority, previous.id);
+    const cancelled = await previous.control.cancel(previous.authority, previous.id);
+    if (isTerminalJob(cancelled, previous.authority) && cancelled.jobId === previous.id) previous.latest = cancelled;
     forget(previous);
   }
+  const finishEdits = options.beginEdits?.();
   const initial = await control.submit(options.runtimeAuthority, {
     jobType: "terminal-command",
     idempotencyKey: `terminal-command-v2:${randomUUID()}`,
@@ -800,12 +812,14 @@ export async function runAuthorizedTerminalCommand(
       command,
       workspaceRoot: authorization.workspaceRoot,
       maxRuntimeMs,
+      ...(options.headless === false ? { headless: false } : {}),
     },
   });
   if (!isTerminalJob(initial, options.runtimeAuthority)) {
     throw new Error("Runtime returned a job outside the Terminal contract.");
   }
   const record: RunningCommand = {
+    finishEdits,
     id: initial.jobId,
     command,
     runtimeSessionId: options.runtimeSessionId,

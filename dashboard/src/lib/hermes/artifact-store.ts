@@ -122,6 +122,7 @@ export class ArtifactStoreError extends Error {
 }
 
 export interface CreateArtifactInput {
+  recordCodeEdit?: (artifact: Pick<ArtifactRow, "id" | "filename" | "renderer_id">, before: string | null, after: string) => void;
   userId: number;
   runtimeSessionId: number;
   hermesSessionId: string;
@@ -696,7 +697,9 @@ export function createArtifact(input: CreateArtifactInput): ArtifactRow {
       { title, kind: input.kind, renderer: input.rendererId, filename });
   });
   transaction.immediate();
-  return getArtifactById(artifactId, database)!;
+  const created = getArtifactById(artifactId, database)!;
+  input.recordCodeEdit?.(created, null, content);
+  return created;
 }
 
 /**
@@ -1765,6 +1768,7 @@ export function artifactDeliveryFile(
 }
 
 export function updateArtifactContent(input: {
+  recordCodeEdit?: CreateArtifactInput["recordCodeEdit"];
   artifact: ArtifactRow;
   content: string;
   mode: "replace" | "append" | "fork";
@@ -1824,6 +1828,7 @@ export function updateArtifactContent(input: {
       nextVersion, { mode: input.mode });
   });
   transaction.immediate();
+  input.recordCodeEdit?.(input.artifact, existing, nextContent);
   return getArtifactById(input.artifact.id, database)!;
 }
 

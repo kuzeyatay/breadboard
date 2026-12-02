@@ -460,7 +460,7 @@ test('retry is clickable, shows saving progress, and waits for an active save to
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
   await until(()=>h.requests.some(r=>r.key===key&&r.mutations.length));
   await page.getByRole('button',{name:'Retry saving',exact:true}).click();
-  assert.equal(await page.getByRole('button',{name:'Saving…',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Saving.',exact:true}).isDisabled(),true);
   // Add an edit while the request is in flight; retry must wait for this too.
   await page.getByRole('button',{name:'Erase',exact:true}).click();
   h.setDelayed(false);h.release();

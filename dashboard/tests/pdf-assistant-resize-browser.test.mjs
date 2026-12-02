@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
+import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
@@ -82,7 +83,7 @@ test('PDF assistant dragging previews without reflowing the document or conversa
     }
     if (url.pathname.startsWith('/api/')) {
       let body = null;
-      if (url.pathname === '/api/hermes/commands') body = { groups: { skills: [], mcp: [], prompts: [], agents: [] }, runtime: { enabled: true } };
+      if (url.pathname === '/api/hermes/commands') body = commandCatalog();
       if (url.pathname === '/api/hermes/sessions') body = { sessions: [{ id: 'conv_resize', pageSlug: pdfAssistantDocumentKey('/fixture.pdf'), title: 'Circuits' }] };
       if (url.pathname === '/api/hermes/sessions/conv_resize') body = { session: { id: 'conv_resize', messages, runState: 'idle' } };
       if (url.pathname.includes('text-highlights')) body = { entries: [] };

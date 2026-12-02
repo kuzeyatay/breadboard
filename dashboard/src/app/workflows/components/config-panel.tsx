@@ -70,7 +70,7 @@ function DropdownInput({ subBlock, value, onChange }: FieldProps) {
       onChange={(event) => onChange(event.target.value)}
       className="neu-control w-full rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
     >
-      <option value="">Select…</option>
+      <option value="">Select.</option>
       {options.map((option) => (
         <option key={option.id} value={option.id}>
           {option.label}

@@ -142,7 +142,7 @@ test("New note dialog closes after saving; notes, notepad and Markdown persist i
     for (const folder of ["notes", "notepad"]) await frame.locator(`[data-folderpath="physics/${folder}/index"]`).waitFor({ state: "visible" });
     await page.getByRole("button", { name: "New note", exact: true }).click();
     await page.getByLabel("Title", { exact: true }).fill("EM introduction");
-    await page.getByPlaceholder("Write your markdown here…").fill("# My notes\n\nA saved Markdown note.");
+    await page.getByPlaceholder("Write your markdown here.").fill("# My notes\n\nA saved Markdown note.");
     await page.getByRole("dialog").getByRole("combobox").selectOption("notes");
     const start = performance.now();
     await page.getByRole("button", { name: "Save", exact: true }).click();

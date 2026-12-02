@@ -24,6 +24,7 @@ import type {
   DemonstrationCaptureBackend,
 } from "./types.ts";
 import { ensureHelperBinary, helperAvailability, helperChildEnvironment } from "./windows-helper.ts";
+import { closedWithin } from "./control-helper.ts";
 
 const READY_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 12_000;
@@ -56,6 +57,7 @@ interface ActiveCapture {
   exited: Promise<number | null>;
   stopping: Promise<CaptureArtifact> | null;
   paused: boolean;
+  controls: Promise<void>;
 }
 
 /**
@@ -83,14 +85,16 @@ const registry = (): Map<string, ActiveCapture> => {
  * the active-capture map, decide it belongs to a dead process, and delete the
  * recording directory from underneath the helper during startup.
  */
-const startingRegistry = (): Set<string> => {
+type StartingCapture = {
+  controller: AbortController;
+  child?: ChildProcessWithoutNullStreams;
+  exited?: Promise<number | null>;
+};
+const startingRegistry = (): Map<string, StartingCapture> => {
   const holder = globalThis as typeof globalThis & {
-    __breadboardTeachCapturesStarting?: Set<string>;
+    __breadboardTeachCaptureStarts?: Map<string, StartingCapture>;
   };
-  if (!holder.__breadboardTeachCapturesStarting) {
-    holder.__breadboardTeachCapturesStarting = new Set();
-  }
-  return holder.__breadboardTeachCapturesStarting;
+  return holder.__breadboardTeachCaptureStarts ??= new Map();
 };
 
 function readLines(stream: NodeJS.ReadableStream, onLine: (line: string) => void): void {
@@ -167,19 +171,27 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
       throw new Error("That teaching session is already recording.");
     }
 
-    starting.add(options.sessionId);
+    const startup: StartingCapture = { controller: new AbortController() };
+    starting.set(options.sessionId, startup);
     try {
-      return await this.startCapture(options, captures);
+      const session = await this.startCapture(options, captures, startup);
+      if (starting.get(options.sessionId) === startup) starting.delete(options.sessionId);
+      return session;
     } finally {
-      starting.delete(options.sessionId);
+      // Once spawned, a failed startup remains discoverable until the child
+      // actually closes. Cancel can retry termination in the meantime.
+      if (!startup.child && starting.get(options.sessionId) === startup) starting.delete(options.sessionId);
     }
   }
 
   private async startCapture(
     options: CaptureOptions,
     captures: Map<string, ActiveCapture>,
+    startup: StartingCapture,
   ): Promise<CaptureSession> {
     const binary = await ensureHelperBinary();
+    const { signal } = startup.controller;
+    signal.throwIfAborted();
     const outputDirectory = ensureDirectory(options.outputDirectory);
     const eventLogPath = path.join(outputDirectory, "events.jsonl");
     const framesDirectory = options.captureFrames
@@ -209,6 +221,8 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
       // failure is available before we turn the exit into a user-facing error.
       child.once("close", (code) => resolve(code));
     });
+    startup.child = child;
+    startup.exited = exited;
 
     let ready: (value: Record<string, unknown>) => void = () => {};
     let readyFailed: (reason: Error) => void = () => {};
@@ -232,11 +246,20 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
       teachWarn("capture", "recorder reported a problem", { line });
     });
 
-    child.once("error", (error) => readyFailed(error));
-    void exited.then((code) => {
-      if (code !== 0 && code !== null) {
-        readyFailed(new Error(recorderExitMessage(code, startupProblem)));
+    child.on("error", (error) => readyFailed(error));
+    const pipeFailed = (error: Error) => {
+      readyFailed(error);
+      // If the control channel is lost, retire the recorder and its input hooks.
+      // Once stop has closed stdin, give the recorder time to flush its files.
+      if (child.pid && !child.stdin.writableEnded && !child.killed && child.exitCode === null && child.signalCode === null) {
+        try { child.kill(); } catch { /* already exiting */ }
       }
+    };
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on("error", pipeFailed);
+    void exited.then((code) => {
+      const starting = startingRegistry();
+      if (starting.get(options.sessionId) === startup) starting.delete(options.sessionId);
+      readyFailed(new Error(code === null || code === 0 ? "The demonstration recorder closed before it was ready." : recorderExitMessage(code, startupProblem)));
     });
 
     const timeout = new Promise<never>((_, reject) => {
@@ -254,16 +277,20 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
     });
 
     let handshake: Record<string, unknown>;
+    const abort = () => readyFailed(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
     try {
       handshake = await Promise.race([readySignal, timeout]);
+      signal.throwIfAborted();
     } catch (error) {
       try {
         child.kill();
       } catch {
         // Already gone.
       }
+      await closedWithin(exited, 3_000);
       throw error;
-    }
+    } finally { signal.removeEventListener("abort", abort); }
 
     const width = typeof handshake.screenWidth === "number" ? handshake.screenWidth : null;
     const height = typeof handshake.screenHeight === "number" ? handshake.screenHeight : null;
@@ -280,6 +307,7 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
       exited,
       stopping: null,
       paused: false,
+      controls: Promise.resolve(),
     };
     captures.set(options.sessionId, capture);
 
@@ -310,41 +338,42 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
     return capture;
   }
 
-  async pause(sessionId: string): Promise<void> {
+  private async setPaused(sessionId: string, paused: boolean): Promise<void> {
     const capture = this.require(sessionId);
-    if (capture.paused) return;
-    capture.child.stdin.write("pause\n");
-    capture.paused = true;
-    teachLog("capture", "recording paused", { sessionId });
+    const command = capture.controls.then(async () => {
+      if (capture.stopping || !capture.child.stdin.writable) throw new Error("The demonstration recorder is stopping.");
+      if (capture.paused === paused) return;
+      await new Promise<void>((resolve, reject) => {
+        capture.child.stdin.write(paused ? "pause\n" : "resume\n", error => error ? reject(error) : resolve());
+      });
+      capture.paused = paused;
+      teachLog("capture", paused ? "recording paused" : "recording resumed", { sessionId });
+    });
+    capture.controls = command.catch(() => {});
+    await command;
   }
 
-  async resume(sessionId: string): Promise<void> {
-    const capture = this.require(sessionId);
-    if (!capture.paused) return;
-    capture.child.stdin.write("resume\n");
-    capture.paused = false;
-    teachLog("capture", "recording resumed", { sessionId });
-  }
+  pause(sessionId: string): Promise<void> { return this.setPaused(sessionId, true); }
+  resume(sessionId: string): Promise<void> { return this.setPaused(sessionId, false); }
 
   async stop(sessionId: string): Promise<CaptureArtifact> {
     const capture = this.require(sessionId);
     if (capture.stopping) return capture.stopping;
-    capture.stopping = this.stopCapture(capture);
+    capture.stopping = this.stopCapture(capture).catch(error => {
+      capture.stopping = null;
+      throw error;
+    });
     return capture.stopping;
   }
 
   private async stopCapture(capture: ActiveCapture): Promise<CaptureArtifact> {
     try {
-      capture.child.stdin.write("stop\n");
-      capture.child.stdin.end();
+      if (capture.child.stdin.writable) capture.child.stdin.end("stop\n");
     } catch {
       // The helper is already gone; the deadline below settles it either way.
     }
 
-    const settled = await Promise.race([
-      capture.exited.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), STOP_TIMEOUT_MS)),
-    ]);
+    const settled = await closedWithin(capture.exited, STOP_TIMEOUT_MS);
     if (!settled) {
       // A recorder that will not stop is holding global input hooks. It does not
       // get the benefit of the doubt.
@@ -356,13 +385,10 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
       } catch {
         // Nothing left to kill.
       }
-      await Promise.race([
-        capture.exited,
-        new Promise((resolve) => setTimeout(resolve, 3_000)),
-      ]);
+      if (!await closedWithin(capture.exited, 3_000)) throw new Error("The demonstration recorder has not stopped.");
     }
 
-    registry().delete(capture.sessionId);
+    if (registry().get(capture.sessionId) === capture) registry().delete(capture.sessionId);
     const stoppedAtEpochMs = Date.now();
     const artifact: CaptureArtifact = {
       sessionId: capture.sessionId,
@@ -382,12 +408,22 @@ export class WindowsDemonstrationCaptureBackend implements DemonstrationCaptureB
   }
 
   async cancel(sessionId: string): Promise<void> {
-    const capture = registry().get(sessionId);
-    if (!capture) return;
-    try {
-      await this.stopCapture(capture);
-    } catch {
-      // Cancellation must release the hooks whatever the shutdown reported.
+    if (registry().has(sessionId)) {
+      await this.stop(sessionId);
+      return;
+    }
+    const startup = startingRegistry().get(sessionId);
+    if (!startup) return;
+    startup.controller.abort();
+    if (!startup.child || !startup.exited) {
+      startingRegistry().delete(sessionId);
+      return;
+    }
+    if (!startup.child.killed && startup.child.exitCode === null && startup.child.signalCode === null) {
+      startup.child.kill();
+    }
+    if (!await closedWithin(startup.exited, 3_000)) {
+      throw new Error("The demonstration recorder has not stopped.");
     }
   }
 }
@@ -399,5 +435,5 @@ export function hasActiveCapture(sessionId: string): boolean {
 
 /** Every session this process is still recording. Used to clean up on restart. */
 export function activeCaptureSessionIds(): string[] {
-  return [...new Set([...registry().keys(), ...startingRegistry()])];
+  return [...new Set([...registry().keys(), ...startingRegistry().keys()])];
 }

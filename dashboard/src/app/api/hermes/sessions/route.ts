@@ -88,7 +88,7 @@ function parseInitialTurn(
     superAgent: turn.superAgent === true,
     adhdMode: turn.adhdMode === true,
     personalize: turn.personalize !== false,
-    yoloMode: turn.yoloMode === true,
+    yoloMode: typeof turn.yoloMode === "boolean" ? turn.yoloMode : turn.superAgent === true,
   };
   return {
     clientMessageId: requireString(

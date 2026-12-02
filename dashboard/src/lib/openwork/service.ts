@@ -18,6 +18,7 @@ import { systemPromptRevision } from "../system-prompts/service.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import { waitForOpenworkListener } from "./service-startup.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { workspaceAgentPrompt, type PromptOptions } from "./prompt.ts";
@@ -191,42 +192,6 @@ function engineConfig(models: readonly string[], prompt: PromptOptions, userId?:
   )}\n`;
 }
 
-function waitForLine(
-  child: ChildProcess,
-  matches: (line: string) => string | null,
-  timeoutMs: number,
-  label: string,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let output = "";
-    let settled = false;
-    const finish = (error: Error | null, value = "") => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve(value);
-    };
-    const timer = setTimeout(
-      () => finish(new Error(`${label} did not start within ${Math.round(timeoutMs / 1000)}s. ${output.trim().slice(-300)}`)),
-      timeoutMs,
-    );
-    const onChunk = (chunk: Buffer | string) => {
-      output = `${output}${chunk}`.slice(-8_000);
-      for (const line of String(chunk).split(/\r?\n/)) {
-        const found = matches(line);
-        if (found) finish(null, found);
-      }
-    };
-    child.stdout?.on("data", onChunk);
-    child.stderr?.on("data", onChunk);
-    child.once("error", (error) => finish(error));
-    child.once("exit", (code) =>
-      finish(new Error(`${label} exited with code ${code}. ${output.trim().slice(-300)}`)),
-    );
-  });
-}
-
 function stop(state: ServiceState | null | undefined): void {
   for (const child of [state?.server, state?.engine]) {
     try {
@@ -267,9 +232,10 @@ async function startEngine(
       }),
     },
   );
-  const url = await waitForLine(
+  const url = await waitForOpenworkListener(
     child,
-    (line) => /opencode server listening on (\S+)/i.exec(line)?.[1] ?? null,
+    "opencode",
+    port,
     ENGINE_READY_TIMEOUT_MS,
     "The OpenCode engine",
   );
@@ -332,9 +298,10 @@ async function startServer(engineUrl: string): Promise<{
       env: openworkEnv(),
     },
   );
-  const url = await waitForLine(
+  const url = await waitForOpenworkListener(
     child,
-    (line) => /OpenWork server listening on (\S+)/i.exec(line)?.[1] ?? null,
+    "openwork",
+    port,
     SERVER_READY_TIMEOUT_MS,
     "The OpenWork server",
   );

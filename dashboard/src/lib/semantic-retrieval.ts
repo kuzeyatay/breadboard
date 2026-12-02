@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import db from './db.ts';
+import { dashboardReadWorker } from './dashboard-read-worker.ts';
+import { withSqliteWrite } from './sqlite-concurrency.ts';
+import { readLexicalCandidates, readLexicalWeights, type LexicalQuery } from './semantic-lexical.ts';
+import type { SemanticJob, VectorFillJob } from './semantic-lexical-worker.ts';
+import { readMissingVectors } from './semantic-fill-reads.ts';
+import { stageGardenIndex, indexChunkBatches, type GardenIndexJob, type IndexChunk } from './semantic-index-store.ts';
+import { jsonStrings, readNeighborPassages, type NeighborPassage } from './semantic-graph-read.ts';
+import { decodeVector, legacyVector, readVectorCandidates } from './semantic-vectors.ts';
+export { decodeVector, cosineSimilarity } from './semantic-vectors.ts';
 import { embedTexts, embeddingSettings } from './embeddings.ts';
 import type { ClusterKnowledge, KnowledgeNode } from './knowledge.ts';
 import {
@@ -12,8 +22,18 @@ import {
 import { RETRIEVAL_PAGE_TYPES, readGardenSemanticArtifacts } from './garden-semantics.ts';
 
 const DEFAULT_MAX_CHUNKS = 8;
+const indexWriter = dashboardReadWorker<GardenIndexJob, number>(
+  'src/lib/semantic-index-worker.ts', 'Garden indexing', 300_000,
+);
 const DEFAULT_CONTEXT_BUDGET = 18_000;
 const RRF_K = 60;
+const semanticWorker = dashboardReadWorker<SemanticJob, ReturnType<typeof readLexicalCandidates> & { neighbors?: NeighborPassage[] }>(
+  'src/lib/semantic-lexical-worker.ts', 'Semantic search',
+);
+// An idle scan must not queue ahead of an interactive search.
+const fillReader = dashboardReadWorker<VectorFillJob, ReturnType<typeof readMissingVectors>>(
+  'src/lib/semantic-lexical-worker.ts', 'Garden vector maintenance',
+);
 
 // Indexing happens inside a chat request, so it gets a budget rather than as
 // long as it takes. Both bounds are per garden, per call; whatever is left over
@@ -95,7 +115,7 @@ export function createEphemeralRetrievalDatabase(): SqliteDatabase {
   return new Database(':memory:');
 }
 
-interface ChunkRow {
+export interface ChunkRow {
   id: string;
   garden_slug: string;
   garden_name: string;
@@ -124,17 +144,6 @@ function sha256(value: string): string {
 
 function markdownBody(value: string): string {
   return value.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
-}
-
-function jsonStrings(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string')
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 /** The indexed passages of one page, in index order. */
@@ -168,7 +177,9 @@ function chunkFromRow(row: ChunkRow): RetrievalChunk {
   };
 }
 
+const initializedDatabases = new WeakSet<SqliteDatabase>();
 export function ensureSemanticRetrievalSchema(database: SqliteDatabase = db): void {
+  if (initializedDatabases.has(database)) return;
   database.exec(`
     CREATE TABLE IF NOT EXISTS semantic_chunks (
       id TEXT PRIMARY KEY,
@@ -221,6 +232,11 @@ export function ensureSemanticRetrievalSchema(database: SqliteDatabase = db): vo
       tokenize='unicode61 remove_diacritics 2'
     );
   `);
+  // Existing on-disk Gardens can search without this optional ordering index.
+  // Building it over a populated library on the first HTTP request blocks the dashboard.
+  if (database.memory || !database.prepare('SELECT 1 FROM semantic_chunks LIMIT 1').get()) {
+    database.exec('CREATE INDEX IF NOT EXISTS idx_semantic_chunks_garden_id ON semantic_chunks(garden_slug, id)');
+  }
   // Vectors are stored as raw float32 (1.5 KB for 384 dimensions) instead of
   // JSON text (~7.5 KB). Rows written before this column keep their JSON until
   // the background fill converts them; readers accept either.
@@ -228,24 +244,16 @@ export function ensureSemanticRetrievalSchema(database: SqliteDatabase = db): vo
   if (!columns.some((column) => column.name === 'vector_blob')) {
     database.exec('ALTER TABLE semantic_embedding_cache ADD COLUMN vector_blob BLOB');
   }
+  database.exec(`CREATE TABLE IF NOT EXISTS semantic_vector_conversion_cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1), last_rowid INTEGER NOT NULL
+  )`);
+  if (!database.inTransaction) initializedDatabases.add(database);
 }
 
 /** A vector as the raw little-endian float32 bytes stored in `vector_blob`. */
 export function encodeVector(vector: readonly number[]): Buffer {
   const floats = Float32Array.from(vector);
   return Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength);
-}
-
-/** A stored vector, from whichever column holds it. */
-export function decodeVector(row: { vector_blob?: Uint8Array | null; vector_json?: string | null }): ArrayLike<number> {
-  const blob = row.vector_blob;
-  if (blob && blob.byteLength >= 4) {
-    // Copy: a Buffer from SQLite may share a pool and need not be 4-byte aligned.
-    const bytes = new Uint8Array(blob.byteLength - (blob.byteLength % 4));
-    bytes.set(blob.subarray(0, bytes.byteLength));
-    return new Float32Array(bytes.buffer);
-  }
-  return row.vector_json ? JSON.parse(row.vector_json) as number[] : [];
 }
 
 /** The cached vector for one passage, or null when it has none in this model. */
@@ -312,46 +320,17 @@ export function clearLearnSemanticChunks(
     return { deletedChunks: 0, deletedFtsRows: 0 };
   }
 
-  const deleteAllLearningFts = database.prepare(`
-    DELETE FROM semantic_chunks_fts
-    WHERE id IN (
-      SELECT id FROM semantic_chunks
-      WHERE garden_slug = ?
-        AND lower(replace(page_rel_path, char(92), '/')) LIKE 'learning/%'
-    )
-  `);
-  const deleteAllLearningChunks = database.prepare(`
-    DELETE FROM semantic_chunks
-    WHERE garden_slug = ?
-      AND lower(replace(page_rel_path, char(92), '/')) LIKE 'learning/%'
-  `);
-  const deletePageFts = database.prepare(`
-    DELETE FROM semantic_chunks_fts
-    WHERE id IN (
-      SELECT id FROM semantic_chunks
-      WHERE garden_slug = ?
-        AND lower(replace(page_rel_path, char(92), '/')) = lower(?)
-    )
-  `);
-  const deletePageChunks = database.prepare(`
-    DELETE FROM semantic_chunks
-    WHERE garden_slug = ?
-      AND lower(replace(page_rel_path, char(92), '/')) = lower(?)
-  `);
-
+  // id is unindexed in FTS5. Clearing each path separately reads the entire
+  // full-text index once per generated page, even when a path has no chunks.
+  const page = "lower(replace(page_rel_path, char(92), '/'))";
+  const scope = `garden_slug = @garden AND ((@allLearning = 1 AND ${page} LIKE 'learning/%')
+    OR ${page} IN (SELECT lower(value) FROM json_each(@paths)))`;
+  const params = { garden: gardenSlug, allLearning: Number(clearAllLearningPages), paths: JSON.stringify(normalizedPaths) };
+  const deleteFts = database.prepare(`DELETE FROM semantic_chunks_fts WHERE id IN (SELECT id FROM semantic_chunks WHERE ${scope})`);
+  const deleteChunks = database.prepare(`DELETE FROM semantic_chunks WHERE ${scope}`);
   return database.transaction(() => {
-    let deletedFtsRows = clearAllLearningPages
-      ? deleteAllLearningFts.run(gardenSlug).changes
-      : 0;
-    for (const relPath of normalizedPaths) {
-      deletedFtsRows += deletePageFts.run(gardenSlug, relPath).changes;
-    }
-    let deletedChunks = clearAllLearningPages
-      ? deleteAllLearningChunks.run(gardenSlug).changes
-      : 0;
-    for (const relPath of normalizedPaths) {
-      deletedChunks += deletePageChunks.run(gardenSlug, relPath).changes;
-    }
+    const deletedFtsRows = deleteFts.run(params).changes;
+    const deletedChunks = deleteChunks.run(params).changes;
     // The index no longer matches the recorded fingerprint; force the next re-read.
     database.prepare('DELETE FROM semantic_garden_fingerprints WHERE garden_slug = ?').run(gardenSlug);
     return { deletedChunks, deletedFtsRows };
@@ -392,12 +371,16 @@ function splitOversizedBlock(block: string, maxWords: number): string[] {
   const sentences = block.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
   const output: string[] = [];
   let current = '';
+  let words = 0;
   for (const sentence of sentences) {
-    if (current && wordCount(`${current} ${sentence}`) > maxWords) {
+    const count = wordCount(sentence);
+    if (current && words + count > maxWords) {
       output.push(current.trim());
       current = sentence;
+      words = count;
     } else {
       current = `${current} ${sentence}`.trim();
+      words += count;
     }
   }
   if (current) output.push(current);
@@ -482,7 +465,7 @@ function retrievalChunksForNode(input: {
   node: KnowledgeNode;
   registry: ConceptRegistry;
   claims: ClaimRecord[];
-}): RetrievalChunk[] {
+}): IndexChunk[] {
   const { garden, node, registry } = input;
   const pageClaims = input.claims.filter(
     (claim) => claim.pageRelPath === node.relPath || node.claimIds.includes(claim.id),
@@ -542,7 +525,7 @@ function retrievalChunksForNode(input: {
       contentHash,
       pageHash,
       conceptTerms,
-    } as RetrievalChunk & { pageHash: string; conceptTerms: string[] };
+    };
   });
 }
 
@@ -555,14 +538,15 @@ function retrievalChunksForNode(input: {
  * ChatMock's local model, which needs neither. `BREADBOARD_EMBEDDINGS=off`
  * restores the old behaviour deliberately rather than by omission.
  */
-export function embeddingProviderFromEnv(timeoutMs = EMBED_TIMEOUT_MS): EmbeddingProvider | null {
+export function embeddingProviderFromEnv(timeoutMs = EMBED_TIMEOUT_MS, signal?: AbortSignal): EmbeddingProvider | null {
   const settings = embeddingSettings();
   if (!settings.model) return null;
   return {
     model: settings.model,
     async embed(texts: string[]) {
       if (texts.length === 0) return [];
-      const { vectors } = await embedTexts(texts, settings, { timeoutMs });
+      const { vectors } = await embedTexts(texts, settings, signal
+        ? { signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) } : { timeoutMs });
       return vectors;
     },
   };
@@ -582,23 +566,34 @@ async function cacheMissingEmbeddings(
   database: SqliteDatabase,
   chunks: RetrievalChunk[],
   provider: EmbeddingProvider,
+  signal?: AbortSignal,
 ): Promise<void> {
   const existing = database.prepare(
     'SELECT 1 FROM semantic_embedding_cache WHERE content_hash = ? AND model = ?',
   );
-  const missing = chunks
-    .filter((chunk) => !existing.get(chunk.contentHash, provider.model))
-    .slice(0, EMBED_CHUNKS_PER_PASS);
-  const insert = insertVectorStatement(database);
+  const missing: RetrievalChunk[] = [];
   const deadline = Date.now() + EMBED_BUDGET_MS;
+  let nextYield = performance.now() + 16;
+  for (const chunk of chunks) {
+    if (!existing.get(chunk.contentHash, provider.model)) missing.push(chunk);
+    if (missing.length === EMBED_CHUNKS_PER_PASS) break;
+    if (performance.now() >= nextYield) {
+      await yieldToRequests();
+      signal?.throwIfAborted();
+      if (Date.now() >= deadline) break;
+      nextYield = performance.now() + 16;
+    }
+  }
+  const insert = insertVectorStatement(database);
   for (let index = 0; index < missing.length; index += 32) {
     if (Date.now() > deadline) break;
     const batch = missing.slice(index, index + 32);
     const vectors = await provider.embed(batch.map((chunk) => chunk.content));
-    const transaction = database.transaction(() => {
+    signal?.throwIfAborted();
+    await withSqliteWrite(database, () => {
       for (let vectorIndex = 0; vectorIndex < batch.length; vectorIndex += 1) {
         const vector = vectors[vectorIndex];
-        if (!Array.isArray(vector) || vector.length === 0) continue;
+        if (!Array.isArray(vector) || vector.length === 0 || !vector.every(Number.isFinite)) continue;
         insert.run(
           batch[vectorIndex].contentHash,
           provider.model,
@@ -607,8 +602,7 @@ async function cacheMissingEmbeddings(
           new Date().toISOString(),
         );
       }
-    });
-    transaction();
+    }, signal);
   }
 }
 
@@ -622,7 +616,7 @@ function insertVectorStatement(database: SqliteDatabase) {
 
 /** Passages embedded per batch by the background fill: about a second of CPU. */
 const FILL_BATCH = 16;
-/** JSON vectors rewritten as float32 per background slice. */
+/** Maximum cache rows examined for legacy JSON per background slice. */
 const CONVERT_BATCH = 500;
 
 export interface VectorFillResult {
@@ -645,37 +639,43 @@ export async function fillMissingEmbeddings(input: {
   signal?: AbortSignal;
   database?: SqliteDatabase;
 }): Promise<VectorFillResult> {
+  input.signal?.throwIfAborted();
   const database = input.database ?? db;
-  ensureSemanticRetrievalSchema(database);
   const deadline = Date.now() + input.budgetMs;
-  const legacy = database.prepare(`
-    SELECT rowid, vector_json FROM semantic_embedding_cache
-    WHERE vector_blob IS NULL AND vector_json <> '' LIMIT ?
-  `).all(CONVERT_BATCH) as Array<{ rowid: number; vector_json: string }>;
-  const convert = database.prepare("UPDATE semantic_embedding_cache SET vector_blob = ?, vector_json = '' WHERE rowid = ?");
-  database.transaction(() => {
+  let converted = 0;
+  const outerTransaction = database.inTransaction;
+  await withSqliteWrite(database, () => {
+    ensureSemanticRetrievalSchema(database);
+    const unchanged = "WHERE rowid = ? AND vector_blob IS NULL AND vector_json = ?";
+    const convert = database.prepare("UPDATE semantic_embedding_cache SET vector_blob = ?, vector_json = '' " + unchanged);
+    const discard = database.prepare("DELETE FROM semantic_embedding_cache " + unchanged);
+    const after = database.prepare("SELECT last_rowid FROM semantic_vector_conversion_cursor WHERE id = 1").pluck().get() ?? 0;
+    const legacy = database.prepare(`
+      SELECT rowid, CASE WHEN vector_blob IS NULL THEN vector_json END AS vector_json
+      FROM semantic_embedding_cache WHERE rowid > ? ORDER BY rowid LIMIT ?
+    `).all(after, CONVERT_BATCH) as Array<{ rowid: number; vector_json: string | null }>;
     for (const row of legacy) {
-      const vector = JSON.parse(row.vector_json) as number[];
-      if (Array.isArray(vector) && vector.length) convert.run(encodeVector(vector), row.rowid);
+      if (!row.vector_json) continue;
+      const vector = legacyVector(row.vector_json);
+      if (vector.length) converted += convert.run(encodeVector(vector), row.rowid, row.vector_json).changes;
+      else discard.run(row.rowid, row.vector_json);
     }
-  })();
-  const missingCount = () => (database.prepare(`
-    SELECT count(DISTINCT c.content_hash) AS n FROM semantic_chunks c
-    LEFT JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
-    WHERE e.content_hash IS NULL
-  `).get(input.provider.model) as { n: number }).n;
-  const nextMissing = database.prepare(`
-    SELECT c.content_hash, min(c.content) AS content FROM semantic_chunks c
-    LEFT JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
-    WHERE e.content_hash IS NULL
-    GROUP BY c.content_hash
-    LIMIT ?
-  `);
+    // Wrap after the last page so older clients rewriting an earlier row are picked up too.
+    const next = legacy.length === CONVERT_BATCH ? legacy[legacy.length - 1].rowid : 0;
+    if (after !== next) database.prepare("INSERT OR REPLACE INTO semantic_vector_conversion_cursor(id, last_rowid) VALUES (1, ?)").run(next);
+  }, input.signal);
+  if (!outerTransaction) initializedDatabases.add(database);
+  const read = (limit?: number, signal?: AbortSignal) => {
+    const missing = { model: input.provider.model, limit };
+    return database.memory || database.inTransaction ? readMissingVectors(database, missing)
+      : fillReader({ file: database.name, missing }, signal);
+  };
   const insert = insertVectorStatement(database);
   let embedded = 0;
   while (Date.now() < deadline && !input.signal?.aborted) {
-    const batch = nextMissing.all(input.provider.model, FILL_BATCH) as Array<{ content_hash: string; content: string }>;
-    if (!batch.length) break;
+    const { rows: batch } = await read(FILL_BATCH, input.signal);
+    if (!batch.length) return { embedded, converted, remaining: 0 };
+    if (input.signal?.aborted || Date.now() >= deadline) break;
     let vectors: number[][];
     try {
       vectors = await input.provider.embed(batch.map((row) => row.content));
@@ -684,22 +684,30 @@ export async function fillMissingEmbeddings(input: {
     }
     if (input.signal?.aborted) break;
     const now = new Date().toISOString();
-    database.transaction(() => {
+    const written = await withSqliteWrite(database, () => {
+      let count = 0;
       batch.forEach((row, index) => {
         const vector = vectors[index];
-        if (Array.isArray(vector) && vector.length) insert.run(row.content_hash, input.provider.model, encodeVector(vector), vector.length, now);
+        if (Array.isArray(vector) && vector.length && vector.every(Number.isFinite)) {
+          count += insert.run(row.content_hash, input.provider.model, encodeVector(vector), vector.length, now).changes;
+        }
       });
-    })();
-    embedded += batch.length;
+      return count;
+    }, input.signal);
+    embedded += written;
+    if (!written) break;
   }
-  return { embedded, converted: legacy.length, remaining: missingCount() };
+  input.signal?.throwIfAborted();
+  return { embedded, converted, remaining: (await read(undefined, input.signal)).count };
 }
 
 export async function indexRetrievalGarden(input: {
   garden: RetrievalGarden;
   database?: SqliteDatabase;
   embeddingProvider?: EmbeddingProvider | null;
+  signal?: AbortSignal;
 }): Promise<{ indexedChunks: number; changedPages: number; embeddingWarning?: string }> {
+  input.signal?.throwIfAborted();
   const database = input.database ?? db;
   ensureSemanticRetrievalSchema(database);
   const { fingerprint } = input.garden;
@@ -709,6 +717,7 @@ export async function indexRetrievalGarden(input: {
     return { indexedChunks: n, changedPages: 0 };
   }
   const nodes = input.garden.knowledge?.nodes ?? await input.garden.loadNodes?.() ?? [];
+  input.signal?.throwIfAborted();
   const { registry, claims } = readGardenSemanticArtifacts(input.garden.rootPath, input.garden.slug);
   const eligibleNodes = nodes.filter(
     (node) =>
@@ -716,80 +725,35 @@ export async function indexRetrievalGarden(input: {
       node.draft !== 'true' &&
       (RETRIEVAL_PAGE_TYPES.has(node.type) || node.breadboardType === 'learning_page'),
   );
-  const chunks = eligibleNodes.flatMap((node) =>
-    retrievalChunksForNode({ garden: input.garden, node, registry, claims: claims.claims }),
-  );
-  const chunksByPage = new Map<string, Array<RetrievalChunk & { pageHash: string; conceptTerms: string[] }>>();
-  for (const chunk of chunks as Array<RetrievalChunk & { pageHash: string; conceptTerms: string[] }>) {
-    const list = chunksByPage.get(chunk.pageRelPath) ?? [];
-    list.push(chunk);
-    chunksByPage.set(chunk.pageRelPath, list);
+  const chunks: IndexChunk[] = [];
+  let nextYield = performance.now() + 16;
+  for (const node of eligibleNodes) {
+    for (const chunk of retrievalChunksForNode({ garden: input.garden, node, registry, claims: claims.claims })) chunks.push(chunk);
+    if (performance.now() >= nextYield) {
+      await yieldToRequests();
+      input.signal?.throwIfAborted();
+      nextYield = performance.now() + 16;
+    }
   }
-  const currentRows = database.prepare(
-    'SELECT id, page_rel_path, page_hash FROM semantic_chunks WHERE garden_slug = ?',
-  ).all(input.garden.slug) as Array<{ id: string; page_rel_path: string; page_hash: string }>;
-  const currentPageHashes = new Map(currentRows.map((row) => [row.page_rel_path, row.page_hash]));
-  const changed = [...chunksByPage.values()].filter((page) => currentPageHashes.get(page[0].pageRelPath) !== page[0].pageHash);
-  const affectedPaths = new Set([
-    ...changed.map((page) => page[0].pageRelPath),
-    ...currentRows.filter((row) => !chunksByPage.has(row.page_rel_path)).map((row) => row.page_rel_path),
-  ]);
-  const deletedIds = new Set(currentRows.filter((row) => affectedPaths.has(row.page_rel_path)).map((row) => row.id));
-  // FTS id/garden_slug are UNINDEXED. Deleting by id for every page scans the
-  // entire corpus thousands of times, blocking every dashboard request. Find
-  // affected rowids once, then perform indexed deletes in one transaction.
-  const ftsRows = deletedIds.size ? (database.prepare(
-    'SELECT rowid, id FROM semantic_chunks_fts WHERE garden_slug = ?',
-  ).all(input.garden.slug) as Array<{ rowid: number; id: string }>).filter((row) => deletedIds.has(row.id)) : [];
-  const deleteFts = database.prepare('DELETE FROM semantic_chunks_fts WHERE rowid = ?');
-  const deleteChunks = database.prepare(
-    'DELETE FROM semantic_chunks WHERE garden_slug = ? AND page_rel_path = ?',
-  );
-  const insertChunk = database.prepare(`
-    INSERT INTO semantic_chunks (
-      id, garden_slug, garden_name, page_slug, page_rel_path, page_title,
-      section_title, heading, content, primary_concepts, supporting_concepts,
-      claim_ids, claim_texts, evidence_anchors, source_type, source_file,
-      locations, source_priority, page_hash, content_hash, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertFts = database.prepare(`
-    INSERT INTO semantic_chunks_fts
-      (id, garden_slug, title, heading, content, concepts, claims, anchors)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  database.transaction(() => {
-    for (const row of ftsRows) deleteFts.run(row.rowid);
-    for (const relPath of affectedPaths) deleteChunks.run(input.garden.slug, relPath);
-    for (const pageChunks of changed) {
-    for (const chunk of pageChunks) {
-      insertChunk.run(
-        chunk.id, chunk.gardenSlug, chunk.gardenName, chunk.pageSlug, chunk.pageRelPath,
-        chunk.pageTitle, chunk.sectionTitle, chunk.heading, chunk.content,
-        JSON.stringify(chunk.primaryConcepts), JSON.stringify(chunk.supportingConcepts),
-        JSON.stringify(chunk.claimIds), JSON.stringify(chunk.claimTexts),
-        JSON.stringify(chunk.evidenceAnchors), chunk.sourceType, chunk.sourceFile,
-        JSON.stringify(chunk.locations), chunk.sourcePriority, chunk.pageHash,
-        chunk.contentHash, new Date().toISOString(),
-      );
-      insertFts.run(
-        chunk.id, chunk.gardenSlug, chunk.pageTitle, chunk.heading, chunk.content,
-        chunk.conceptTerms.join(' '), chunk.claimTexts.join(' '), chunk.evidenceAnchors.join(' '),
-      );
-    }
-    }
-  })();
-  const changedPages = changed.length;
-  if (fingerprint) {
-    database.prepare('INSERT OR REPLACE INTO semantic_garden_fingerprints (garden_slug, fingerprint) VALUES (?, ?)')
-      .run(input.garden.slug, fingerprint);
+  const batches = indexChunkBatches(chunks);
+  let changedPages: number;
+  if (database.memory || database.inTransaction || database.readonly || database.pragma('query_only', { simple: true })) {
+    const stage = stageGardenIndex(database, input.garden.slug, fingerprint);
+    try {
+      for (const batch of batches) stage.append(batch);
+      changedPages = stage.commit();
+    } finally { stage.close(); }
+  } else {
+    const timeout = database.pragma('busy_timeout', { simple: true }) as number;
+    changedPages = await indexWriter({ file: database.name, garden: input.garden.slug, fingerprint, timeout }, input.signal, batches);
   }
 
   let embeddingWarning: string | undefined;
   if (input.embeddingProvider) {
     try {
-      await cacheMissingEmbeddings(database, chunks, input.embeddingProvider);
+      await cacheMissingEmbeddings(database, chunks, input.embeddingProvider, input.signal);
     } catch (error) {
+      input.signal?.throwIfAborted();
       embeddingWarning = error instanceof Error ? error.message : 'Embedding indexing failed';
     }
   }
@@ -832,32 +796,8 @@ function ftsQuery(value: string): string {
  * "hyperplane" is in 13. A word no passage contains cannot match, so it is
  * left out rather than allowed to dilute the rest.
  */
-function queryWordWeights(database: SqliteDatabase, query: string, gardenSlugs: string[]): Map<string, number> {
-  const weights = new Map<string, number>();
-  if (!gardenSlugs.length) return weights;
-  const placeholders = gardenSlugs.map(() => '?').join(', ');
-  const total = (database.prepare(`SELECT count(*) AS n FROM semantic_chunks WHERE garden_slug IN (${placeholders})`)
-    .get(...gardenSlugs) as { n: number }).n;
-  const count = database.prepare(`SELECT count(*) AS n FROM semantic_chunks_fts WHERE semantic_chunks_fts MATCH ? AND garden_slug IN (${placeholders})`);
-  for (const token of queryTokens(query)) {
-    const matching = (count.get(wordForms(token).map((form) => `"${form}"`).join(' OR '), ...gardenSlugs) as { n: number }).n;
-    if (matching > 0) weights.set(token, Math.log(1 + total / matching));
-  }
-  return weights;
-}
-
-export function cosineSimilarity(left: ArrayLike<number>, right: ArrayLike<number>): number {
-  if (left.length === 0 || left.length !== right.length) return 0;
-  let dot = 0;
-  let leftNorm = 0;
-  let rightNorm = 0;
-  for (let index = 0; index < left.length; index += 1) {
-    dot += left[index] * right[index];
-    leftNorm += left[index] * left[index];
-    rightNorm += right[index] * right[index];
-  }
-  if (leftNorm === 0 || rightNorm === 0) return 0;
-  return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+function lexicalTerms(query: string): LexicalQuery['terms'] {
+  return queryTokens(query).map(token => [token, wordForms(token).map(form => `"${form}"`).join(' OR ')]);
 }
 
 function conceptMatches(chunk: RetrievalChunk, slugs: Set<string>): { primary: number; supporting: number } {
@@ -870,7 +810,15 @@ function conceptMatches(chunk: RetrievalChunk, slugs: Set<string>): { primary: n
 /** The query's informative words, rarest first, weighted by how few passages in these Gardens contain them. */
 export function queryTermWeights(query: string, gardenSlugs: string[], database: SqliteDatabase = db): Map<string, number> {
   ensureSemanticRetrievalSchema(database);
-  return new Map([...queryWordWeights(database, query, gardenSlugs)].sort((left, right) => right[1] - left[1]));
+  return new Map([...readLexicalWeights(database, gardenSlugs, lexicalTerms(query))].sort((left, right) => right[1] - left[1]));
+}
+
+export async function readQueryTermWeights(query: string, gardens: string[], database: SqliteDatabase = db): Promise<Map<string, number>> {
+  if (!gardens.length) return new Map();
+  if (database.memory || database.inTransaction) return queryTermWeights(query, gardens, database);
+  ensureSemanticRetrievalSchema(database);
+  const { weights } = await semanticWorker({ file: database.name, weights: { gardens, terms: lexicalTerms(query) } });
+  return new Map([...weights].sort((left, right) => right[1] - left[1]));
 }
 
 /** The share of the query's weight that `value` contains. */
@@ -915,6 +863,7 @@ function relationNeighbors(
 
 export async function retrieveGraphRag(input: {
   query: string;
+  signal?: AbortSignal;
   gardens: RetrievalGarden[];
   database?: SqliteDatabase;
   embeddingProvider?: EmbeddingProvider | null;
@@ -924,14 +873,16 @@ export async function retrieveGraphRag(input: {
   maxChunks?: number;
   contextBudget?: number;
 }): Promise<RetrievalResult> {
+  input.signal?.throwIfAborted();
   const database = input.database ?? db;
   const provider = input.embeddingProvider === undefined
-    ? embeddingProviderFromEnv(input.embeddingTimeoutMs)
+    ? embeddingProviderFromEnv(input.embeddingTimeoutMs, input.signal)
     : input.embeddingProvider;
   let indexedChunks = 0;
   let embeddingWarning: string | undefined;
   for (const garden of input.gardens) {
-    const indexed = await indexRetrievalGarden({ garden, database, embeddingProvider: input.indexEmbeddings === false ? null : provider });
+    input.signal?.throwIfAborted();
+    const indexed = await indexRetrievalGarden({ garden, database, signal: input.signal, embeddingProvider: input.indexEmbeddings === false ? null : provider });
     indexedChunks += indexed.indexedChunks;
     if (indexed.embeddingWarning) embeddingWarning = indexed.embeddingWarning;
   }
@@ -959,20 +910,10 @@ export async function retrieveGraphRag(input: {
     }
   }
 
-  const lexicalQuery = ftsQuery([input.query, ...expansionTerms].join(' '));
-  const lexicalRows: ChunkRow[] = [];
-  if (lexicalQuery && gardenSlugs.length > 0) {
-    const placeholders = gardenSlugs.map(() => '?').join(', ');
-    lexicalRows.push(...database.prepare(`
-      SELECT c.*
-      FROM semantic_chunks_fts
-      JOIN semantic_chunks c ON c.id = semantic_chunks_fts.id
-      WHERE semantic_chunks_fts MATCH ?
-        AND c.garden_slug IN (${placeholders})
-      ORDER BY bm25(semantic_chunks_fts, 0.0, 0.0, 8.0, 5.0, 1.0, 4.0, 3.0, 7.0)
-      LIMIT 60
-    `).all(lexicalQuery, ...gardenSlugs) as ChunkRow[]);
-  }
+  const query = { match: ftsQuery([input.query, ...expansionTerms].join(' ')), gardens: gardenSlugs, terms: lexicalTerms(input.query) };
+  const { rows: lexicalRows, weights } = database.memory || database.inTransaction || !query.match || !gardenSlugs.length
+    ? readLexicalCandidates(database, query)
+    : await semanticWorker({ file: database.name, query }, input.signal);
 
   let semanticRows: ChunkRow[] = [];
   let semanticUsed = false;
@@ -982,26 +923,13 @@ export async function retrieveGraphRag(input: {
       // Most source chunks have no cached vector. Do not load every page's
       // text and issue one SQLite lookup per chunk during an interactive search.
       // Stream only available vectors, then fetch the winning passages.
-      const placeholders = gardenSlugs.map(() => '?').join(', ');
-      const candidates = database.prepare(`
-        SELECT c.id, e.vector_json, e.vector_blob
-        FROM semantic_chunks c
-        JOIN semantic_embedding_cache e ON e.content_hash = c.content_hash AND e.model = ?
-        WHERE c.garden_slug IN (${placeholders})
-      `).iterate(provider.model, ...gardenSlugs) as Iterable<{ id: string; vector_json: string; vector_blob: Uint8Array | null }>;
-      const best: Array<{ id: string; score: number }> = [];
-      for (const row of candidates) {
-        const score = cosineSimilarity(queryVector ?? [], decodeVector(row));
-        if (!(score > 0)) continue;
-        if (best.length >= 60 && score <= best[best.length - 1].score) continue;
-        best.push({ id: row.id, score });
-        best.sort((left, right) => right.score - left.score);
-        if (best.length > 60) best.pop();
-      }
-      const chunkById = database.prepare('SELECT * FROM semantic_chunks WHERE id = ?');
-      semanticRows = best.map(({ id }) => chunkById.get(id) as ChunkRow);
+      const vector = { gardens: gardenSlugs, model: provider.model, queryVector: queryVector ?? [] };
+      semanticRows = database.memory || database.inTransaction
+        ? await readVectorCandidates(database, vector)
+        : (await semanticWorker({ file: database.name, vector }, input.signal)).rows;
       semanticUsed = semanticRows.length > 0;
     } catch (error) {
+      input.signal?.throwIfAborted();
       embeddingWarning = error instanceof Error ? error.message : 'Embedding retrieval failed';
     }
   }
@@ -1020,7 +948,6 @@ export async function retrieveGraphRag(input: {
   addRank(lexicalRows, 'lexical');
   addRank(semanticRows, 'semantic');
 
-  const weights = queryWordWeights(database, input.query, gardenSlugs);
   for (const chunk of fused.values()) {
     const matches = conceptMatches(chunk, resolvedSlugs);
     chunk.score += matches.primary * 0.18 + matches.supporting * 0.08;
@@ -1047,38 +974,19 @@ export async function retrieveGraphRag(input: {
       }
     }
     const neighbors = relationNeighbors(directIds, registry, claimsByGarden.get(garden.slug) ?? []);
-    // Build the two-passages-per-concept lookup once. Parsing the entire
-    // multi-Garden corpus again for every graph neighbor made broad searches
-    // exceed the tool timeout even when their lexical results were ready.
-    const neighborChunks = new Map<string, RetrievalChunk[]>();
-    if (neighbors.size > 0) {
-      const rows = database.prepare('SELECT * FROM semantic_chunks WHERE garden_slug = ?')
-        .iterate(garden.slug) as Iterable<ChunkRow>;
-      for (const row of rows) {
-        const matches = [...new Set([...jsonStrings(row.primary_concepts), ...jsonStrings(row.supporting_concepts)])]
-          .filter(slug => neighbors.has(slug) && (neighborChunks.get(slug)?.length ?? 0) < 2);
-        if (!matches.length) continue;
-        const chunk = chunkFromRow(row);
-        for (const slug of matches) {
-          const chunks = neighborChunks.get(slug) ?? [];
-          chunks.push(chunk);
-          neighborChunks.set(slug, chunks);
-        }
-        if (neighborChunks.size === neighbors.size && [...neighborChunks.values()].every(chunks => chunks.length === 2)) break;
-      }
-    }
-    let expanded = 0;
-    for (const [slug, relationPath] of neighbors) {
-      const candidates = neighborChunks.get(slug) ?? [];
-      for (const chunk of candidates) {
-        const current = fused.get(chunk.id) ?? { ...chunk, score: 0.01, relationshipPaths: [] };
-        current.score += chunk.primaryConcepts.includes(slug) ? 0.08 : 0.04;
-        if (!current.relationshipPaths.includes(relationPath)) current.relationshipPaths.push(relationPath);
-        fused.set(chunk.id, current);
-        expanded += 1;
-        if (expanded >= 6) break;
-      }
-      if (expanded >= 6) break;
+    if (!neighbors.size) continue;
+    const graph = { garden: garden.slug, slugs: [...neighbors.keys()] };
+    const passages = database.memory || database.inTransaction
+      ? await readNeighborPassages(database, graph)
+      : (await semanticWorker({ file: database.name, neighbors: graph }, input.signal)).neighbors;
+    if (!passages) throw new Error('Semantic search returned no graph response.');
+    for (const { slug, row } of passages) {
+      const chunk = chunkFromRow(row);
+      const current = fused.get(chunk.id) ?? { ...chunk, score: 0.01, relationshipPaths: [] };
+      current.score += chunk.primaryConcepts.includes(slug) ? 0.08 : 0.04;
+      const relationPath = neighbors.get(slug)!;
+      if (!current.relationshipPaths.includes(relationPath)) current.relationshipPaths.push(relationPath);
+      fused.set(chunk.id, current);
     }
   }
 

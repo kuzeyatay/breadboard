@@ -12,6 +12,7 @@
 // person may have written for their own use alone.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import net from "node:net";
 import { config } from "./client.ts";
 import { ensureImagesBridge } from "./bridge.ts";
@@ -171,6 +172,7 @@ async function start(options: StartOptions): Promise<WardrobeService> {
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", collect);
   child.stderr?.on("data", collect);
+  child.on("error", error => collect(error.message));
   child.on("exit", () => {
     if (runtimeGlobal.__breadboardWardrobeService?.child === child) {
       runtimeGlobal.__breadboardWardrobeService = null;
@@ -179,6 +181,7 @@ async function start(options: StartOptions): Promise<WardrobeService> {
 
   const baseUrl = `http://127.0.0.1:${port}`;
   try {
+    await once(child, "spawn");
     await waitForReady(baseUrl, child, () => log);
     const state: ServiceState = {
       userId: options.userId,

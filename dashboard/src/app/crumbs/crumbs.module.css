@@ -78,16 +78,6 @@
 .more:hover { border-color: var(--line-strong); }
 .timeline .error, .column > .error { margin: 12px 16px; }
 .crumb .error, .crumb .notice { margin: 8px 0 4px; }
-.orgSection { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-.orgSection > h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 600; }
-.orgSection > .hint { margin: 0 0 12px; color: var(--ink-muted); font-size: 13px; }
-
-
-
-.scopes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-.scopes button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; corner-shape: round; background: transparent; color: var(--ink-muted); font-size: 12.5px; font-weight: 500; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
-.scopes button:hover { border-color: var(--line-strong); color: var(--ink); }
-.scopes button[aria-checked="true"] { border-color: var(--botanical); background: var(--botanical); color: var(--paper-raised); }
 
 .avatar { flex-shrink: 0; display: inline-grid; place-items: center; border-radius: 50%; corner-shape: round; object-fit: cover; background: color-mix(in srgb, var(--botanical) 18%, var(--paper-surface)); color: var(--botanical); font-weight: 700; }
 .quiet { display: inline-grid; place-items: center; align-self: center; width: 26px; height: 26px; flex-shrink: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ink-muted); }
@@ -102,14 +92,12 @@
 .emptyState p { max-width: 400px; margin: 0; }
 .emptyState .primary { margin-top: 18px; }
 
-.primary, .secondary, .danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; padding: 8px 16px; border-radius: 999px; corner-shape: round; font-size: 13px; font-weight: 600; white-space: nowrap; transition: background-color .15s ease, border-color .15s ease, transform .12s ease; }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; padding: 8px 16px; border-radius: 999px; corner-shape: round; font-size: 13px; font-weight: 600; white-space: nowrap; transition: background-color .15s ease, border-color .15s ease, transform .12s ease; }
 .primary { border: 1px solid var(--botanical); background: var(--botanical); color: var(--paper-raised); box-shadow: 3px 3px 8px color-mix(in srgb, var(--botanical-hover, var(--botanical)) 30%, transparent), -2px -2px 6px color-mix(in srgb, var(--paper-raised) 50%, transparent), inset 1px 1px 0 color-mix(in srgb, var(--paper-raised) 17%, transparent); }
 .primary:not(:disabled):hover { background: var(--botanical-hover, var(--botanical)); }
 .secondary { border: 1px solid var(--line-strong); background: var(--paper-raised); color: var(--ink); }
 .secondary:not(:disabled):hover { border-color: var(--botanical); }
-.danger { border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); background: transparent; color: var(--danger); }
-.danger:not(:disabled):hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
-:is(.primary, .secondary, .danger):not(:disabled):active { transform: scale(.97); }
+:is(.primary, .secondary):not(:disabled):active { transform: scale(.97); }
 .link { padding: 0; border: 0; background: transparent; color: var(--botanical); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 
 .card, .signIn { border: 1px solid var(--neu-border, var(--line)); border-radius: 16px; background: var(--neu-surface, var(--paper-surface)); box-shadow: var(--neu-raised-shadow); }
@@ -135,8 +123,6 @@
 .options small, .people small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-muted); font-size: 12px; }
 
 .stack { display: flex; flex-direction: column; gap: 14px; }
-.actions { display: flex; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-.orgTitle .secondary { margin-left: auto; padding: 5px 12px; text-decoration: none; }
 a.primary, a.secondary { text-decoration: none; }
 /* Inside Breadboard's settings the account is one card, so its parts are plain rows. */
 .embedded { color: var(--ink); font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -168,17 +154,6 @@ a.primary, a.secondary { text-decoration: none; }
 .people { margin: 12px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .people li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .people li > span:not(.avatar) { flex: 1; min-width: 0; }
-.people em { margin-left: 7px; padding: 1px 7px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, var(--botanical) 14%, transparent); color: var(--botanical); font-size: 11px; font-style: normal; font-weight: 600; }
-.people em[data-tone="waiting"] { background: var(--paper-strong); color: var(--ink-muted); }
-.orgTitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.orgTitle h2 { display: inline-flex; align-items: center; gap: 7px; margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
-.orgTitle h2 svg { color: var(--botanical); }
-.orgTitle span { color: var(--ink-muted); font-size: 13px; }
-.reports { margin: 10px 0; padding: 0; list-style: none; }
-.reports li { padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
-.reports li span { color: var(--ink-muted); }
-.reports li strong { color: var(--ink); }
-.reports p { margin: 3px 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error { margin: 0 0 12px; padding: 9px 13px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-size: 13px; }
 .error button { border: 0; background: transparent; color: inherit; text-decoration: underline; padding: 0; }
 
@@ -187,7 +162,6 @@ a.primary, a.secondary { text-decoration: none; }
   .row { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .page * { transition: none !important; } }
-
 
 .feedSwitch { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-weight: 600; }
 .card .feedSwitch + p { margin: 6px 0 0; }

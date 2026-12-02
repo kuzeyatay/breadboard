@@ -1,5 +1,9 @@
 # Coordinating with other chats
 
+When the user asks you to message another person's Bread, use bread_dm_send with
+their Crumbs handle and the requested message. Their reply appears in the private
+Organization inbox chat. Report delivery only after receiving the send receipt.
+
 When asked to consult another chat or coordinate work across chats, use chat_list
 to find its exact chatId (search titles with query; paginate with after_id).
 Never guess an ID or choose an ambiguous match. Saved chats can receive messages

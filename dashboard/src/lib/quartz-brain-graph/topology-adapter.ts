@@ -119,9 +119,9 @@ export function projectBrainGraphToQuartzTopology(
     .filter((node) => node.kind === "garden" && node.gardenSlug)
     .sort((left, right) => left.label.localeCompare(right.label));
   const gardenIds = new Set(gardenNodes.map((node) => node.id));
-  const gardenSlugs = new Set(gardenNodes.map((node) => node.gardenSlug!));
+  const gardenBySlug = new Map(gardenNodes.map(node => [node.gardenSlug!, node]));
   const folderNodes = graph.nodes.filter(
-    (node) => node.kind === "folder" && node.gardenSlug && gardenSlugs.has(node.gardenSlug),
+    (node) => node.kind === "folder" && node.gardenSlug && gardenBySlug.has(node.gardenSlug),
   );
   const folderIds = new Set(folderNodes.map((node) => node.id));
   const pageNodes = graph.nodes.filter(
@@ -129,10 +129,14 @@ export function projectBrainGraphToQuartzTopology(
       node.kind !== "garden" &&
       node.kind !== "folder" &&
       Boolean(node.gardenSlug) &&
-      gardenSlugs.has(node.gardenSlug!),
+      gardenBySlug.has(node.gardenSlug!),
   );
   const pageIds = new Set(pageNodes.map((node) => node.id));
-  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const pageCountByGarden = new Map<string, number>();
+  for (const page of pageNodes) {
+    const slug = page.gardenSlug!;
+    pageCountByGarden.set(slug, (pageCountByGarden.get(slug) ?? 0) + 1);
+  }
   const hrefByNodeId = new Map<string, string>();
 
   for (const node of [...gardenNodes, ...folderNodes, ...pageNodes]) {
@@ -162,7 +166,6 @@ export function projectBrainGraphToQuartzTopology(
 
   const gardenTones = new Map([...gardenIds].sort().map((id, i) => [id, i % 8]));
   for (const garden of gardenNodes) {
-    const directCount = pageNodes.filter((node) => node.gardenSlug === garden.gardenSlug).length;
     folders.push({
       id: garden.id,
       path: garden.gardenSlug!,
@@ -170,7 +173,7 @@ export function projectBrainGraphToQuartzTopology(
       title: garden.label,
       depth: 1,
       gardenTone: gardenTones.get(garden.id),
-      nodeCount: directCount,
+      nodeCount: pageCountByGarden.get(garden.gardenSlug!) ?? 0,
       summary: summary(garden),
       pageSlug: garden.gardenSlug,
     });
@@ -182,7 +185,7 @@ export function projectBrainGraphToQuartzTopology(
       (finiteNumber(right.metadata?.folderDepth) ?? 0) ||
     left.label.localeCompare(right.label),
   )) {
-    const fallbackGarden = gardenNodes.find((node) => node.gardenSlug === folder.gardenSlug);
+    const fallbackGarden = gardenBySlug.get(folder.gardenSlug!);
     if (!fallbackGarden) continue;
     const parentCandidate = incomingStructural.get(folder.id)?.source;
     const parentId = parentCandidate && (gardenIds.has(parentCandidate) || folderIds.has(parentCandidate))
@@ -205,7 +208,7 @@ export function projectBrainGraphToQuartzTopology(
   }
 
   const nodes: TopologyPayload["nodes"] = pageNodes.map((node) => {
-    const fallbackGarden = gardenNodes.find((garden) => garden.gardenSlug === node.gardenSlug)!;
+    const fallbackGarden = gardenBySlug.get(node.gardenSlug!)!;
     const parentCandidate = incomingStructural.get(node.id)?.source;
     const folderId = parentCandidate && (folderIds.has(parentCandidate) || gardenIds.has(parentCandidate))
       ? parentCandidate

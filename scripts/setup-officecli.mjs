@@ -39,10 +39,10 @@ async function main() {
   const base = `https://github.com/${REPO}/releases/download/${PINNED_VERSION}`;
 
   if (fs.existsSync(targetPath)) {
-    console.log(`OfficeCLI already present at ${targetPath}; verifying...`);
+    console.log(`OfficeCLI already present at ${targetPath}; verifying.`);
   }
 
-  console.log(`Downloading OfficeCLI ${PINNED_VERSION} (${asset})...`);
+  console.log(`Downloading OfficeCLI ${PINNED_VERSION} (${asset}).`);
   const [binary, sums] = await Promise.all([
     download(`${base}/${asset}`),
     download(`${base}/SHA256SUMS`),

@@ -699,7 +699,7 @@
       "estimatedColdStartCommitMb": 1024,
       "softCommitLimitMb": 2048,
       "hardCommitLimitMb": 3072,
-      "maximumConcurrency": 1,
+      "maximumConcurrency": 4,
       "minimumInputBlobs": 0,
       "maximumInputBlobs": 0,
       "workspacePolicy": "private-per-job",

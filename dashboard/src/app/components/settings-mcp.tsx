@@ -106,7 +106,7 @@ export default function SettingsMcp() {
 
   async function saveConnection() {
     setBusy("save");
-    setNotice("Saving MCP server…");
+    setNotice("Saving MCP server.");
     try {
       const body = kind === "remote"
         ? {
@@ -176,7 +176,7 @@ export default function SettingsMcp() {
       : null;
     if (authWindow) authWindow.opener = null;
     setBusy(`${connection.id}:${action}`);
-    setNotice(`${action === "remove" ? "Removing" : "Checking"} MCP server…`);
+    setNotice(`${action === "remove" ? "Removing" : "Checking"} MCP server.`);
     try {
       const response = await fetch(`${MCP_SETTINGS_URL}/${connection.id}`, {
         method: action === "remove" ? "DELETE" : "PATCH",
@@ -272,7 +272,7 @@ export default function SettingsMcp() {
           </>
         )}
         {notice ? <p role="status" className="mt-3 text-xs text-[var(--botanical)]">{notice}</p> : null}
-        <button type="button" disabled={!canSave || busy === "save"} onClick={() => void saveConnection()} className="neu-button-accent mt-4 rounded-xl bg-[var(--botanical)] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40">{busy === "save" ? "Saving…" : "Save MCP server"}</button>
+        <button type="button" disabled={!canSave || busy === "save"} onClick={() => void saveConnection()} className="neu-button-accent mt-4 rounded-xl bg-[var(--botanical)] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-40">{busy === "save" ? "Saving." : "Save MCP server"}</button>
       </div>
     );
   }

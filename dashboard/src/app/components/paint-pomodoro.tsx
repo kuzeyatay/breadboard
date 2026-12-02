@@ -369,7 +369,7 @@ export default function PaintPomodoro() {
             : "A watercolor painting being revealed as you focus"
         }
       />
-      {!artwork ? <div className="pp-boot">Preparing today&apos;s painting…</div> : null}
+      {!artwork ? <div className="pp-boot">Preparing today&apos;s painting.</div> : null}
 
       <aside className={`pp-hud${collapsed ? " is-collapsed" : ""}`}>
         <div className="pp-hud-header">
@@ -431,7 +431,7 @@ export default function PaintPomodoro() {
 
           <div className="pp-clues">
             {clues.length === 0 ? (
-              <p className="pp-clue-empty">Revealing the first clue…</p>
+              <p className="pp-clue-empty">Revealing the first clue.</p>
             ) : (
               clues.map((clue) => {
                 const unlocked = revealFraction >= clue.at;

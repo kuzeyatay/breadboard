@@ -40,6 +40,13 @@ const ADMISSION_RESOURCE_EXHAUSTED_FAILURE_MESSAGE: &str =
     "Runtime resource admission was permanently denied";
 pub const MAX_DISPATCH_CANDIDATES: usize = 32;
 const DOCUMENT_MEMORY_RECHECK_MS: i64 = 15_000;
+// A Garden has one published map and one recovery journal across revisions.
+// Reservations cover admission through confirmed process-tree exit.
+const ACTIVE_TOPOLOGY_GARDENS: &str =
+    "SELECT jobs.garden_id FROM runtime_admission_reservations AS reservations
+     JOIN runtime_jobs AS jobs ON jobs.job_id=reservations.subject_id
+     WHERE reservations.lifecycle_state IN ('pending','resident') AND reservations.subject_kind='job'
+       AND reservations.definition_key='thought-topology-node' AND jobs.garden_id IS NOT NULL";
 pub const JOB_IDEMPOTENCY_CANCELLATION_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const MAX_IDEMPOTENCY_CANCELLATIONS_PER_OWNER: u64 = 128;
 pub const MAX_IDEMPOTENCY_CANCELLATIONS_GLOBAL: u64 = 4_096;
@@ -1544,6 +1551,19 @@ impl JobStore {
             return finish_admission_denial_tx(transaction, &current, denial);
         }
 
+        if current.job_type == "thought-topology" && transaction.query_row(
+            &format!("SELECT ?1 IN ({ACTIVE_TOPOLOGY_GARDENS})"),
+            params![current.garden_id.as_deref().unwrap_or("")], |row| row.get::<_, bool>(0),
+        )? {
+            return finish_admission_denial_tx(transaction, &current, AdmissionDenial {
+                code: "BREADBOARD_RESOURCE_BUSY".into(),
+                resource: "garden_topology_writer".into(),
+                required_headroom_mb: 0,
+                available_headroom_mb: 0,
+                retryable: true,
+                reason: "A Thought Topology build already owns this Garden.".into(),
+            });
+        }
         let sampled_commit = sample_commit()?;
         let reservations = global_admission_snapshot_tx(&transaction)?;
         let active_definition_count = reservations
@@ -1659,16 +1679,17 @@ impl JobStore {
             )));
         }
         let connection = self.connection.lock().expect("job store mutex poisoned");
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare(&format!(
             "SELECT jobs.job_id, jobs.job_type, jobs.worker_kind, jobs.resource_class,
                     jobs.created_at
              FROM runtime_jobs AS jobs INDEXED BY runtime_jobs_queued_fifo_idx
              WHERE jobs.state='queued'
                AND (jobs.stage IS NOT 'waiting-memory' OR jobs.updated_at <= ?2)
+               AND (jobs.job_type <> 'thought-topology' OR jobs.garden_id NOT IN ({ACTIVE_TOPOLOGY_GARDENS}))
              ORDER BY CASE WHEN jobs.user_id IS NOT NULL THEN 0 ELSE 1 END ASC,
                       jobs.created_at ASC, jobs.job_id ASC
              LIMIT ?1",
-        )?;
+        ))?;
         let rows = statement.query_map(params![limit as i64, now - DOCUMENT_MEMORY_RECHECK_MS], |row| {
             Ok(QueuedAdmissionCandidate {
                 job_id: row.get(0)?,
@@ -4129,7 +4150,8 @@ fn finish_admission_denial_tx(
     current: &JobRecord,
     mut denial: AdmissionDenial,
 ) -> Result<JobAdmissionResult, StoreError> {
-    if current.job_type == "document-ingestion"
+    let waits_for_capacity = matches!(current.job_type.as_str(), "document-ingestion" | "thought-topology");
+    if waits_for_capacity
         && matches!(denial.resource.as_str(), "windows_commit" | "windows_commit_critical")
     {
         transaction.execute(
@@ -4138,7 +4160,7 @@ fn finish_admission_denial_tx(
         )?;
         denial.retryable = true;
     }
-    if current.job_type == "document-ingestion" && denial.resource == "worker_concurrency" {
+    if waits_for_capacity && denial.resource == "worker_concurrency" {
         denial.retryable = true;
     }
     if denial.is_runtime_shutdown_gate() || denial.retryable {
@@ -9988,6 +10010,37 @@ mod tests {
                 .unwrap(),
             JobAdmissionResult::Admitted(_)
         ));
+    }
+
+    #[test]
+    fn topology_admits_distinct_gardens_and_waits_for_the_previous_writer() {
+        let (_directory, store) = store();
+        let admission = RegisteredJobAdmission::new(
+            "thought-topology", "thought-topology-node", ResourceClass::DocumentProcessing, 1024, 4,
+        );
+        for (id, garden) in [("job_first", "garden-1"), ("job_next", "garden-1"), ("job_other", "garden-2")] {
+            let mut job = input_for_scope(id, id, owner(1), Some(garden), serde_json::json!({}));
+            job.job_type = "thought-topology".into();
+            job.worker_kind = "thought-topology-node".into();
+            job.resource_class = "document-processing".into();
+            job.request_digest = compute_submission_digest(
+                &job.owner, &job.job_type, job.garden_id.as_deref(), None,
+                &job.canonical_request_payload, &job.input_blobs,
+            ).unwrap();
+            store.submit_raw(&job).unwrap();
+        }
+        admit(&store, "job_first", &admission);
+        let candidates = store.queued_admission_candidates(1).unwrap();
+        assert_eq!(candidates[0].job_id(), "job_other");
+        admit(&store, "job_other", &admission);
+        let result = store.try_admit_job("job_next", &admission, AdmissionPolicy::default(), || {
+            Ok(SystemCommit { total_mb: 0, limit_mb: 64 * 1024 })
+        }).unwrap();
+        assert!(matches!(result, JobAdmissionResult::Denied(denial) if denial.retryable));
+        assert_eq!(active_reservation_count(&store), 2);
+        let identity = claim_and_settle(&store, "job_first", "worker_first");
+        store.worker_exited_without_terminal(&resident_tree_exit(&store, identity)).unwrap();
+        admit(&store, "job_next", &admission);
     }
 
     #[test]

@@ -1,61 +1,36 @@
 "use client";
 
-// The two rail entries that read across rooms instead of inside one.
-//
-// Inbox and Agents replace the transcript rather than opening beside it: both
-// answer a question about every room at once ("what is waiting", "who is
-// seated where"), and a column of cross-room rows next to one room's spine
-// reads as a second, competing transcript.
-
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, AtSign, Bot, Check, CheckCheck, Hash, Inbox, MailPlus, MessageSquareText, MessagesSquare, RefreshCw } from "lucide-react";
+import { ArrowRight, AtSign, Check, CheckCheck, Hash, Inbox, MailPlus, MessageSquareText, MessagesSquare, RefreshCw } from "lucide-react";
 
 import { requestJson } from "../lib/message-state";
 import { cn } from "@/app/buzz/lib/cn";
 import BreadboardLoader from "@/app/components/breadboard-loader";
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { UserAvatar } from "@/app/buzz/ui/UserAvatar";
+import { DirectChatView, DmPicker, dmName } from "./direct-chat";
+import type { DirectChat } from "@/lib/crumbs/direct-messages";
+import type { CrumbsPerson } from "@/lib/crumbs/core";
 import type {
-  BuzzAgentSeat,
   BuzzInboxItem,
   BuzzInvite,
   BuzzMessageHit,
-  BuzzRespondTo,
 } from "../types.ts";
-
-const RESPOND_LABELS: Record<BuzzRespondTo, string> = {
-  always: "Always",
-  mention: "Mentions",
-  never: "Off",
-};
-
-const RESPOND_TITLES: Record<BuzzRespondTo, string> = {
-  always: "Answers every message in this room",
-  mention: "Answers when someone names it by handle",
-  never: "Does not respond, including to mentions",
-};
 
 export interface RailViewData {
   /** Other people's messages across every room, newest first, read and unread. */
   activity: BuzzInboxItem[];
   unread: BuzzMessageHit[];
-  agents: BuzzAgentSeat[];
   invites: BuzzInvite[];
 }
 
-/**
- * One read for both views, refreshed often while either is open and now and
- * then while neither is: an invitation has to reach the Inbox badge without
- * the reader opening the inbox to look for it.
- *
- * They share a request because they share an endpoint: reading them apart lets
- * the two disagree about a room that changed between the calls.
- */
+/** Poll less often from a room to keep the Inbox badge current. */
 export function useRailViews(active: boolean) {
+  const [directChats, setDirectChats] = useState<DirectChat[]>([]);
+  const [dmError, setDmError] = useState<string | null>(null);
   const [data, setData] = useState<RailViewData>({
     activity: [],
     unread: [],
-    agents: [],
     invites: [],
   });
   const [error, setError] = useState<string | null>(null);
@@ -63,11 +38,15 @@ export function useRailViews(active: boolean) {
 
   const load = useCallback(async () => {
     setLoading(true);
+    const direct = requestJson<{ chats: DirectChat[] }>("/api/crumbs?view=dm-chats")
+      .then(data => { setDirectChats(data.chats ?? []); setDmError(null); })
+      .catch(error => setDmError(error instanceof Error ? error.message : "Private chats could not be refreshed."));
     try {
       const next = await requestJson<Partial<RailViewData>>("/api/buzz/inbox");
-      setData({ activity: next.activity ?? [], unread: next.unread ?? [], agents: next.agents ?? [], invites: next.invites ?? [] });
+      setData({ activity: next.activity ?? [], unread: next.unread ?? [], invites: next.invites ?? [] });
       setError(null);
     } catch (error) { setError(error instanceof Error ? error.message : "Inbox could not be refreshed."); } finally {
+      await direct;
       setLoading(false);
     }
   }, []);
@@ -78,34 +57,7 @@ export function useRailViews(active: boolean) {
     return () => clearInterval(timer);
   }, [active, load]);
 
-  return { ...data, loading, error, refresh: load };
-}
-
-function ViewHeader({
-  title,
-  count,
-  loading,
-  onRefresh,
-}: {
-  title: string;
-  count: number;
-  loading: boolean;
-  onRefresh: () => void;
-}) {
-  return (
-    <header className="mx-auto flex h-14 w-full max-w-3xl shrink-0 items-center gap-2 px-2">
-      <h2 className="text-[15px] font-semibold leading-tight">{title}</h2>
-      <span className="text-2xs tabular-nums text-muted-foreground">{count}</span>
-      <button
-        type="button"
-        onClick={onRefresh}
-        aria-label={`Refresh ${title.toLowerCase()}`}
-        className="ml-auto flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        {loading ? <BreadboardLoader className="size-3.5" /> : <RefreshCw className="size-3.5" />}
-      </button>
-    </header>
-  );
+  return { ...data, directChats, dmError, loading, error, refresh: load };
 }
 
 function EmptyState({
@@ -189,6 +141,8 @@ function groupByRoom(activity: BuzzInboxItem[]): InboxRoom[] {
 }
 
 export function InboxView({
+  directChats = [],
+  dmError,
   activity,
   invites,
   loading,
@@ -197,6 +151,8 @@ export function InboxView({
   onRespondToInvite,
   onMarkRead,
 }: {
+  directChats?: DirectChat[];
+  dmError?: string | null;
   /** Other people's and agents' messages across every room, newest first. */
   activity: BuzzInboxItem[];
   invites: BuzzInvite[];
@@ -208,7 +164,9 @@ export function InboxView({
   onMarkRead?: (roomPublicId?: string) => void | Promise<void>;
 }) {
   const [filter, setFilter] = useState<InboxFilter>("all");
-  const unreadCount = activity.filter((item) => item.unread).length;
+  const [picking, setPicking] = useState(false);
+  const [peer, setPeer] = useState<CrumbsPerson | null>(null);
+  const unreadCount = activity.filter((item) => item.unread).length + directChats.reduce((n, chat) => n + chat.unread, 0);
   const mentionCount = activity.filter((item) => item.unread && item.mentionsYou).length;
   const counts: Record<InboxFilter, number> = { all: activity.length, unread: unreadCount, mentions: mentionCount };
 
@@ -216,7 +174,9 @@ export function InboxView({
     filter === "unread" ? item.unread : filter === "mentions" ? item.mentionsYou : true,
   );
   const rooms = groupByRoom(shown);
-  const nothingAtAll = activity.length === 0 && invites.length === 0;
+  const nothingAtAll = activity.length === 0 && invites.length === 0 && directChats.length === 0;
+  const chats = directChats.filter(chat => filter === "all" || (filter === "unread" && chat.unread > 0));
+  if (peer) return <DirectChatView key={peer.did} person={peer} onBack={() => { setPeer(null); onRefresh(); }} onChanged={onRefresh} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="organization-inbox">
@@ -244,6 +204,10 @@ export function InboxView({
               Mark all read
             </button>
           ) : null}
+          <button type="button" aria-label="New DM" title="New direct message" onClick={() => setPicking(true)}
+            className="flex h-8 items-center gap-1.5 rounded-full border border-border/60 px-3 text-xs font-medium hover:bg-muted">
+            <MailPlus className="size-3.5" /> DM
+          </button>
           <button
             type="button"
             onClick={onRefresh}
@@ -255,6 +219,9 @@ export function InboxView({
           </button>
         </div>
       </header>
+
+      {picking && <DmPicker onClose={() => setPicking(false)} onPick={person => { setPicking(false); setPeer(person); }} />}
+      {dmError && <p role="alert" className="mx-auto w-full max-w-3xl px-5 py-2 text-sm">Private chats: {dmError} <button className="underline" onClick={onRefresh}>Retry</button></p>}
 
       {nothingAtAll ? (
         loading ? null : (
@@ -280,7 +247,7 @@ export function InboxView({
               </section>
             ) : null}
 
-            {activity.length > 0 ? (
+            {activity.length > 0 || directChats.length > 0 ? (
               <div role="tablist" aria-label="Show" className="flex items-center gap-1 pt-1">
                 {INBOX_FILTERS.map((option) => (
                   <button
@@ -305,11 +272,20 @@ export function InboxView({
               </div>
             ) : null}
 
+            {chats.length > 0 && <section aria-label="Direct messages" className="flex flex-col gap-1">
+              <SectionLabel>Direct messages</SectionLabel>
+              {chats.map(chat => <button key={chat.peer.did} onClick={() => setPeer(chat.peer)} className="flex items-center gap-3 rounded-xl border border-border/60 p-3 text-left hover:bg-muted">
+                <UserAvatar displayName={dmName(chat.peer)} avatarUrl={chat.peer.avatar} size="sm" />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{dmName(chat.peer)}</span>
+                {chat.unread > 0 && <span className="text-xs">{chat.unread} unread</span>}
+                <time dateTime={chat.latest} className="text-xs text-muted-foreground">{inboxTime(chat.latest)}</time>
+              </button>)}
+            </section>}
             {rooms.map((room) => (
               <RoomCard key={room.key} room={room} onOpen={onOpen} onMarkRead={onMarkRead} />
             ))}
 
-            {activity.length > 0 && rooms.length === 0 ? (
+            {(activity.length > 0 || directChats.length > 0) && rooms.length === 0 && chats.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-border/60 px-4 py-8 text-center text-xs text-muted-foreground">
                 {filter === "mentions" ? "Nobody has mentioned you lately." : "Nothing unread. You are caught up."}
               </p>
@@ -508,116 +484,6 @@ function InviteRow({
           Accept
         </button>
       </span>
-    </div>
-  );
-}
-
-export function AgentsView({
-  agents,
-  loading,
-  onRefresh,
-  onOpenRoom,
-  onRespondToChange,
-}: {
-  agents: BuzzAgentSeat[];
-  loading: boolean;
-  onRefresh: () => void;
-  onOpenRoom: (publicId: string, organizationId: number) => void;
-  onRespondToChange: (
-    seat: BuzzAgentSeat,
-    respondTo: BuzzRespondTo,
-  ) => void | Promise<void>;
-}) {
-  // Grouped by agent rather than by room: the question this view answers is
-  // "where does this specialist speak, and how loudly", and one persona seated
-  // in five rooms is one line of thinking, not five.
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const byHandle = new Map<string, BuzzAgentSeat[]>();
-  for (const seat of agents) {
-    const list = byHandle.get(seat.member.handle) ?? [];
-    list.push(seat);
-    byHandle.set(seat.member.handle, list);
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ViewHeader
-        title="Agents"
-        count={byHandle.size}
-        loading={loading}
-        onRefresh={onRefresh}
-      />
-      {error ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{error}</p> : null}
-      {agents.length === 0 ? (
-        <EmptyState
-          icon={Bot}
-          title="No agents seated yet"
-          body="Open a room, add a specialist from the members panel, and it will appear here with every room it sits in."
-        />
-      ) : (
-        <div className="buzz-content-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
-          <div className="mx-auto w-full max-w-3xl">
-          {[...byHandle.entries()].map(([handle, seats]) => (
-            <div key={handle} className="mb-2 rounded-xl px-2 py-2 hover:bg-muted/40">
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold">
-                    {seats[0].member.displayName}
-                  </span>
-                  <span className="block truncate text-3xs text-muted-foreground">
-                    @{handle}, {seats.length}{" "}
-                    {seats.length === 1 ? "room" : "rooms"}
-                  </span>
-                </span>
-              </div>
-
-              <div className="mt-1.5 flex flex-col gap-1 pl-9">
-                {seats.map((seat) => (
-                  <div
-                    key={`${seat.roomPublicId}-${seat.member.id}`}
-                    className="flex flex-wrap items-center gap-1.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenRoom(seat.roomPublicId, seat.organizationId)
-                      }
-                      className="flex items-center gap-1 rounded-md px-1 py-0.5 text-2xs font-medium text-primary transition-colors hover:bg-primary/10"
-                    >
-                      <Hash className="size-3" />
-                      {seat.roomSlug}
-                    </button>
-                    <span className="flex flex-wrap gap-1">
-                      {(Object.keys(RESPOND_LABELS) as BuzzRespondTo[]).map(
-                        (option) => (
-                          <button
-                            key={option}
-                            type="button"
-                            disabled={busy || !seat.canManage}
-                            aria-pressed={seat.member.respondTo === option}
-                            onClick={async () => { setBusy(true); setError(null); try { await onRespondToChange(seat, option); } catch (error) { setError(error instanceof Error ? error.message : "The response setting could not be saved."); } finally { setBusy(false); } }}
-                            title={RESPOND_TITLES[option]}
-                            className={cn(
-                              "rounded-full border px-1.5 py-0.5 text-xs transition-colors",
-                              seat.member.respondTo === option
-                                ? "border-primary/60 bg-primary/15 text-foreground"
-                                : "border-border/50 text-muted-foreground hover:bg-muted",
-                            )}
-                          >
-                            {RESPOND_LABELS[option]}
-                          </button>
-                        ),
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -759,6 +759,6 @@ Example 3 (Array Input):
     }
 }
 `,
-  placeholder: 'Describe the JSON schema structure you need...',
+  placeholder: 'Describe the JSON schema structure you need.',
   generationType: 'json-schema' as const,
 }

@@ -433,12 +433,12 @@ function setCreateFolderDialogPending(
   const action = dialog.action
   dialog.submit.textContent = pending
     ? waiting
-      ? "Waiting..."
+      ? "Waiting."
       : action === "copy"
-        ? "Copying..."
+        ? "Copying."
         : action === "rename"
-          ? "Renaming..."
-          : "Creating..."
+          ? "Renaming."
+          : "Creating."
     : action === "copy"
       ? "Copy folder"
       : action === "rename"
@@ -698,7 +698,7 @@ function bindCreateFolderResultListener() {
         ? Math.min(10_000, Math.max(1_000, Number(data.retryAfterMs)))
         : 2_000
       setCreateFolderDialogPending(dialog, true, true)
-      setCreateFolderDialogError(dialog, "Waiting for the current garden update to finish…", true)
+      setCreateFolderDialogError(dialog, "Waiting for the current garden update to finish.", true)
       if (dialog.retryTimer !== null) window.clearTimeout(dialog.retryTimer)
       dialog.retryTimer = window.setTimeout(() => {
         const current = createFolderDialog

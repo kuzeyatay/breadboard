@@ -692,7 +692,7 @@ export function analysisStatus(payload: TopologyPayload): AnalysisStatus {
   if (payload.build.state === "building" && payload.nodes.length === 0) {
     return {
       mode: "building",
-      notice: "Preparing Thought Topology…",
+      notice: "Preparing Thought Topology.",
       detail: "The first analysis of this Garden is still running.",
     }
   }

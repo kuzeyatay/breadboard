@@ -212,7 +212,7 @@ test('adding someone by handle suggests Crumbs accounts, and the account a typed
   for (let i = 0; i < 100 && !(await handles('dor')).length; i++) await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(await crumbs.typeahead('@Dor'), [{ did: D, handle: 'dora.test', displayName: 'dora', avatar: 'https://cdn.test/dora.test.jpg' }]);
   assert.deepEqual(await handles('ev'), [], 'never opened Crumbs');
-  assert.deepEqual(await handles('eve.test'), ['eve.test'], 'a whole handle still finds its account');
+  assert.deepEqual(await handles('eve.test'), [], 'only Crumbs accounts, even by a whole handle');
   assert.deepEqual(await handles('ev', 'network'), ['eve.test'], 'signing in suggests any account');
 });
 

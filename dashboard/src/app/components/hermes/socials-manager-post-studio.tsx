@@ -419,8 +419,8 @@ export default function SocialsManagerPostStudio({
             {busy === "generating" || busy === "rendering" ? (
               <div className="flex h-48 items-center justify-center border-t border-[var(--line)] bg-[var(--paper-strong)] text-xs text-[var(--ink-muted)]">
                 {busy === "rendering"
-                  ? "Rendering an image on this machine…"
-                  : "Drawing an image for this post…"}
+                  ? "Rendering an image on this machine."
+                  : "Drawing an image for this post."}
               </div>
             ) : image.previewUrl ? (
               // eslint-disable-next-line @next/next/no-img-element -- auth-scoped artifact preview, not a next/image source
@@ -565,7 +565,7 @@ export default function SocialsManagerPostStudio({
 
                     {library.status === "loading" ? (
                       <p className="text-xs text-[var(--ink-muted)]">
-                        Looking through your images…
+                        Looking through your images.
                       </p>
                     ) : library.status === "error" ? (
                       <p role="alert" className="text-xs text-[var(--danger)]">
@@ -640,7 +640,7 @@ export default function SocialsManagerPostStudio({
                       disabled={Boolean(busy) || !prompt.trim() || !canCreateImages}
                       onClick={() => void generate()}
                     >
-                      {busy === "generating" ? "Drawing…" : "Generate image"}
+                      {busy === "generating" ? "Drawing." : "Generate image"}
                     </button>
                     <button
                       type="button"
@@ -682,7 +682,7 @@ export default function SocialsManagerPostStudio({
                       disabled={Boolean(busy) || !file || !canCreateImages}
                       onClick={() => void upload()}
                     >
-                      {busy === "uploading" ? "Adding…" : "Add this image"}
+                      {busy === "uploading" ? "Adding." : "Add this image"}
                     </button>
                   </>
                 ) : null}
@@ -760,7 +760,7 @@ export default function SocialsManagerPostStudio({
         <span className="ml-auto flex items-center gap-2">
           <span className="text-xs text-[var(--ink-muted)]">
             {busy === "saving"
-              ? "Saving…"
+              ? "Saving."
               : dirty
                 ? "Unsaved changes"
                 : "Everything is saved"}

@@ -70,7 +70,7 @@ export default function ReviewSettingsFields({
           className={`${control} mt-2 w-full disabled:opacity-50`}
         >
           {review.seeding
-            ? "Reading pages and writing questions…"
+            ? "Reading pages and writing questions."
             : data.garden.cardCount === 0
               ? "Build cards from this garden"
               : "Refresh cards from this garden"}

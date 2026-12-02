@@ -77,7 +77,13 @@ function fakeWindow(url: string) {
       files.push(file);
     },
   });
+  Object.assign(webContents, { loadURL: window.loadURL, loadFile: window.loadFile });
   return window;
+}
+
+function registerFakePages(manager: WindowManager, ...windows: ReturnType<typeof fakeWindow>[]) {
+  const tabs = manager.tabs as unknown as { windowFor(contents: unknown): unknown };
+  tabs.windowFor = contents => windows.find(window => window.webContents === contents) ?? null;
 }
 
 /** Let queued promise callbacks run while the clock is mocked. */
@@ -277,7 +283,67 @@ test("a renderer disposed during a dashboard restart cannot crash the desktop", 
   assert.doesNotThrow(() => manager.sendToRenderer("breadboard:startup-state", { phase: "ready" }));
 });
 
-test("a failed dashboard navigation reloads the last owned URL", { skip: "the fake windows predate the TabManager host model: recovery now ignores a window that attach() never registered" }, async () => {
+test("a renderer disposed during page lookup cannot interrupt a state notification", () => {
+  const messages: string[] = [];
+  const manager = Object.assign(Object.create(WindowManager.prototype), {
+    mainWindow: { isDestroyed: () => false },
+    page() { throw new Error("Object has been destroyed"); },
+    log(message: string) { messages.push(message); },
+  });
+  manager.sendToRenderer("breadboard:startup-state", {});
+  assert.match(messages.join("\n"), /Object has been destroyed/);
+});
+
+test("a startup window can close or navigate elsewhere while its page loads", async () => {
+  let closed = false;
+  const window = {
+    isDestroyed: () => closed,
+    isVisible() { assert.fail("queried a closed or superseded window"); },
+  };
+  const contents = {
+    isDestroyed: () => closed,
+    async loadFile() { closed = true; },
+  };
+  const manager = Object.assign(Object.create(WindowManager.prototype), {
+    tabs: { setNotificationsVisible() {} },
+    createMainWindow: () => window,
+    discardDashboardPreload() {},
+    page: () => contents,
+    options: { startupHtmlPath: "startup.html" },
+  });
+  await manager.showStartupScreen();
+  closed = false;
+  contents.loadFile = async () => { throw Object.assign(new Error("superseded"), { errno: -3 }); };
+  await manager.showStartupScreen();
+  contents.loadFile = async () => { throw new Error("missing startup.html"); };
+  await assert.rejects(manager.showStartupScreen(), /missing startup.html/);
+});
+
+test("showing the recovery screen cancels a previous dashboard waiting for welcome", async () => {
+  const original = "http://127.0.0.1:43121/";
+  const loads: string[] = [];
+  let release!: () => void;
+  const welcome = new Promise<void>(resolve => { release = resolve; });
+  const window = fakeWindow("file:///startup.html");
+  Object.assign(window.webContents, { async loadURL(url: string) { loads.push(url); } });
+  const manager = Object.assign(Object.create(WindowManager.prototype), {
+    tabs: { setNotificationsVisible() {}, prepareStartupWindow() {} },
+    options: { minimumStartupVisibleMs: 0, startupHtmlPath: "startup.html" },
+    mainWindow: window, startupShownAt: Date.now(),
+    createMainWindow: () => window, page: () => window.webContents,
+    discardDashboardPreload() {}, installLocalPageRecovery() {}, restoreTabSession() {},
+    beginDashboardPreload: () => ({ settled: Promise.resolve("failed") }),
+    waitForStartupContinue: () => welcome,
+  });
+  const first = manager.showDashboard(original);
+  await manager.showStartupScreen();
+  release();
+  await first;
+  assert.deepEqual(loads, [], "the retired request navigated back to an old dashboard");
+  assert.ok(manager.startupShownAt);
+});
+
+test("a failed dashboard navigation reloads the last owned URL", async () => {
   const target = "http://127.0.0.1:3000/dashboard";
   const manager = new WindowManager({
     browserExtensionsConfigDir: fixtureConfigDir,
@@ -285,25 +351,15 @@ test("a failed dashboard navigation reloads the last owned URL", { skip: "the fa
     startupHtmlPath: "C:\\app\\startup\\index.html",
     preloadPath: "C:\\app\\preload.js",
   });
-  const webContents = new EventEmitter() as EventEmitter & {
-    getURL: () => string;
-  };
-  webContents.getURL = () => "chrome-error://chromewebdata/";
-  const loaded: string[] = [];
-  const window = Object.assign(new EventEmitter(), {
-    webContents,
-    isDestroyed: () => false,
-    loadURL: async (url: string) => {
-      loaded.push(url);
-    },
-  });
+  const window = fakeWindow("chrome-error://chromewebdata/");
+  registerFakePages(manager, window);
 
   (
     manager as unknown as {
       installLocalPageRecovery: (window: unknown, url: string) => void;
     }
   ).installLocalPageRecovery(window, target);
-  webContents.emit(
+  window.webContents.emit(
     "did-fail-load",
     {},
     -102,
@@ -313,11 +369,11 @@ test("a failed dashboard navigation reloads the last owned URL", { skip: "the fa
   );
   await new Promise((resolve) => setTimeout(resolve, 320));
 
-  assert.deepEqual(loaded, [target]);
+  assert.deepEqual(window.loaded, [target]);
   window.emit("closed");
 });
 
-test("a navigation that answers nothing is abandoned instead of ending the retry loop", { skip: "the fake windows predate the TabManager host model: recovery now ignores a window that attach() never registered" }, async () => {
+test("a navigation that answers nothing is abandoned instead of ending the retry loop", async () => {
   const target = "http://127.0.0.1:3000/dashboard";
   const manager = new WindowManager({
     browserExtensionsConfigDir: fixtureConfigDir,
@@ -326,6 +382,7 @@ test("a navigation that answers nothing is abandoned instead of ending the retry
     preloadPath: "C:\\app\\preload.js",
   });
   const window = fakeWindow("chrome-error://chromewebdata/");
+  registerFakePages(manager, window);
 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
@@ -359,7 +416,7 @@ test("a navigation that answers nothing is abandoned instead of ending the retry
   }
 });
 
-test("a reconnecting window keeps asking after a load finishes on an error page", { skip: "the fake windows predate the TabManager host model: recovery now ignores a window that attach() never registered" }, async () => {
+test("a reconnecting window keeps asking after a load finishes on an error page", async () => {
   const target = "http://127.0.0.1:3000/dashboard";
   const manager = new WindowManager({
     browserExtensionsConfigDir: fixtureConfigDir,
@@ -370,6 +427,7 @@ test("a reconnecting window keeps asking after a load finishes on an error page"
   });
   const failed = fakeWindow(target);
   const replacement = fakeWindow("chrome-error://chromewebdata/");
+  registerFakePages(manager, failed, replacement);
   const internals = manager as unknown as {
     mainWindow: unknown;
     buildWindow: () => unknown;
@@ -411,6 +469,88 @@ test("a reconnecting window keeps asking after a load finishes on an error page"
     failed.emit("closed");
     replacement.emit("closed");
   }
+});
+
+test("closing the offscreen reconnect window retries only while its original page owns recovery", async t => {
+  const target = "http://127.0.0.1:3000/dashboard";
+  const manager = new WindowManager({
+    browserExtensionsConfigDir: fixtureConfigDir,
+    allowed: { origins: new Set([new URL(target).origin]) },
+    startupHtmlPath: "startup.html", preloadPath: "preload.js",
+  });
+  const failed = fakeWindow(target);
+  const replacements: ReturnType<typeof fakeWindow>[] = [];
+  const internals = Object.assign(manager as unknown as {
+    installLocalPageRecovery(window: unknown, url: string): void;
+  }, {
+    mainWindow: failed,
+    parkOffscreen() {},
+    buildWindow() {
+      const window = fakeWindow("about:blank");
+      replacements.push(window);
+      registerFakePages(manager, failed, ...replacements);
+      return window;
+    },
+  });
+  registerFakePages(manager, failed);
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.after(() => failed.emit("closed"));
+  internals.installLocalPageRecovery(failed, target);
+  failed.webContents.emit("did-fail-load", {}, -102, "Connection refused", target, true);
+  assert.equal(replacements.length, 1);
+  const first = replacements[0]!;
+  first.isDestroyed = () => true;
+  first.emit("closed");
+  assert.equal(replacements.length, 1, "do not create a window inside native teardown");
+  t.mock.timers.tick(LOCAL_PAGE_RECOVERY_DELAYS_MS.at(-1)!);
+  assert.equal(replacements.length, 2, "the visible reconnect screen lost its replacement");
+  const second = replacements[1]!;
+  second.isDestroyed = () => true;
+  second.emit("closed");
+  failed.emit("closed");
+  t.mock.timers.tick(LOCAL_PAGE_RECOVERY_DELAYS_MS.at(-1)!);
+  assert.equal(replacements.length, 2, "closing the real window must end recovery");
+});
+
+test("reconnect retries a native window setup failure and preserves tab listeners after handoff", async t => {
+  const target = "http://127.0.0.1:3000/dashboard";
+  const manager = new WindowManager({
+    browserExtensionsConfigDir: fixtureConfigDir,
+    allowed: { origins: new Set([new URL(target).origin]) },
+    startupHtmlPath: "startup.html", preloadPath: "preload.js",
+  });
+  const failed = Object.assign(fakeWindow(target), {
+    isFullScreen: () => false, isMaximized: () => false, getBounds: () => ({}),
+  });
+  let destroyed = 0;
+  const unusable = Object.assign(fakeWindow(target), { destroy() { destroyed++; } });
+  const recovered = Object.assign(fakeWindow(target), { setBounds() {} });
+  const tabListener = () => {};
+  recovered.webContents.on("did-finish-load", tabListener);
+  recovered.webContents.on("did-fail-load", tabListener);
+  registerFakePages(manager, failed, unusable, recovered);
+  let builds = 0;
+  const internals = Object.assign(manager as unknown as {
+    installLocalPageRecovery(window: unknown, url: string): void;
+  }, {
+    mainWindow: failed,
+    buildWindow() { return ++builds === 1 ? unusable : recovered; },
+    parkOffscreen(window: unknown) { if (window === unusable) throw new Error("unavailable native window"); },
+    prepareWindowReveal() {}, unparkWindow() {}, async waitForFirstPaint() {},
+  });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.after(() => { failed.emit("closed"); recovered.emit("closed"); });
+  internals.installLocalPageRecovery(failed, target);
+  failed.webContents.emit("did-fail-load", {}, -102, "Connection refused", target, true);
+  assert.equal(destroyed, 1);
+  assert.equal(builds, 1);
+  t.mock.timers.tick(LOCAL_PAGE_RECOVERY_DELAYS_MS.at(-1)!);
+  assert.equal(builds, 2);
+  recovered.webContents.emit("did-finish-load");
+  await flush();
+  assert.equal(internals.mainWindow, recovered);
+  assert.ok(recovered.webContents.listeners("did-finish-load").includes(tabListener));
+  assert.ok(recovered.webContents.listeners("did-fail-load").includes(tabListener));
 });
 
 test("the first-paint probe cannot outlast a wedged renderer", async () => {
@@ -663,7 +803,7 @@ test("a full-screen surface takes the window chrome with it", () => {
   assert.equal(isWindowSurface(undefined), false);
 });
 
-test("a popped-out window waits in the loading scene rather than in a flat sheet", { skip: "the fake windows predate the TabManager host model: recovery now ignores a window that attach() never registered" }, async () => {
+test("a popped-out window waits in the loading scene rather than in a flat sheet", async () => {
   // Opening a local page can take seconds the first time it is asked for, and
   // there is no document in that gap for a route's own loading state to live
   // in — which is how a click used to land on a window painted one flat colour.

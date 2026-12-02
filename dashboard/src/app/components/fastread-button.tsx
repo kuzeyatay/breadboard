@@ -110,7 +110,7 @@ export default function FastReadButton({ clusterSlug, initialNote }: Props) {
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M13 4 6 13h5l-1 7 7-9h-5z" />
         </svg>
-        {loading ? 'Opening...' : 'Fast-read'}
+        {loading ? 'Opening.' : 'Fast-read'}
       </button>
 
       {error && (

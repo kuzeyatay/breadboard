@@ -1,4 +1,5 @@
 import { systemPromptText } from "../system-prompts/service.ts";
+import { commandWriteTargets } from "../agent-edits/command-edits.ts";
 import { randomUUID } from "node:crypto";
 import { apiAnythingCodexConfig } from "../api-anything/agents.ts";
 import {
@@ -334,7 +335,7 @@ function fileChangeSummary(item: Record<string, unknown>): string {
     .join("\n");
 }
 
-function ingestCodexEvent(run: RunState, value: Record<string, unknown>): void {
+export function ingestCodexEvent(run: RunState, value: Record<string, unknown>): void {
   if (value.type === "error") {
     run.runtimeError = text(value.message, 2_000) || "Codex reported an error.";
     emit(run, "runtime.error", { error: run.runtimeError });
@@ -409,7 +410,10 @@ function ingestCodexEvent(run: RunState, value: Record<string, unknown>): void {
   // the summary.
   demotePendingMessage(run);
   run.toolCount += 1;
-  emit(run, "tool.completed", { tool, title, summary, status });
+  const reviewPaths = kind === "file_change" && item.status !== "failed" && Array.isArray(item.changes)
+    ? item.changes.map(change => record(change).path).filter((value): value is string => typeof value === "string")
+    : kind === "command_execution" ? commandWriteTargets(text(item.command, 8_000)) : [];
+  emit(run, "tool.completed", { tool, title, summary, status, ...(reviewPaths.length ? { reviewPaths } : {}) });
 }
 
 /**

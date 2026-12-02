@@ -157,7 +157,7 @@ async function describeSourceVisuals(input: VisualEnrichmentInput) {
           preview = await sharp(bytes, { limitInputPixels: 40_000_000 }).rotate()
             .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer();
         } catch { result.pending++; continue; }
-        input.onProgress?.(`Describing source visuals (${result.described + result.existing + 1}/${result.total})…`);
+        input.onProgress?.(`Describing source visuals (${result.described + result.existing + 1}/${result.total}).`);
         let description: ImageDescription | null;
         try {
           description = parseVisualDescription(await describe({ dataUrl: `data:image/jpeg;base64,${preview.toString("base64")}`,

@@ -70,3 +70,32 @@ export function ensureThoughtTopologySchema(db: Database.Database): void {
     );
   `);
 }
+
+/** Track chat-map inputs on write so opening a map never scans transcript bodies. */
+export function ensureTopologyChatRevisions(db: Database.Database): void {
+  // All six triggers and the revision column are installed atomically.
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='topology_revision_thought_topology_chat_turn_vectors_DELETE'").get()) return;
+  db.transaction(() => {
+    const columns = db.pragma("table_info(chat_sessions)") as Array<{ name: string }>;
+    if (!columns.some(column => column.name === "topology_revision")) {
+      db.exec("ALTER TABLE chat_sessions ADD COLUMN topology_revision INTEGER NOT NULL DEFAULT 0");
+    }
+    for (const [table, updates, scope] of [
+      ["conversation_messages", "id, conversation_id, role, content, order_index, created_at, client_message_id", "conversation_id"],
+      ["thought_topology_chat_turn_vectors", "message_id, text_hash, model, vector", "message_id"],
+    ]) {
+      for (const event of ["INSERT", "UPDATE", "DELETE"]) {
+        const rows = event === "UPDATE" ? ["OLD", "NEW"] : [event === "INSERT" ? "NEW" : "OLD"];
+        const ids = rows.map(row => `${row}.${scope}`).join(", ");
+        const conversations = table === "conversation_messages" ? ids :
+          `SELECT conversation_id FROM conversation_messages WHERE id IN (${ids})`;
+        db.exec(`CREATE TRIGGER IF NOT EXISTS topology_revision_${table}_${event}
+          AFTER ${event === "UPDATE" ? "UPDATE OF " + updates : event} ON ${table}
+          BEGIN
+            UPDATE chat_sessions SET topology_revision = topology_revision + 1
+            WHERE conversation_id IN (${conversations});
+          END`);
+      }
+    }
+  }).immediate();
+}

@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   hasLiveGardenUploadRequest,
-  resumeQueuedGardenUploads,
-  settleRestoredGardenUpload,
+  pauseSavedGardenUpload,
+  releaseSavedGardenUpload,
+  restoreQueuedGardenUploads,
+  resumeInterruptedGardenUpload,
 } from "@/lib/garden-upload-store";
 import {
   cancelPendingRuntimeIngest,
+  forgetRuntimeIngestRecovery,
   recoverRuntimeIngest,
   runtimeIngestRecoveries,
   runtimeIngestRecoveryRecord,
@@ -21,6 +24,8 @@ export interface RestoredGardenUpload {
   filename: string;
   step: string;
   error: string | null;
+  resume?: () => void;
+  discard?: () => void;
 }
 
 interface RecoveryCallbacks {
@@ -51,6 +56,18 @@ export function useGardenRestoredUploads(clusterSlug: string, callbacks: Recover
     };
 
     const MAX_RECONNECTS = 10;
+    const pausedActions = (requestId: string) => ({
+      resume: async () => {
+        if (controller.signal.aborted) return;
+        await resumeInterruptedGardenUpload(clusterSlug, requestId);
+        update(requestId, null);
+      },
+      discard: async () => {
+        if (controller.signal.aborted) return;
+        await releaseSavedGardenUpload(clusterSlug, requestId);
+        update(requestId, null);
+      },
+    });
     const follow = async (stored: RuntimeIngestRecoveryRecord, reconnects = 0) => {
       try {
         let record = runtimeIngestRecoveryRecord(stored.requestId) ?? stored;
@@ -58,6 +75,7 @@ export function useGardenRestoredUploads(clusterSlug: string, callbacks: Recover
           await cancelPendingRuntimeIngest(record.requestId, { signal: controller.signal });
           const current = runtimeIngestRecoveryRecord(record.requestId);
           if (!current) {
+            await releaseSavedGardenUpload(clusterSlug, record.requestId);
             update(record.requestId, null);
             if (!controller.signal.aborted) callbacksRef.current.onSettled();
             return;
@@ -70,22 +88,24 @@ export function useGardenRestoredUploads(clusterSlug: string, callbacks: Recover
             jobId: runtimeIngestRecoveryRecord(record.requestId)?.jobId ?? record.jobId,
             ...(event.type === "progress" && typeof event.step === "string" ? { step: event.step, error: null } : {}),
           });
-          callbacksRef.current.onEvent(record, event);
+          if (event.type !== "error") callbacksRef.current.onEvent(record, event);
         }, { signal: controller.signal });
         if (controller.signal.aborted) return;
         const terminal = outcome?.terminalEvent;
-        // The app closed under this upload: the Runtime never got it, or
-        // abandoned the job on restart. Upload the kept copy again rather
-        // than leave a dead row asking the person to find the file.
-        const interrupted = !terminal || (
-          terminal.type === "error" && terminal.canceled !== true && !terminal.recoveryId &&
-          (outcome?.initialState === "uncertain" || outcome?.initialState === "interrupted"));
-        if (await settleRestoredGardenUpload(record.requestId, interrupted)) {
-          update(record.requestId, null);
+        const stopped = terminal?.interrupted === true ||
+          outcome?.initialState === "uncertain" || outcome?.initialState === "interrupted";
+        const interrupted = !record.cancelRequested && (!terminal ||
+          (terminal.type === "error" && !terminal.canceled && !terminal.recoveryId && stopped));
+        if (interrupted && await pauseSavedGardenUpload(clusterSlug, record.requestId)) {
+          if (controller.signal.aborted) return;
+          forgetRuntimeIngestRecovery(record.requestId);
+          update(record.requestId, { error: null, ...pausedActions(record.requestId) });
           callbacksRef.current.onSettled();
           return;
         }
+        await releaseSavedGardenUpload(clusterSlug, record.requestId);
         if (controller.signal.aborted) return;
+        if (terminal?.type === "error" && !terminal.recoveryId) callbacksRef.current.onEvent(record, terminal);
         if (!terminal) {
           update(record.requestId, { error: "Upload interrupted before it was received. Upload the file again." });
         } else if (terminal.type === "error" && terminal.canceled !== true && !terminal.recoveryId) {
@@ -96,19 +116,13 @@ export function useGardenRestoredUploads(clusterSlug: string, callbacks: Recover
         callbacksRef.current.onSettled();
       } catch {
         if (controller.signal.aborted) return;
-        // An unavailable status endpoint must not make a running file
-        // disappear, but a job that stays unreachable must not spin forever:
-        // upload the kept copy again, or say what happened.
+        // Keep the saved input and identity while the runtime is unreachable.
         if (reconnects >= MAX_RECONNECTS) {
-          if (await settleRestoredGardenUpload(stored.requestId, true)) {
-            update(stored.requestId, null);
-          } else {
-            update(stored.requestId, { error: "Lost track of this upload. If it is not in Documents, upload the file again." });
-          }
+          update(stored.requestId, { error: "Upload status is unavailable. Reopen this garden to reconnect." });
           if (!controller.signal.aborted) callbacksRef.current.onSettled();
           return;
         }
-        update(stored.requestId, { step: "Reconnecting to upload…" });
+        update(stored.requestId, { step: "Reconnecting to upload." });
         const timer = setTimeout(() => {
           timers.delete(timer);
           void follow(stored, reconnects + 1);
@@ -118,17 +132,21 @@ export function useGardenRestoredUploads(clusterSlug: string, callbacks: Recover
     };
     // Browser-only metadata is restored after hydration. Fence the deferred
     // restore as well as stream callbacks when the garden changes or unmounts.
-    queueMicrotask(() => {
+    queueMicrotask(async () => {
+      if (controller.signal.aborted) return;
+      const saved = await restoreQueuedGardenUploads(clusterSlug);
       if (controller.signal.aborted) return;
       const records = runtimeIngestRecoveries(clusterSlug).filter(stored =>
         !hasLiveGardenUploadRequest(stored.requestId));
-      const uploads = records.filter(record => record.purpose === "documents")
+      const uploads: RestoredGardenUpload[] = records.filter(record => record.purpose === "documents")
         .map(record => ({ requestId: record.requestId, jobId: record.jobId,
-          filename: record.filename, step: record.cancelRequested ? "Cancelling upload…" : "", error: null }));
+          filename: record.filename, step: record.cancelRequested ? "Cancelling upload." : "", error: null }));
+      for (const { requestId, filename } of saved) {
+        uploads.push({ requestId, filename, jobId: null, step: "", error: null, ...pausedActions(requestId) });
+      }
       setSnapshot({ garden: clusterSlug, uploads });
       if (uploads.length > 0) callbacksRef.current.onRestored?.();
       for (const record of records) void follow(record);
-      void resumeQueuedGardenUploads(clusterSlug);
     });
     return () => {
       controller.abort();

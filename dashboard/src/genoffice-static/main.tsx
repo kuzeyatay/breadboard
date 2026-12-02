@@ -3,6 +3,7 @@ import { htmlLang } from '@genoffice/i18n'
 import { installScreenTips } from '@genoffice/ui'
 import { App } from '@/vendor/genoffice/docs/src/renderer/App'
 import { LocaleProvider, setModuleLang } from '@/vendor/genoffice/docs/src/renderer/i18n/locale'
+import { strings } from '@/vendor/genoffice/docs/src/renderer/i18n/strings'
 import { installGenOfficeBridge } from '@/app/genoffice-docs/[artifactId]/genoffice-bridge'
 import '@/vendor/genoffice/ui/src/tokens.css'
 import '@/vendor/genoffice/ui/src/screentip.css'
@@ -29,6 +30,16 @@ const initialTheme = storedTheme === 'dark' ? 'dark' : 'light'
 if (!root || (!libraryFile && (!artifactId || !conversationId))) {
   document.body.textContent = 'This editor link is missing its artifact conversation.'
 } else {
+  // Use Breadboard's sentence punctuation for the embedded editor's messages.
+  for (const locale of Object.values(strings)) {
+    for (const key of [
+      'aiGroupWorking', 'appChecking', 'appCommentPlaceholder', 'appExportingPdf',
+      'appMixedExportOpening', 'appPrintProgress', 'appPrintRendering', 'appReplyPlaceholder',
+      'appStartOpening', 'appWaitingBrowserLogin', 'ribbonLoading', 'ribbonProcessing',
+    ] as const) {
+      locale[key] = locale[key].replace(/(?:…+|\.{3,})$/, '.')
+    }
+  }
   document.documentElement.setAttribute('data-theme', initialTheme)
   installGenOfficeBridge({
     artifactId,

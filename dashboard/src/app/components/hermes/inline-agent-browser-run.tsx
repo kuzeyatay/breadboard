@@ -477,7 +477,7 @@ export default function InlineAgentBrowserRun({
             <img src={`${base}/screenshots/${shot}`} alt="Browser screenshot" className="block w-full" />
           ) : (
             <div className="bb-agent-run-label flex h-48 items-center justify-center">
-              {terminal ? "No screenshot captured" : "Waiting for first screenshot…"}
+              {terminal ? "No screenshot captured" : "Waiting for first screenshot."}
             </div>
           )}
           {pending && (
@@ -518,7 +518,7 @@ export default function InlineAgentBrowserRun({
         <div className="bb-agent-run-panel flex max-h-[280px] flex-col overflow-hidden">
           <ul ref={timelineRef} onScroll={handleScroll} className="flex-1 overflow-auto p-[8px]">
             {events.length === 0 && (
-              <li className="bb-agent-run-label p-[8px]">Starting run…</li>
+              <li className="bb-agent-run-label p-[8px]">Starting run.</li>
             )}
             {events.map((event) => (
               <li

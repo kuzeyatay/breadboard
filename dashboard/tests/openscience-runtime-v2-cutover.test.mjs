@@ -13,6 +13,8 @@ import {
   validateRuntimeV2OpenscienceRequest,
 } from "../scripts/runtime-v2-outer-agent-adapters.mjs";
 import { prepareService } from "../src/lib/openscience/service-profile.ts";
+import { abortRuntimeWorkerRun, onTerminal, startRuntimeWorkerRun } from "../src/lib/openscience/run-manager.ts";
+import { listMessages, prompt } from "../src/lib/openscience/client.ts";
 
 const dashboardRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const workerPath = path.join(dashboardRoot, "scripts", "runtime-v2-openscience-worker.mjs");
@@ -54,6 +56,75 @@ function runtimeFixture(request, dataRoot) {
   })}\n`);
   return { dataRoot, jobRoot, attemptRoot };
 }
+
+test("stopping an OpenScience run cancels a pending service or session start", async (t) => {
+  const serviceEnv = {
+    BREADBOARD_OPENSCIENCE_SERVICE_URL: "http://127.0.0.1:1",
+    BREADBOARD_OPENSCIENCE_SERVICE_TOKEN: serviceToken,
+  };
+  for (const [key, value] of Object.entries(serviceEnv)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "openscience-start-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const fetch = t.mock.method(globalThis, "fetch");
+  for (const stage of ["/v1/ensure", "/session", "/prompt-refused"]) {
+    const entered = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    let activeSignal;
+    let streamCancelled = false;
+    fetch.mock.mockImplementation(async (url, init) => {
+      const requestPath = new URL(url).pathname;
+      if (requestPath === stage) {
+        activeSignal = init.signal;
+        entered.resolve();
+        return pending.promise;
+      }
+      if (requestPath === "/v1/ensure") return Response.json({ ok: true, result: {
+        baseUrl: serviceEnv.BREADBOARD_OPENSCIENCE_SERVICE_URL, workspacePath: workspace,
+        models: ["test-model"], startedAt: Date.now(),
+      } });
+      if (requestPath === "/session") return Response.json({ id: "session_test" });
+      if (requestPath === "/event") {
+        return new Response(new ReadableStream({ cancel() { streamCancelled = true; } }));
+      }
+      if (requestPath.endsWith("/prompt_async")) return new Response("worker unavailable", { status: 503 });
+      throw new Error("Unexpected request " + requestPath);
+    });
+    const runId = "job_" + stage.slice(1).replaceAll("/", "_");
+    const run = startRuntimeWorkerRun({ ...canonicalRequest(), runtimeJobId: runId, userId: 7 });
+    const terminal = new Promise(resolve => onTerminal(7, run.runId, resolve));
+    if (stage === "/prompt-refused") {
+      assert.equal((await terminal).outcome, "failed");
+      assert.equal(streamCancelled, true);
+    } else {
+      try {
+        await entered.promise;
+        abortRuntimeWorkerRun(7, run.runId);
+        assert.equal((await terminal).outcome, "aborted");
+        assert.equal(activeSignal.aborted, true, stage);
+      } finally {
+        pending.reject(new Error("test stopped the pending request"));
+      }
+    }
+  }
+});
+
+test("an already-cancelled OpenScience prompt cannot submit and a missing transcript retains its cause", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("missing", { status: 503 }));
+  const connection = { baseUrl: "http://127.0.0.1:1" };
+  const reason = new Error("stopped by caller");
+  await assert.rejects(prompt(connection, {
+    sessionId: "session_test", text: "test", signal: AbortSignal.abort(reason),
+  }), e => e === reason);
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(listMessages(connection, "session_test"), /503/u);
+});
 
 function openscienceServer(workspace, { hang = false } = {}) {
   const pending = new Set();

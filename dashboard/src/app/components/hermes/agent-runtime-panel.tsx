@@ -16,6 +16,7 @@ import { BROWSER_REVEAL_TERMINAL_EVENT, type BrowserInlineNestedThread } from "@
 
 import { voiceHostMessages } from "@/lib/speech/voice-host-messages";
 import { delegatedResponsePresentation, isDelegationPrompt } from "@/lib/hermes/delegated-response";
+import TurnEditReview, { TurnEditReviewsProvider } from "./turn-edit-review";
 import {
   useCallback,
   useEffect,
@@ -68,7 +69,7 @@ import { useConfirmDialog } from "@/app/components/confirm-dialog";
 import ChatMessageRail, {
   type ChatMessageRailItem,
 } from "@/app/components/chat-message-rail";
-import ActivityPanel from "./activity-panel";
+import ActivityPanel, { ClarificationCard } from "./activity-panel";
 import { BotConversationProvider, BotConversationIdentity, MentionedBot } from "../bots/bot-conversation";
 import InlineBrowserRun from "./inline-browser-run";
 import InlineAgentBrowserRun from "./inline-agent-browser-run";
@@ -2442,7 +2443,7 @@ export default function AgentRuntimePanel({
     nested, annotations,
     suggestionModel: model,
     question: webThread.question, questionAttachments: webThread.attachments,
-    answer: conversationLoading ? "Loading saved answer…" : webThread.answer,
+    answer: conversationLoading ? "Loading saved answer." : webThread.answer,
     reasoning: webThread.reasoning, progressNotes: webThread.progressNotes, pending: webThread.pending,
     usage: webThread.usage, responseDurationMs: webThread.responseDurationMs, responseCompletedAt: webThread.responseCompletedAt,
     verification: webThread.verification, startedAt: webThread.startedAt, answerMessageId: webThread.answerMessageId,
@@ -2536,6 +2537,8 @@ export default function AgentRuntimePanel({
             )}
           </SuggestionEmptyStatePresence>
           {!conversationLoading && messages.length > 0 && (
+            <TurnEditReviewsProvider conversationId={surface !== "quartz_ai" ? sessionId : null}
+              refreshKey={`${runInFlight || streaming}:${lastAssistantIndex}:${messages[lastAssistantIndex]?.responseCompletedAt ?? ""}:${messages[lastAssistantIndex]?.clientMessageId ?? ""}`}>
             <InlineArtifactCardsProvider
               conversationId={surface !== "quartz_ai" ? sessionId : null}
             >
@@ -3906,6 +3909,7 @@ export default function AgentRuntimePanel({
                           runId={message.codexRun.runId}
                           task={message.codexRun.task}
                           gardenSlug={message.codexRun.gardenSlug}
+                          showEdits={false}
                           agentName="Codex"
                           apiSlug="codex"
                           persistedContent={message.content}
@@ -3985,6 +3989,7 @@ export default function AgentRuntimePanel({
                           runId={message.openCodeRun.runId}
                           task={message.openCodeRun.task}
                           gardenSlug={message.openCodeRun.gardenSlug}
+                          showEdits={false}
                           persistedContent={message.content}
                           persistedOutcome={message.externalAgentOutcome}
                           persistedActivity={message.externalAgentActivity}
@@ -4011,6 +4016,7 @@ export default function AgentRuntimePanel({
                           runId={message.rufloRun.runId}
                           task={message.rufloRun.task}
                           gardenSlug={message.rufloRun.gardenSlug}
+                          showEdits={false}
                           persistedContent={message.content}
                           persistedOutcome={message.externalAgentOutcome}
                           persistedEdits={message.externalAgentEdits}
@@ -4086,7 +4092,6 @@ export default function AgentRuntimePanel({
                           activePhaseStartedAt={delegatedAgentStartedAt}
                           carriedDurationMs={carriedDurationMs}
                           onPermissionDecision={onPermissionDecision}
-                          onClarificationAnswer={onClarificationAnswer}
                           completedLabel={delegatedAgentLabel}
                           stateLabel={
                             responseInterrupted
@@ -4200,7 +4205,7 @@ export default function AgentRuntimePanel({
                                 className="rounded-full bg-[var(--botanical)] px-3 py-1 text-xs font-medium text-[var(--paper-raised)] transition-[background-color,transform] duration-150 hover:bg-[var(--botanical-hover)] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-[var(--line)] disabled:text-[var(--ink-muted)]"
                               >
                                 {savingAssistantMessageId === assistantMessageEditId
-                                  ? "Saving…"
+                                  ? "Saving."
                                   : "Save"}
                               </button>
                             </div>
@@ -4246,6 +4251,14 @@ export default function AgentRuntimePanel({
                      ) : null}
                     {message.role === "assistant" && sessionId && surface !== "quartz_ai" ? (
                       <InlineProposalCards ownerMessageId={message.artifactMessageId ?? message.id ?? null} />
+                    ) : null}
+                    {message.role === "assistant" && index === lastAssistantIndex && !inlineRunActive &&
+                    !isExternalAgentRunMessage(message) && pendingClarification && onClarificationAnswer ? (
+                      <ClarificationCard key={pendingClarification.requestId} prompt={pendingClarification} onAnswer={onClarificationAnswer} />
+                    ) : null}
+                    {message.role === "assistant" && editingAssistantMessageId !== assistantMessageEditId ? (
+                      <TurnEditReview messages={messages} index={index} busy={delegatedAgentActive || inlineRunActive ||
+                        ((runInFlight || streaming) && index === lastAssistantIndex && !answerSaved(message))} />
                     ) : null}
                     {message.role === "assistant" &&
                     !isExternalAgentRunMessage(message) &&
@@ -4308,6 +4321,7 @@ export default function AgentRuntimePanel({
             </div>
             </InlineProposalCardsProvider>
             </InlineArtifactCardsProvider>
+            </TurnEditReviewsProvider>
           )}
 
           {failureText && !failureInline ? (
@@ -4361,7 +4375,7 @@ export default function AgentRuntimePanel({
       {visibleInlineAnswers.map((openAnswer) => {
         const source = sourceAnswer?.selection.id === openAnswer.id ? sourceAnswer : undefined;
         const latest: InlineSelectionThread | undefined = source?.loading || source?.error
-          ? { selection: source.selection, pending: false, answer: source.error || "Loading saved answer…" }
+          ? { selection: source.selection, pending: false, answer: source.error || "Loading saved answer." }
           : inlineSelectionThreads.get(openAnswer.id) ?? (source ? { selection: source.selection, pending: false } : undefined);
         if (!latest) return null;
         const attempts = latest.pending ? undefined : latest.attempts;
@@ -4495,7 +4509,7 @@ export default function AgentRuntimePanel({
           placeholder={
             runInFlight && !respondingToInlineSelection
               ? "Follow up."
-              : (placeholder ?? "Ask the agent…")
+              : (placeholder ?? "Ask the agent.")
           }
           viewportBoundedIntelligence={viewportBoundedIntelligence}
           disabled={conversationLocked}

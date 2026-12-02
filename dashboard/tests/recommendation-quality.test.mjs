@@ -12,6 +12,40 @@ const mail={id:'mail',source:'gmail',title:'Lab report feedback',summary:'Please
 const reading={id:'reading',source:'recall',title:'Transient response derivation',summary:'Damping ratios and characteristic roots.'};
 const garden={id:'garden',source:'garden',title:'Engineering ethics',summary:'Course notes',gardenSlug:'ethics'};
 
+test('idle web search keeps grounded follow-ups and drops title echoes from the model and saved cards', async () => {
+  const context = { surface: 'web-search' };
+  const reviews = { id: 'reviews', source: 'recall', title: 'Negative Google reviews | Business Help',
+    summary: 'Recently viewed, not necessarily unfinished: How businesses respond professionally to a dissatisfied customer.' };
+  const encoder = { id: 'encoder', source: 'recall', title: 'Encoder calibration',
+    summary: 'Recently viewed, not necessarily unfinished: Encoder calibration - Google Search - Microsoft Edge. Correcting encoder offset using a reference angle.' };
+  const evidence = [reviews, encoder];
+  const proposal = (prompt, source) => ({ prompt, sourceIds: [source.id] });
+  const echoes = [
+    proposal(reviews.title, reviews),
+    proposal('NEGATIVE GOOGLE REVIEWS?', reviews),
+    proposal('What is encoder calibration?', encoder),
+    proposal('Encoder calibration - Google Search - Microsoft Edge', encoder),
+    proposal('How can I learn more about this page?', reviews),
+    proposal('What causes lunar eclipses?', reviews),
+  ];
+  const searches = [
+    proposal('How should businesses respond to negative Google reviews professionally and effectively?', reviews),
+    proposal('Encoder offset calibration with a reference angle', encoder),
+  ];
+  const known = new Map(evidence.map(item => [item.id, item]));
+  const saved = parseRecommendations(echoes, evidence, echoes.length).map((card, index) => ({
+    ...card, basis: recommendationBasis(card, known), ...(index === 0 ? { fallback: true } : {}),
+  }));
+  assert.deepEqual(selectRecommendations([], evidence, saved, context), []);
+  const generate = (fetcher) => generateRecommendations({ context, evidence, shown: saved, model: 'selected', fetcher });
+  const respond = proposals => async () => Response.json({ choices: [{ message: { content: JSON.stringify(proposals) } }] });
+  assert.deepEqual(await generate(async () => new Response(null, {status: 503})), []);
+  assert.deepEqual(await generate(respond(echoes)), []);
+  assert.deepEqual((await generate(respond([...echoes, ...searches]))).map(card => card.prompt), searches.map(item => item.prompt));
+  const titleOnly = [{ ...encoder, summary: encoder.title }];
+  assert.deepEqual(await generateRecommendations({ context, evidence: titleOnly, model: 'selected', fetcher: respond(searches) }), []);
+});
+
 test('the four reported terminal cards fail offline, after model generation, and when restored from history', async () => {
   const lecture = {...gym, id:'calendar:ethics', title:'Impact of technology engineering ethics. 0LVX30, 0LVX30 session', summary:''};
   const ci = {...mail, title:'[kuzeyatay/breadboard] Run failed: Multisim engineering regressions - v0.1.3-prebeta',

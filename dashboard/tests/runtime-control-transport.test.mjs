@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
-import { Agent } from "undici";
+import { Pool } from "undici";
 
 import {
   RUNTIME_CONTROL_KEEP_ALIVE_MS,
   RUNTIME_JOB_CONTROL_CONNECTIONS,
   RUNTIME_SERVICE_CONTROL_CONNECTIONS,
+  RUNTIME_SERVICE_STATUS_CONNECTIONS,
   createRuntimeControlTransports,
 } from "../src/lib/runtime-control-transport.ts";
 
@@ -85,33 +86,27 @@ test("Runtime control transport bounds Hot fan-out and keeps jobs separate from 
 
   await transports.job("http://127.0.0.1:43121/v1/jobs/job_1");
   await transports.service("http://127.0.0.1:43121/v1/status");
+  await transports.service("http://127.0.0.1:43121/v1/services/voicebox/lease", { method: "POST" }, "acquire");
 
   assert.deepEqual(
-    dispatchers.map(({ options }) => options),
+    dispatchers.map(({ options }) => options.connections),
     [
-      {
-        connections: RUNTIME_JOB_CONTROL_CONNECTIONS,
-        pipelining: 0,
-        keepAliveTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS,
-        keepAliveMaxTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS,
-        headersTimeout: 0,
-        bodyTimeout: 0,
-      },
-      {
-        connections: RUNTIME_SERVICE_CONTROL_CONNECTIONS,
-        pipelining: 0,
-        keepAliveTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS,
-        keepAliveMaxTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS,
-        headersTimeout: 0,
-        bodyTimeout: 0,
-      },
+      RUNTIME_JOB_CONTROL_CONNECTIONS,
+      RUNTIME_SERVICE_STATUS_CONNECTIONS,
+      RUNTIME_SERVICE_CONTROL_CONNECTIONS - RUNTIME_SERVICE_STATUS_CONNECTIONS,
     ],
   );
-  assert.equal(requests[0].dispatcher, dispatchers[0].dispatcher);
-  assert.equal(requests[1].dispatcher, dispatchers[1].dispatcher);
-  assert.notEqual(requests[0].dispatcher, requests[1].dispatcher);
+  for (const [index, { dispatcher, options }] of dispatchers.entries()) {
+    assert.equal(requests[index].dispatcher, dispatcher);
+    const { connections, ...timing } = options;
+    assert.ok(connections > 0);
+    assert.deepEqual(timing, {
+      pipelining: 0, keepAliveTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS,
+      keepAliveMaxTimeout: RUNTIME_CONTROL_KEEP_ALIVE_MS, headersTimeout: 0, bodyTimeout: 0,
+    });
+  }
   assert.equal(
-    RUNTIME_JOB_CONTROL_CONNECTIONS + RUNTIME_SERVICE_CONTROL_CONNECTIONS,
+    dispatchers.reduce((sum, { options }) => sum + options.connections, 0),
     24,
   );
 });
@@ -173,6 +168,43 @@ test("cache-busted Hot modules reuse one global Runtime transport", async (t) =>
   assert.equal(first.service, second.service);
 });
 
+test("changing Runtime origins drains the previous connection while the replacement serves traffic", async (t) => {
+  const entered = deferred();
+  const release = deferred();
+  const oldServer = http.createServer(async (_request, response) => {
+    entered.resolve();
+    await release.promise;
+    response.end("old");
+  });
+  const newServer = http.createServer((_request, response) => response.end("new"));
+  const dispatchers = [];
+  t.after(async () => {
+    release.resolve();
+    await Promise.allSettled(dispatchers.map(pool => pool.close()));
+    await Promise.all([close(oldServer), close(newServer)]);
+  });
+  await Promise.all([listen(oldServer), listen(newServer)]);
+  const transports = createRuntimeControlTransports({
+    dispatcherFactory(options, origin) {
+      const pool = new Pool(origin, options);
+      dispatchers.push(pool);
+      return pool;
+    },
+  });
+  const url = server => `http://127.0.0.1:${server.address().port}/v1/status`;
+  const oldReply = transports.service(url(oldServer)).then(response => response.text());
+  void oldReply.catch(() => undefined);
+  await within(entered.promise, "old Runtime request");
+  for (let i = 0; i < 2; i++) {
+    const newReply = transports.service(url(newServer)).then(response => response.text());
+    assert.equal(await within(newReply, "replacement Runtime request"), "new");
+  }
+  assert.equal(dispatchers.length, 2);
+  assert.equal(dispatchers[0].closed, true);
+  release.resolve();
+  assert.equal(await oldReply, "old");
+});
+
 test("real Runtime transport bounds both pools and keeps jobs progressing", async (t) => {
   const serviceGate = deferred();
   const jobGate = deferred();
@@ -211,7 +243,7 @@ test("real Runtime transport bounds both pools and keeps jobs progressing", asyn
     if (pathname.startsWith("/service/held/")) {
       metrics.service.active += 1;
       metrics.service.maxActive = Math.max(metrics.service.maxActive, metrics.service.active);
-      if (metrics.service.active === RUNTIME_SERVICE_CONTROL_CONNECTIONS) {
+      if (metrics.service.active === RUNTIME_SERVICE_STATUS_CONNECTIONS) {
         serviceAtLimit.resolve();
       }
       await serviceGate.promise;
@@ -248,8 +280,8 @@ test("real Runtime transport bounds both pools and keeps jobs progressing", asyn
 
   const dispatchers = [];
   const transports = createRuntimeControlTransports({
-    dispatcherFactory(options) {
-      const dispatcher = new Agent(options);
+    dispatcherFactory(options, origin) {
+      const dispatcher = new Pool(origin, options);
       dispatchers.push(dispatcher);
       return dispatcher;
     },
@@ -266,19 +298,19 @@ test("real Runtime transport bounds both pools and keeps jobs progressing", asyn
   const origin = `http://127.0.0.1:${address.port}`;
 
   const serviceCompletion = Promise.all(
-    Array.from({ length: RUNTIME_SERVICE_CONTROL_CONNECTIONS + 1 }, (_, index) =>
+    Array.from({ length: RUNTIME_SERVICE_STATUS_CONNECTIONS + 1 }, (_, index) =>
       consume(transports.service(`${origin}/service/held/${index}`)),
     ),
   );
   void serviceCompletion.catch(() => undefined);
   await within(serviceAtLimit.promise, "all service sockets to become active");
-  assert.equal(metrics.service.active, RUNTIME_SERVICE_CONTROL_CONNECTIONS);
+  assert.equal(metrics.service.active, RUNTIME_SERVICE_STATUS_CONNECTIONS);
 
   const jobProgressCompletion = consume(transports.job(`${origin}/job/progress`));
   await within(jobProgressed.promise, "job traffic to bypass saturated service traffic");
   await within(jobProgressCompletion, "the independent job request to finish");
-  assert.equal(serviceActiveAtJobProgress, RUNTIME_SERVICE_CONTROL_CONNECTIONS);
-  assert.equal(metrics.service.maxActive, RUNTIME_SERVICE_CONTROL_CONNECTIONS);
+  assert.equal(serviceActiveAtJobProgress, RUNTIME_SERVICE_STATUS_CONNECTIONS);
+  assert.equal(metrics.service.maxActive, RUNTIME_SERVICE_STATUS_CONNECTIONS);
 
   serviceGate.resolve();
   await within(serviceCompletion, "held service requests to finish");
@@ -305,5 +337,5 @@ test("real Runtime transport bounds both pools and keeps jobs progressing", asyn
 
   assert.equal(handlerErrors.length, 0);
   assert.ok(metrics.job.maxOpenSockets <= RUNTIME_JOB_CONTROL_CONNECTIONS);
-  assert.ok(metrics.service.maxOpenSockets <= RUNTIME_SERVICE_CONTROL_CONNECTIONS);
+  assert.ok(metrics.service.maxOpenSockets <= RUNTIME_SERVICE_STATUS_CONNECTIONS);
 });

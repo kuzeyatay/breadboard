@@ -45,11 +45,12 @@ class BrowserSessionPersistence {
     private readonly log: (message: string) => void) {}
 
   async restore(): Promise<void> {
-    if (!encryptionAvailable()) {
+    const hadCheckpoint = fs.existsSync(this.file);
+    if (hadCheckpoint && !encryptionAvailable()) {
       // Never fall back to plaintext, or leave a stale login available for a later run.
       fs.rmSync(this.file, { force: true });
       this.log("[browser] Session-cookie restoration unavailable: OS encryption is unavailable.");
-    } else if (fs.existsSync(this.file)) {
+    } else if (hadCheckpoint) {
       try {
         const saved = JSON.parse(safeStorage.decryptString(Buffer.from(fs.readFileSync(this.file, "utf8"), "base64")));
         if (saved?.version !== 1 || !Array.isArray(saved.cookies)) throw new Error("Invalid checkpoint");
@@ -76,7 +77,11 @@ class BrowserSessionPersistence {
         this.timer.unref();
       }
     });
-    await this.flush();
+    // A first launch has nothing to decrypt or checkpoint. Keep the listener
+    // active before inspecting the jar so a concurrent change still gets saved.
+    if (hadCheckpoint || (await this.session.cookies.get({ session: true })).length > 0) {
+      await this.flush();
+    }
   }
 
   flush(): Promise<void> {

@@ -69,19 +69,12 @@ import { suppliedEvidenceText } from "./evidence-calibration.ts";
 import { adjudicateWebGrounding } from "./web-grounding-decider.ts";
 import { scheduleLoopxTickForConversation } from "../loopx/conversation-tick.ts";
 import {
-  prepareTurn,
   mergeSelectedTools,
   type PreparedTurn,
 } from "./dispatch-core.ts";
-import {
-  grantFilesystemRoot,
-  listFilesystemGrants,
-  revokeFilesystemGrant,
-} from "./filesystem-grant-store.ts";
-import {
-  decideAutonomy,
-  riskClassForPermission,
-} from "./autonomy.ts";
+import { listFilesystemGrants } from "./filesystem-grant-store.ts";
+import { prepareChatTurn } from "./turn-preflight.ts";
+import { turnApprovalPolicy } from "./turn-approval-policy.ts";
 import { connectedAppRegistryForTurn } from "./unified-tool-registry.ts";
 import { renderConnectionShortlistDirective, shortlistConnections } from "./connection-routing.ts";
 import { connectedRepositoryForTurn } from "../code-index/chat-turn.ts";
@@ -102,9 +95,10 @@ import {
   finishRuntimeRun,
   getLatestRuntimeRun,
   getRuntimeRun,
+  currentRunApprovalBypass,
   markRuntimeRunSubmitted,
   parseRuntimeRunDispatch,
-  touchRuntimeRunHeartbeat,
+  queueRuntimeRunHeartbeat,
 } from "./run-store.ts";
 import { publishProducedFilesForTurn } from "./produced-artifacts-turn.ts";
 import { hermesMessageId } from "./message-id.ts";
@@ -452,7 +446,10 @@ export async function openGardenAgentChat(
       .slice(-6, -1);
     const filesystemGrants = listFilesystemGrants(userId);
     const superAgent = payload.superAgent === true;
-    const yoloMode = superAgent || payload.yoloMode === true;
+    const yoloMode = turnApprovalPolicy({
+      surface: "garden_chat", superAgent,
+      yoloMode: typeof payload.yoloMode === "boolean" ? payload.yoloMode : undefined,
+    }).yoloMode;
     let existingGoal = inlineTurnId ? null : readGoalModeState(conversation.public_id);
     if (existingGoal?.continuation_deferred && !payload.internalAgentContinuation) {
       clearGoalContinuationDeferral(conversation.public_id);
@@ -466,7 +463,7 @@ export async function openGardenAgentChat(
     };
     const goalTurn = !inlineTurnId && (existingGoal?.status === "active" || /^\/goal\b/i.test(text.trim()) ||
       shouldAutoSelectGoal({ ...goalIntent, text }));
-    let prepared = prepareTurn({
+    const preflight = prepareChatTurn({
       request: text,
       goalMode: goalTurn,
       yoloMode,
@@ -477,130 +474,14 @@ export async function openGardenAgentChat(
       grants: filesystemGrants,
       workspaceRoot: session.activeDirectory,
       superAgent,
-    });
-
-    // Super Agent enables the shared YOLO switch. Garden Chat used to drop
-    // both per-message flags, so its duplicate dispatch path paused on a card
-    // while the canonical Terminal/Garden path auto-granted the same preflight
-    // server-side. Mirror that canonical behaviour here: approve only what the
-    // selected autonomy tier permits, re-broker, and remove the one-turn grants
-    // as soon as the runtime decision has captured their scoped rules.
-    if (prepared.blocked && yoloMode) {
-      const autonomy = decideAutonomy({
-        tier: getHermesUserSettings(userId).autonomyTier,
-        pendingPermissions: prepared.pendingPermissions,
-      });
-      const grantable = autonomy.autoApprove;
-      const filesystemRequests = grantable.filter(
-        (permission) =>
-          permission.kind === "filesystem" && Boolean(permission.path?.trim()),
-      );
-      const confirmations = grantable
-        .filter((permission) => permission.kind === "confirmation")
-        .map((permission) => permission.id);
-      const unresolvable = grantable.some(
-        (permission) =>
-          permission.kind !== "confirmation" &&
-          !(permission.kind === "filesystem" && Boolean(permission.path?.trim())),
-      );
-
-      if (autonomy.withheld.length > 0) {
-        recordAuditEvent({
-          eventType: "conversation.permission_withheld_by_tier",
-          runtimeSessionId: session.row.id,
-          userId,
-          gardenId: session.row.garden_id,
-          payload: {
-            conversationPublicId: conversation.public_id,
-            clientMessageId: reservedClientMessageId,
-            tier: autonomy.tier,
-            withheld: autonomy.withheld.map((entry) => ({
-              id: entry.permission.id,
-              risk: entry.risk,
-              capability: entry.permission.capability,
-            })),
-          },
-        });
-      }
-
-      if (!unresolvable) {
-        const createdGrantIds: string[] = [];
-        const widenedGrants = new Map<string, (typeof filesystemGrants)[number]>();
-        try {
-          for (const permission of filesystemRequests) {
-            const granted = grantFilesystemRoot({
-              userId,
-              requestedPath: permission.path!,
-              permissions: Object.fromEntries(
-                (permission.operations ?? ["read"]).map((operation) => [
-                  operation,
-                  true,
-                ]),
-              ),
-              scope: "one_time",
-            });
-            const previous = filesystemGrants.find(
-              (grant) => grant.id === granted.id,
-            );
-            if (previous) widenedGrants.set(granted.id, previous);
-            else createdGrantIds.push(granted.id);
-          }
-          const regranted = prepareTurn({
-            request: text,
-            goalMode: goalTurn,
-            yoloMode,
-            internalAgentContinuation: payload.internalAgentContinuation === true,
-            priorRequests,
-            surface: "garden_chat",
-            userId,
-            grants: listFilesystemGrants(userId),
-            workspaceRoot: session.activeDirectory,
-            confirmedPermissionIds: confirmations,
-            superAgent,
-          });
-          if (!regranted.blocked) {
-            prepared = regranted;
-            recordAuditEvent({
-              eventType: "conversation.permission_auto_granted",
-              runtimeSessionId: session.row.id,
-              userId,
-              gardenId: session.row.garden_id,
-              payload: {
-                conversationPublicId: conversation.public_id,
-                clientMessageId: reservedClientMessageId,
-                reason: "yolo",
-                tier: autonomy.tier,
-                approvedRisks: Array.from(
-                  new Set(
-                    grantable.map((permission) =>
-                      riskClassForPermission(permission),
-                    ),
-                  ),
-                ),
-                paths: filesystemRequests.map((permission) => permission.path),
-                confirmedPermissionIds: confirmations,
-              },
-            });
-          }
-        } catch {
-          // A missing or invalid folder leaves the normal approval card in
-          // place, with the same actionable error path as supervised mode.
-        } finally {
-          for (const grantId of createdGrantIds) {
-            revokeFilesystemGrant(userId, grantId);
-          }
-          for (const previous of widenedGrants.values()) {
-            grantFilesystemRoot({
-              userId,
-              requestedPath: previous.canonicalPath,
-              displayName: previous.displayName,
-              permissions: previous.permissions,
-              scope: previous.scope,
-            });
-          }
-        }
-      }
-    }
+    }, yoloMode ? getHermesUserSettings(userId).autonomyTier : "supervised");
+    const { prepared } = preflight;
+    const auditContext = { runtimeSessionId: session.row.id, userId, gardenId: session.row.garden_id };
+    const auditTurn = { conversationPublicId: conversation.public_id, clientMessageId: reservedClientMessageId };
+    if (preflight.approved) recordAuditEvent({ ...auditContext, eventType: "conversation.permission_auto_granted",
+      payload: { ...auditTurn, ...preflight.approved } });
+    if (preflight.withheld.length) recordAuditEvent({ ...auditContext, eventType: "conversation.permission_withheld_by_tier",
+      payload: { ...auditTurn, tier: preflight.tier, withheld: preflight.withheld } });
     const decision = prepared.decision;
     const premortemSelection = premortemCommandText({
       text,
@@ -1098,6 +979,7 @@ export async function openGardenAgentChat(
         (typeof payload.selectedText === "string" ? payload.selectedText : undefined),
     });
     const runSystem = composeHermesSystemPrompt({
+      commandBypass: preflight.commandBypass,
       userId,
       surface: "garden_chat",
       decision,
@@ -1303,7 +1185,7 @@ export async function openGardenAgentChat(
         runtimeSessionId: session.row.id,
         instruction: text,
         dispatch: {
-          teamApproval: yoloMode,
+          teamApproval: preflight.commandBypass,
           ...(resolved.workflowSelection ? { workflowSelection: resolved.workflowSelection } : {}),
           ...(resolved.workflowCompletedWork ? { workflowCompletedWork: resolved.workflowCompletedWork } : {}),
           conversationPublicId: conversation.public_id,
@@ -1370,7 +1252,7 @@ export async function openGardenAgentChat(
       prepared,
       run.id,
       reservedClientMessageId,
-      { messageId: runtimeMessageId, instruction: hermesPromptText(runtimeText, documents.inlineAttachments) },
+      { messageId: runtimeMessageId, instruction: hermesPromptText(runtimeText, documents.inlineAttachments), conversationPublicId: conversation.public_id },
       webGroundingVerdict.required,
       (target) => {
         setBrowserTerminalContext(target.row.id, browserAccess);
@@ -1393,7 +1275,9 @@ export async function openGardenAgentChat(
           variant: engine.variant,
           system: runtimeSystem,
           messageId: runtimeMessageId,
-          yoloMode,
+          yoloMode: preflight.commandBypass,
+          currentApprovalBypass: () => currentRunApprovalBypass(run.id),
+          isCurrent: () => getRuntimeRun(run.id)?.status === "active",
         });
       },
       // Hermes keeps live sessions in memory, so the first Garden turn after a
@@ -1598,10 +1482,10 @@ function gardenTurnContext(
     // "No folders approved" alone read as "you cannot touch this computer", so
     // a granted terminal was never called ("I can't access Downloads").
     prepared.grant.allowedTools.terminal_execute_command
-      ? "You can act on this computer: terminal_execute_command reaches any path (Downloads, Documents, Program Files) and can run installers; a command outside approved folders raises Breadboard's permission request on its own, which YOLO approves automatically. computer_use operates desktop apps and setup wizards. Never tell the user you cannot access their files or run a program — do it."
+      ? "You can act on this computer: terminal_execute_command reaches any path (Downloads, Documents, Program Files) and can run installers; the tool applies this turn's approval settings and reports any required decision. computer_use operates desktop apps and setup wizards. Never tell the user you cannot access their files or run a program — do it."
       : "",
-    prepared.grant.withheldCapabilities.length
-      ? `Withheld pending the user's approval: ${prepared.grant.withheldCapabilities.join(", ")}. Breadboard has already shown the user a permission request; do not ask for approval in prose and do not restate the task.`
+    prepared.pendingPermissions.length
+      ? `The plan withheld ${[...new Set(prepared.pendingPermissions.map(permission => permission.capability))].join(", ")}. Continue with available tools. Only direct the user to an approval card when a tool reports a live request.`
       : "",
     "Use garden_save_note when the user explicitly asks to save a new note in their own Garden. Revise existing Garden pages through typed Breadboard proposals.",
   ]
@@ -1640,7 +1524,7 @@ function legacyGardenEventStream(
   prepared: PreparedTurn,
   runId: string,
   clientMessageId: string,
-  turnReference: { messageId: string; instruction: string },
+  turnReference: { messageId: string; instruction: string; conversationPublicId: string },
   /**
    * Adjudicated before dispatch by the web-grounding decider, and passed in
    * rather than re-derived here: the obligation must be the one this turn was
@@ -1765,9 +1649,23 @@ function legacyGardenEventStream(
         capabilities: prepared.grant.grantedCapabilities,
         riskLevel: prepared.plan.riskLevel,
       });
+      if (prepared.blocked && prepared.pendingPermissions.some(item => item.kind === "filesystem" && !item.path?.trim())) {
+        const message = "Which file or folder should I use? Give its name or full path.";
+        if (session.row.conversation_id !== null) completeAssistantMessage({
+          conversationId: session.row.conversation_id, clientMessageId, content: message,
+          metadata: { clarification: "filesystem_target_required" },
+        });
+        markStatus(session, "idle");
+        finishRuntimeRun(runId, "completed");
+        revokeCapabilityDecision(session.row.id, "abandoned");
+        emit({ type: "delta", text: message });
+        sink.emit(encoder.encode("data: [DONE]\n\n"));
+        sink.close();
+        return;
+      }
       // Missing authority is a request, not a refusal: the client renders an
       // approval prompt and re-sends, and the same task continues.
-      for (const pending of prepared.pendingPermissions) {
+      for (const pending of prepared.blocked ? prepared.pendingPermissions : []) {
         emit({
           type: "permission",
           requestId: pending.id,
@@ -1796,8 +1694,12 @@ function legacyGardenEventStream(
       if (prepared.blocked) {
         // Nothing in the plan can run yet. Do not prompt the model: a turn that
         // cannot act must not produce prose that sounds like it acted.
+        const reason = prepared.pendingPermissions[0]?.message ?? "This task needs your approval.";
+        const message = reason + "\n\n[Review this request in Terminal](/dashboard?terminalChat=" +
+          encodeURIComponent(turnReference.conversationPublicId) + ")";
         emit({
           type: "blocked",
+          message,
           reason: "awaiting_permission",
           pending: prepared.pendingPermissions.map((item) => item.id),
         });
@@ -1807,7 +1709,8 @@ function legacyGardenEventStream(
           failAssistantMessage({
             conversationId: session.row.conversation_id,
             clientMessageId,
-            status: "aborted",
+            status: "failed",
+            content: message,
             error: "awaiting_permission",
             metadata: { pendingPermissions: prepared.pendingPermissions },
           });
@@ -1824,11 +1727,11 @@ function legacyGardenEventStream(
       // session pump does. Keep its durable claim alive so periodic recovery
       // never adopts a healthy long-running Garden turn and starts a second
       // consumer after the two-minute abandonment window.
-      touchRuntimeRunHeartbeat(runId);
+      await queueRuntimeRunHeartbeat(runId);
       const writerAbort = new AbortController();
       const heartbeat = setInterval(
         () => {
-          touchRuntimeRunHeartbeat(runId);
+          void queueRuntimeRunHeartbeat(runId);
         },
         RUN_HEARTBEAT_INTERVAL_MS,
       );
@@ -1866,7 +1769,8 @@ function legacyGardenEventStream(
                 liveSessionId: target.liveSessionId,
                 workspaceKey: target.workspaceKey,
                 directory: target.activeDirectory,
-                ...turnReference,
+                messageId: turnReference.messageId,
+                instruction: turnReference.instruction,
               },
               AbortSignal.any([attempt.signal, writerAbort.signal]),
               connected,

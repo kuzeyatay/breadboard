@@ -102,7 +102,7 @@ export default function AgentOrgChart({
             {orchestratorName}
           </p>
           <p className="truncate text-[11px] text-[var(--ink-muted)]">
-            {activeCount > 0 ? "Coordinating the team…" : "Front door · routes & delegates"}
+            {activeCount > 0 ? "Coordinating the team." : "Front door · routes & delegates"}
           </p>
         </div>
       </div>
@@ -134,7 +134,7 @@ export default function AgentOrgChart({
               ))}
             </div>
           ) : !catalogReady ? (
-            <p className="text-[11px] text-[var(--ink-muted)]">Loading roster…</p>
+            <p className="text-[11px] text-[var(--ink-muted)]">Loading roster.</p>
           ) : null}
         </div>
       ) : (

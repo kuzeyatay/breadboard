@@ -348,7 +348,7 @@ export default function InlineGetDocRun({
   const stop = async () => {
     try {
       await fetch(`${base}/abort`, { method: "POST" });
-      setStage("Stopping…");
+      setStage("Stopping.");
     } catch {
       /* the stream reports the real state */
     }
@@ -588,7 +588,7 @@ export default function InlineGetDocRun({
                                 : "No free full text was found for this paper"
                             }
                           >
-                            {busy ? "Downloading…" : document.pdfUrl ? "Download" : "No free PDF"}
+                            {busy ? "Downloading." : document.pdfUrl ? "Download" : "No free PDF"}
                           </button>
                         )}
                         {savedDocument ? (

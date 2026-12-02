@@ -83,7 +83,7 @@ export default function BambuPrintCard({ resource, legacyChatSessionId }: { reso
         {job && ["printing","preparing"].includes(job.state) && <button className={styles.primary} disabled={busy || stale || Boolean(job.pendingControl)} onClick={() => void perform({ action:"pause" })}><Pause size={13}/>Pause</button>}
         {job && (active || terminal) && <button className={styles.button} onClick={() => { setSetup(false); setOpen(true); }}>Print details</button>}
         {terminal && !job?.nextJobId && <button className={styles.primary} disabled={busy} onClick={() => void perform({ action:"again" })}>Print again</button>}
-        {busy && <span className={styles.muted}>Saving…</span>}{job?.pendingControl && <span className={styles.muted}>{job.pendingControl === "cancel" ? "Cancel" : job.pendingControl === "pause" ? "Pause" : "Resume"} pending printer confirmation</span>}
+        {busy && <span className={styles.muted}>Saving.</span>}{job?.pendingControl && <span className={styles.muted}>{job.pendingControl === "cancel" ? "Cancel" : job.pendingControl === "pause" ? "Pause" : "Resume"} pending printer confirmation</span>}
       </footer>
       {telemetry && <p className={styles.muted}>Updated {new Date(telemetry.observedAt).toLocaleTimeString(undefined,{ hour:"2-digit",minute:"2-digit" })}{stale ? " · stale" : " · printer telemetry"}</p>}
       <input ref={fileInput} type="file" className={styles.srOnly} tabIndex={-1} aria-label="Choose sliced print file" accept=".gcode.3mf,.3mf" onChange={event => { const file = event.target.files?.[0]; event.target.value=""; if (file) void upload(file); }}/>

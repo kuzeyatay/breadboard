@@ -753,7 +753,7 @@ export default function AssistantMessageActions({
           onClick={retryResponse}
           disabled={retrying}
           className={actionClass}
-          title={retrying ? "Regenerating…" : "Regenerate response"}
+          title={retrying ? "Regenerating." : "Regenerate response"}
           aria-label="Regenerate response"
           aria-busy={retrying || undefined}
         >
@@ -822,7 +822,7 @@ export default function AssistantMessageActions({
                 <BreadboardLoader className="h-3.5 w-3.5 shrink-0" />
               ) : null}
               <span>
-                {dictationState === "preparing" ? "Preparing dictation…" : "Download dictation"}
+                {dictationState === "preparing" ? "Preparing dictation." : "Download dictation"}
               </span>
             </button>
           </div>

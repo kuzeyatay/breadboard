@@ -159,7 +159,7 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
   await fileInput.setInputFiles(imageFile('slow.png'));
   await waitFor(()=>Boolean(heldExtraction));
   await assistant.getByRole('button',{name:'Queue message',exact:true}).click();
-  await assistant.getByText('Message queued — waiting for files…',{exact:true}).waitFor();
+  await assistant.getByText('Message queued — waiting for files.',{exact:true}).waitFor();
   assert.equal(turns.length,3);
   heldExtraction.end(JSON.stringify({type:'image',dataUrl:png}));
   heldExtraction=null;

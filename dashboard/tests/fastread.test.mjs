@@ -787,7 +787,7 @@ test('the garden navbar renders the Fast-read button', () => {
   assert.match(page, /import FastReadButton from '@\/app\/components\/fastread-button'/);
   assert.match(page, /\{fastRead && <FastReadButton clusterSlug=\{clusterSlug\} initialNote=\{canonicalNote\} \/>\}/);
   // The feature is spelled Fast-read everywhere it is read.
-  assert.match(button, /'Opening\.\.\.' : 'Fast-read'/);
+  assert.match(button, /'Opening\.' : 'Fast-read'/);
   assert.doesNotMatch(button, />\s*Fastread\s*</);
 });
 
@@ -857,7 +857,7 @@ test('the PDF viewer opens Fast-read from the note, then from the file itself', 
   // Loaded lazily: the reader is only fetched when someone opens Fast-read.
   assert.match(viewer, /const FastReadReader = lazy\(\(\) => import\("@\/app\/components\/fastread-reader"\)\)/);
   assert.match(viewer, /fetchFastReadNote,\r?\n\s+pdfTextToMarkdown,/);
-  assert.match(viewer, /\{fastReadLoading \? "Opening\.\.\." : "Fast-read"\}/);
+  assert.match(viewer, /\{fastReadLoading \? "Opening\." : "Fast-read"\}/);
 
   // The note is tried first; only its failure falls through to the text layer.
   const open = viewer.slice(viewer.indexOf('const openFastRead'));

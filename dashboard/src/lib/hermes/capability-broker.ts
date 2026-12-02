@@ -134,6 +134,8 @@ export interface RuntimePermissionRule {
 
 /** A capability the plan needs but the user has not yet authorized. */
 export interface PendingPermission {
+  /** The server evaluated standing approval and this request still needs input. */
+  standingApprovalChecked?: boolean;
   kind: "filesystem" | "confirmation" | "connection";
   /** Stable id so an approval can be matched back to the paused turn. */
   id: string;
@@ -360,6 +362,8 @@ export interface BrokerInput {
   isolated?: boolean;
   /** Confirmations the user has already given this turn, by pending id. */
   confirmedPermissionIds?: readonly string[];
+  /** Filesystem access offered by a mode that the request itself did not require. */
+  optionalFilesystemCapabilities?: readonly TaskCapability[];
   /** Whether this delivery surface can present an interactive command approval. */
   interactiveApprovals?: boolean;
   /**
@@ -441,6 +445,7 @@ export function brokerCapabilities(input: BrokerInput): CapabilityGrant {
       );
       if (satisfying.length === 0 || !everyPathCovered) {
         withheld.add(capability);
+        if (input.optionalFilesystemCapabilities?.includes(capability)) continue;
         const uncovered = pathResources.filter((resource) =>
           !operationGrants.some((grant) => grantCoversResource(grant, resource)),
         );

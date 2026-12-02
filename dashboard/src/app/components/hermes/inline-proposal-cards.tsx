@@ -273,7 +273,7 @@ function InlineProposalCards({ ownerMessageId }: { ownerMessageId: string | null
       {completed.map(({ proposal, decision }) => <p key={proposal.id} role="status" className="text-xs text-[var(--ink-muted)]">{proposalKindLabel(proposal.kind)} #{proposal.id} {decision === "apply" ? "applied" : "discarded"}.</p>)}
       {error && revisionRequested ? <p role="status" className="text-xs text-[var(--ink-muted)]">A fresh revision has been requested in this conversation. Review the new proposal when it is ready.</p> : error ? (
         <ProposalFailure message={error.message}
-          retryLabel={freshRevision ? requestingRevisionId === error.proposal!.id ? "Requesting…" : "Request fresh revision" : decidingId === error.proposal!.id ? "Retrying…" : "Retry"}
+          retryLabel={freshRevision ? requestingRevisionId === error.proposal!.id ? "Requesting." : "Request fresh revision" : decidingId === error.proposal!.id ? "Retrying." : "Retry"}
           disabled={busy}
           onRetry={freshRevision
             ? requestRevision ? () => void requestRevision(error.proposal!) : undefined
@@ -310,7 +310,7 @@ function InlineProposalCards({ ownerMessageId }: { ownerMessageId: string | null
               disabled={busy || (freshRevision && error?.proposal?.id === proposal.id) || requestedRevisions.has(proposal.id)}
               className="neu-button rounded-lg border border-[var(--line)] bg-[var(--paper-strong)] px-4 py-2 text-sm font-medium text-[var(--ink-heading)] transition-colors hover:bg-[var(--paper-raised)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {decidingId === proposal.id ? "Saving…" : proposal.kind === "page_revision" ? "Apply revision" : "Save to Garden"}
+              {decidingId === proposal.id ? "Saving." : proposal.kind === "page_revision" ? "Apply revision" : "Save to Garden"}
             </button>
             <button
               type="button"

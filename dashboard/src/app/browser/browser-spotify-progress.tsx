@@ -9,7 +9,7 @@ function formatTime(milliseconds: number): string {
 
 const SEEK_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
-export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
+export function BrowserSpotifyProgress({ playback, active, busy, seek, inlineColor }: {
   playback: {
     positionMs: number;
     sampledAtMs?: number;
@@ -18,6 +18,7 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
   } | null;
   active: boolean;
   busy: boolean;
+  inlineColor?: string;
   seek: (positionMs: number) => Promise<boolean>;
 }) {
   const [now, setNow] = useState<number | null>(null);
@@ -25,6 +26,8 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
   const draftRef = useRef<number | null>(null);
   const interactingRef = useRef(false);
   const committingRef = useRef(false);
+  const queuedRef = useRef<number | null>(null);
+  useEffect(() => () => { queuedRef.current = null; }, []);
   const duration = Math.max(0, playback?.track.durationMs ?? 0);
   const sampledAt = playback?.sampledAtMs;
   const isPlaying = playback?.isPlaying === true;
@@ -52,19 +55,24 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
   const commit = async () => {
     interactingRef.current = false;
     const target = draftRef.current;
-    if (target === null || committingRef.current) return;
+    if (target === null) return;
     draftRef.current = null;
+    queuedRef.current = target;
+    if (committingRef.current) return;
     committingRef.current = true;
     try {
-      await seek(target);
+      while (queuedRef.current !== null) {
+        const next = queuedRef.current;
+        queuedRef.current = null;
+        await seek(next);
+      }
     } finally {
       committingRef.current = false;
-      setDraft(null);
+      if (draftRef.current === null) setDraft(null);
     }
   };
 
-  return <>
-    <span className="browser-spotify-progress" style={{ "--spotify-progress": `${progress}%` } as CSSProperties}>
+  const slider = (
       <input
         type="range"
         min={0}
@@ -72,7 +80,9 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
         step={1}
         value={Math.round(position)}
         disabled={disabled}
-        aria-label="Seek playback"
+        className={inlineColor ? "h-1 min-w-0 flex-1" : undefined}
+        style={inlineColor ? { accentColor: inlineColor } : undefined}
+        aria-label={inlineColor ? "Track position" : "Seek playback"}
         aria-valuetext={`${formatTime(position)} of ${formatTime(duration)}`}
         onPointerDown={(event) => {
           if (event.button !== 0 || !event.isPrimary) return;
@@ -105,6 +115,11 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek }: {
         onKeyUp={(event) => { if (SEEK_KEYS.has(event.key)) void commit(); }}
         onBlur={() => void commit()}
       />
+  );
+  if (inlineColor) return <><span>{formatTime(position)}</span>{slider}<span>{formatTime(duration)}</span></>;
+  return <>
+    <span className="browser-spotify-progress" style={{ "--spotify-progress": `${progress}%` } as CSSProperties}>
+      {slider}
     </span>
     <span className="browser-spotify-times" aria-hidden="true">
       <span>{formatTime(position)}</span><span>{formatTime(duration)}</span>

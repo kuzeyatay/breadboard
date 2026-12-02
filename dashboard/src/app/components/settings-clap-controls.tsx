@@ -6,7 +6,7 @@ import type { ClapPreferences, GestureControl } from '@/lib/speech/clap/preferen
 import { suggestedClapSensitivity } from '@/lib/speech/clap/calibration';
 import MicrophonePermissionHelp from './microphone-permission-help';
 
-const statusLabels = { off: 'Off', requesting: 'Requesting microphone permission…', calibrating: 'Measuring ambient sound…', listening: 'Listening', paused: 'Paused for another audio feature, tab, or window', suspended: 'Audio is suspended. Click Retry to resume.', error: 'Microphone needs attention' };
+const statusLabels = { off: 'Off', requesting: 'Requesting microphone permission.', calibrating: 'Measuring ambient sound.', listening: 'Listening', paused: 'Paused for another audio feature, tab, or window', suspended: 'Audio is suspended. Click Retry to resume.', error: 'Microphone needs attention' };
 type WorkflowChoice = { id: string; name: string };
 function GestureSwitch({ checked, ...props }: { checked: boolean } & Omit<ComponentProps<'button'>, 'children' | 'className'>) {
   return <button {...props} type="button" role="switch" aria-checked={checked}
@@ -124,7 +124,7 @@ export default function SettingsClapControls({ visible = true, control = 'clap' 
       const choice = workflows.find(w => w.id === e.target.value); if (!choice) return;
       setSaving(true); void saveClapAction({ prompt: `Review and run ${choice.name}`, action: { kind: 'workflow', workflowId: choice.id, name: choice.name } }, control)
         .catch(e => setError(e.message)).finally(() => setSaving(false));
-    }}><option value="">Choose a workflow…</option>{savedWorkflow && !workflows.some(w => w.id === savedWorkflow.workflowId) && <option value={savedWorkflow.workflowId}>{savedWorkflow.name}</option>}{workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
+    }}><option value="">Choose a workflow.</option>{savedWorkflow && !workflows.some(w => w.id === savedWorkflow.workflowId) && <option value={savedWorkflow.workflowId}>{savedWorkflow.name}</option>}{workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
     <p className="clap-detail">{describeClapAction(binding.action.action)}</p>
     <div className="clap-toggle-option">
       <label id={`${id}-startup-label`} htmlFor={`${id}-startup`}>Resume listening when Breadboard starts</label>
@@ -147,7 +147,7 @@ export default function SettingsClapControls({ visible = true, control = 'clap' 
       <strong>{state.mode === 'test' ? 'Test mode — actions are off' : calibrated ? 'Calibration complete' : ambient ? 'Stay quiet for two seconds' : `Make ${p.pattern === 'double' ? `two quick ${gestureWord}s` : `one ${gestureWord}`}, three times`}</strong>
       <p>{calibrated ? `Suggested sensitivity: ${Math.round(suggested * 100)}%, based on the room and your quietest detected ${gestureWord}. Test it again after saving.` : state.mode === 'calibration' ? `${binding.gestures}/3 gestures. Leave two seconds between gestures. If one is missed, raise sensitivity and try again.` : `${binding.gestures} gesture${binding.gestures === 1 ? '' : 's'} detected. No action will run.`}</p>
       <meter aria-label="Microphone sound level" min={0} max={0.15} value={binding.meter?.rms ?? 0} />
-      <p className="clap-detail">{binding.meter ? `Signal: ${binding.meter.diagnostic.replaceAll('-', ' ')} · ${binding.meter.accepted} accepted impulses` : 'Waiting for microphone audio…'}</p>
+      <p className="clap-detail">{binding.meter ? `Signal: ${binding.meter.diagnostic.replaceAll('-', ' ')} · ${binding.meter.accepted} accepted impulses` : 'Waiting for microphone audio.'}</p>
       {calibrated && <button type="button" disabled={saving} onClick={() => { void save({ sensitivity: suggested }).then(saved => { if (saved) testMode('test'); }); }}>Use suggested sensitivity</button>}
     </div>}
     {state.fix && (binding.active || testing) && <MicrophonePermissionHelp fix={state.fix} onRetry={() => { updateClapRuntime(snap ? { snapActive: false } : { active: false }); void save({ enabled: true }, true); }} />}

@@ -174,7 +174,7 @@ export default function PdfPrintPreview({ bytes, title, pdfjs, onPrint, onClose,
         <div className={styles.status} aria-live="polite">
           {error ? <span role="alert">{error} <button type="button" onClick={() => {
             setPdf(null); setError(""); setRendering(true); setAttempt(value => value + 1);
-          }}>Retry preview</button></span> : rendering ? "Preparing preview…" : `${pdf?.numPages} page${pdf?.numPages === 1 ? "" : "s"} · Includes saved annotations`}
+          }}>Retry preview</button></span> : rendering ? "Preparing preview." : `${pdf?.numPages} page${pdf?.numPages === 1 ? "" : "s"} · Includes saved annotations`}
           {printError && <p role="alert">{printError}</p>}
         </div>
         <footer className={styles.footer}>
@@ -182,7 +182,7 @@ export default function PdfPrintPreview({ bytes, title, pdfjs, onPrint, onClose,
           <div className={styles.actions}>
             <button type="button" onClick={onClose} disabled={printing}>Cancel</button>
             <button type="button" className={styles.primary} disabled={!ready || printing} onClick={() => void startPrint()}>
-              {printing ? "Opening print dialog…" : "Continue to print"}
+              {printing ? "Opening print dialog." : "Continue to print"}
             </button>
           </div>
         </footer>

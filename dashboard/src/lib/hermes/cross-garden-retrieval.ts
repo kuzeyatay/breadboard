@@ -7,6 +7,7 @@ import {
   indexedPageChunks,
   indexRetrievalGarden,
   queryTermWeights,
+  readQueryTermWeights,
   queryTokens,
   retrieveGraphRag,
   storedVector,
@@ -122,6 +123,7 @@ const GRAPH_CHUNKS = 2;
  */
 export function graphEvidence(input: {
   query: string;
+  weights?: Map<string, number>;
   links: readonly GraphLink[];
   exclude: ReadonlySet<string>;
   database?: Database;
@@ -129,7 +131,7 @@ export function graphEvidence(input: {
 }): RankedRetrievalChunk[] {
   const database = input.database ?? db;
   const seen = new Set(input.exclude);
-  const weights = queryTermWeights(input.query, [...new Set(input.links.map((link) => link.gardenSlug))], database);
+  const weights = input.weights ?? queryTermWeights(input.query, [...new Set(input.links.map((link) => link.gardenSlug))], database);
   const out: RankedRetrievalChunk[] = [];
   // A prerequisite or an extension says why the page matters; "related" only that it is near.
   const order = (link: GraphLink) => link.weight + (link.typed ? 1 : 0);
@@ -157,11 +159,12 @@ export function graphEvidence(input: {
  */
 export function pastQuestionLinks(input: {
   query: string;
+  weights?: Map<string, number>;
   gardenSlug: string;
   topology: Pick<ThoughtTopology, "nodes" | "edges">;
   database?: Database;
 }): GraphLink[] {
-  const weights = queryTermWeights(input.query, [input.gardenSlug], input.database ?? db);
+  const weights = input.weights ?? queryTermWeights(input.query, [input.gardenSlug], input.database ?? db);
   const [rarest] = weights.keys();
   if (!rarest) return [];
   const pages = new Map(input.topology.nodes.filter((node) => node.kind !== "chat").map((node) => [node.id, node]));
@@ -231,7 +234,7 @@ export async function retrieveAcrossGardens(input: {
   const primary = await search(input.primary, input.maxChunks ?? 8, input.contextBudget ?? 14_000);
   const other = await search(ready, 6, 8_000);
 
-  const weights = queryTermWeights(input.query, [...input.primary, ...ready].map((garden) => garden.slug), database);
+  const weights = await readQueryTermWeights(input.query, [...input.primary, ...ready].map((garden) => garden.slug), database);
   const text = (chunk: RankedRetrievalChunk) => `${chunk.pageTitle} ${chunk.heading} ${chunk.content}`;
   const [rarest] = weights.keys();
   const mentions = (chunk: RankedRetrievalChunk, term: string | undefined) =>

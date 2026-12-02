@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArchiveRestore } from "lucide-react";
+import BreadboardLoader from "@/app/components/breadboard-loader";
 import { HERMES_SESSIONS_CHANGED_EVENT, notifyHermesSessionsChanged } from "@/lib/hermes/session-client";
 import { formatChatTime } from "./terminal-sidebar";
 
@@ -29,6 +30,7 @@ export default function ArchivedChatsPanel({ gardenSlug, onOpenChat }: {
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
+    setError(null);
     try {
       const query = gardenSlug ? `?${new URLSearchParams({ gardenSlug })}` : "";
       const response = await fetch(`/api/archived-chats${query}`, { cache: "no-store", signal: controller.signal });
@@ -36,7 +38,6 @@ export default function ArchivedChatsPanel({ gardenSlug, onOpenChat }: {
       const data = await response.json();
       if (controller.signal.aborted) return;
       setChats(data.chats ?? []);
-      setError(null);
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Archived chats could not be loaded.");
     } finally {
@@ -82,7 +83,10 @@ export default function ArchivedChatsPanel({ gardenSlug, onOpenChat }: {
 
   return <section aria-label="Archived chats" className="flex h-full min-h-0 flex-col text-[var(--ink)]">
     <header className="border-b border-[var(--line)] px-5 py-4">
-      <h2 className="text-lg font-semibold text-[var(--ink-heading)]">Archived chats</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="text-lg font-semibold text-[var(--ink-heading)]">Archived chats</h2>
+        {loading && <BreadboardLoader label="Loading archived chats" className="h-5 w-5" />}
+      </div>
       <p className="mt-1 text-xs text-[var(--ink-muted)]">Open an archived chat or restore it to your chat list.</p>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-busy={loading}>

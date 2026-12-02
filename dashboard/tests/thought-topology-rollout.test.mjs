@@ -332,7 +332,7 @@ test("recovering an uncertain coalesced submission preserves its original Runtim
 
 test("canonical creation is explicit and disabled API/preview paths stay legacy and side-effect free", () => {
   const createSource = fs.readFileSync(
-    new URL("../src/app/actions/clusters.ts", import.meta.url),
+    new URL("../src/lib/garden-creation.ts", import.meta.url),
     "utf8",
   );
   const apiSource = fs.readFileSync(

@@ -119,30 +119,39 @@ function validateScope(scope: RuntimeAgentScope): void {
   }
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function boundedJson(response: Response, errorStatus: number): Promise<unknown> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
-    throw new Error("The agent service response exceeded its bound.");
+    void response.body?.cancel().catch(() => undefined);
+    throw new RuntimeAgentServiceError(errorStatus, "The agent service response exceeded its bound.");
   }
   const reader = response.body?.getReader();
   if (!reader) return {};
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_RESPONSE_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error("The agent service response exceeded its bound.");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new RuntimeAgentServiceError(errorStatus, "The agent service response exceeded its bound.");
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
   try {
     return bytes.byteLength ? JSON.parse(bytes.toString("utf8")) : {};
   } catch {
-    throw new Error("The agent service returned invalid JSON.");
+    throw new RuntimeAgentServiceError(errorStatus, "The agent service returned invalid JSON.");
   }
 }
 
@@ -159,10 +168,14 @@ export async function callRuntimeAgentService<T>(
     throw new TypeError("The agent service request exceeded its bound.");
   }
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  const abort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener("abort", abort, { once: true });
-  if (options.signal?.aborted) controller.abort();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  if (options.signal?.aborted) abort();
+  const timer = setTimeout(
+    () => controller.abort(new RuntimeAgentServiceError(504, "The agent service request timed out.")),
+    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  );
+  let errorStatus = 502;
   try {
     const response = await fetch(new URL(pathName, target.origin), {
       method: "POST",
@@ -175,21 +188,24 @@ export async function callRuntimeAgentService<T>(
       redirect: "error",
       signal: controller.signal,
     });
-    const value = await boundedJson(response) as {
-      ok?: unknown;
-      result?: unknown;
-      error?: { message?: unknown };
-    };
-    if (!response.ok || value.ok !== true) {
-      const message = typeof value.error?.message === "string"
-        ? value.error.message.slice(0, 8_192)
-        : `${serviceId} Runtime service request failed (${response.status}).`;
-      throw new RuntimeAgentServiceError(response.status, message);
+    if (response.status >= 400) errorStatus = response.status;
+    const value = await boundedJson(response, errorStatus);
+    if (!response.ok || !isRecord(value) || value.ok !== true || !Object.hasOwn(value, "result")) {
+      const detail = isRecord(value) && isRecord(value.error) ? value.error.message : undefined;
+      const message = typeof detail === "string"
+        ? detail.slice(0, 8_192)
+        : `${serviceId} returned an invalid Runtime service response (HTTP ${response.status}).`;
+      throw new RuntimeAgentServiceError(errorStatus, message);
     }
     return value.result as T;
+  } catch (error) {
+    if (controller.signal.aborted) throw controller.signal.reason;
+    if (error instanceof RuntimeAgentServiceError) throw error;
+    throw new RuntimeAgentServiceError(errorStatus, `The connection to the ${serviceId} Runtime service failed.`);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
+    controller.abort();
   }
 }
 

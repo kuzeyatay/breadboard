@@ -156,6 +156,12 @@ test("chat API tools enforce capability, account, active run, connection and nat
   assert.ok(state.events.some(event => event.payload.provider === "api-anything"));
   assert.ok(state.events.every(event => !JSON.stringify(event.payload).includes("native approval")), "audit events exclude action payloads");
 
+  state.run = { id: "run-three", dispatch: { teamApproval: true } };
+  const automatic = await (await call("call_operation", { ...args, args: { title: "standing approval" } })).json();
+  assert.equal(automatic.data.write, "applied", JSON.stringify(automatic));
+  assert.deepEqual(writes, [{ title: "native approval" }, { title: "standing approval" }]);
+  state.run = { id: "run-one" };
+
   // MCP installer: YOLO (the run's server-resolved teamApproval) is the user's
   // standing approval, so installs skip the prompt; otherwise only an answered
   // native prompt grants it.

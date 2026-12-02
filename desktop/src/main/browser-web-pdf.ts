@@ -19,6 +19,17 @@ export function isBrowserPdfHandoff(item: DownloadItem): boolean {
   return viewerDownloads.has(item);
 }
 
+export async function storePdfForViewer(file: string, name: string, dashboardUrl: string, signal: AbortSignal): Promise<string> {
+  const body = await openAsBlob(file, { type: "application/pdf" });
+  const response = await session.defaultSession.fetch(new URL("/api/chat-attachments/documents", dashboardUrl).href, {
+    method: "POST", body, credentials: "include", redirect: "error", signal,
+    headers: { "x-document-filename": encodeURIComponent(name), "x-document-store-only": "true" },
+  });
+  const result = await response.json() as { blobId?: unknown };
+  if (!response.ok || typeof result.blobId !== "string" || !result.blobId) throw new Error(`Could not store PDF (${response.status}).`);
+  return result.blobId;
+}
+
 async function storeDownload(item: DownloadItem, open: BrowserPdfOpen, name: string): Promise<void> {
   const file = join(tmpdir(), `breadboard-pdf-${randomUUID()}.pdf`);
   const signal = AbortSignal.any([open.signal, AbortSignal.timeout(BROWSER_SOURCE_TIMEOUT_MS)]);
@@ -36,14 +47,7 @@ async function storeDownload(item: DownloadItem, open: BrowserPdfOpen, name: str
       if (signal.aborted) cancel();
     });
     signal.throwIfAborted();
-    const body = await openAsBlob(file, { type: "application/pdf" });
-    const response = await session.defaultSession.fetch(new URL("/api/chat-attachments/documents", open.dashboardUrl).href, {
-      method: "POST", body, credentials: "include", redirect: "error", signal,
-      headers: { "x-document-filename": encodeURIComponent(name), "x-document-store-only": "true" },
-    });
-    const result = await response.json() as { blobId?: unknown };
-    if (!response.ok || typeof result.blobId !== "string") throw new Error(`Could not store PDF (${response.status}).`);
-    open.complete(result.blobId, name);
+    open.complete(await storePdfForViewer(file, name, open.dashboardUrl, signal), name);
   } catch (error) {
     open.fail(error);
   } finally {

@@ -87,7 +87,7 @@ function main() {
       );
       process.exit(1);
     }
-    process.stdout.write("[colpali] creating the ColPali virtualenv on Python 3.13…\n");
+    process.stdout.write("[colpali] creating the ColPali virtualenv on Python 3.13.\n");
     run("uv", ["venv", "--python", "3.13", venvDir]);
   }
 
@@ -96,8 +96,8 @@ function main() {
   const cuda = haveNvidia();
   process.stdout.write(
     cuda
-      ? "[colpali] installing PyTorch with CUDA 12.4 (~2.5 GB)…\n"
-      : "[colpali] no NVIDIA GPU found; installing CPU PyTorch (embedding will be slow)…\n",
+      ? "[colpali] installing PyTorch with CUDA 12.4 (~2.5 GB).\n"
+      : "[colpali] no NVIDIA GPU found; installing CPU PyTorch (embedding will be slow).\n",
   );
   const torchArgs = ["torch", "torchvision"];
   if (haveUv()) {
@@ -119,14 +119,14 @@ function main() {
     ]);
   }
 
-  process.stdout.write("[colpali] installing colpali-engine and its dependencies…\n");
+  process.stdout.write("[colpali] installing colpali-engine and its dependencies.\n");
   if (haveUv()) {
     run("uv", ["pip", "install", "--python", python, "-r", requirements]);
   } else {
     run(python, ["-m", "pip", "install", "-r", requirements]);
   }
 
-  process.stdout.write(`[colpali] fetching ${MODEL_ID} (~1 GB)…\n`);
+  process.stdout.write(`[colpali] fetching ${MODEL_ID} (~1 GB).\n`);
   const fetch = spawnSync(
     python,
     [

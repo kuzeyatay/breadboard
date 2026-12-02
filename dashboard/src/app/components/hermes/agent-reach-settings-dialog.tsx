@@ -356,7 +356,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                   settings?.available ? "bg-[var(--botanical)]" : "bg-amber-500"
                 }`}
               />
-              {settings?.available ? "Agent Reach ready" : loading ? "Checking…" : "Not prepared"}
+              {settings?.available ? "Agent Reach ready" : loading ? "Checking." : "Not prepared"}
             </span>
             <span className="text-xs text-[var(--ink-muted)]">
               {working} of {channels.length || "–"} working
@@ -368,7 +368,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
               disabled={loading || busy !== null}
               className="neu-button ml-auto rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
             >
-              {loading ? "Checking…" : "Re-check"}
+              {loading ? "Checking." : "Re-check"}
             </button>
           </div>
           {channels.length ? (
@@ -401,7 +401,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
           {loading && !settings ? (
             <div className="py-16 text-center text-sm text-[var(--ink-muted)]">
-              Asking agent-reach doctor which platforms are reachable…
+              Asking agent-reach doctor which platforms are reachable.
             </div>
           ) : (
             <>
@@ -528,7 +528,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                                     className="neu-button shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--botanical)] disabled:opacity-45"
                                   >
                                     {busy === target.id
-                                      ? "Installing…"
+                                      ? "Installing."
                                       : !target.available
                                         ? "Manual"
                                         : channel.status === "ok"
@@ -613,7 +613,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                                     }
                                     className="neu-button rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--botanical)] disabled:opacity-45"
                                   >
-                                    {busy === `cookies:${channel.channel}` ? "Importing…" : "Import"}
+                                    {busy === `cookies:${channel.channel}` ? "Importing." : "Import"}
                                   </button>
                                 </div>
                               </div>
@@ -642,7 +642,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                                 disabled={loading || busy !== null}
                                 className="neu-button rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                               >
-                                {loading ? "Checking…" : "Check again"}
+                                {loading ? "Checking." : "Check again"}
                               </button>
                               {channel.activeBackend ? (
                                 <span className="text-[10px] text-[var(--ink-muted)]">
@@ -722,7 +722,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                           title={target.available ? undefined : "Install this one yourself"}
                         >
                           {busy === target.id
-                            ? "Installing…"
+                            ? "Installing."
                             : !target.available
                               ? "Manual"
                               : state === "ok" || state === "warn"
@@ -814,7 +814,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                               disabled={busy !== null}
                               className="neu-button-primary rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                             >
-                              {busy === field.key ? "Saving…" : "Save"}
+                              {busy === field.key ? "Saving." : "Save"}
                             </button>
                           </div>
                         </form>
@@ -870,7 +870,7 @@ export default function AgentReachSettingsDialog({ onClose }: { onClose: () => v
                     }
                     className="neu-button rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--botanical)] disabled:opacity-45"
                   >
-                    {busy === "cookies" ? "Importing…" : "Import"}
+                    {busy === "cookies" ? "Importing." : "Import"}
                   </button>
                 </div>
               </section>

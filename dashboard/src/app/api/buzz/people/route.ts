@@ -5,6 +5,7 @@ import { searchAccounts } from "@/lib/organizations/store.ts";
 import { listMembers } from "@/lib/buzz/instance.ts";
 import { requireBuzzUser, requireRoom } from "@/lib/buzz/route-helpers.ts";
 import { buzzBridge } from "@/lib/crumbs/service.ts";
+import { shortHandle } from "@/lib/crumbs/handle.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -36,15 +37,17 @@ export async function GET(request: Request) {
     // A room of an organization on Crumbs is joined by Crumbs account: members
     // are on other machines, where local accounts do not exist. Those people
     // carry `did`, and adding one sends it instead of a local account id.
-    const remote = room ? await buzzBridge.findPeople(userId, room.id, query).catch(() => []) : [];
+    // Such a room offers Crumbs accounts only: a local account here could never reach it.
+    const onCrumbs = room ? buzzBridge.crumbsOrgOf(userId, room.organizationId) !== null : false;
+    const remote = room && onCrumbs ? await buzzBridge.findPeople(userId, room.id, query).catch(() => []) : [];
     return NextResponse.json({
       query: query.trim(),
       people: [
-        ...searchAccounts(query, { excludeUserIds: seated, limit: 20 }),
+        ...(onCrumbs ? [] : searchAccounts(query, { excludeUserIds: seated, limit: 20 })),
         ...remote.map((person) => ({
           userId: 0,
           did: person.did,
-          username: person.displayName ? `${person.displayName} (@${person.handle})` : `@${person.handle}`,
+          username: person.displayName ? `${person.displayName} (@${shortHandle(person.handle)})` : `@${shortHandle(person.handle)}`,
         })),
       ],
     });

@@ -27,8 +27,8 @@ export default function GardenFileKnowledge({ file, onClose }: { file: GardenFil
     <div><strong>{done ? "Added to knowledge" : "Add to knowledge"}</strong><button onClick={onClose} aria-label="Close knowledge actions">×</button></div>
     {!taskId && <p>Create searchable notes from this file. The new notes follow this garden’s sharing settings. Your original stays in Files.</p>}
     {(error || failure) && <p role="alert">{error || failure}</p>}
-    {task?.state === "uploading" && <p role="status">{key && task.steps[key] || "Adding to knowledge…"}</p>}
+    {task?.state === "uploading" && <p role="status">{key && task.steps[key] || "Adding to knowledge."}</p>}
     {done && <p>The notes are available in the garden. <a href={`/gardens/${encodeURIComponent(file.gardenId)}`}>Open workspace</a></p>}
-    <div>{task?.state === "uploading" ? <button onClick={() => cancelGardenUploadTask(task.id)}>Cancel</button> : !done && <button disabled={preparing} onClick={() => void start()}>{preparing ? "Preparing…" : taskId || error ? "Retry" : "Add to knowledge"}</button>}</div>
+    <div>{task?.state === "uploading" ? <button onClick={() => cancelGardenUploadTask(task.id)}>Cancel</button> : !done && <button disabled={preparing} onClick={() => void start()}>{preparing ? "Preparing." : taskId || error ? "Retry" : "Add to knowledge"}</button>}</div>
   </div>;
 }

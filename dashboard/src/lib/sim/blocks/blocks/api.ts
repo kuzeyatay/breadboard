@@ -67,7 +67,7 @@ export const ApiBlock: BlockConfig<RequestResponse> = {
       id: 'body',
       title: 'Body',
       type: 'code',
-      placeholder: 'Enter JSON...',
+      placeholder: 'Enter JSON.',
       wandConfig: {
         enabled: true,
         maintainHistory: true,
@@ -89,7 +89,7 @@ Example:
   "age": <block.function.output.age>,
   "success": true
 }`,
-        placeholder: 'Describe the API request body you need...',
+        placeholder: 'Describe the API request body you need.',
         generationType: 'json-object',
       },
     },

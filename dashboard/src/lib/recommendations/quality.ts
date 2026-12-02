@@ -1,4 +1,5 @@
 import type { Recommendation, RecommendationContext, RecommendationEvidence } from './types.ts';
+import { usefulWebSearch } from './web-search.ts';
 import { parseExplicitScheduleRequest } from '../schedules/natural-language.ts';
 import { parseExplicitHookRequest } from '../hooks/natural-language.ts';
 import { bookingMentionsEventDate, eventNotice, eventsConflict, meetingEvent as meeting, mentionsEvent, mentionsEventDate, studyEvent as study, travelBooking, travelEvent } from './planning-context.ts';
@@ -46,8 +47,9 @@ function usefulSource(item: RecommendationEvidence): boolean {
 }
 
 /** Citation validity is necessary but does not make a proposed action useful. */
-export function usefulRecommendation(card: Recommendation, evidence: readonly RecommendationEvidence[]): boolean {
+export function usefulRecommendation(card: Recommendation, evidence: readonly RecommendationEvidence[], context: RecommendationContext = {}): boolean {
   const sources = card.sourceIds.map(id => evidence.find(item => item.id === id)).filter((item): item is RecommendationEvidence => Boolean(item));
+  if (context.surface === 'web-search' && !usefulWebSearch(card, sources, evidence)) return false;
   // These prompt forms start the scheduler or hook composer when submitted.
   // A suggestion should never turn incidental activity into a new automation.
   if (parseExplicitScheduleRequest(card.prompt) || parseExplicitHookRequest(card.prompt)) return false;
@@ -109,7 +111,7 @@ export function recommendationPriority(item: RecommendationEvidence, context: Re
 export function recommendationCandidates(item: RecommendationEvidence, evidence: readonly RecommendationEvidence[], context: RecommendationContext = {}) {
   const title = clean(item.title);
   const make = (prompt: string, related?: string) => ({ prompt, sourceIds: [item.id, ...(related ? [related] : [])] });
-  if (context.surface === 'web-search') return item.source === 'recall' ? [make(title)] : [];
+  if (context.surface === 'web-search') return [];
   if (item.lesson && item.suggestedPrompt) return [make(item.suggestedPrompt)];
   // Times establish a conflict even when neither title looks like an event
   // category. The subject only determines what help to offer.

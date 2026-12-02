@@ -106,7 +106,7 @@ export default function SettingsMessagingNotifications({ channel, connected }: {
         <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
           {channel === "telegram" ? "Link your bot below, allow your Telegram account, then message the bot to choose your chat here." : "Link your WhatsApp below to send notifications to your own number."}
         </p>
-      ) : <p className="text-xs text-[var(--ink-muted)]">Loading notification settings…</p>}
+      ) : <p className="text-xs text-[var(--ink-muted)]">Loading notification settings.</p>}
 
       {channel === "telegram" && settings?.enabled && (
         <label className="flex items-center gap-2 text-sm text-[var(--ink-heading)]">
@@ -118,7 +118,7 @@ export default function SettingsMessagingNotifications({ channel, connected }: {
       {settings?.enabled ? <p className="text-xs text-[var(--ink-muted)]">
         {connected ? "New notifications are sent while Breadboard is running. Older notifications won’t be resent." : "Delivery is paused until you connect below. Keep Breadboard running to receive notifications."}
       </p> : null}
-      {busy ? <p role="status" className="text-xs text-[var(--ink-muted)]">Saving…</p> : null}
+      {busy ? <p role="status" className="text-xs text-[var(--ink-muted)]">Saving.</p> : null}
       {error || settings?.lastError ? <p role="alert" className="text-xs text-[var(--danger)]">
         {error || settings?.lastError}
         {error && !settings ? <button type="button" onClick={() => void refresh()} className="ml-2 underline">Retry</button> : null}

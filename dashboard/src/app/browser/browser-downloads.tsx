@@ -103,7 +103,7 @@ export default function BrowserDownloadsPanel({ active, closeButton }: { active:
             </article>
           );
         })}
-        {!visible.length && !snapshot.error ? <div className="browser-library-empty"><Download size={24} aria-hidden="true" /><strong>{!ready ? "Loading downloads…" : filter ? "No matching downloads" : "No downloads yet"}</strong><small>{filter ? "Try another filename." : "Files you download will appear here."}</small></div> : null}
+        {!visible.length && !snapshot.error ? <div className="browser-library-empty"><Download size={24} aria-hidden="true" /><strong>{!ready ? "Loading downloads." : filter ? "No matching downloads" : "No downloads yet"}</strong><small>{filter ? "Try another filename." : "Files you download will appear here."}</small></div> : null}
       </div>
     </section>
   );

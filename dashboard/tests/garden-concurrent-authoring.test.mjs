@@ -31,8 +31,9 @@ test('real authoring helpers and document routes save a copy while Learn runs an
     'next/server': 'export const NextResponse = Response;',
     '@/lib/generated/quartz-reader.mjs': 'export const renderQuartzDocument=()=>({});',
     '@/lib/server-auth': `export const requireOwnedClusterFromSlug=async slug=>({cluster:{slug,id:1},userId:7}); export const requireReadableClusterFromSlug=requireOwnedClusterFromSlug; export const routeErrorResponse=e=>Response.json({error:e.message},{status:e.status??500});`,
-    'db': 'export default {prepare:()=>({run:()=>({changes:1})})};',
-    'runtime-paths': 'export const dashboardDataDir=()=>"";',
+    'db': `import Database from 'better-sqlite3'; const database = new Database(':memory:');
+      database.exec("CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (7); CREATE TABLE clusters (id INTEGER PRIMARY KEY, slug TEXT, user_id INTEGER); INSERT INTO clusters VALUES (1,'physics',7); CREATE TABLE pdf_document_edits(cluster_id INTEGER, document_slug TEXT, source_pdf_path TEXT, pdf_data BLOB, byte_length INTEGER, updated_by_user_id INTEGER, updated_at TEXT)"); export default database;`,
+    'runtime-paths': `export const dashboardDataDir=()=>${JSON.stringify(root)};`,
     'garden-mutation-lease': `export * from ${core};`,
     'garden-mutation-recovery': `import path from 'node:path'; import {acquireGardenMutationLease} from ${core}; export const acquireGardenMutationLeaseWithIngestionRecovery=input=>acquireGardenMutationLease(path.join(input.contentPath,input.clusterSlug),input.operation,input.options);`,
     'quartz-publish': 'export async function publishQuartzAfterMutation(){globalThis.__concurrentPublication();}',

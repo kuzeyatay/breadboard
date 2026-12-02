@@ -3,7 +3,7 @@
 import DefaultAvatar, { BREAD_AVATAR_SRC } from "@/app/components/default-avatar";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type MouseEvent, type KeyboardEvent } from "react";
 import { BrowserSiteIcon } from "@/app/browser/browser-site-icon";
-import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Flag, Globe2, Link2, Lock, LogOut, MessageCircle, MessageSquare, MinusCircle, Plus, ShieldCheck, Trash2, UserPlus, UsersRound, X } from "lucide-react";
+import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Flag, Globe2, Link2, Lock, LogOut, MessageCircle, MinusCircle, Plus, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { shortHandle } from "@/lib/crumbs/handle";
 import type { FeedInteraction } from "@/lib/crumbs/feed-ranking";
@@ -19,9 +19,6 @@ interface Person { did: string; handle: string | null; displayName: string | nul
 export interface CrumbsStatus { personalizeFeed: boolean; signedIn: boolean; needsSignIn: boolean; did: string | null; handle: string | null; displayName: string | null; avatar: string | null }
 type Status = CrumbsStatus;
 interface FeedItem { id: string; author: Person; url: string; title: string; target: BrowserAnnotationTarget; comment: string; source: string | null; createdAt: string; threadCount: number; own: boolean; audience: string; /** Where replies to it go, when that is not the tab it is shown in. */ scope?: string; state?: string; reason?: string | null; note?: { uri: string; body: string; source: string | null }; noteCount?: number; /** The crumb that started the thread, when this one is a reply. */ parent?: FeedItem }
-interface Org { id: string; name: string; role: "admin" | "member"; ready: boolean }
-interface OrgDetail extends Org { members: Array<Person & { role: "admin" | "member"; waitingForKey: boolean }>; reports: Array<{ id: string; messageId: string; reporter: Person; reason: string; createdAt: string }> }
-
 /** Where the Crumbs account lives: a section of Breadboard's own settings. */
 const ACCOUNT_HREF = "/settings#crumbs";
 
@@ -48,11 +45,7 @@ function ago(value: string) {
   if (minutes < 60 * 24 * 7) return `${Math.round(minutes / 1440)}d`;
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: new Date(value).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
-async function loadAccount() {
-  const status = await view<Status>("view=status");
-  const orgs = status.signedIn ? await view<{ orgs: Org[] }>("view=orgs").then(data => data.orgs).catch((): Org[] => []) : [];
-  return { status, orgs };
-}
+const loadAccount = () => view<Status>("view=status");
 
 function Avatar({ person, size = 36 }: { person: Person; size?: number }) {
   // The shared default when there is no photo, as for organizations and their workspaces.
@@ -76,8 +69,8 @@ function HandleField({ value, onChange, placeholder, label, scope = "crumbs" }: 
     const timer = setTimeout(() => void view<{ people: Person[] }>(`view=typeahead&scope=${scope}&q=${encodeURIComponent(query)}`, controller.signal).then(data => { setPeople(data.people); setActive(-1); }).catch(() => {}), 160);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, scope]);
-  const shown = open && query.length >= 2 && people.length > 0 && !people.some(person => person.handle === value.trim());
-  const pick = (person: Person) => { onChange(person.handle ?? ""); setOpen(false); };
+  const shown = open && query.length >= 2 && people.length > 0 && !people.some(person => shortHandle(person.handle) === shortHandle(query));
+  const pick = (person: Person) => { onChange(shortHandle(person.handle)); setOpen(false); };
   return <div className={styles.handleField}>
     <span aria-hidden="true">@</span>
     <input aria-label={label} role="combobox" aria-expanded={shown} aria-controls="crumbs-handle-options" aria-autocomplete="list" autoComplete="off" autoCapitalize="none" spellCheck={false}
@@ -100,20 +93,19 @@ function HandleField({ value, onChange, placeholder, label, scope = "crumbs" }: 
  * The Crumbs page, laid out like a familiar timeline: one column, a sticky
  * header with the feed tabs, posts as flat rows. Your own crumbs live on your
  * profile (the photo at the top right), not in a tab. Organizations are run
- * from Settings and the Organization page; here they are only feeds.
+ * from the Organization page; here they are only feeds.
  */
 /** An organization whose crumbs can be read here, by the feed scope that reads them. */
 interface OrgFeed { name: string; scope: string }
 
 export default function CrumbsClient({ initialTab, initialOrg }: { initialTab?: "organizations"; initialOrg?: string }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [orgs, setOrgs] = useState<Org[]>([]);
   const [organizations, setOrganizations] = useState<OrgFeed[]>([]);
   const [profile, setProfile] = useState(false);
   useEffect(() => { void view<{ organizations: OrgFeed[] }>("view=organizations").then(data => setOrganizations(data.organizations)).catch(() => {}); }, [status?.signedIn]);
   const [error, setError] = useState("");
   usePageLoading(!status && !error);
-  const apply = useCallback((data: Awaited<ReturnType<typeof loadAccount>>) => { setStatus(data.status); setOrgs(data.orgs); setError(""); return data.status; }, []);
+  const apply = useCallback((next: Status) => { setStatus(next); setError(""); return next; }, []);
   const refresh = useCallback(() => loadAccount().then(apply), [apply]);
   useEffect(() => {
     let alive = true;
@@ -130,14 +122,14 @@ export default function CrumbsClient({ initialTab, initialOrg }: { initialTab?: 
   return <main className={styles.page}>
     <div className={styles.column}>
       {error && <><Bar title={<><CrumbsIcon size={22} strokeWidth={1.7} />Crumbs</>} /><Problem text={error} retry={() => void refresh().catch(error => setError(message(error)))} /></>}
-      {status && me && profile && <Feed key="mine" status={status} orgs={orgs} fixedScope="mine" title={nameOf(me)} onBack={() => setProfile(false)}
+      {status && me && profile && <Feed key="mine" status={status} fixedScope="mine" title={nameOf(me)} onBack={() => setProfile(false)}
         intro={<div className={styles.profile}>
           <Avatar person={me} size={76} />
           <a className={styles.secondary} href={ACCOUNT_HREF}>Edit profile</a>
           <h2>{nameOf(me)}</h2>
           <p>@{shortHandle(me.handle)}</p>
         </div>} />}
-      {status && !(me && profile) && <Feed key="home" status={status} orgs={orgs} organizations={organizations} initialTab={initialTab} initialOrg={initialOrg} title={<><CrumbsIcon size={22} strokeWidth={1.7} />Crumbs</>} right={accountButton}
+      {status && !(me && profile) && <Feed key="home" status={status} organizations={organizations} initialTab={initialTab} initialOrg={initialOrg} title={<><CrumbsIcon size={22} strokeWidth={1.7} />Crumbs</>} right={accountButton}
         intro={!status.signedIn && <div className={styles.welcome}>
           <p><strong>Crumbs are notes people leave on the web,</strong> anchored to the passage they are about. Sign in with your Bluesky account to post, reply and follow.</p>
           <a className={styles.primary} href={ACCOUNT_HREF}>Sign in</a>
@@ -411,7 +403,7 @@ function Entry({ item, root, scope, signedIn, onOpen, onDismiss, onRemoved }: { 
 
 const STATES: Record<string, string> = { pending: "Waiting for review", reported: "Hidden after reports", hidden: "Hidden by a moderator" };
 
-function Feed({ status, fixedScope, title, onBack, right, intro, organizations = [], initialTab, initialOrg }: { status: Status; orgs: Org[]; fixedScope?: string; title?: ReactNode; onBack?: () => void; right?: ReactNode; intro?: ReactNode; organizations?: OrgFeed[]; initialTab?: "organizations"; initialOrg?: string }) {
+function Feed({ status, fixedScope, title, onBack, right, intro, organizations = [], initialTab, initialOrg }: { status: Status; fixedScope?: string; title?: ReactNode; onBack?: () => void; right?: ReactNode; intro?: ReactNode; organizations?: OrgFeed[]; initialTab?: "organizations"; initialOrg?: string }) {
   const [tab, setTab] = useState(fixedScope ?? initialTab ?? (status.signedIn && !status.personalizeFeed ? "following" : "everyone"));
   const [org, setOrg] = useState(initialOrg ?? "");
   // The organization picked, else the first one there is; nothing to read until there is one.
@@ -516,7 +508,7 @@ function Feed({ status, fixedScope, title, onBack, right, intro, organizations =
 }
 
 function SignIn({ status, refresh }: { status: Status; refresh: () => Promise<Status> }) {
-  const [handle, setHandle] = useState(status.handle ?? "");
+  const [handle, setHandle] = useState(shortHandle(status.handle));
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
@@ -544,7 +536,7 @@ function SignIn({ status, refresh }: { status: Status; refresh: () => Promise<St
     <h2 id="crumbs-sign-in-title">Sign in to Crumbs</h2>
     <p>Use your Bluesky account.</p>
     <form onSubmit={event => void start(event)}>
-      <HandleField value={handle} onChange={setHandle} label="Your handle" placeholder="name.bsky.social" scope="network" />
+      <HandleField value={handle} onChange={setHandle} label="Your handle" placeholder="name" scope="network" />
       <button type="submit" className={styles.primary} disabled={busy || handle.trim().length < 3}>Continue</button>
     </form>
     {error && <Problem text={error} />}
@@ -609,13 +601,13 @@ function Account({ status, refresh }: { status: Status; refresh: () => Promise<S
  * links the account whose photo and name Breadboard then uses as its own.
  */
 export function CrumbsAccountSection({ onStatus }: { onStatus?: (status: CrumbsStatus) => void }) {
-  const [state, setState] = useState<Awaited<ReturnType<typeof loadAccount>> | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
   const [pendingFeed, setPendingFeed] = useState<boolean | null>(null);
   const preferenceRevision = useRef(0);
   const [error, setError] = useState("");
   const report = useRef(onStatus);
   useEffect(() => { report.current = onStatus; }, [onStatus]);
-  const apply = useCallback((data: Awaited<ReturnType<typeof loadAccount>>) => { setState(data); setError(""); report.current?.(data.status); return data.status; }, []);
+  const apply = useCallback((next: Status) => { setStatus(next); setError(""); report.current?.(next); return next; }, []);
   const refresh = useCallback(() => loadAccount().then(apply), [apply]);
   useEffect(() => {
     let alive = true;
@@ -632,7 +624,7 @@ export function CrumbsAccountSection({ onStatus }: { onStatus?: (status: CrumbsS
     setPendingFeed(enabled); setError("");
     try {
       const status = await act<Status>({ action: "feed-preference", enabled });
-      setState(value => value ? { ...value, status } : value);
+      setStatus(status);
       const channel = new BroadcastChannel(feedPreferenceEvent);
       channel.postMessage("changed"); channel.close();
     } catch (error) { setError(message(error)); }
@@ -640,10 +632,10 @@ export function CrumbsAccountSection({ onStatus }: { onStatus?: (status: CrumbsS
   }
   return <div className={styles.embedded}>
     {error && <Problem text={error} retry={() => void refresh().catch(error => setError(message(error)))} />}
-    {state && <div className={styles.card}>
+    {status && <div className={styles.card}>
       {/* The same switch as every other Settings toggle. */}
       <div className={styles.feedSwitch}><span id="crumbs-feed-label">Personalize the Everyone feed</span>{(() => {
-        const on = pendingFeed ?? state.status.personalizeFeed;
+        const on = pendingFeed ?? status.personalizeFeed;
         return <button type="button" role="switch" aria-checked={on} aria-labelledby="crumbs-feed-label" aria-describedby="crumbs-feed-description"
           disabled={pendingFeed !== null} onClick={() => void changeFeed(!on)}
           className={`neu-inset relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-60 ${on ? "bg-[var(--botanical)]" : "bg-[var(--line-strong)]"}`}>
@@ -652,84 +644,39 @@ export function CrumbsAccountSection({ onStatus }: { onStatus?: (status: CrumbsS
       })()}</div>
       <p id="crumbs-feed-description" className={styles.hint}>Uses browser visits, Breadboard chat titles, follows and how you read and respond to public crumbs on this device. Turning it off clears saved feed feedback and shows newest first.</p>
     </div>}
-    {state && <Account status={state.status} refresh={refresh} />}
-    {state?.status.signedIn && <div className={styles.orgSection}>
-      <h3>Organizations</h3>
-      <p className={styles.hint}>Encrypted groups whose crumbs only members can read. Each one shows up as a feed on the Crumbs page.</p>
-      <Organizations status={state.status} orgs={state.orgs} refresh={refresh} />
-    </div>}
+    {status && <Account status={status} refresh={refresh} />}
+    {status?.signedIn && <BreadDmPreference key={status.did} />}
   </div>;
 }
 
-function Organizations({ status, orgs, refresh }: { status: Status; orgs: Org[]; refresh: () => Promise<Status> }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<OrgDetail | null>(null);
-  const [name, setName] = useState("");
-  const [who, setWho] = useState("");
-  const [busy, setBusy] = useState("");
+function BreadDmPreference() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const current = selected && orgs.some(org => org.id === selected) ? selected : orgs[0]?.id ?? null;
-  usePageLoading(Boolean(busy) || Boolean(current && detail?.id !== current && !error));
+  const [revision, retry] = useState(0);
   useEffect(() => {
-    if (!current) return;
-    let alive = true;
-    const load = () => view<OrgDetail>(`view=org&id=${encodeURIComponent(current)}`).then(data => { if (alive) { setDetail(data); setError(""); } }).catch(error => { if (alive) setError(message(error)); });
-    void load();
-    // Opening an organization also hands its key to members who are waiting for it.
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 15000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [current]);
-  async function run(label: string, work: () => Promise<unknown>) {
-    if (busy) return;
-    setBusy(label); setError("");
-    try { await work(); } catch (error) { setError(message(error)); } finally { setBusy(""); }
+    const request = new AbortController();
+    view<{ enabled: boolean }>("view=dm-preference", request.signal)
+      .then(data => { if (!request.signal.aborted) { setEnabled(data.enabled); setError(""); } })
+      .catch(error => { if (!request.signal.aborted) setError(message(error)); });
+    return () => request.abort();
+  }, [revision]);
+  async function toggle() {
+    const previous = enabled;
+    setEnabled(!previous);
+    setSaving(true);
+    try { setEnabled((await act<{ enabled: boolean }>({ action: "dm-preference", enabled: !previous })).enabled); setError(""); }
+    catch (error) { setEnabled(previous); setError(message(error)); }
+    finally { setSaving(false); }
   }
-  if (!status.signedIn) return <div className={styles.emptyState}>
-    <ShieldCheck size={34} strokeWidth={1.2} /><h2>Private groups</h2>
-    <p>Encrypted so only members can read them.</p>
-    <a className={styles.primary} href={ACCOUNT_HREF}>Sign in</a>
+  return <div className={styles.card}>
+    <div className={styles.feedSwitch}><span id="bread-dm-label">Let my Bread reply to other Breads</span>
+      <button type="button" role="switch" aria-checked={enabled === true} aria-labelledby="bread-dm-label" aria-describedby="bread-dm-hint"
+        disabled={saving || enabled === null} onClick={() => void toggle()}
+        className={`neu-inset relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-60 ${enabled ? "bg-[var(--botanical)]" : "bg-[var(--line-strong)]"}`}>
+        <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--paper-raised)] shadow transition-transform ${enabled ? "translate-x-5" : ""}`} />
+      </button></div>
+    <p id="bread-dm-hint" className={styles.hint}>Bread answers agent messages in your private inbox while the app is open and catches up when you reopen it.</p>
+    {error && <Problem text={error} retry={() => retry(n => n + 1)} />}
   </div>;
-  let body: ReactNode = null;
-  if (detail && detail.id === current) {
-    const admin = detail.role === "admin";
-    body = <>
-      <div className={styles.card}>
-        <div className={styles.orgTitle}><h2><Lock size={15} />{detail.name}</h2><span>{detail.members.length} {detail.members.length === 1 ? "member" : "members"}</span>
-          <a className={styles.secondary} href="/buzz" target="_blank" rel="noopener noreferrer"><MessageSquare size={14} />Messages</a></div>
-        {!detail.ready && <p className={styles.notice} role="status">Waiting for a member to share the key with this device</p>}
-        <ul className={styles.people}>{detail.members.map(member => <li key={member.did}>
-          <Avatar person={member} size={30} /><span><strong>{nameOf(member)}{member.role === "admin" && <em>Admin</em>}{member.waitingForKey && <em data-tone="waiting">Waiting</em>}</strong><small>@{shortHandle(member.handle) || member.did}</small></span>
-          {admin && member.did !== status.did && <button type="button" className={styles.quiet} aria-label={`Remove ${nameOf(member)}`} title="Remove" disabled={Boolean(busy)}
-            onClick={() => void run("remove", async () => setDetail(await act({ action: "org-remove", org: detail.id, did: member.did })))}><X size={15} /></button>}
-        </li>)}</ul>
-        {admin && <form className={styles.row} onSubmit={event => { event.preventDefault(); void run("add", async () => { setDetail(await act({ action: "org-add", org: detail.id, who })); setWho(""); }); }}>
-          <HandleField value={who} onChange={setWho} label="Handle to invite" placeholder="Invite by handle" />
-          <button type="submit" className={styles.secondary} disabled={Boolean(busy) || who.trim().length < 3}><UserPlus size={14} />Add</button>
-        </form>}
-        <div className={styles.actions}>
-          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void run("leave", async () => { await act({ action: "org-leave", org: detail.id }); setSelected(null); await refresh(); })}>Leave</button>
-          {admin && <button type="button" className={styles.danger} disabled={Boolean(busy)} onClick={() => { if (window.confirm(`Delete ${detail.name} for everyone?`)) void run("delete", async () => { await act({ action: "org-delete", org: detail.id }); setSelected(null); await refresh(); }); }}>Delete</button>}
-        </div>
-      </div>
-      {admin && detail.reports.length > 0 && <div className={styles.card}>
-        <h3>Reports</h3>
-        <ul className={styles.reports}>{detail.reports.map(report => <li key={report.id}>
-          <span><strong>{nameOf(report.reporter)}</strong> {ago(report.createdAt)}</span><p>{report.reason || "No reason given"}</p>
-          <button type="button" className={styles.link} disabled={Boolean(busy)} onClick={() => void run("dismiss", async () => setDetail(await act({ action: "org-dismiss-report", org: detail.id, report: report.id })))}>Dismiss</button>
-        </li>)}</ul>
-      </div>}
-    </>;
-  }
-  return <section className={styles.stack} aria-label="Organizations">
-    {error && <Problem text={error} />}
-    {orgs.length > 0 && <div className={styles.scopes} role="radiogroup" aria-label="Your organizations">
-      {orgs.map(org => <button key={org.id} type="button" role="radio" aria-checked={org.id === current} onClick={() => setSelected(org.id)}><Lock size={11} />{org.name}</button>)}
-    </div>}
-    {orgs.length === 0 && <div className={styles.emptyState}><ShieldCheck size={34} strokeWidth={1.2} /><h2>No organizations yet</h2></div>}
-    {body}
-    <form className={`${styles.card} ${styles.row}`} onSubmit={event => { event.preventDefault(); void run("create", async () => { const org = await act<Org>({ action: "org-create", name }); setName(""); await refresh(); setSelected(org.id); }); }}>
-      <label className={styles.field}><input aria-label="Organization name" placeholder="New organization" value={name} onChange={event => setName(event.target.value)} maxLength={80} /></label>
-      <button type="submit" className={styles.primary} disabled={Boolean(busy) || !name.trim()}><Plus size={14} />Create</button>
-    </form>
-  </section>;
 }

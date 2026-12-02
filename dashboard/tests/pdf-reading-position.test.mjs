@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import ts from "typescript";
 import * as identity from "../src/lib/pdf-reading-position.ts";
 import * as storage from "../src/lib/pdf-reading-position-store.ts";
+import * as concurrency from "../src/lib/sqlite-concurrency.ts";
 import { pdfReadingPositionKey, validPdfPage } from "../src/lib/pdf-reading-position.ts";
 import { ensurePdfReadingPositionSchema, readPdfReadingPosition, writePdfReadingPosition } from "../src/lib/pdf-reading-position-store.ts";
 
@@ -47,8 +48,13 @@ test("source identity ignores fragments and query order and rejects non-local so
 });
 
 test("reading position API requires authentication, validates writes and scopes reads to the session", async t => {
-  const db = new Database(":memory:");
-  t.after(() => db.close());
+  const directory = mkdtempSync(path.join(tmpdir(), "breadboard-pdf-position-route-"));
+  const file = path.join(directory, "reading.db");
+  const db = new Database(file);
+  const competing = new Database(file);
+  t.after(() => { competing.close(); db.close(); rmSync(directory, { recursive: true, force: true }); });
+  db.pragma("journal_mode = WAL");
+  db.pragma("busy_timeout = 1000");
   db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1), (2)");
   let userId = 1;
   class RouteError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -62,6 +68,7 @@ test("reading position API requires authentication, validates writes and scopes 
     },
     "@/lib/pdf-reading-position": identity,
     "@/lib/pdf-reading-position-store": storage,
+    "@/lib/sqlite-concurrency": concurrency,
   };
   const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -74,6 +81,8 @@ test("reading position API requires authentication, validates writes and scopes 
     return exports;
   };
   modules["@/lib/request-origin"] = load("../src/lib/request-origin.ts");
+  competing.exec("BEGIN IMMEDIATE");
+  setTimeout(() => competing.exec("COMMIT"), 75);
   const route = load("../src/app/api/pdf-reading-position/route.ts");
   const source = "/api/documents/a/source-pdf?clusterSlug=b";
   const get = () => route.GET(new Request(`http://localhost/api/pdf-reading-position?${new URLSearchParams({ source })}`));

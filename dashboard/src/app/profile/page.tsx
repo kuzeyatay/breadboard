@@ -17,6 +17,7 @@ import { readClapAction } from "@/lib/profile/clap-action-store.ts";
 import { askPasswordAtStartup } from "@/lib/first-account";
 import { thoughtTopologyAutoUpdateEnabled, webPdfCleanupEnabled } from "@/lib/thought-topology/preferences.ts";
 import { intermediateResponsesEnabled } from "@/lib/hermes/intermediate-responses.ts";
+import { getHermesUserSettings } from "@/lib/hermes/runtime-store.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -85,6 +86,7 @@ export default async function ProfilePage({
       initialThoughtTopologyAutoUpdate={thoughtTopologyAutoUpdateEnabled(userId)}
       initialWebPdfCleanup={webPdfCleanupEnabled(userId)}
       initialIntermediateResponses={intermediateResponsesEnabled(userId)}
+      initialHeadlessTerminals={getHermesUserSettings(userId).composerSwitches.headlessTerminals !== false}
       initialAskPasswordAtStartup={askPasswordAtStartup(userId)}
       initialClapAction={readClapAction(db, userId)}
       initialSnapAction={readClapAction(db, userId, 'snap')}

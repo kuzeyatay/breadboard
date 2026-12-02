@@ -44,7 +44,7 @@ async function reconcileResumed(
     if (status !== 404) return publicIngestRecovery(record);
     state = "failed";
   }
-  if (state === "succeeded") {
+  if (state === "succeeded" || (state === "cancelled" && record.failure.kind === "interrupted")) {
     discardIngestRecovery({ gardenId: record.gardenId, recoveryId: record.recoveryId });
     return null;
   }

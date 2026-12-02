@@ -153,7 +153,7 @@ function scoreRecommendation(item: Recommendation, known: ReadonlyMap<string, Re
 export function selectRecommendations(candidates: readonly Recommendation[], evidence: readonly RecommendationEvidence[], shown: readonly Recommendation[] = [], context: RecommendationContext = {}): Recommendation[] {
   evidence = scopedRecommendationEvidence(evidence, context);
   const known = new Map(evidence.map(item => [item.id, item]));
-  const applies = (item: Recommendation) => item.sourceIds.length > 0 && item.sourceIds.every(id => known.has(id)) && usefulRecommendation(item, evidence);
+  const applies = (item: Recommendation) => item.sourceIds.length > 0 && item.sourceIds.every(id => known.has(id)) && usefulRecommendation(item, evidence, context);
   const overlaps = (item: ScoredRecommendation, slots: readonly ScoredRecommendation[]) =>
     slots.some(slot => slot.item.prompt.toLowerCase() === item.item.prompt.toLowerCase() || slot.subjects.some(id => item.subjects.includes(id)));
   const penalty = (item: ScoredRecommendation, slots: readonly ScoredRecommendation[]) =>

@@ -42,6 +42,7 @@ def test_chat_tools_callback_and_failure(monkeypatch, tmp_path):
     try:
         for tool, args in [
             ("chat_list", {"query": "circuit"}),
+            ("bread_dm_send", {"handle": "ada", "message": "Hello Bread!", "request_id": "dm-1"}),
             ("chat_send_message", {"chat_id": "conv_two", "message": "What resistor?", "request_id": "q1"}),
             ("chat_wait", {"message_id": "msg_1", "timeout_ms": 0}),
         ]:

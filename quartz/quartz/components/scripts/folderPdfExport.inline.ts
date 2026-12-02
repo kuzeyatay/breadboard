@@ -418,7 +418,7 @@ document.addEventListener("nav", () => {
         const requestId = Date.now().toString(36) + Math.random().toString(36).slice(2)
         root.dataset.requestId = requestId
         root.dataset.exporting = "true"
-        setStatus("Preparing PDF...")
+        setStatus("Preparing PDF.")
         renderPage()
         window.parent.postMessage(
           {

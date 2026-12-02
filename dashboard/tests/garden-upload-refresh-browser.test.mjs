@@ -24,7 +24,7 @@ test("upload rows survive refresh and a new tab, follow progress, and settle wit
         const tasks = useSyncExternalStore(subscribeGardenUploads, gardenUploadTasksSnapshot);
         return <section><h2>Documents</h2><RestoredGardenUploadRows uploads={uploads}/>
           <output>{settled}</output>
-          {tasks.filter(t => t.clusterSlug === garden && t.state === 'uploading').map(t => <div data-testid="live-upload" key={t.id}>{t.files[0].name}: Uploading…</div>)}
+          {tasks.filter(t => t.clusterSlug === garden && t.state === 'uploading').map(t => <div data-testid="live-upload" key={t.id}>{t.files[0].name}: Uploading.</div>)}
           <button onClick={() => startGardenUploadTask({clusterSlug:garden,files:[new File(['test'],'lab.pdf')],options:{label:'',handwriting:false,parseWithVlm:false,generateMap:true}})}>Upload</button>
         </section>;
       }
@@ -81,10 +81,10 @@ test("upload rows survive refresh and a new tab, follow progress, and settle wit
 
   unavailable = true;
   await page.reload();
-  await page.getByRole("status").filter({ hasText: "Uploading…" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Uploading." }).waitFor();
   assert.match(await page.getByTestId("restored-uploads").textContent(), /lab\.pdf/, "an unavailable status endpoint does not hide the upload");
   unavailable = false;
-  await page.getByRole("status").filter({ hasText: "Uploading… · Reading page 2 of 8" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Uploading. Reading page 2 of 8" }).waitFor();
   assert.match(await page.getByTestId("restored-uploads").textContent(), /lab\.pdf/);
   assert.equal(await page.getByTestId("live-upload").count(), 0, "reload really replaced the in-memory store");
   step = "Generating the map";
@@ -95,13 +95,13 @@ test("upload rows survive refresh and a new tab, follow progress, and settle wit
   page = await context.newPage();
   await page.goto(origin);
   assert.equal(await page.evaluate(() => sessionStorage.length), 0, "a reopened tab has no tab-local metadata");
-  await page.getByRole("status").filter({ hasText: "Uploading… · Generating the map" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Uploading. Generating the map" }).waitFor();
   assert.equal(submissions, 1, "restoration never re-uploads or restarts the file");
   assert.equal(await page.getByTestId("restored-uploads").count(), 1);
   await page.getByText("Switch garden").click();
   assert.equal(await page.getByTestId("restored-uploads").count(), 0);
   await page.getByText("Switch garden").click();
-  await page.getByRole("status").filter({ hasText: "Uploading… · Generating the map" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Uploading. Generating the map" }).waitFor();
 
   terminal = { type: "result", success: true, slug: "lab" };
   for (const stream of streams) { send(stream, terminal); stream.end(); }
@@ -124,7 +124,7 @@ test("upload rows survive refresh and a new tab, follow progress, and settle wit
   await page.getByText("Upload", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("restored-uploads").count(), 0, "other gardens' uploads stay hidden");
   await page.getByText("Switch garden").click();
-  await page.getByRole("status").filter({ hasText: "Uploading…" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Uploading." }).waitFor();
   assert.match(await page.getByTestId("restored-uploads").textContent(), /legacy\.pdf/);
   assert.equal(await page.evaluate(() => sessionStorage.length), 0, "migration retires the legacy copy");
   for (const stream of streams) { send(stream, {type:'error',error:'The source could not be read'}); stream.end(); }

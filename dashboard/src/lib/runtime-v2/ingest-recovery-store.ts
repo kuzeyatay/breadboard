@@ -33,7 +33,7 @@ const SOURCE_FILE = "source";
 const MAX_MANIFEST_BYTES = 16 * 1024;
 const MAX_TEXT_BYTES = 4 * 1024;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024 * 1024;
-const FAILURE_KINDS = new Set(["provider-quota", "runtime"]);
+const FAILURE_KINDS = new Set(["provider-quota", "runtime", "interrupted"]);
 
 export interface IngestRecoveryRequest {
   readonly sourceLabel: string | null;
@@ -59,7 +59,7 @@ export interface IngestRecoveryRecord {
   readonly failedAt: number;
   readonly failure: {
     readonly message: string;
-    readonly kind: "provider-quota" | "runtime";
+    readonly kind: "provider-quota" | "runtime" | "interrupted";
   };
   readonly lastStep: string;
   readonly resumedJobId: string | null;
@@ -182,7 +182,7 @@ export function parseIngestRecoveryManifest(value: unknown): IngestRecoveryRecor
     failedAt: value.failedAt as number,
     failure: {
       message: value.failure.message,
-      kind: value.failure.kind as "provider-quota" | "runtime",
+      kind: value.failure.kind as IngestRecoveryRecord["failure"]["kind"],
     },
     lastStep: value.lastStep,
     resumedJobId: value.resumedJobId,

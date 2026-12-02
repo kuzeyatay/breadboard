@@ -13,7 +13,7 @@ export default function SignOutButton({ children, className }: { children: React
       setError(false);
       try { await signOutOfWorkspace(); }
       catch { setError(true); setPending(false); }
-    }}>{pending ? "Signing out…" : children}</button>
+    }}>{pending ? "Signing out." : children}</button>
     {error && <span role="alert" className="text-sm text-red-400">Could not sign out. Please try again.</span>}
   </>;
 }

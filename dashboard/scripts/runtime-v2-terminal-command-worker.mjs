@@ -41,14 +41,13 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function exactRecord(value, keys) {
-  return isRecord(value) &&
-    Object.keys(value).sort().join(",") === [...keys].sort().join(",");
-}
-
 export function validateTerminalCommandRequest(value) {
+  const requiredKeys = ["command", "workspaceRoot", "maxRuntimeMs"];
   if (
-    !exactRecord(value, ["command", "workspaceRoot", "maxRuntimeMs"]) ||
+    !isRecord(value) ||
+    !requiredKeys.every(key => Object.hasOwn(value, key)) ||
+    Object.keys(value).some(key => key !== "headless" && !requiredKeys.includes(key)) ||
+    (Object.hasOwn(value, "headless") && typeof value.headless !== "boolean") ||
     typeof value.command !== "string" ||
     !value.command.trim() ||
     value.command !== value.command.trim() ||
@@ -187,7 +186,14 @@ async function terminateProcessTree(child) {
         try { child.kill(); } catch {}
         resolve();
       });
-      killer.once("close", resolve);
+      killer.once("close", (code) => {
+        // Restricted Windows accounts can start taskkill but be denied the
+        // process-tree query. The shell handle is still ours to terminate.
+        if (code !== 0 && child.exitCode === null && child.signalCode === null) {
+          try { child.kill(); } catch {}
+        }
+        resolve();
+      });
     });
     return;
   }
@@ -234,7 +240,7 @@ export async function executeTerminalCommand(launch, signal, progress) {
     : ["-lc", request.command];
   const child = spawn(executable, args, {
     cwd: workspaceRoot,
-    windowsHide: true,
+    windowsHide: request.headless !== false,
     detached: process.platform !== "win32",
     env: commandEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],

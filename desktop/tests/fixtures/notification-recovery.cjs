@@ -80,8 +80,10 @@ app.whenReady().then(async () => {
 
   // A replaced/closed overlay must not keep retrying or resurrect itself.
   unavailable=true;
-  void overlay.contents.loadURL(origin+'/notification-overlay').catch(()=>{});
-  await until(()=>!overlay.ready,'manual navigation clears readiness');
+  // Count the manual request before testing whether its scheduled retry fires.
+  // did-start-navigation can clear readiness before the server receives the request.
+  await assert.rejects(overlay.contents.loadURL(origin+'/notification-overlay'));
+  assert.equal(overlay.ready,false,'manual navigation clears readiness');
   manager.setNotificationOverlayUrl(null);
   const finalRequests=requests;
   await new Promise(resolve=>setTimeout(resolve,1200));

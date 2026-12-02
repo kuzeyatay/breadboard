@@ -28,6 +28,7 @@ test("a mention stands apart from addresses, links and code", () => {
   const known = ["sage", "byte", "math-tutor"];
   assert.deepEqual(mentionedHandles("@Sage and @math-tutor, then @sage again", known), ["sage", "math-tutor"]);
   assert.deepEqual(mentionedHandles("mail a@sage.com or see x.com/@byte", known), []);
+  assert.deepEqual(mentionedHandles("Ask @sage.bsky.social about @byte.", known), ["byte"]);
   assert.deepEqual(mentionedHandles("run `@sage` ```\n@byte\n```", known), []);
   assert.deepEqual(mentionedHandles("@sagely @nobody", known), []);
 });

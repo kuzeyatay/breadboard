@@ -59,3 +59,22 @@ test("cleanup covers every owner in bounded batches and stays idle without AI ta
   assert.equal(calls.length, 3);
   cleanup.stop();
 });
+
+test("reconciliation waits for a recording release and stops before releasing the next owner on quit", async () => {
+  const released: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const cleanup = new AutomationTabCleanup({
+    owners: () => ["recording", "another"],
+    finished: async owners => owners,
+    release: async owner => { released.push(owner); await pending; },
+  });
+  const check = cleanup.reconcile();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(cleanup.reconcile(), check);
+  assert.deepEqual(released, ["recording"]);
+  cleanup.stop();
+  finish();
+  await check;
+  assert.deepEqual(released, ["recording"]);
+});

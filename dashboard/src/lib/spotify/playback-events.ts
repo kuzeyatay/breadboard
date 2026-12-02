@@ -10,6 +10,13 @@ const globalState = globalThis as typeof globalThis & {
 const state = globalState.spotifyPlaybackEvents ??= { samples: new Map(), listeners: new Map() };
 const FRESH_MS = 15_000;
 
+/** The SDK sends a heartbeat every five seconds while this device is active. */
+export function recentSpotifyDevicePlayback(userId: number, deviceId: string): SpotifyPlaybackState | null {
+  const sample = state.samples.get(userId);
+  return sample?.playback?.deviceId === deviceId && Date.now() - sample.receivedAt < 6_000
+    ? sample.playback : null;
+}
+
 /** Only authenticated engine registrations can publish local playback. */
 export function publishSpotifyPlayback(userId: number, deviceId: string, value: unknown): SpotifyPlaybackState | null {
   let playback: SpotifyPlaybackState | null = null;

@@ -20,6 +20,7 @@ function isDownload(value: unknown): value is BrowserDownload {
     typeof item.filename === "string" && typeof item.url === "string" &&
     typeof item.savePath === "string" && (!item.savePath || path.isAbsolute(item.savePath)) &&
     typeof item.active === "boolean" &&
+    (item.isPdf === undefined || typeof item.isPdf === "boolean") &&
     (item.error === undefined || (typeof item.error === "string" && item.error.length <= 2_048)) &&
     (item.autoOpen === undefined || typeof item.autoOpen === "boolean") &&
     (item.progress === undefined || (typeof item.progress === "object" && item.progress !== null &&
@@ -75,7 +76,7 @@ export class BrowserDownloads {
   recordSavedPdf(savePath: string, url: string): void {
     const size = fs.statSync(savePath).size;
     this.items.unshift({
-      id: randomUUID(), filename: path.basename(savePath), url, savePath,
+      id: randomUUID(), filename: path.basename(savePath), url, savePath, isPdf: true,
       startedAt: Date.now(), receivedBytes: size, totalBytes: size,
       state: "completed", active: false,
     });
@@ -157,6 +158,7 @@ export class BrowserDownloads {
       startedAt: Date.now(), receivedBytes: item.getReceivedBytes(), totalBytes: Math.max(0, item.getTotalBytes()),
       state: "progressing", active: true,
     };
+    if (/^application\/(?:x-)?pdf$/i.test(item.getMimeType())) entry.isPdf = true;
     this.live.set(id, item);
     this.items.unshift(entry);
     this.flush();
@@ -183,7 +185,7 @@ export class BrowserDownloads {
     item.once("done", (_event, state) => update(state, true));
   }
 
-  async command(command: BrowserDownloadCommand): Promise<{ ok: boolean; error?: string }> {
+  async command(command: BrowserDownloadCommand, openPdf?: (file: string) => Promise<boolean>): Promise<{ ok: boolean; error?: string }> {
     try {
       if (command.type === "clear" || command.type === "remove") {
         const previous = this.items;
@@ -213,7 +215,14 @@ export class BrowserDownloads {
         return { ok: false, error: "This file was moved or deleted." };
       }
       if (command.type === "show") this.files.showItemInFolder(entry.savePath);
-      else {
+      else if (entry.isPdf || /\.pdf$/i.test(entry.savePath)) {
+        try {
+          if (await openPdf?.(entry.savePath)) return { ok: true };
+        } catch (error) {
+          this.log(`Could not open downloaded PDF: ${String(error)}`);
+        }
+        return { ok: false, error: "Couldn’t open this PDF in Breadboard. Try again or show it in its folder." };
+      } else {
         const error = await this.files.openPath(entry.savePath);
         if (error) return { ok: false, error: "Couldn’t open this file. Try showing it in its folder." };
       }

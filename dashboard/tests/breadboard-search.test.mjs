@@ -4,8 +4,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { registerHooks } from "node:module";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import Database from "better-sqlite3";
 import { searchScore, searchSnippet, searchPlaces } from "../src/lib/breadboard-search.ts";
+import { searchIndexedPages } from "../src/lib/breadboard-search-index.ts";
+
+test("ranked search applies scope before the limit and excerpts late matches in long source files", t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  const search = term => searchIndexedPages(db, "root", ["visible"], [term], "file", 1);
+  search("initialize");
+  function index(garden, title, body) {
+    const { lastInsertRowid } = db.prepare(`INSERT INTO launcher_search_pages(root,garden,path,stamp,title,kind)
+      VALUES ('root', ?, ?, '1', ?, 'file')`).run(garden, title, title);
+    db.prepare("INSERT INTO launcher_search_fts(rowid,title,body) VALUES (?,?,?)").run(lastInsertRowid, title, body);
+  }
+  index("private", "Calibration", "calibration");
+  index("visible", "Manual", "document ".repeat(6000) + "CALIBRATION details here. " + "document ".repeat(6000));
+  const [hit] = search("calibr");
+  assert.equal(hit.title, "Manual");
+  assert.match(hit.excerpt, /CALIBRATION details/);
+  assert.ok(hit.excerpt.length <= 384);
+  assert.ok(search("docum")[0].excerpt.length <= 384);
+});
 
 test("search ranking prefers exact titles and requires every query term", () => {
   assert.ok(searchScore("Fourier", "", "fourier") > searchScore("Lecture", "Fourier transform", "fourier"));
@@ -82,6 +105,13 @@ test("Breadboard search finds content across sources and respects ownership", as
     source_surface,kind,renderer_id,title,filename,mime_type,status,created_at,updated_at)
     VALUES ('pdf',?,?,'session',?,'run','dashboard_terminal','pdf','pdf-file','Fourier handout','fourier.pdf','application/pdf','ready',datetime('now'),datetime('now'))`)
     .run(user, runtime, artifactChat.id);
+
+  await t.test("a blocked launcher search leaves the dashboard responsive and cancellations release the worker", async () => {
+    const fixture = fileURLToPath(new URL("./fixtures/breadboard-search-worker.mjs", import.meta.url));
+    await promisify(execFile)(process.execPath, [fixture, db.name, String(user), String(other)], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)), timeout: 15_000,
+    });
+  });
 
   await t.test("finds every owned garden's body, source files, old chat text, tasks, and events", async () => {
     const response = await searchBreadboard(db, user, "Fourier");

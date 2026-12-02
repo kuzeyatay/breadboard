@@ -25,5 +25,9 @@ export function useDesktopTabs(): DesktopTabsState | null {
 
 /** Whether "Open in new tab" can mean a tab of this window. */
 export function useDesktopTabsEnabled(): boolean {
-  return useDesktopTabs()?.enabled === true;
+  return useSyncExternalStore(subscribeDesktopTabs, tabsEnabled, () => false);
+}
+
+function tabsEnabled(): boolean {
+  return getDesktopTabsSnapshot()?.enabled === true;
 }

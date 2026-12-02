@@ -375,7 +375,7 @@ export default function InlineWardrobeRun({
           {/* Detection and the first cutout both take a while, and an empty card
               for a minute reads as a run that died. */}
           {!terminal && !pieces.length ? (
-            <p className="bb-agent-run-label">{stage}…</p>
+            <p className="bb-agent-run-label">{stage}.</p>
           ) : null}
 
           {pieces.length ? (

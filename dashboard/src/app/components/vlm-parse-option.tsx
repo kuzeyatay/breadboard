@@ -135,7 +135,7 @@ export function VlmParseOption({
         </span>
         {!usable && (
           <span className="block text-[11px] text-gray-600 mt-0.5">
-            {loading ? "Checking for the local OCR model…" : vlmUnavailableReason(status)}
+            {loading ? "Checking for the local OCR model." : vlmUnavailableReason(status)}
           </span>
         )}
         {!usable && !loading && vlmOcrNeedsInstall(status) && (
@@ -149,7 +149,7 @@ export function VlmParseOption({
               }}
               className="rounded border border-gray-700 px-2 py-0.5 text-[11px] text-gray-300 hover:text-white disabled:opacity-50"
             >
-              {install.busy ? "Installing…" : "Install local OCR"}
+              {install.busy ? "Installing." : "Install local OCR"}
             </button>
             {install.message && (
               <span className={`text-[11px] ${install.failed ? "text-red-400" : "text-gray-500"}`}>{install.message}</span>

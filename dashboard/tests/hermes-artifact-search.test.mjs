@@ -6,6 +6,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 
 import { planTask } from "../src/lib/hermes/task-plan.ts";
+import { codeArtifactRecorder } from "../src/lib/agent-edits/artifact-edits.ts";
 import { brokerCapabilities } from "../src/lib/hermes/capability-broker.ts";
 import { ensureArtifactSchema } from "../src/lib/hermes/artifact-schema.ts";
 import {
@@ -84,6 +85,25 @@ function createInput(fixture, overrides = {}) {
     ...overrides,
   };
 }
+
+test("authored code artifacts record the actual created and revised content and leave study aids alone", () => {
+  const fixture = artifactFixture();
+  try {
+    const changes = [];
+    const recordCodeEdit = codeArtifactRecorder("Write a Python script.", change => changes.push(change));
+    const code = createArtifact(createInput(fixture,{kind:"code",rendererId:"code",filename:"script.txt",content:"print(1)",recordCodeEdit}));
+    updateArtifactContent({artifact:code,content:"print(2)",mode:"replace",runId:"run-one",assistantMessageId:null,
+      database:fixture.database,storageRoot:fixture.storage,recordCodeEdit});
+    createArtifact(createInput(fixture,{recordCodeEdit}));
+    const html = {id:"html",renderer_id:"html",filename:"app.html"};
+    codeArtifactRecorder("Explain gravity.",change => changes.push(change))(html,null,"<p>Gravity</p>");
+    assert.deepEqual(changes.map(({before,after,fileKey})=>[before,after,fileKey]), [
+      [null,"print(1)","artifact:"+code.id],["print(1)","print(2)","artifact:"+code.id],
+    ]);
+    codeArtifactRecorder("Build a web app.", change => changes.push(change))(html,null,"<button>Run</button>");
+    assert.equal(changes.at(-1).path,"app.html");
+  } finally { fixture.database.close(); fs.rmSync(fixture.root,{recursive:true,force:true}); }
+});
 
 test("Hermes artifact scope mirrors the visible Terminal and Garden archives", () => {
   const fixture = artifactFixture();

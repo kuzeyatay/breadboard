@@ -105,6 +105,7 @@ export interface BuzzMessage {
 }
 
 export interface RoomDetail {
+  organizationRoles?: Record<number, "owner" | "admin" | "member" | null>;
   permissions: { canManage: boolean; canPost: boolean };
   hasOlder?: boolean;
   nextCursor?: number | null;
@@ -143,16 +144,6 @@ export interface BuzzInboxItem extends BuzzMessageHit {
   unread: boolean;
   organizationName: string;
   avatarUrl?: string | null;
-}
-
-/** One agent's seat in one room, as the Agents view lists it. */
-export interface BuzzAgentSeat {
-  canManage?: boolean;
-  member: BuzzMember;
-  roomPublicId: string;
-  roomName: string;
-  roomSlug: string;
-  organizationId: number;
 }
 
 /**

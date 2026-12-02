@@ -180,7 +180,7 @@ const SlashCommandMenu = forwardRef<SlashCommandMenuHandle, Props>(
           <span className="text-xs font-medium text-[var(--ink-muted)]">Available capabilities</span>
           {onBrowseAll && <button type="button" onClick={onBrowseAll} className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]">Browse all</button>}
           {loading && !items.length ? (
-            <span className="text-[10px] text-[var(--ink-muted)]">Loading…</span>
+            <span className="text-[10px] text-[var(--ink-muted)]">Loading.</span>
           ) : null}
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain p-1.5">
@@ -218,7 +218,7 @@ const SlashCommandMenu = forwardRef<SlashCommandMenuHandle, Props>(
             </ul>
           ) : (
             <div className="px-4 py-8 text-center text-sm text-[var(--ink-muted)]" role="status">
-              {error ?? (loading ? "Loading slash commands…" : "No ready commands match.")}
+              {error ?? (loading ? "Loading slash commands." : "No ready commands match.")}
             </div>
           )}
         </div>

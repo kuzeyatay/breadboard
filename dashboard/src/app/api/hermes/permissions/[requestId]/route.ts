@@ -9,6 +9,7 @@ import {
 import { authorizeRuntimeReference } from "@/lib/hermes/session-service.ts";
 import { getAgentRuntimeByKind } from "@/lib/agent-runtime/runtime.ts";
 import { recordAuditEvent } from "@/lib/hermes/runtime-store.ts";
+import { getActiveRuntimeRun, parseRuntimeRunDispatch } from "@/lib/hermes/run-store.ts";
 import { resolveApprovalNotification } from "@/lib/chat-notifications/approvals.ts";
 import db from "@/lib/db";
 import {
@@ -42,7 +43,13 @@ export async function POST(
     }
 
     const session = authorizeRuntimeReference(userId, body.sessionId);
-    await getAgentRuntimeByKind(session.runtimeKind).resolveApproval({
+    if (body.automatic === true) {
+      const active = getActiveRuntimeRun(session.row.id);
+      if (decision !== "once" || !active || parseRuntimeRunDispatch(active).teamApproval !== true) {
+        throw new ApiError(409, "manual_approval_required", "This request needs your approval.");
+      }
+    }
+    const resolved = await getAgentRuntimeByKind(session.runtimeKind).resolveApproval({
       externalSessionId: session.externalSessionId,
       liveSessionId: session.liveSessionId,
       workspaceKey: session.workspaceKey,
@@ -51,9 +58,10 @@ export async function POST(
       decision: decision as "once" | "always" | "reject",
     });
     resolveApprovalNotification(db, session.row.id, requestId);
+    if (!resolved) throw new ApiError(410, "approval_expired", "This approval request has already closed.");
     // "Always" on a terminal card saves a Codex-style prefix rule from the
     // command the server refused, never from text the browser sends.
-    const pendingCommand = takePendingTerminalCommand(session.row.id);
+    const pendingCommand = takePendingTerminalCommand(session.row.id, requestId);
     const savedRule =
       decision === "always" && pendingCommand
         ? addTerminalCommandRule(userId, pendingCommand)

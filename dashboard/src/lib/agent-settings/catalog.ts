@@ -533,7 +533,7 @@ export const CONFIGURABLE_AGENTS: ConfigurableAgent[] = [
         label: "House style",
         help: "The visual style every frame is drawn in, unless a brief asks for another.",
         flag: '--style "watercolour"',
-        placeholder: "watercolour, 90s anime, photoreal…",
+        placeholder: "watercolour, 90s anime, photoreal.",
         maxLength: 120,
         default: "",
       },

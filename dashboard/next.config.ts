@@ -48,6 +48,11 @@ const sharpNativeTraceIncludes = [
   'node_modules/@napi-rs/canvas-win32-x64-msvc/**/*',
 ];
 
+const quartzReaderFiles = [
+  'src/lib/{quartz-read-worker,cluster-markdown-files,external-runtime-filesystem,external-runtime-path,garden-directory,learning-garden}.ts',
+  'src/lib/generated/quartz-reader.mjs',
+];
+
 const dataTraceExcludes = [
   // Top-level project metadata, local state, and ad-hoc operator files are not
   // standalone program inputs. Keep package.json: Node uses it for module
@@ -229,6 +234,25 @@ const nextConfig: NextConfig = {
     '/api/markdown-videos': gardenAssetRouteExcludes,
   },
   outputFileTracingIncludes: {
+    '/api/**': ['src/lib/semantic-lexical{,-worker}.ts', 'src/lib/semantic-vectors.ts', 'src/lib/semantic-fill-reads.ts',
+      'src/lib/semantic-graph-read.ts', 'src/lib/semantic-index-{store,worker}.ts'],
+    '/api/documents/\\[slug\\]': quartzReaderFiles,
+    '/api/folders': quartzReaderFiles,
+    '/api/hermes/tools/workspace': [
+      'src/lib/hermes/workspace-{files,read-worker}.ts',
+      'src/lib/external-runtime-{filesystem,path}.ts',
+    ],
+    // /api/profile/brain-graph forks scripts/brain-graph-read-worker.mjs. Do
+    // not trace it here: dashboard/scripts is outside the trace-safety roots,
+    // and desktop/scripts/prepare-app-resources.mjs stages that worker (with
+    // its import hook) beside the standalone server, like the Learn worker.
+    '/api/new-tab/search': [
+      'src/lib/breadboard-search{,-index,-server,-worker}.ts',
+      'src/lib/{external-runtime-filesystem,external-runtime-path,garden-directory,learning-garden}.ts',
+      'src/lib/buzz/{bread,mentions,store}.ts',
+      'src/lib/bots/mentions.ts',
+      'node_modules/yaml/**/*',
+    ],
     // sharp's .node loads libvips through the Windows loader, which tracing
     // cannot see: the standalone build shipped the .node without its DLLs and
     // every route importing sharp (creating or opening a garden) failed with

@@ -109,6 +109,14 @@ function playerPalette(coverColor: RgbColor, accents: RgbColor[] = [coverColor])
 
 export const DEFAULT_PLAYER_PALETTE = playerPalette({ red: 37, green: 61, blue: 55 });
 
+/** The first ambient color is the same dominant RGB used for the dock. */
+export function playerPaletteFromDominant(color: string | undefined): PlayerPalette | null {
+  const channels = color?.match(/^rgb\((\d{1,3}) (\d{1,3}) (\d{1,3})\)$/u);
+  if (!channels) return null;
+  const [red, green, blue] = channels.slice(1).map(Number);
+  return Math.max(red, green, blue) <= 255 ? playerPalette({ red, green, blue }) : null;
+}
+
 const coverCache = new Map<string, Promise<PlayerPalette>>();
 
 export function paletteFromCover(url: string): Promise<PlayerPalette> {

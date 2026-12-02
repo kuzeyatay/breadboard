@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { acquireDetachedEventPump, waitForDetachedEventPumps } from '../src/lib/hermes/detached-event-pump.ts';
 
+test('a synchronous setup failure releases the session for retry and worker shutdown', { timeout: 2_000 }, async () => {
+  const key = 'goal-lifetime-startup-error';
+  assert.throws(() => acquireDetachedEventPump(key, () => { throw Error('session setup failed'); }), /session setup failed/);
+  let started = false;
+  const next = acquireDetachedEventPump(key, async () => { started = true; });
+  assert.equal(started, true);
+  await next.settled();
+  await waitForDetachedEventPumps();
+});
+
 test('finite worker remains alive across the idle gap and joins the next goal turn', async () => {
   const goals = globalThis.__breadboardGoalContinuationPromises ??= new Map();
   let releaseContinuation;

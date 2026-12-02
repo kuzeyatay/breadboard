@@ -502,10 +502,19 @@ export function setMemberRole(
 }
 
 /**
- * Remove someone, or yourself. The owner cannot walk out on an organization
+ * The owner cannot walk out on an organization
  * that still has other people in it, because the gardens shared into it would
  * be left without anyone able to manage membership.
  */
+export function assertCanLeaveOrganization(organizationId: number, userId: number): void {
+  const role = requireRole(organizationId, userId, "member");
+  if (role === "owner" && db.prepare(
+    "SELECT 1 FROM organization_members WHERE organization_id = ? AND user_id <> ? LIMIT 1",
+  ).get(organizationId, userId)) {
+    throw new OrganizationError(409, "Hand the organization to someone else before leaving");
+  }
+}
+
 export function removeMember(
   organizationId: number,
   userId: number,
@@ -525,22 +534,16 @@ export function removeMember(
     throw new OrganizationError(403, "The owner cannot be removed");
   }
   if (targetRole === "owner") {
-    const others = db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM organization_members WHERE organization_id = ? AND user_id <> ?",
-      )
-      .get(organizationId, userId) as { count: number };
-    if (others.count > 0) {
-      throw new OrganizationError(
-        409,
-        "Hand the organization to someone else before leaving",
-      );
-    }
+    assertCanLeaveOrganization(organizationId, userId);
     deleteOrganization(organizationId, userId);
     return;
   }
 
   const remove = db.transaction(() => {
+    db.prepare(
+      `DELETE FROM buzz_room_members WHERE user_id = ?
+       AND room_id IN (SELECT id FROM buzz_rooms WHERE organization_id = ?)`,
+    ).run(targetUserId, organizationId);
     db.prepare(
       "DELETE FROM organization_members WHERE organization_id = ? AND user_id = ?",
     ).run(organizationId, targetUserId);

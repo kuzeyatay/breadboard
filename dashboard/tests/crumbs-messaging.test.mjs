@@ -116,6 +116,74 @@ test('organization chat: rooms and messages are encrypted, verified, and can be 
   assert.deepEqual((await eve.crumbs.feed(1, `org:${studio}`)).items, [], 'chat does not show up as crumbs on pages');
 });
 
+test('private inbox: human DMs, live Bread replies, offline catch-up and opt-out across independent machines', async () => {
+  const { eve, finn, bob } = people;
+  const sender = eve.crumbs.dm;
+  assert.ok((await sender.people(1, 'finn')).some(p => p.did === F));
+  assert.deepEqual(await finn.crumbs.dm.preference(1), { enabled: true });
+  let calls = 0;
+  const complete = async (_user, system, prompt) => {
+    assert.match(system, /finn.*Bread/);
+    calls++;
+    return 'Answer to ' + JSON.parse(prompt).incoming;
+  };
+  // Starting a fresh service reopens the existing account and its device keys.
+  const start = () => {
+    const client = createCrumbs({ db: finn.db, complete });
+    const listener = createOrgListener({ crumbs: client, bridge: finn.bridge, onChange() {} });
+    listener.start(1);
+    return listener;
+  };
+  const history = () => sender.history(1, F).then(p => p.messages);
+  const until = async check => {
+    for (let i=0; i<150; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 30)); }
+    assert.fail('DM delivery timed out');
+  };
+  const human = await sender.sendHuman(1, F, 'Just between us', 'human-1');
+  assert.deepEqual(await sender.sendHuman(1, F, 'Just between us', 'human-1'), human);
+  let recipient = start();
+  try {
+    await until(() => recipient.isLive(1));
+    assert.deepEqual((await finn.crumbs.dm.chats(1)).map(c => [c.peer.did,c.unread]), [[E,1]]);
+    await finn.crumbs.dm.read(1, E, human.id);
+    assert.equal((await finn.crumbs.dm.chats(1))[0].unread, 0);
+    const send = () => sender.sendFromBread(1, 'finn.test', 'Live question', 'request-1');
+    const receipts = await Promise.all([send(), send()]);
+    assert.deepEqual(receipts[0], receipts[1]);
+    await until(async () => (await history()).some(m => m.body === 'Answer to Live question'));
+    assert.equal(calls,1);
+    recipient.stopAll();
+    await sender.sendFromBread(1, 'finn.test', 'Offline question', 'request-2');
+    assert.equal((await history()).length,4);
+    recipient = start();
+    await until(async () => (await history()).some(m => m.body === 'Answer to Offline question'));
+    assert.equal(calls,2);
+    await finn.crumbs.dm.setPreference(1,false);
+    await sender.sendFromBread(1,'finn.test','Disabled question','request-3');
+    await createCrumbs({db:finn.db,complete}).dm.answerPending(1);
+    assert.equal(calls,2);
+    await finn.crumbs.dm.setPreference(1,true);
+    await createCrumbs({db:finn.db,complete}).dm.answerPending(1);
+    assert.equal(calls,2,'requests received while off stay silent');
+    assert.equal((await history()).filter(m => m.kind==='reply').length,2);
+    assert.deepEqual(await bob.crumbs.dm.chats(1),[]);
+    assert.deepEqual((await bob.crumbs.dm.history(1,E)).messages,[]);
+    assert.ok(!JSON.stringify(await orgDb.all('SELECT * FROM direct_messages')).includes('Live question'));
+    const file = { drive: 'private-test-drive-id', key: 'a'.repeat(43), name: 'private-notes.txt', size: 12 };
+    const fileOnly = await sender.sendHuman(1, F, '', 'file-only', [file]);
+    assert.deepEqual((await finn.crumbs.dm.history(1,E)).messages.find(m => m.id === fileOnly.id)?.files, [file]);
+    const agent = await sender.sendAgent(1, F, 'Reply from my bot', 'my-bot-response', 'Wren');
+    assert.deepEqual(await sender.sendAgent(1, F, 'Reply from my bot', 'my-bot-response', 'Wren'), agent);
+    const received = (await finn.crumbs.dm.history(1,E)).messages.filter(m => m.id === agent.id);
+    assert.equal(received.length,1);
+    assert.equal(received[0].agent,'Wren');
+    assert.equal(received[0].own,false);
+    const stored = JSON.stringify(await orgDb.all('SELECT * FROM direct_messages'));
+    for (const secret of [file.drive, file.key, file.name, 'Wren']) assert.ok(!stored.includes(secret));
+    await assert.rejects(sender.sendFromBread(1,'fin','ambiguous','bad-handle'), /exact Crumbs handle/);
+  } finally { recipient.stopAll(); }
+});
+
 test('the Organization page: an encrypted organization appears with its rooms, and messages relay both ways', async () => {
   const { eve, finn } = people;
   await eve.bridge.syncAll(1); await finn.bridge.syncAll(1);
@@ -308,6 +376,15 @@ test('people are added to an organization on Crumbs by their Crumbs account, fro
   const localRoom = eve.db.prepare("SELECT id FROM buzz_rooms WHERE name='local'").get().id;
   assert.deepEqual(await eve.bridge.findPeople(1, localRoom, 'bo'), []);
   await assert.rejects(eve.bridge.addPerson(1, localRoom, B), { status: 409 });
+
+  await eve.bridge.handleSignal(1, { kind: 'membership', org: studio });
+  const peerSeat = () => eve.db.prepare('SELECT member_id FROM crumbs_buzz_people WHERE room_id=? AND did=?').get(eveGeneral, B);
+  assert.ok(peerSeat());
+  await bob.crumbs.leaveOrg(1, studio);
+  await eve.bridge.handleSignal(1, { kind: 'membership', org: studio });
+  assert.equal(peerSeat(), undefined);
+  assert.deepEqual((await eve.bridge.findPeople(1, eveGeneral, 'bo')).map(person => person.did), [B]);
+  await assert.rejects(bob.crumbs.readChat(1, studio, 'general'), { status: 404 });
 });
 
 test('a message sent twice is shown once, doubles already received are folded together, and Bread is named', async () => {
@@ -516,4 +593,19 @@ test('an admin sets the organization picture and name once, and every member see
   await eve.bridge.updateOrganization(1, localOf(eve), { image: null });
   await finn.bridge.syncOrganizations(1);
   assert.deepEqual(finn.db.prepare('SELECT name, image FROM organizations WHERE id=?').get(localOf(finn)), { name: 'Studio North', image: null });
+});
+
+test('a shared room promotes an existing member by account and syncs the admin role', async () => {
+  const { eve, finn } = people;
+  const room = eve.db.prepare("SELECT room_id AS id FROM crumbs_buzz_rooms WHERE org_id=? AND channel='general'").get(studio);
+  const org = eve.db.prepare("SELECT organization_id AS id FROM buzz_rooms WHERE id=?").get(room.id);
+  const seat = eve.db.prepare("SELECT member_id AS id FROM crumbs_buzz_people WHERE room_id=? AND did=?").get(room.id, F);
+  await eve.bridge.handleSignal(1, {kind:'membership', org:studio});
+  assert.equal(eve.bridge.roomOrganizationRoles(1, org.id, room.id)[seat.id], 'member');
+  await assert.rejects(finn.crumbs.promoteOrgMember(1, studio, E), {status:403});
+  await assert.rejects(eve.crumbs.promoteOrgMember(1, studio, B), {status:404});
+  await eve.bridge.promoteSharedMember(1, studio, room.id, seat.id);
+  await eve.bridge.handleSignal(1, {kind:'membership', org:studio});
+  assert.equal(eve.bridge.roomOrganizationRoles(1, org.id, room.id)[seat.id], 'admin');
+  assert.equal((await finn.crumbs.orgPermissions(1, studio)).canEdit, true);
 });

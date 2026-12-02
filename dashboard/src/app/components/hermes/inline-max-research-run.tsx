@@ -403,7 +403,7 @@ export default function InlineMaxResearchRun({
                 {/* The usable roster is not known until every candidate's live
                     runtime check finishes. Name no agent before that result;
                     plan.completed replaces this with the exact selected roster. */}
-                Checking which research agents are available…
+                Checking which research agents are available.
               </p>
             )}
           </section>

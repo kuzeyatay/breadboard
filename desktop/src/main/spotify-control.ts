@@ -1,17 +1,23 @@
 const actions = new Set(["pause", "resume", "next", "previous", "seek", "transfer", "play-track", "play-playlist", "play-artist", "play-album", "import-history"]);
+const inlineActions = new Set(["play", "pause", "resume", "next", "previous", "seek", "shuffle", "save", "unsave"]);
 export type SpotifyResponse = { status: number; body: string };
-export type SpotifyRequest = { resource: "player" | "engine"; method: "GET" | "POST" | "DELETE"; body?: Record<string, unknown> };
+export type SpotifyRequest = { resource: "player" | "engine" | "inline"; method: "GET" | "POST" | "DELETE"; conversation?: string; body?: Record<string, unknown> };
 
 export function validateSpotifyRequest(request: unknown): asserts request is SpotifyRequest {
   const value = request as Partial<SpotifyRequest> | null;
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).some(key => !["resource", "method", "body"].includes(key)) ||
-      !["player", "engine"].includes(String(value.resource)) ||
+      Object.keys(value).some(key => !["resource", "method", "body"].includes(key) && !(value.resource === "inline" && key === "conversation")) ||
+      !["player", "engine", "inline"].includes(String(value.resource)) ||
       !["GET", "POST", "DELETE"].includes(String(value.method))) throw new Error("Invalid Spotify request.");
+  if (value.resource === "inline" && (typeof value.conversation !== "string" || !/^[\w-]{1,128}$/.test(value.conversation) || value.method === "DELETE")) {
+    throw new Error("Invalid Spotify conversation.");
+  }
   if (value.method === "GET") {
     if (value.body !== undefined) throw new Error("Invalid Spotify request.");
   } else if (!value.body || typeof value.body !== "object" || Array.isArray(value.body)) throw new Error("Invalid Spotify request.");
-  else if (value.resource === "engine") {
+  else if (value.resource === "inline") {
+    if (value.method !== "POST" || "conversation" in value.body || !inlineActions.has(String(value.body.action))) throw new Error("Invalid Spotify control.");
+  } else if (value.resource === "engine") {
     if (Object.keys(value.body).length !== 1 || typeof value.body.viewId !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value.body.viewId)) throw new Error("Invalid Spotify lease.");
   } else if (value.method !== "POST" || !actions.has(String(value.body.action))) throw new Error("Invalid Spotify control.");
@@ -34,9 +40,11 @@ export async function sendSpotifyRequest(input: {
 }): Promise<SpotifyResponse> {
   validateSpotifyRequest(input.request);
   const value = input.request;
-  const target = new URL(value.resource === "engine" ? "/api/hermes/connections/spotify/engine" : "/api/browser/spotify", input.dashboardUrl);
+  const paths = { engine: "/api/hermes/connections/spotify/engine", player: "/api/browser/spotify", inline: "/api/hermes/connections/spotify/playback" };
+  const target = new URL(paths[value.resource], input.dashboardUrl);
+  if (value.resource === "inline" && value.method === "GET") target.searchParams.set("conversation", value.conversation!);
   if (target.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname) || target.username || target.password) throw new Error("Invalid Spotify control origin.");
-  const body = value.body === undefined ? undefined : JSON.stringify(value.body);
+  const body = value.body === undefined ? undefined : JSON.stringify(value.resource === "inline" ? { ...value.body, conversation: value.conversation } : value.body);
   const cookies = await input.readCookies(target.href);
   const retryable = value.method === "GET" || value.resource === "engine";
   for (let attempt = 0; ; attempt++) {
@@ -65,7 +73,7 @@ export async function sendSpotifyRequest(input: {
       // exceptions. Never replay a possibly-applied playback command.
       return {status: 503, body: JSON.stringify({
         code: retryable ? "spotify_transport_unavailable" : "spotify_control_unconfirmed",
-        message: retryable ? "Spotify is temporarily unavailable. Reconnecting…" : "Spotify could not confirm that control. Check playback before trying again.",
+        message: retryable ? "Spotify is temporarily unavailable. Reconnecting." : "Spotify could not confirm that control. Check playback before trying again.",
       })};
     }
   }

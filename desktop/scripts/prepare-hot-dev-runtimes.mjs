@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -190,6 +191,27 @@ function resolveRuntimeChild(runtimeRoot, relativePath, label) {
   return candidate;
 }
 
+// These isolated interpreters ignore PYTHONPATH and their working directory.
+// The packaged .pth points to app-services, which a source checkout need not
+// have. Select the reviewed checkout before that path for hot launches.
+function bindHotPythonService(runtimeRoot, service) {
+  const source = path.resolve(desktopRoot, "..", `${service}-service`);
+  inspectDirectPath(path.join(source, `breadboard_${service}`, "__main__.py"), "Hot service module", { file: true });
+  const site = path.join(runtimeRoot, "runtimes", `${service}-python`, "Lib", "site-packages");
+  const hook = path.join(site, "00-breadboard-checkout.pth");
+  const existing = inspectDirectPath(hook, "Hot service import path", { allowMissing: true, file: true });
+  const contents = path.relative(site, source).split(path.sep).join("/") + "\n";
+  if (existing.state === "present" && fs.readFileSync(hook, "utf8") === contents) return;
+  fs.mkdirSync(site, { recursive: true });
+  const temp = `${hook}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, contents, { flag: "wx" });
+    fs.renameSync(temp, hook);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
 function readServicesManifest(manifestPath) {
   const direct = inspectDirectPath(manifestPath, "Runtime V2 services manifest", { file: true });
   const size = fs.lstatSync(direct.resolved).size;
@@ -321,6 +343,7 @@ export function prepareHotDevRuntimes({
   // file after all preparations before allowing the Electron chain to continue.
   for (const target of requiredTargets) {
     inspectClosureTarget(runtimeRoot, closure, target, { allowMissing: false });
+    if (["cad", "colpali", "humanizer"].includes(target)) bindHotPythonService(runtimeRoot, target);
   }
   return Object.freeze({
     requiredPaths: Object.freeze(closure.map(({ relativePath }) => relativePath)),

@@ -273,7 +273,7 @@ function SelectionBar({
         type="button"
         onClick={onDelete}
         disabled={busy || count === 0}
-        title={busy ? "Deleting…" : undefined}
+        title={busy ? "Deleting." : undefined}
         className="ml-auto rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#9a4438] transition hover:bg-[color-mix(in_srgb,#9a4438_12%,transparent)] disabled:cursor-not-allowed disabled:opacity-40"
       >
         Delete{count > 0 ? ` ${count}` : ""}
@@ -843,7 +843,7 @@ export default function ArtifactPanel({
       <div className={styles.list}>
         {loading && archiveArtifacts.length === 0 ? (
           <p role="status" className="flex items-center gap-2 p-3 text-xs text-[var(--ink-muted)]">
-            <BreadboardLoader className="h-4 w-4 shrink-0" /> Loading…
+            <BreadboardLoader className="h-4 w-4 shrink-0" /> Loading.
           </p>
         ) : null}
         {archiveArtifacts.length === 0 && !loading ? (

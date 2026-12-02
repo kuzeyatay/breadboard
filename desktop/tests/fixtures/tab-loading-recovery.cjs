@@ -48,11 +48,11 @@ app.whenReady().then(async () => {
   });
   for (const name of ['bookmarks', 'recent-searches']) ipcMain.handle('breadboard:get-browser-' + name, () => []);
   ipcMain.handle('breadboard:get-browser-downloads', () => ({items:[],error:null}));
-  const window = manager.createMainWindow();
+  await manager.showDashboard(origin + '/dashboard');
+  const window = manager.window;
   window.setOpacity(0); window.showInactive();
   const host = manager.tabs.hosts.get(window.id);
   const base = manager.page(window);
-  await base.loadURL(origin + '/dashboard');
   await until(() => host.shellEnabled && !host.pending, 'persistent shell');
   manager.tabs.setBrowserUrl(origin + '/browser');
   const command = value => manager.tabs.handleCommand(base, value);

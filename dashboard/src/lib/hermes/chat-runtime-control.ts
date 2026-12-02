@@ -1,16 +1,11 @@
 import type Database from "better-sqlite3";
 import { isRuntimeRunAbandoned } from "./run-liveness.ts";
-
-export interface RuntimeClarification {
-  requestId: string;
-  question: string;
-  choices: string[];
-}
+import { readPendingClarification, type ClarificationPrompt } from "./clarification.ts";
 
 export interface ChatRuntimeControl {
   sessionId: number;
   runId: string;
-  pendingClarification: RuntimeClarification | null;
+  pendingClarification: ClarificationPrompt | null;
 }
 
 /** Read controls independently of the viewer that originally started the turn. */
@@ -25,14 +20,10 @@ export function readChatRuntimeControl(database: Database.Database, chatSessionI
     started_at: string; heartbeat_at: string | null;
   } | undefined;
   if (!run || isRuntimeRunAbandoned(run)) return null;
-  let pendingClarification: RuntimeClarification | null = null;
   let dispatch: Record<string, unknown> = {};
   try { dispatch = JSON.parse(run.dispatch_json) ?? {}; } catch { /* older run */ }
-  const pending = dispatch.pendingClarification as Partial<RuntimeClarification> | null | undefined;
-  if (pending && typeof pending.requestId === "string" && typeof pending.question === "string") {
-    pendingClarification = { requestId: pending.requestId, question: pending.question,
-      choices: Array.isArray(pending.choices) ? pending.choices.filter((choice): choice is string => typeof choice === "string") : [] };
-  } else if (pending === undefined && database.prepare(
+  let pendingClarification = readPendingClarification(dispatch.pendingClarification);
+  if (dispatch.pendingClarification === undefined && database.prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_question_notifications'",
   ).get()) {
     // Recover questions raised before structured control snapshots existed.
@@ -45,7 +36,7 @@ export function readChatRuntimeControl(database: Database.Database, chatSessionI
   return { sessionId: run.runtime_session_id, runId: run.id, pendingClarification };
 }
 
-export function saveRuntimeClarification(database: Database.Database, input: RuntimeClarification & {
+export function saveRuntimeClarification(database: Database.Database, input: ClarificationPrompt & {
   runtimeSessionId: number; runId: string;
 }): void {
   // Patch just this field: progress and other workers update dispatch metadata too.
@@ -53,7 +44,7 @@ export function saveRuntimeClarification(database: Database.Database, input: Run
     CASE WHEN json_valid(dispatch_json) THEN dispatch_json ELSE '{}' END,
     '$.pendingClarification', json(?))
     WHERE id = ? AND runtime_session_id = ? AND status = 'active'
-  `).run(JSON.stringify({ requestId: input.requestId, question: input.question, choices: input.choices }), input.runId, input.runtimeSessionId);
+  `).run(JSON.stringify({ requestId: input.requestId, question: input.question, choices: input.choices, expiresAtMs: input.expiresAtMs }), input.runId, input.runtimeSessionId);
 }
 
 export function clearRuntimeClarification(database: Database.Database, runtimeSessionId: number, requestId: string): void {

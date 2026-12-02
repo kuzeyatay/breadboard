@@ -40,7 +40,7 @@ test('organization flow: invitations, permissions, delivery, agents, threads and
     assert.equal(first.status,201);
     const callsBefore = qa.calls.length;
     assert.equal(qa.calls.at(-1).conversation.user_id,2,'triggering account owns the run');
-    assert.equal(qa.calls.at(-1).yoloMode,false);
+    assert.notEqual(qa.calls.at(-1).yoloMode,true,'a room run follows the account’s own standing setting, never forced on');
     assert.equal(qa.calls.at(-1).personalize,false);
     await call(2,'messages','POST',send,params);
     assert.equal(qa.calls.length,callsBefore,'duplicate send must not start another turn');

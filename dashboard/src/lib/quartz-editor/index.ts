@@ -568,7 +568,7 @@ async function mountDocument(input: MountInput, article: HTMLElement, actions: H
     search.type = 'search'; search.placeholder = 'Search garden artifacts'; search.setAttribute('aria-label', 'Search garden artifacts');
     const filters = element('div', 'bb-artifact-filters'), listStatus = element('p', 'bb-artifact-status'); listStatus.setAttribute('aria-live', 'polite');
     let category: string = 'All', requestId = '', items: any[] = [], timeout: ReturnType<typeof setTimeout>;
-    const load = () => { requestId = crypto.randomUUID(); listStatus.textContent = 'Loading artifacts…'; clearTimeout(timeout);
+    const load = () => { requestId = crypto.randomUUID(); listStatus.textContent = 'Loading artifacts.'; clearTimeout(timeout);
       timeout = setTimeout(() => { listStatus.textContent = 'Could not load artifacts. Select Refresh to try again.'; }, 20_000);
       window.parent.postMessage({ type: 'second-brain:list-markdown-artifacts', slug: input.slug, requestId }, input.origin);
     };

@@ -1,6 +1,6 @@
 import db from "../db.ts";
 import { finishExternalAgentTurn } from "../conversations/external-agent-turns.ts";
-import type { ExternalAgentTerminalOutcome } from "../conversations/external-agent-runs.ts";
+import { parseExternalAgentEdits, type ExternalAgentEdits, type ExternalAgentTerminalOutcome } from "../conversations/external-agent-runs.ts";
 import {
   OUTER_AGENT_RUNTIME_ADAPTERS,
   readOuterAgentRunView,
@@ -20,22 +20,26 @@ const OUTCOMES = new Set(["completed", "failed", "aborted"]);
 export function outerAgentTerminalResult(
   events: readonly OuterAgentEvent[],
   status: string | null,
-): { outcome: ExternalAgentTerminalOutcome; content: string } {
+): { outcome: ExternalAgentTerminalOutcome; content: string; edits?: ExternalAgentEdits } {
   let result: string | null = null;
   let failure: string | null = null;
   let terminal: string | null = null;
+  let edits: ExternalAgentEdits | null = null;
   for (const event of events) {
     const payload = event.payload ?? {};
     if (event.type === "run.result" && typeof payload.result === "string") result = payload.result;
     if (event.type === "run.failed" && typeof payload.message === "string") failure = payload.message;
     const name = event.type.replace(/^run\./, "");
-    if (event.type.startsWith("run.") && OUTCOMES.has(name)) terminal = name;
+    if (event.type.startsWith("run.") && OUTCOMES.has(name)) {
+      terminal = name;
+      edits = parseExternalAgentEdits(payload.edits);
+    }
   }
   const outcome = (terminal ?? (status && OUTCOMES.has(status) ? status : "failed")) as ExternalAgentTerminalOutcome;
   const content = outcome === "completed"
     ? result ?? "Completed."
     : failure ?? (outcome === "aborted" ? "The run was stopped." : "The run failed.");
-  return { outcome, content };
+  return { outcome, content, ...(edits ? { edits } : {}) };
 }
 
 /**
@@ -56,7 +60,8 @@ export async function reconcileOuterAgentConversation(
       json_extract(metadata, '$.externalAgentRun.kind') AS kind,
       json_extract(metadata, '$.externalAgentRun.runId') AS runId
     FROM conversation_message_reads
-    WHERE conversation_id = ? AND role = 'assistant'
+    WHERE id IN (SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'
+      AND json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.externalAgentOutcome') = 'running')
       AND json_extract(metadata, '$.externalAgentOutcome') = 'running'
       AND json_extract(metadata, '$.externalAgentRun.runId') LIKE 'job\\_%' ESCAPE '\\'
   `).all(conversationId) as RunningOuterTurn[];

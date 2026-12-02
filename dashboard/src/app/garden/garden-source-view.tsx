@@ -236,7 +236,7 @@ function MediaSource({ kind, src, body, transcriptOpen, onCloseTranscript, onOpe
         <button type="button" aria-current={index === current || undefined} tabIndex={transcriptOpen ? 0 : -1} onClick={() => seek(cue.time)}>
           <time>{clock(cue.time)}</time><span>{cue.text}</span>
         </button>
-      </li>)}</ol> : <p>{body ? "This recording has no timed transcript." : "Loading the transcript…"}</p>}
+      </li>)}</ol> : <p>{body ? "This recording has no timed transcript." : "Loading the transcript."}</p>}
     </aside>
     <div className={styles.prose} onClick={event => {
       const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='#bb-note:']");

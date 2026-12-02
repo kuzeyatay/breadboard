@@ -643,7 +643,7 @@ async function convertPdfWithAnydocInSubprocess({
   knowledgeWriteTransaction?: KnowledgeWriteTransaction;
 }): Promise<AnydocConversion> {
   throwIfRequestAborted(signal);
-  onProgress("Converting the PDF with isolated anydoc…");
+  onProgress("Converting the PDF with isolated anydoc.");
   anydocTemporarySequence += 1;
   const temporaryPath = path.join(
     path.dirname(sourceFilePath),
@@ -1251,7 +1251,7 @@ async function formatPdfPagesAsMarkdown({
     throwIfRequestAborted(signal);
     const label = chunkLabel(chunk);
     onProgress?.(
-      `Formatting ${label} as Markdown (${chunkIndex + 1}/${chunks.length})…`,
+      `Formatting ${label} as Markdown (${chunkIndex + 1}/${chunks.length}).`,
     );
 
     try {
@@ -1857,7 +1857,7 @@ async function parsePdfPagesWithVlm({
 
       if (cached) {
         results.push(cached);
-        onProgress(`Restoring VLM checkpoint (${last}/${totalPages} pages)…`);
+        onProgress(`Restoring VLM checkpoint (${last}/${totalPages} pages).`);
         continue;
       }
 
@@ -2010,7 +2010,7 @@ async function transcribePdfPages(
         };
         completed += 1;
         onProgress?.(
-          `Reading handwriting with OCR (${completed}/${screenshots.length} pages)…`,
+          `Reading handwriting with OCR (${completed}/${screenshots.length} pages).`,
         );
       } catch (error) {
         const reason = errorMessage(error, "vision OCR failed");
@@ -2117,7 +2117,7 @@ async function spotOcrTextLines({
         throwIfRequestAborted(signal);
         if (usageLimited) return;
         done += 1;
-        emit(`Locating OCR text on pages (${done}/${wanted.size})…`);
+        emit(`Locating OCR text on pages (${done}/${wanted.size}).`);
         try {
           const spotted = locate
             ? await locateOcrText({
@@ -2226,7 +2226,7 @@ async function writeSearchablePdfAsset({
   }
 
   throwIfRequestAborted(signal);
-  emit("Writing the searchable PDF…");
+  emit("Writing the searchable PDF.");
   let layered: Awaited<ReturnType<typeof embedOcrTextLayer>>;
   try {
     layered = await embedOcrTextLayer({
@@ -2473,7 +2473,7 @@ export async function runIngest({
     // Older PPTX ingestion kept only text. Re-upload once to attach the missing
     // viewer to the same source; its lessons, flags, slug and chat stay intact.
     if (ext === "pptx" && !existingSource.sourcePdf && knowledgeWriteTransaction) {
-      emit("Adding a PDF viewer to the existing PowerPoint source…");
+      emit("Adding a PDF viewer to the existing PowerPoint source.");
       const buffer = await fileBytes();
       const pdf = await renderPresentationPdf(buffer, request.signal);
       throwIfRequestAborted(request.signal);
@@ -2508,7 +2508,7 @@ export async function runIngest({
 
   // ── Text extraction ──────────────────────────────────────────────────────
 
-  emit("Reading the uploaded file…");
+  emit("Reading the uploaded file.");
   let markdownText: string;
   let plainText: string;
   let pages: DocumentPage[] = [];
@@ -2594,7 +2594,7 @@ export async function runIngest({
     ) {
       anydocConversion = null;
       modelOcr = true;
-      emit("No copyable text in this PDF — reading the pages with model OCR…");
+      emit("No copyable text in this PDF — reading the pages with model OCR.");
     }
   }
 
@@ -2607,7 +2607,7 @@ export async function runIngest({
   ): Promise<Array<{ pageNumber: number; text: string }> | null> => {
     collectReleasedPdfBatchMemory();
     try {
-      emit("Extracting figures with the VLM…");
+      emit("Extracting figures with the VLM.");
       const config = getVlmOcrConfig();
       const checkpoint = pdfVlmCheckpointLocation({
         contentPath,
@@ -2710,7 +2710,7 @@ export async function runIngest({
 
     let vlmImageMarkdown = "";
     if (useVlm) {
-      emit("Parsing the image with the VLM…");
+      emit("Parsing the image with the VLM.");
       const vlm = await parsePagesWithVlm({
         config: getVlmOcrConfig(),
         pages: [{ label: "Image", pageNumber: 1, dataUrl }],
@@ -2734,7 +2734,7 @@ export async function runIngest({
       );
       if (vlm.failedPages > 0) skipKnowledgeExtraction = true;
     } else if (generateMap) {
-      emit("Transcribing the image with vision…");
+      emit("Transcribing the image with vision.");
       try {
         plainText = await transcribePageImage({
           client: client!,
@@ -2807,7 +2807,7 @@ export async function runIngest({
           task: vlmTask,
         });
         completedVlmCheckpointPath = vlmCheckpoint.filePath;
-        emit("Rendering PDF pages for the VLM…");
+        emit("Rendering PDF pages for the VLM.");
         const streamedVlm = await parsePdfPagesWithVlm({
           buffer,
           sourceFilePath: sourcePdf.filePath,
@@ -2887,7 +2887,7 @@ export async function runIngest({
         markdownText = appendSnapshots(finalized.markdown, pages);
 
         if (useAnydoc) {
-          emit("Cross-checking PDF text with anydoc…");
+          emit("Cross-checking PDF text with anydoc.");
           const applyAnydocCrossCheck = (conversion: AnydocConversion) => {
             anydocApplied = true;
             const anydocPages = conversion.sections.map((section) => ({
@@ -2923,7 +2923,7 @@ export async function runIngest({
               throw error;
             }
             try {
-              emit("Retrying anydoc with the VLM OCR text companion…");
+              emit("Retrying anydoc with the VLM OCR text companion.");
               const companion = await createOcrTextCompanionPdf({
                 pages: vlm.pages
                   .filter((page) => !page.failed)
@@ -2964,14 +2964,14 @@ export async function runIngest({
           }
         }
       } else if (!generateMap) {
-        emit("Extracting text from the PDF…");
+        emit("Extracting text from the PDF.");
         const extractedPdf = await getPdfTextPages(buffer);
         plainText = extractedPdf.text;
         pages = extractedPdf.pages;
         screenshotWarning = extractedPdf.warning;
         markdownText = pageMarkdown(pages, { includeImages: false });
       } else if (modelOcr) {
-        emit("Rendering PDF pages to images for OCR…");
+        emit("Rendering PDF pages to images for OCR.");
         let screenshots: PdfScreenshotPage[] = [];
         try {
           screenshots = await getPdfScreenshotPages(buffer, {
@@ -2985,7 +2985,7 @@ export async function runIngest({
         }
 
         if (screenshots.length > 0) {
-          emit(`Reading handwriting with OCR (0/${screenshots.length} pages)…`);
+          emit(`Reading handwriting with OCR (0/${screenshots.length} pages).`);
           const transcription = await transcribePdfPages(
             client!,
             model,
@@ -3086,7 +3086,7 @@ export async function runIngest({
             if (figurePages) pages = mergeVlmFigureEmbeds(pages, figurePages);
           }
         } else {
-          emit("No page images found — extracting embedded text…");
+          emit("No page images found — extracting embedded text.");
           const extractedPdf = await getPdfTextPages(buffer);
           pages = extractedPdf.pages;
           if (extractedPdf.warning) {
@@ -3098,7 +3098,7 @@ export async function runIngest({
         plainText = pagePlainText(pages);
         markdownText = pageMarkdown(pages);
       } else {
-        emit("Extracting text from the PDF…");
+        emit("Extracting text from the PDF.");
         const extractedPdf = await getPdfTextPages(buffer);
         plainText = extractedPdf.text;
         pages = extractedPdf.pages;
@@ -3123,7 +3123,7 @@ export async function runIngest({
           plainText = pagePlainText(pages);
           markdownText = scannedPdfMarkdown(nameWithoutExt, sourcePdfPath);
         } else {
-          emit("Capturing page snapshots…");
+          emit("Capturing page snapshots.");
           let screenshots: PdfScreenshotPage[] = [];
           try {
             screenshots = await getPdfScreenshotPages(buffer, {
@@ -3226,7 +3226,7 @@ export async function runIngest({
   // Both the direct and AnyDoc readers retain the same slide preview. Keep the
   // original deck separately so the PDF viewer never changes its identity.
   if (ext === "pptx") {
-    emit("Preparing PowerPoint slides for the PDF viewer…");
+    emit("Preparing PowerPoint slides for the PDF viewer.");
     const buffer = await fileBytes();
     const pdf = await renderPresentationPdf(buffer, request.signal);
     throwIfRequestAborted(request.signal);
@@ -3266,7 +3266,7 @@ export async function runIngest({
   // frontmatter, and returned to the uploader as a message.
 
   throwIfRequestAborted(request.signal);
-  emit("Checking for hidden text and prompt injection…");
+  emit("Checking for hidden text and prompt injection.");
   let safetyReport: DocumentSafetyReport | undefined;
   try {
     safetyReport = scanDocumentForHiddenContent({
@@ -3343,7 +3343,7 @@ export async function runIngest({
   }
 
   throwIfRequestAborted(request.signal);
-  emit("Saving notes to your garden…");
+  emit("Saving notes to your garden.");
   const saved = await writeDocumentKnowledge({
     client,
     model,
@@ -3410,7 +3410,7 @@ export async function runIngest({
     }
   }
 
-  emit("Finishing up…");
+  emit("Finishing up.");
   return {
     success: true,
     filename,

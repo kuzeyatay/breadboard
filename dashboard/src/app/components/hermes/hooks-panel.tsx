@@ -725,7 +725,7 @@ export default function HooksPanel({ gardenSlug = null }: Props = {}) {
                     void create();
                   }
                 }}
-                placeholder="When something happens, do this…"
+                placeholder="When something happens, do this."
                 aria-label="Describe a hook"
                 className="block max-h-32 min-h-6 w-full min-w-0 max-w-full resize-none overflow-y-auto bg-transparent px-1 py-0 text-[15px] leading-6 text-[var(--ink)] caret-[var(--composer-caret)] outline-none placeholder:text-[var(--ink-muted)]"
               />
@@ -844,7 +844,7 @@ export default function HooksPanel({ gardenSlug = null }: Props = {}) {
                   >
                     <option value="">
                       {workflowsLoading
-                        ? "Loading workflows…"
+                        ? "Loading workflows."
                         : workflows.length === 0
                           ? "No workflows yet"
                           : "Select a workflow"}
@@ -954,7 +954,7 @@ export default function HooksPanel({ gardenSlug = null }: Props = {}) {
             {showActiveOnly ? "Active hooks" : "All hooks"}
           </h3>
           {loading && hooks.length === 0 ? (
-            <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">Loading hooks…</p>
+            <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">Loading hooks.</p>
           ) : visible.length === 0 ? (
             <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">
               {hooks.length === 0

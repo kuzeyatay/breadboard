@@ -238,7 +238,7 @@ const TranscriptRow = memo(function TranscriptRow({
             ) : (
               <>
                 <ReplyText>{message.content ? <ChatMarkdown content={message.content} compact /> : null}</ReplyText>
-                {!message.content && <span className="text-gray-500">Reading across your gardens...</span>}
+                {!message.content && <span className="text-gray-500">Reading across your gardens.</span>}
               </>
             )}
             {!responding ? (
@@ -1124,7 +1124,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
               textareaRef={composerTextareaRef}
               history={sentMessages}
               onSubmit={voice => void sendMessage(undefined, undefined, undefined, voice)}
-              placeholder={isPublic ? 'Ask anything across all public gardens...' : 'Ask anything.'}
+              placeholder={isPublic ? 'Ask anything across all public gardens.' : 'Ask anything.'}
               isSending={isStreaming}
               runState={isStreaming ? 'running' : 'idle'}
               onQueueSteer={queueFollowUp}

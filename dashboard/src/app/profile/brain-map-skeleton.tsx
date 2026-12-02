@@ -9,7 +9,7 @@ export default function BrainMapSkeleton() {
           <p>How the ideas in your gardens are organized and connected.</p>
         </div>
         <p className="profile-quartz-topology-refresh" role="status">
-          Updating Thought Topology…
+          Updating Thought Topology.
         </p>
       </div>
       <div className="graph-outer profile-quartz-topology-skeleton">

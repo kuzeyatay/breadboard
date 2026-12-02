@@ -17,7 +17,7 @@ import DashboardClient from "./dashboard-client";
 import TerminalBrowserSurface from "@/app/new-tab/terminal-browser-surface";
 import { randomInt } from "node:crypto";
 import db from "@/lib/db";
-import { readNewTabGardens } from "@/lib/new-tab-gardens";
+import { readCachedGardenNoteCount } from "@/lib/garden-note-count-cache";
 import { readSearchHistory } from "@/lib/new-tab-search-history";
 import { pickNewTabAddressee } from "@/app/new-tab/new-tab-greetings";
 
@@ -61,6 +61,7 @@ export default async function DashboardPageShell({
   }));
 
   const showFlowers = getNavbarFlowers(userId);
+  const contentPath = process.env.QUARTZ_CONTENT_PATH ?? "";
   const ownerKey = (userEmail || String(userId)).trim().toLowerCase();
   const dashboard = (
     <DashboardClient
@@ -76,7 +77,10 @@ export default async function DashboardPageShell({
       initialTerminalPanel={initialTerminalPanel}
       initialTerminalChatId={initialTerminalChatId}
       home={combinedHome ? {
-        gardens: readNewTabGardens(db, userId),
+        gardens: clusters.map(({ slug, name, last_viewed_at, border_color }) => ({
+          slug, name, lastViewedAt: last_viewed_at, borderColor: border_color,
+          noteCount: readCachedGardenNoteCount(contentPath, slug),
+        })),
         initialSearchHistory: readSearchHistory(db, userId),
         addressee: pickNewTabAddressee({}, [], () => randomInt(0x1000000) / 0x1000000),
         greetingOwnerKey: String(userId),

@@ -268,7 +268,7 @@ function AppearanceChoices({ initialPage, ownerKey }: { initialPage: AppearanceP
 
   const uploadedImage = appearance.preference.backgrounds[editingTheme].startsWith("data:image/")
     ? appearance.preference.backgrounds[editingTheme] : null;
-  const uploadLabel = uploading ? "Preparing image…" : uploadedImage ? "Replace image" : "Upload your own image";
+  const uploadLabel = uploading ? "Preparing image." : uploadedImage ? "Replace image" : "Upload your own image";
   const ambient = ambientBackgroundOptions(appearance.preference.backgrounds[editingTheme]);
   const toggleAmbient = (option: "spotify" | "random") => {
     void selectBackground(editingTheme, ambientBackgroundId({ ...ambient, [option]: !ambient[option] }));
@@ -446,7 +446,7 @@ function AppearanceChoices({ initialPage, ownerKey }: { initialPage: AppearanceP
           <button type="submit">Search</button>
         </form>
       ) : null}
-      {source === "ASCII" && <Suspense fallback={<p className={styles.hint} role="status">Loading ASCII library…</p>}>
+      {source === "ASCII" && <Suspense fallback={<p className={styles.hint} role="status">Loading ASCII library.</p>}>
         <AsciiWallpaperGallery selected={appearance.preference.backgrounds[editingTheme]} loading={loadingBackground}
           onSelect={value => { void selectBackground(editingTheme, value); }} />
       </Suspense>}
@@ -468,7 +468,7 @@ function AppearanceChoices({ initialPage, ownerKey }: { initialPage: AppearanceP
           );
         }) : null}
         {source === "Human" && pixabayLoading ? (
-          <p className="browser-wallpaper-status"><LoaderCircle {...loadingIconMotion} className="is-spinning" aria-hidden="true" />Finding photos…</p>
+          <p className="browser-wallpaper-status"><LoaderCircle {...loadingIconMotion} className="is-spinning" aria-hidden="true" />Finding photos.</p>
         ) : null}
         {source === "Human" && pixabayError ? (
           <p className="browser-wallpaper-status is-error">{pixabayError}</p>

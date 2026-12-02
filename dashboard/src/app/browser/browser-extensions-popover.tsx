@@ -149,7 +149,7 @@ export default function BrowserExtensionsPopover() {
                     <span className={styles.copy}><strong>{stream.label}</strong><small>{stream.host}</small></span>
                   </button>
                   {stream.state === "preparing" || stream.state === "downloading" || stream.state === "completed"
-                    ? <p className={styles.version} role="status">{stream.state === "preparing" ? "Reading playlist…" : stream.state === "downloading" ? "Downloading · see Downloads" : "Saved · open from Downloads"}</p> : null}
+                    ? <p className={styles.version} role="status">{stream.state === "preparing" ? "Reading playlist." : stream.state === "downloading" ? "Downloading · see Downloads" : "Saved · open from Downloads"}</p> : null}
                   {stream.error ? <p className={styles.error} role="alert">{stream.error}</p> : null}
                 </div>)}
               </>}
@@ -190,8 +190,8 @@ export default function BrowserExtensionsPopover() {
               aria-checked={vpn.enabled} disabled={extensionAction !== null} onClick={() => void toggleVpn()}>
               <span className={`${styles.icon} ${styles.pipIcon}`} aria-hidden="true"><Globe size={28} /></span>
               <span className={styles.copy}><strong>VPN</strong>
-                <small>{extensionAction === "vpn" && !vpn.enabled ? "Setting up…" : vpn.status === "on" ? "Built in · On"
-                  : vpn.status === "connecting" ? "Connecting…" : vpn.status === "error" ? "Can't connect" : "Built in · Off"}</small>
+                <small>{extensionAction === "vpn" && !vpn.enabled ? "Setting up." : vpn.status === "on" ? "Built in · On"
+                  : vpn.status === "connecting" ? "Connecting." : vpn.status === "error" ? "Can't connect" : "Built in · Off"}</small>
               </span>
               <span className={styles.toggle} data-enabled={vpn.enabled} aria-hidden="true" />
             </button>
@@ -240,11 +240,11 @@ export default function BrowserExtensionsPopover() {
               </button>)}
               <button type="button" className={styles.option} aria-label={`Reload ${extension.name}`}
                 disabled={extensionAction !== null} onClick={() => void reloadBrowserExtension(extension.id)}>
-                <RotateCw size={15} aria-hidden="true" />{extensionAction === `reload:${extension.id}` ? "Reloading…" : "Reload extension"}
+                <RotateCw size={15} aria-hidden="true" />{extensionAction === `reload:${extension.id}` ? "Reloading." : "Reload extension"}
               </button>
               <button type="button" className={`${styles.option} ${styles.remove}`} aria-label={`Remove ${extension.name}`}
                 disabled={extensionAction !== null} onClick={() => void removeBrowserExtension(extension.id)}>
-                <Trash2 size={15} aria-hidden="true" />{extensionAction === `remove:${extension.id}` ? "Removing…" : "Remove extension"}
+                <Trash2 size={15} aria-hidden="true" />{extensionAction === `remove:${extension.id}` ? "Removing." : "Remove extension"}
               </button>
             </div> : null}
           </div>
@@ -260,7 +260,7 @@ export default function BrowserExtensionsPopover() {
       {managing ? <div id="extension-management" className={styles.management}>
         <button type="button" aria-label="Load unpacked extension" className={styles.load} disabled={extensionAction !== null} onClick={() => void loadBrowserExtension()}>
           <Plus size={16} aria-hidden="true" />
-          {extensionAction === "load" ? "Loading extension…" : "Load unpacked"}
+          {extensionAction === "load" ? "Loading extension." : "Load unpacked"}
         </button>
         <p className={styles.note}>
           Install from a Chrome Web Store listing with “Add to Breadboard,” or choose an unpacked extension folder. Compatibility varies by extension.

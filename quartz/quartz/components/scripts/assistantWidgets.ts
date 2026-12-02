@@ -1,5 +1,6 @@
 interface WidgetMessage {
   content: string
+  codeRequest?: string
   uiResources: unknown[]
   conversationPublicId?: string | null
 }
@@ -40,7 +41,7 @@ export function createAssistantWidgetHost(dashboard: string, onSend: (text: stri
       // Includes incomplete fences: raw display JSON must stay hidden while streaming.
       const rich = message.uiResources.length > 0 || /^\s*(?:`{3,}|~{3,})(?:image-results|weather-results)\b/im.test(message.content)
       const hasDiagram = /^ {0,3}<(?:svg|box)(?=[\s>])/im.test(message.content) && /<svg[\s>]/i.test(message.content)
-      if (!rich && !hasDiagram) { frames.delete(element); return false }
+      if (!rich && !hasDiagram && !message.codeRequest) { frames.delete(element); return false }
       let entry = frames.get(element)
       if (!entry) {
         const frame = document.createElement("iframe")

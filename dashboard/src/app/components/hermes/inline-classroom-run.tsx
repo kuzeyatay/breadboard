@@ -244,7 +244,7 @@ export default function InlineClassroomRun({
           {!terminal ? (
             <div className="space-y-1.5">
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {message || `${stepLabel[0]?.toUpperCase() ?? ""}${stepLabel.slice(1)}…`}
+                {message || `${stepLabel[0]?.toUpperCase() ?? ""}${stepLabel.slice(1)}.`}
                 {sceneLine ? ` · ${sceneLine}` : ""}
               </p>
               {progress !== null ? (

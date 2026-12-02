@@ -715,9 +715,10 @@ export function BrowserContent({
   const privateHome = privateBrowsing && !hasNativePage;
   // The toolbar's sidebar button closes the rail; the website (placed by the
   // desktop shell) then starts at the window's edge. An open panel keeps it.
-  const railHidden = tabs?.browserPreferences?.railHidden === true && !terminalOpen;
+  const railHidden = !privateHome && tabs?.browserPreferences?.railHidden === true && !terminalOpen;
   const browserTools = (
-    <nav className={privateHome ? homeControls.places : "browser-side-rail"} aria-label="Browser tools" data-open={terminalOpen} data-panel={activePanel}>
+    <nav className={privateHome ? homeControls.places : "browser-side-rail"} aria-label="Browser tools" data-open={terminalOpen} data-panel={activePanel}
+      data-hidden={railHidden} aria-hidden={railHidden} inert={railHidden}>
       <div className={privateHome ? privateStyles.actions : "browser-rail-actions"}>
         <button
           type="button"
@@ -852,7 +853,7 @@ export function BrowserContent({
       </main>}
       </>}
 
-      {!showingHome && !privateHome && !railHidden && browserTools}
+      {!showingHome && !privateHome && browserTools}
 
       {browser?.organizationOpen && !browser.private && tabs?.browserPreferences?.organizationSidebarEnabled !== false && <BrowserOrganizationPanel
         key={pageTab?.id} url={browser.address} title={pageTab?.title ?? ""} target={browser.annotationTarget} width={browser.organizationWidth}

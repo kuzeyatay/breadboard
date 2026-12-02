@@ -247,7 +247,7 @@ test('Crumbs: sign in, public and encrypted crumbs, moderation, AI, feed and acc
   // 4. Bob reads it, replies, checks it against the page, asks for a summary, and reports it.
   const panelB = await b.open('/panel');
   await panelB.getByRole('radio', { name: 'Public' }).click();
-  await panelB.getByRole('button', { name: /A more considered way to browse.*1 crumb/ }).click();
+  await panelB.getByRole('button', { name: `Open 1 crumb on “${QUOTE}”` }).click();
   await panelB.getByText('The study ran for twelve weeks.', { exact: true }).waitFor();
   await panelB.getByRole('textbox', { name: 'Comment', exact: true }).fill('I have a reservation about this.');
   await panelB.getByRole('button', { name: 'Post comment' }).click();
@@ -283,7 +283,7 @@ test('Crumbs: sign in, public and encrypted crumbs, moderation, AI, feed and acc
   await feedA2.close();
   await panelB.reload();
   await panelB.getByRole('radio', { name: 'Public' }).click();
-  await panelB.getByRole('button', { name: /A more considered way to browse.*2 crumbs/ }).click();
+  await panelB.getByRole('button', { name: `Open 2 crumbs on “${QUOTE}”` }).click();
   await panelB.getByText('Readers added context').waitFor(); // The panel shows the note too.
   await panelB.getByLabel('Options for alice’s crumb').click();
   await panelB.getByRole('button', { name: 'Report', exact: true }).click();
@@ -293,14 +293,14 @@ test('Crumbs: sign in, public and encrypted crumbs, moderation, AI, feed and acc
   assert.equal(await panelB.getByText('The study ran for twelve weeks.', { exact: true }).count(), 0, 'a reported crumb is hidden');
 
   // 5. An encrypted organization: created, a member invited, content readable by members only.
-  const orgsA = await a.open('/settings'); // Organizations are managed beside the account.
-  await orgsA.getByRole('textbox', { name: 'Organization name' }).fill('Research lab');
-  await orgsA.getByRole('button', { name: 'Create' }).click();
-  await orgsA.getByRole('heading', { name: 'Research lab' }).waitFor();
-  await orgsA.getByRole('combobox', { name: 'Handle to invite' }).fill('bob.test');
-  await orgsA.getByRole('button', { name: 'Add', exact: true }).click();
-  await orgsA.getByText('@bob.test').waitFor();
-  await shot(orgsA, '7-organization');
+  await accountA.getByRole('heading', { name: 'Following' }).waitFor();
+  assert.equal(await accountA.getByRole('heading', { name: 'Organizations' }).count(), 0);
+  assert.equal(await accountA.getByRole('combobox', { name: 'Handle to invite' }).count(), 0);
+  const lab = await alice.crumbs.createOrg(1, 'Research lab');
+  await alice.crumbs.addOrgMember(1, lab.id, B, 'member');
+  assert.deepEqual(await alice.crumbs.orgPermissions(1, lab.id), { canEdit: true, canDelete: true, canLeave: false });
+  assert.deepEqual(await bob.crumbs.orgPermissions(1, lab.id), { canEdit: false, canDelete: false, canLeave: true });
+  await assert.rejects(bob.crumbs.deleteOrg(1, lab.id), { status: 403 });
   await panelA.reload();
   await panelA.getByRole('radio', { name: 'Organization' }).click();
   await panelA.getByText('Encrypted for members').waitFor();
@@ -318,13 +318,13 @@ test('Crumbs: sign in, public and encrypted crumbs, moderation, AI, feed and acc
   await panelB.getByRole('button', { name: 'Send report' }).click();
   await panelB.getByText('Sent to the admins').waitFor();
   await shot(panelB, '8-panel-organization');
-  await orgsA.reload();
-  await orgsA.getByText('Should this be here?').waitFor();
-  await orgsA.getByRole('button', { name: 'Remove bob' }).click();
-  await orgsA.getByText('@bob.test').waitFor({ state: 'hidden' });
+  const detail = await alice.crumbs.orgDetail(1, lab.id);
+  assert.ok(detail.reports.some(report => report.reason === 'Should this be here?'));
+  await alice.crumbs.removeOrgMember(1, lab.id, B);
   await panelB.reload();
   await panelB.getByRole('radio', { name: 'Organization' }).click();
   await panelB.getByText('No organizations yet').waitFor();
+  assert.equal(await panelB.getByRole('link', { name: 'Create one' }).getAttribute('href'), '/buzz');
 
   // 6. The feed: follow someone, see their crumb with its passage, open the page at the passage.
   await accountA.bringToFront();

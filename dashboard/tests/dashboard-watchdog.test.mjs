@@ -16,7 +16,7 @@ fs.writeFileSync(manifestPath, JSON.stringify({ staticRoutes: [{ page: "/api/ear
 
 const watchdogUrl = new URL("../scripts/runtime-v2-dashboard-watchdog.mjs", import.meta.url).href;
 
-function fixture(behavior, env = {}, watchdogOptions = "") {
+function fixture(behavior, env = {}, watchdogOptions = "", beforeReady = "") {
   const source = `
     import http from 'node:http';
     import { startDashboardWatchdog } from ${JSON.stringify(watchdogUrl)};
@@ -28,6 +28,7 @@ function fixture(behavior, env = {}, watchdogOptions = "") {
     startDashboardWatchdog({port, intervalMs: 50, timeoutMs: 100, failureLimit: 4, manifestPath: ${JSON.stringify(manifestPath)}, ${watchdogOptions}});
     // No startup kill before the first response, even after several probes.
     await new Promise(resolve => setTimeout(resolve, 600));
+    ${beforeReady}
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
     await new Promise(resolve => setTimeout(resolve, 300));
     ${behavior}
@@ -98,12 +99,14 @@ const sqliteRequire = `(await import("node:module")).createRequire(${JSON.string
 
 test("dashboard watchdog names the SQLite statement a stuck main thread is running", async () => {
   const result = await fixture(`
-    const db = new Database(":memory:");
-    db.prepare("select count(*) from (with recursive slowfinished(x) as (select 1 union all select x + 1 from slowfinished where x < 3000000) select x from slowfinished)").get();
     console.log('stalling');
     db.prepare("with recursive stuckquery(x) as (select 1 union all select x + 1 from stuckquery where x < 5000000000) select count(*) from stuckquery").get();
     console.log('missed-stall'); process.exit(0);
-  `, {}, `sqlite: Database, slowSqliteMs: 50`).catch(error => ({ error }));
+  `, {}, `sqlite: Database, slowSqliteMs: 50`, `
+    // Record a completed slow call before the first successful health probe arms the watchdog.
+    const db = new Database(":memory:");
+    db.prepare("select count(*) from (with recursive slowfinished(x) as (select 1 union all select x + 1 from slowfinished where x < 3000000) select x from slowfinished)").get();
+  `).catch(error => ({ error }));
   assert.ok(!result.error, result.error?.message);
   assert.match(result.output, /stalling/);
   assert.doesNotMatch(result.output, /missed-stall/);

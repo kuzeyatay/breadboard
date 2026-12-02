@@ -48,7 +48,7 @@ export function BlockPalette() {
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search blocks…"
+          placeholder="Search blocks."
           className="neu-control w-full rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] px-3 py-2 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)]"
         />
       </div>

@@ -617,7 +617,7 @@ export function useQueuedFollowUps({
                     </svg>
                     <span>
                       {applyingSteerId === item.id
-                        ? "Steering..."
+                        ? "Steering."
                         : armedSteerId === item.id ? "Steering soon" : "Steer"}
                     </span>
                   </button>

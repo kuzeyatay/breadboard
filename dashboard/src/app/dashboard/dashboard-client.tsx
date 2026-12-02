@@ -2040,7 +2040,7 @@ export default function DashboardClient({
           .catch(() => undefined);
       };
       try {
-        setUploadProgress((prev) => ({ ...prev, [key]: "Uploading file…" }));
+        setUploadProgress((prev) => ({ ...prev, [key]: "Uploading file." }));
         const res = await fetch("/api/ingest", {
           method: "POST",
           headers: {
@@ -3003,7 +3003,7 @@ export default function DashboardClient({
                               >
                                 <span className="neu-surface flex items-center gap-2 rounded-full border border-gray-700 bg-gray-900/90 px-3 py-1.5 text-xs font-medium text-gray-200 shadow-lg">
                                   <Spinner className="h-3.5 w-3.5" />
-                                  Deleting in background…
+                                  Deleting in background.
                                 </span>
                               </div>
                             )}
@@ -3115,7 +3115,7 @@ export default function DashboardClient({
                   className="neu-button-primary flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-gray-950 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isPending ? <Spinner /> : null}
-                  {isPending ? "Creating..." : "Create cluster"}
+                  {isPending ? "Creating." : "Create cluster"}
                 </button>
               </div>
             </form>
@@ -3184,7 +3184,7 @@ export default function DashboardClient({
                   className="neu-button-primary flex-1 py-2.5 text-sm bg-white text-gray-950 font-medium rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {isCreatingGarden && <Spinner />}
-                  {isCreatingGarden ? "Creating..." : "Create"}
+                  {isCreatingGarden ? "Creating." : "Create"}
                 </button>
               </div>
             </form>
@@ -3292,7 +3292,7 @@ export default function DashboardClient({
                   className="neu-button-primary flex-1 py-2.5 text-sm bg-white text-gray-950 font-medium rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {isPending && <Spinner />}
-                  {isPending ? "Saving..." : "Save"}
+                  {isPending ? "Saving." : "Save"}
                 </button>
               </div>
             </form>
@@ -3592,7 +3592,7 @@ export default function DashboardClient({
                   >
                     {isUploading && <Spinner />}
                     {isUploading
-                      ? `Uploading... (${Object.values(uploadStatuses).filter((s) => s === "done").length}/${uploadFiles.length})`
+                      ? `Uploading (${Object.values(uploadStatuses).filter((s) => s === "done").length}/${uploadFiles.length}).`
                       : `Upload ${uploadFiles.length > 0 ? `${uploadFiles.length} file${uploadFiles.length > 1 ? "s" : ""}` : ""}`}
                   </button>
                 )}

@@ -11,6 +11,7 @@ import { build } from "esbuild";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import { chromium } from "playwright-core";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 import { allowedToolsForSurface } from "../src/lib/hermes/tool-scopes.ts";
 
 // All writes go into this test's temporary database, never the running app.
@@ -402,7 +403,8 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
         const result=await api[request.method](new Request(url,{method:request.method,...(body?{body}:{})}));
         response.writeHead(result.status,Object.fromEntries(result.headers));response.end(await result.text());
       } else if (url.pathname.startsWith("/api/")) {
-        response.setHeader("content-type","application/json");response.end(JSON.stringify({items:[],skills:[],agents:[],groups:{skills:[],mcp:[],prompts:[],agents:[]},capability:{taskScoped:false}}));
+        response.setHeader("content-type","application/json");
+        response.end(JSON.stringify(url.pathname === "/api/hermes/commands" ? commandCatalog() : { items: [], skills: [], agents: [] }));
       } else { response.setHeader("content-type","text/html");response.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/bundle.js"></script>'); }
     } catch (error) {serverErrors.push(error);response.writeHead(500);response.end(error.message);}
   });
@@ -507,13 +509,18 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
     const chatId=await page.locator("[data-chat]").textContent();
     assert.equal(botPersonalityPrompt(botsStore().forConversation(1,chatId)).includes("Luna Revised"),true);
     assert.equal(await page.locator("[data-bot-chat] .assistant-response-meta [data-bot-state=working]").count(),1);
-    const working=await page.locator("[data-bot-chat] .assistant-response-meta canvas").evaluate(canvas=>canvas.toDataURL());
-    await page.waitForFunction(before=>document.querySelector("[data-bot-chat] .assistant-response-meta canvas")?.toDataURL()!==before,working);
+    const avatarSelector = "[data-bot-chat] .assistant-response-meta canvas[data-bot-avatar]";
+    const chatAvatar = page.locator(avatarSelector);
+    const working=await chatAvatar.evaluate(canvas=>canvas.toDataURL());
+    await page.waitForFunction(({ selector, before }) => {
+      const canvas = document.querySelector(selector);
+      return canvas && canvas.toDataURL() !== before;
+    }, { selector: avatarSelector, before: working });
     await page.emulateMedia({reducedMotion:"reduce"});
     await page.locator('[data-bot-chat] .assistant-response-meta [data-bot-paused="true"]').waitFor();
-    const still=await page.locator("[data-bot-chat] .assistant-response-meta canvas").evaluate(canvas=>canvas.toDataURL());
+    const still=await chatAvatar.evaluate(canvas=>canvas.toDataURL());
     await page.waitForTimeout(200);
-    assert.equal(await page.locator("[data-bot-chat] .assistant-response-meta canvas").evaluate(canvas=>canvas.toDataURL()),still,"reduced-motion changes must stop a live avatar");
+    assert.equal(await chatAvatar.evaluate(canvas=>canvas.toDataURL()),still,"reduced-motion changes must stop a live avatar");
     await page.emulateMedia({reducedMotion:"no-preference"});
     await page.locator('[data-bot-chat] .assistant-response-meta [data-bot-paused="false"]').waitFor();
     await page.getByRole("button",{name:"Wait",exact:true}).click();

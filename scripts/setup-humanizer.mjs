@@ -161,7 +161,7 @@ function main(argv) {
         );
         process.exit(1);
       }
-      process.stdout.write("[humanizer] creating the humanizer virtualenv on Python 3.13…\n");
+      process.stdout.write("[humanizer] creating the humanizer virtualenv on Python 3.13.\n");
       run("uv", ["venv", "--python", "3.13", venvDir]);
     }
 
@@ -170,8 +170,8 @@ function main(argv) {
     const cuda = haveNvidia();
     process.stdout.write(
       cuda
-        ? "[humanizer] installing PyTorch with CUDA 12.4 (~2.5 GB)…\n"
-        : "[humanizer] no NVIDIA GPU found; installing CPU PyTorch (rewriting will be slower)…\n",
+        ? "[humanizer] installing PyTorch with CUDA 12.4 (~2.5 GB).\n"
+        : "[humanizer] no NVIDIA GPU found; installing CPU PyTorch (rewriting will be slower).\n",
     );
     if (haveUv()) {
       run("uv", [
@@ -182,7 +182,7 @@ function main(argv) {
         ...(cuda ? ["--index-url", TORCH_INDEX] : []),
         "torch",
       ]);
-      process.stdout.write("[humanizer] installing transformers and its dependencies…\n");
+      process.stdout.write("[humanizer] installing transformers and its dependencies.\n");
       run("uv", ["pip", "install", "--python", python, "-r", requirements]);
     } else {
       run(python, [
@@ -192,7 +192,7 @@ function main(argv) {
         ...(cuda ? ["--index-url", TORCH_INDEX] : []),
         "torch",
       ]);
-      process.stdout.write("[humanizer] installing transformers and its dependencies…\n");
+      process.stdout.write("[humanizer] installing transformers and its dependencies.\n");
       run(python, ["-m", "pip", "install", "-r", requirements]);
     }
   }

@@ -12,6 +12,24 @@ test("terminal authorization and worker agree on the UTF-8 command bound", () =>
   assert.throws(() => validateTerminalCommandRequest({command, workspaceRoot: process.cwd(), maxRuntimeMs: 1000}), /invalid/);
 });
 
+test("Terminal submits a window preference only for an explicit opt-out", async () => {
+  for (const headless of [undefined, true, false]) {
+    let payload;
+    const stop = new Error("Captured the submission");
+    await assert.rejects(runAuthorizedTerminalCommand("pwd", {
+      runtimeSessionId: 9900,
+      runtimeAuthority: { userId: 1, gardenId: null, conversationId: "conv_window_test" },
+      headless,
+      runtimeControl: { async submit(_authority, submission) {
+        payload = submission.requestPayload;
+        throw stop;
+      } },
+    }), stop);
+    validateTerminalCommandRequest(payload);
+    assert.equal(payload.headless, headless === false ? false : undefined);
+  }
+});
+
 test("resource denial carries measured headroom and never retries a possibly started command", async () => {
   for (const started of [false, true]) {
     let submissions = 0;

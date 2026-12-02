@@ -17,8 +17,9 @@ test("real browser, workspace and main-window crashes recover after native teard
     assert.equal(result.error, undefined, `${result.error?.message}\n${result.output}`);
     assert.equal(result.status, 0, result.output);
     assert.doesNotMatch(result.output, /Error sending from webFrameMain|page unavailable while sending tab state/u);
+    assert.doesNotMatch(result.output, /MaxListenersExceededWarning/);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

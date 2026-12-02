@@ -183,7 +183,7 @@ test("world weather settles during cross-tab writes and retries unavailable loca
     await requests[0].fulfill({json: reading});
     await requests[1].fulfill({status: 502, json: {error: 'Unavailable'}});
     await page.clock.runFor(12_001);
-    await expect(page.getByText('Getting weather…', {exact: true})).toHaveCount(0);
+    await expect(page.getByText('Getting weather.', {exact: true})).toHaveCount(0);
     await expect(page.getByText('Unavailable right now', {exact: true})).toHaveCount(4);
     await page.getByRole('button', {name: 'Retry unavailable weather'}).click();
     await expect(page.getByText('Local weather is unavailable right now.')).toHaveCount(0);

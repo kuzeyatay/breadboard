@@ -184,7 +184,7 @@ export default function SettingsOpenaiWeb({ site: siteId = "openai" }: { site?: 
                 disabled={busy !== null || awaiting}
                 className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {busy === "sync" ? "Syncing…" : "Sync models"}
+                {busy === "sync" ? "Syncing." : "Sync models"}
               </button>
             ) : null}
           </div>
@@ -198,7 +198,7 @@ export default function SettingsOpenaiWeb({ site: siteId = "openai" }: { site?: 
                       .filter(Boolean)
                       .join(" · ")
                   : awaiting
-                    ? `Waiting for you to sign in on ${site.host}…`
+                    ? `Waiting for you to sign in on ${site.host}.`
                     : noBrowser
                       ? "Signs in through the browser inside the Breadboard app - open Breadboard to connect it."
                       : "Not signed in."}
@@ -219,7 +219,7 @@ export default function SettingsOpenaiWeb({ site: siteId = "openai" }: { site?: 
                       disabled={busy !== null}
                       className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--danger)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
                     >
-                      {busy === "logout" ? "Signing out…" : "Confirm"}
+                      {busy === "logout" ? "Signing out." : "Confirm"}
                     </button>
                     <button
                       type="button"
@@ -247,7 +247,7 @@ export default function SettingsOpenaiWeb({ site: siteId = "openai" }: { site?: 
                   disabled={busy !== null}
                   className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:opacity-50"
                 >
-                  {busy === "cancel-login" ? "Cancelling…" : "Cancel"}
+                  {busy === "cancel-login" ? "Cancelling." : "Cancel"}
                 </button>
               ) : (
                 <button
@@ -256,7 +256,7 @@ export default function SettingsOpenaiWeb({ site: siteId = "openai" }: { site?: 
                   disabled={busy !== null || noBrowser}
                   className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {busy === "login" ? "Opening…" : "Sign in"}
+                  {busy === "login" ? "Opening." : "Sign in"}
                 </button>
               )}
             </div>

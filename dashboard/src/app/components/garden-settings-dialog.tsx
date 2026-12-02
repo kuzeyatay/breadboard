@@ -580,7 +580,7 @@ export default function GardenSettingsDialog({
             hint="Turn this garden's pages into questions, scheduled so each returns just before you would forget it."
           >
             {review.loading && !review.data ? (
-              <p className="text-sm text-[var(--ink-muted)]">Loading…</p>
+              <p className="text-sm text-[var(--ink-muted)]">Loading.</p>
             ) : review.data ? (
               <>
                 <label className="flex items-start gap-3">
@@ -615,7 +615,7 @@ export default function GardenSettingsDialog({
                   className="neu-button mt-3 w-full rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink)] disabled:opacity-50"
                 >
                   {review.seeding
-                    ? "Reading pages and writing questions…"
+                    ? "Reading pages and writing questions."
                     : review.data.garden.cardCount === 0
                       ? "Build cards from this garden"
                       : "Refresh cards from this garden"}
@@ -748,7 +748,7 @@ export default function GardenSettingsDialog({
                 }}
                 className="shrink-0 rounded-lg border border-[var(--danger)] px-3 py-2 text-sm text-[var(--danger)] transition disabled:opacity-40"
               >
-                {deleting ? "Deleting…" : "Delete"}
+                {deleting ? "Deleting." : "Delete"}
               </button>
             </div>
           </div>

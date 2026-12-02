@@ -971,7 +971,7 @@ export default function PdfAssistant({
           >
             {historyLoading ? (
               <p className="p-2 text-xs text-[var(--ink-muted)]">
-                Loading history…
+                Loading history.
               </p>
             ) : !history.length ? (
               <p className="p-2 text-xs text-[var(--ink-muted)]">
@@ -1096,7 +1096,7 @@ export default function PdfAssistant({
           intelligenceModes={intelligence.intelligenceModes}
           disabled={disabled}
           loadingTranscript={session.loadingSession}
-          placeholder="Ask about this PDF…"
+          placeholder="Ask about this PDF."
           viewportBoundedIntelligence
           beforeComposer={
             <>

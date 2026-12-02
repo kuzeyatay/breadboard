@@ -47,6 +47,18 @@ export async function POST(request: Request) {
       const rows = store.list(session.user_id, String(args.query ?? "").slice(0, 300), integer(args.after_id, 0, Number.MAX_SAFE_INTEGER), limit + 1, listAuthorizedGardens(session.user_id).map(g => g.id));
       data = { currentChatId: source.public_id, chats: rows.slice(0, limit).map(row => ({ ...row, busy: Boolean(row.busy) })),
         nextAfterId: rows.length > limit ? rows[limit - 1].id : null };
+    } else if (tool === "bread_dm_send") {
+      if (source.buzz_room_id || parseRuntimeRunDispatch(run).clientMessageId?.startsWith("chat-message:")) {
+        throw new ApiError(403, "dm_owner_turn_required", "Send a Bread DM from your own chat.");
+      }
+      const { crumbs, CrumbsError } = await import("@/lib/crumbs/service.ts");
+      try {
+        data = await crumbs.dm.sendFromBread(session.user_id, requireString(args.handle, "handle", 100),
+          requireString(args.message, "message", 8000), run.id + "/" + requireString(args.request_id, "request_id", 100));
+      } catch (error) {
+        if (error instanceof CrumbsError) throw new ApiError(error.status, "dm_send_failed", error.message);
+        throw error;
+      }
     } else if (tool === "chat_send_message") {
       const targetId = requireString(args.chat_id, "chat_id", 100).trim();
       authorizeCoordinationChat(session.user_id, targetId);

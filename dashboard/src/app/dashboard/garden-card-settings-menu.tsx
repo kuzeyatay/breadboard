@@ -89,7 +89,7 @@ export default function GardenCardSettingsMenu({
           <Menu.Item className={styles.item} disabled={repositoryBusy} onSelect={onConnectRepository}>
             {connecting ? <LoaderCircle {...loadingIconMotion} className={styles.spinner} /> : <GitBranch />}
             <span>
-              {connecting ? "Connecting repository…" : cluster.repo_connected ? "Change repository" : "Connect repository"}
+              {connecting ? "Connecting repository." : cluster.repo_connected ? "Change repository" : "Connect repository"}
               {cluster.repo_connected && cluster.repo_name && <small>{cluster.repo_name}</small>}
             </span>
           </Menu.Item>
@@ -101,7 +101,7 @@ export default function GardenCardSettingsMenu({
           </Menu.Item>
           <Menu.Item className={styles.item} disabled={exportBusy} onSelect={onExport} title="Download the Garden with its current private and shared uploads">
             {exporting ? <LoaderCircle {...loadingIconMotion} className={styles.spinner} /> : <Download />}
-            {exporting ? "Exporting garden…" : "Export garden"}
+            {exporting ? "Exporting garden." : "Export garden"}
           </Menu.Item>
           <Menu.Sub>
             <Menu.SubTrigger className={styles.item}>

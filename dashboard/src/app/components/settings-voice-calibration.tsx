@@ -141,7 +141,7 @@ export default function SettingsVoiceCalibration() {
   }
 
   if (loading) {
-    return <p className="text-sm text-[var(--ink-muted)]">Loading tone profile…</p>;
+    return <p className="text-sm text-[var(--ink-muted)]">Loading tone profile.</p>;
   }
 
   if (state && !state.available) {
@@ -194,7 +194,7 @@ export default function SettingsVoiceCalibration() {
                     onClick={() => void saveEdit()}
                     className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
                   >
-                    {busy === "save" ? "Saving…" : "Save edits"}
+                    {busy === "save" ? "Saving." : "Save edits"}
                   </button>
                   <button
                     type="button"
@@ -262,7 +262,7 @@ export default function SettingsVoiceCalibration() {
               <textarea
                 value={text}
                 onChange={(event) => updateSample(index, event.target.value)}
-                placeholder={`Paste a text you wrote (${index + 1})…`}
+                placeholder={`Paste a text you wrote (${index + 1}).`}
                 spellCheck={false}
                 className="h-28 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper-bg)] p-3 text-xs leading-5 text-[var(--ink)] outline-none focus:border-[var(--line-strong)]"
               />
@@ -300,7 +300,7 @@ export default function SettingsVoiceCalibration() {
                 onClick={() => void submitSamples("append")}
                 className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
               >
-                {busy === "append" ? "Learning…" : "Learn from this text"}
+                {busy === "append" ? "Learning." : "Learn from this text"}
               </button>
             ) : null}
             <button
@@ -310,7 +310,7 @@ export default function SettingsVoiceCalibration() {
               className="neu-button rounded-lg border border-[var(--botanical)] bg-[var(--botanical)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
             >
               {busy === "calibrate"
-                ? "Matching your style…"
+                ? "Matching your style."
                 : state?.exists
                   ? "Rebuild style profile"
                   : "Match my style"}
@@ -326,7 +326,7 @@ export default function SettingsVoiceCalibration() {
           onClick={() => void removeProfile()}
           className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] text-[var(--danger)] transition hover:bg-[var(--paper-strong)] disabled:opacity-50"
         >
-          {busy === "delete" ? "Reverting…" : "Revert to default style"}
+          {busy === "delete" ? "Reverting." : "Revert to default style"}
         </button>
       ) : null}
 

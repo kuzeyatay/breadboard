@@ -723,7 +723,7 @@ export default function CalendarEventEditor({
               className="neu-button-accent rounded-lg border px-5 py-2.5 text-sm font-medium disabled:opacity-50"
             >
               {saving
-                ? "Saving…"
+                ? "Saving."
                 : isNew
                   ? "Add event"
                   : draft.recurringInstance

@@ -62,18 +62,18 @@ export function reconcileOrphanedPendingReplies(
   const startedAt = options.processStartedAt ?? processStartedAtMs();
   const rows = database.prepare(`
     SELECT m.conversation_id, m.client_message_id, m.updated_at, m.metadata,
-      (SELECT r.status FROM hermes_runs r
-        JOIN hermes_runtime_sessions s ON s.id = r.runtime_session_id
+      (SELECT r.status FROM hermes_runtime_sessions s
+        CROSS JOIN hermes_runs r ON r.runtime_session_id = s.id
         WHERE s.conversation_id = m.conversation_id
           AND json_extract(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json END, '$.clientMessageId') = m.client_message_id
         ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1) AS run_status
     FROM conversation_messages m
     WHERE m.role = 'assistant' AND m.status = 'pending'
-      AND (? IS NULL OR m.conversation_id = ?)
+      ${options.conversationId == null ? "" : "AND m.conversation_id = ?"}
       AND COALESCE(json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata END, '$.externalAgentOutcome'), '') <> 'running'
       AND COALESCE(json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata END, '$.delegatedAgentRun'), 0) <> 1
       AND COALESCE(json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata END, '$.gardenPreDispatch'), 0) <> 1
-  `).all(options.conversationId ?? null, options.conversationId ?? null) as Candidate[];
+  `).all(...(options.conversationId == null ? [] : [options.conversationId])) as Candidate[];
 
   let settled = 0;
   for (const row of rows) {

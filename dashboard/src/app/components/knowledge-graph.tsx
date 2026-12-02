@@ -42,6 +42,7 @@ interface GraphResponse {
 }
 
 interface TopologyFreshnessResponse {
+  hasPublishedTopology?: boolean;
   enabled?: boolean;
   mode?: string;
   stale?: boolean;
@@ -148,6 +149,8 @@ function topologyIsCurrent(
 ): boolean {
   if (payload.enabled !== true) return true;
   const build = payload.topology?.build;
+  // A failed refresh can still serve the authorized, last complete snapshot.
+  if (payload.status?.state === 'failed' && payload.hasPublishedTopology) return true;
   if (
     payload.status?.state === 'building' ||
     payload.status?.state === 'stale' ||
@@ -192,6 +195,7 @@ function KnowledgeGraph({
   const [topologyRevision, setTopologyRevision] = useState('pending');
   const [publishedRevision, setPublishedRevision] = useState('pending');
   const [serverPreviewCurrent, setServerPreviewCurrent] = useState(false);
+  const [buildFailedWithoutMap, setBuildFailedWithoutMap] = useState(false);
   const [previewUpdateLabel, setPreviewUpdateLabel] = useState<string | null>(null);
   const [topologyRetryAvailable, setTopologyRetryAvailable] = useState(false);
   const [topologyRetryBusy, setTopologyRetryBusy] = useState(false);
@@ -261,28 +265,19 @@ function KnowledgeGraph({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    // refreshKey changes as soon as the document list first loads; abort the
-    // superseded read so a large garden's graph is not downloaded and parsed twice.
-    const controller = new AbortController();
-    const params = new URLSearchParams({ clusterSlug, summary: '1' });
-    if (showInternalConceptGraph) params.set('includeInternalConcepts', '1');
-    fetch(`/api/knowledge-graph?${params.toString()}`, { cache: 'no-store', signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : emptyResponse))
-      .then((g: GraphResponse) => {
-        if (cancelled) return;
-        setData(g);
-        if (g.revision) {
-          if (gardenRevisionRef.current && gardenRevisionRef.current !== g.revision) {
-            setServerPreviewCurrent(false);
-          }
-          gardenRevisionRef.current = g.revision;
-          setGardenRevision(g.revision);
-        }
-      })
-      .catch(() => { if (!cancelled) setData(emptyResponse); });
-    return () => { cancelled = true; controller.abort(); };
-  }, [clusterSlug, refreshKey, showInternalConceptGraph]);
+    gardenRevisionRef.current = '';
+    topologyRevisionRef.current = '';
+    publishedRevisionRef.current = '';
+    setGardenRevision('');
+    setTopologyRevision('pending');
+    setPublishedRevision('pending');
+    setServerPreviewCurrent(false);
+    setBuildFailedWithoutMap(false);
+    setPreviewUpdateLabel(null);
+    setTopologyRetryAvailable(false);
+    setTopologyRetryError(null);
+    setData(null);
+  }, [clusterSlug, showInternalConceptGraph]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -322,73 +317,82 @@ function KnowledgeGraph({
   }, [sidebarOpen]);
 
   useEffect(() => {
+    if (!sidebarOpen) return;
     let disposed = false;
     let inFlight = false;
+    let needsSummary = true;
     const controller = new AbortController();
     const graphParams = new URLSearchParams({ clusterSlug, summary: '1' });
     if (showInternalConceptGraph) graphParams.set('includeInternalConcepts', '1');
     const graphUrl = `/api/knowledge-graph?${graphParams.toString()}`;
     const revisionParams = new URLSearchParams({ clusterSlug, revisionOnly: '1' });
     const revisionUrl = `/api/knowledge-graph?${revisionParams.toString()}`;
-    const topologyUrl = `/api/thought-topology?clusterSlug=${encodeURIComponent(clusterSlug)}`;
+    const topologyUrl = `/api/thought-topology?clusterSlug=${encodeURIComponent(clusterSlug)}&summary=1`;
     const publishedParams = new URLSearchParams({
       clusterSlug,
       asset: 'revision',
     });
     const publishedUrl = `/api/quartz-graph-preview?${publishedParams.toString()}`;
 
-    gardenRevisionRef.current = '';
-    topologyRevisionRef.current = '';
-    publishedRevisionRef.current = '';
-    setGardenRevision('');
-    setTopologyRevision('pending');
-    setPublishedRevision('pending');
-    setServerPreviewCurrent(false);
-    setPreviewUpdateLabel(null);
-    setTopologyRetryAvailable(false);
-    setTopologyRetryError(null);
+    async function readGraph<T>(url: string, signal: AbortSignal): Promise<T> {
+      const response = await fetch(url, { cache: 'no-store', signal });
+      if (!response.ok) throw Object.assign(new Error('Garden read failed'), { status: response.status });
+      return response.json();
+    }
+
+    async function updateGardenSummary(signal: AbortSignal): Promise<string | null> {
+      const previous = gardenRevisionRef.current;
+      try {
+        if (!needsSummary) {
+          const probe = await readGraph<{ revision: string }>(revisionUrl, signal);
+          if (disposed || probe.revision === previous) return previous;
+        }
+        const summary = await readGraph<GraphResponse>(graphUrl, signal);
+        if (disposed || !summary.stats || typeof summary.nodeCount !== 'number' || typeof summary.revision !== 'string') return previous;
+        // Counts can paint even while Quartz is checking its published assets.
+        setData(summary);
+        needsSummary = false;
+        if (summary.revision !== previous) {
+          gardenRevisionRef.current = summary.revision;
+          setGardenRevision(summary.revision);
+          if (previous) setServerPreviewCurrent(false);
+        }
+        return summary.revision;
+      } catch (error) {
+        if (!disposed && [401, 403, 404].includes((error as { status: number }).status)) {
+          setData(emptyResponse);
+          setServerPreviewCurrent(false);
+          needsSummary = true;
+          return null;
+        }
+        return previous;
+      }
+    }
 
     const checkFreshness = async () => {
-      if (disposed || inFlight) return;
+      if (disposed || inFlight || document.visibilityState === 'hidden') return;
       inFlight = true;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(190_000)]);
       try {
-        let observedGardenRevision = gardenRevisionRef.current;
         const [gardenResult, topologyResult, publishedResult] = await Promise.allSettled([
-          fetch(revisionUrl, { cache: 'no-store', signal: controller.signal }),
-          fetch(topologyUrl, { cache: 'no-store', signal: controller.signal }),
-          fetch(publishedUrl, { cache: 'no-store', signal: controller.signal }),
+          updateGardenSummary(signal),
+          fetch(topologyUrl, { cache: 'no-store', signal }),
+          fetch(publishedUrl, { cache: 'no-store', signal }),
         ]);
-
-        if (gardenResult.status === 'fulfilled' && gardenResult.value.ok) {
-          const payload = await gardenResult.value.json() as { revision?: unknown };
-          const revision = typeof payload.revision === 'string' ? payload.revision : '';
-          const previousRevision = gardenRevisionRef.current;
-          if (revision && revision !== previousRevision) {
-            observedGardenRevision = revision;
-            gardenRevisionRef.current = revision;
-            setGardenRevision(revision);
-            if (previousRevision) setServerPreviewCurrent(false);
-            if (previousRevision) {
-              const response = await fetch(graphUrl, {
-                cache: 'no-store',
-                signal: controller.signal,
-              });
-              if (response.ok && !disposed) {
-                const freshGraph = await response.json() as GraphResponse;
-                setData(freshGraph);
-              }
-            }
-          }
-        }
+        const observedGardenRevision = gardenResult.status === 'fulfilled' ? gardenResult.value : gardenRevisionRef.current;
+        if (disposed || observedGardenRevision === null) return;
 
         if (topologyResult.status === 'fulfilled' && topologyResult.value.ok) {
           const payload = await topologyResult.value.json() as TopologyFreshnessResponse;
+          if (disposed) return;
           const revision = topologyFreshnessKey(payload);
           if (revision !== topologyRevisionRef.current) {
             topologyRevisionRef.current = revision;
             setTopologyRevision(revision);
           }
-          setServerPreviewCurrent(payload.autoUpdate === false || topologyIsCurrent(payload, observedGardenRevision));
+          const failedWithoutMap = payload.status?.state === 'failed' && payload.hasPublishedTopology === false;
+          setServerPreviewCurrent(!failedWithoutMap && (payload.autoUpdate === false || topologyIsCurrent(payload, observedGardenRevision)));
+          setBuildFailedWithoutMap(failedWithoutMap);
           setTopologyRetryAvailable(payload.retryAvailable === true);
           const progress = payload.status?.state === 'building'
             ? Math.max(0, Math.min(99, Math.floor(payload.status.progress ?? 0)))
@@ -404,6 +408,7 @@ function KnowledgeGraph({
 
         if (publishedResult.status === 'fulfilled' && publishedResult.value.ok) {
           const payload = await publishedResult.value.json() as { revision?: unknown };
+          if (disposed) return;
           const revision = typeof payload.revision === 'string' ? payload.revision : '';
           if (revision && revision !== publishedRevisionRef.current) {
             publishedRevisionRef.current = revision;
@@ -438,7 +443,7 @@ function KnowledgeGraph({
       window.removeEventListener('online', checkFreshness);
       document.removeEventListener('visibilitychange', checkWhenVisible);
     };
-  }, [clusterSlug, showInternalConceptGraph]);
+  }, [clusterSlug, showInternalConceptGraph, refreshKey, sidebarOpen]);
 
   const quartzPreviewUrl = useMemo(
     () => quartzMapPreviewUrl(
@@ -450,7 +455,7 @@ function KnowledgeGraph({
     [clusterSlug, previewTheme, refreshKey, serverRefreshKey],
   );
 
-  const previewStatus: PreviewStatus = quartzLease.failed
+  const previewStatus: PreviewStatus = quartzLease.failed || buildFailedWithoutMap
     ? 'error'
     : previewState.url === quartzPreviewUrl
       ? previewState.status

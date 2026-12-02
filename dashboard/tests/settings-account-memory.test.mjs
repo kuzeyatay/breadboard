@@ -439,6 +439,8 @@ test("chats stay visible before compaction and after their summary is cleared", 
   assert.equal(state.conversationId, conversation.id);
   assert.equal(state.title, "Long thread");
   assert.equal(state.hasSavedMemory, true);
+  assert.equal(inspection.readChatMemoryPreview(1, conversation.public_id), "Current goal: finish the report");
+  assert.equal(inspection.readChatMemoryPreview(2, conversation.public_id), null);
   assert.ok(state.memoryUpdatedAt);
   assert.equal(state.messageCount, 1, "the pending reply is not counted");
   assert.deepEqual(state.workingState.decisions, ["Use the 2026 dataset"]);
@@ -447,6 +449,7 @@ test("chats stay visible before compaction and after their summary is cleared", 
   assert.equal(inspection.clearConversationMemoryState(1, conversation.id), true);
   const [cleared] = inspection.listConversationMemoryStates(1);
   assert.equal(cleared.hasSavedMemory, false);
+  assert.equal(inspection.readChatMemoryPreview(1, conversation.public_id), "");
   assert.equal(cleared.memoryUpdatedAt, null);
   assert.equal(cleared.messageCount, 1, "clearing memory preserves the transcript");
   assert.equal(cleared.summary, "");
@@ -468,6 +471,16 @@ test("malformed working state degrades to an empty structure", () => {
   const [state] = inspection.listConversationMemoryStates(1);
   assert.deepEqual(state.workingState.decisions, []);
   assert.deepEqual(state.workingState.referencedPages, []);
+});
+
+test("the sidebar reads structured-only memory and excludes temporary chats", () => {
+  const chat = store.createConversation({ userId: 1, title: "Legacy summary" });
+  memory.loadConversationMemoryState(chat.id);
+  db.prepare("UPDATE conversation_memory_state SET working_state = ? WHERE conversation_id = ?")
+    .run(JSON.stringify({ knownFacts: ["The garden uses drip irrigation."] }), chat.id);
+  assert.equal(inspection.readChatMemoryPreview(1, chat.public_id), "The garden uses drip irrigation.");
+  db.prepare("UPDATE conversations SET temporary = 1 WHERE id = ?").run(chat.id);
+  assert.equal(inspection.readChatMemoryPreview(1, chat.public_id), null);
 });
 
 test("old chats get their first summary without restoring cleared memory or touching private and active chats", () => {

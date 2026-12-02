@@ -1,7 +1,8 @@
 import { requireUserId } from "@/lib/server-auth";
 import { apiErrorResponse, readJsonBody } from "@/lib/hermes/route-helpers.ts";
 import { requireSameOrigin } from "@/lib/request-origin.ts";
-import { buzzBridge, crumbs, crumbsErrorResponse, orgListener } from "@/lib/crumbs/service.ts";
+import { buzzBridge, crumbs, crumbsErrorResponse, orgListener, receiveDirectFile } from "@/lib/crumbs/service.ts";
+import { directRoster, directTurnStatus, kickDirectTurns, postDirectMessage, retryDirectTurn } from "@/lib/crumbs/direct-turns.ts";
 import { AnnotationError, browserAnnotationMine } from "@/lib/browser-annotations-store.ts";
 import db from "@/lib/db";
 
@@ -31,6 +32,16 @@ export async function GET(request: Request) {
     const userId = await requireUserId();
     const query = new URL(request.url).searchParams;
     switch (query.get("view")) {
+      case "dm-chats": return json({ chats: crumbs.status(userId).signedIn ? await crumbs.dm.chats(userId) : [] });
+      case "dm-people": return json({ people: await crumbs.dm.people(userId, query.get("q") ?? "") });
+      case "dm-messages": {
+        const peer = query.get("peer") ?? "";
+        const page = await crumbs.dm.history(userId, peer, query.get("before"));
+        if (query.get("before")) return json(page);
+        kickDirectTurns(userId, peer);
+        return json({ ...page, agents: directRoster(userId), turns: directTurnStatus(userId, peer), sender: crumbs.status(userId).did });
+      }
+      case "dm-preference": return json(await crumbs.dm.preference(userId));
       case "status": return json(crumbs.status(userId));
       case "ai-flags": return json(await crumbs.aiFlags(userId, query.get("url")));
       case "typeahead": return json({ people: await crumbs.typeahead(query.get("q"), query.get("scope") === "network" ? "network" : "crumbs") });
@@ -67,6 +78,11 @@ export async function POST(request: Request) {
     const body = await readJsonBody(request, 32_000);
     const org = String(body.org ?? "");
     switch (body.action) {
+      case "dm-send": return json(await postDirectMessage(userId, body));
+      case "dm-file": return json(await receiveDirectFile(userId, body.file));
+      case "dm-retry": retryDirectTurn(userId, String(body.peer ?? ""), String(body.trigger ?? "")); return json({ ok: true });
+      case "dm-read": return json(await crumbs.dm.read(userId, body.peer === undefined ? undefined : String(body.peer), String(body.through ?? "")));
+      case "dm-preference": return json(await crumbs.dm.setPreference(userId, body.enabled));
       case "feed-preference": crumbs.setFeedPreference(userId, body.enabled); return json(crumbs.status(userId));
       case "feed-feedback": crumbs.feedFeedback(userId, body); return json({ ok: true });
       case "sign-in": return json(await crumbs.startSignIn(userId, { handle: body.handle, signup: body.signup === true, origin: requestOrigin(request), returnTo: body.returnTo }));

@@ -117,7 +117,7 @@ export function taskRecoveryCurrent(conversationId: number, sourceRunId: string,
     AND json_type(metadata, '$.chatCoordination') IS NULL LIMIT 1`)
     .get(conversationId, source.order_index, ownClientMessageId)) return false;
   if (db.prepare(`SELECT 1 FROM conversation_messages pending WHERE pending.conversation_id=? AND pending.client_message_id<>?
-    AND ((${livePendingReplySql("pending")}) OR json_extract(pending.metadata, '$.externalAgentOutcome')='running') LIMIT 1`)
+    AND ((${livePendingReplySql("pending")}) OR json_extract(CASE WHEN json_valid(pending.metadata) THEN pending.metadata END, '$.externalAgentOutcome')='running') LIMIT 1`)
     .get(conversationId, ownClientMessageId)) return false;
   return !db.prepare(`SELECT 1 FROM hermes_steer_requests q JOIN hermes_runtime_sessions s ON s.id=q.runtime_session_id
     WHERE s.conversation_id=? AND q.status='pending' LIMIT 1`).get(conversationId);
@@ -167,7 +167,7 @@ export function prepareTaskRecovery(conversationId: number, sourceRunId: string)
     attachments: reusableChatAttachments(normalizeChatMessageAttachments(hydratePdfViewCaptureAttachments(db, metadata.attachments))),
     model: dispatch.modelIdentity?.modelID ?? dispatch.model?.modelID,
     reasoningEffort: dispatch.variant, superAgent: state.superAgent, personalize: state.personalize,
-    adhdMode: state.adhdMode, yoloMode: state.yoloMode,
+    adhdMode: state.adhdMode, yoloMode: state.yoloMode ?? dispatch.teamApproval,
     internalAgentContinuation: true, taskContinuation: { sourceRunId },
     retry: true,
   };

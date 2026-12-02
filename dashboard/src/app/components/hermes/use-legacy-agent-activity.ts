@@ -1,9 +1,13 @@
 "use client";
 
+import { usePermissionQueue } from "./use-permission-queue";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatTextSelectionReference } from "@/lib/chat-text-selection.ts";
 import type { ChatRuntimeControl } from "@/lib/hermes/chat-runtime-control.ts";
-import { isYoloModeEnabled, useYoloMode } from "@/app/components/use-yolo-mode";
+import { clarificationExpired, readPendingClarification } from "@/lib/hermes/clarification";
+import { useClarificationDeadline } from "./use-clarification-deadline";
+import { isYoloModeEnabled, useYoloMode, useLiveYoloSwitch } from "@/app/components/use-yolo-mode";
 import {
   activityLabelForTool,
   evidenceKindForTool,
@@ -15,6 +19,7 @@ import type {
   PermissionPrompt,
 } from "./use-agent-session";
 import {
+  ClarificationExpiredError,
   submitClarificationAnswer,
   submitPermissionDecision,
 } from "./permission-client";
@@ -32,22 +37,39 @@ export function useLegacyAgentActivity(restored?: {
 }) {
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [connection, setConnection] = useState<ConnectionState>("idle");
-  const [pendingPermission, setPendingPermission] =
-    useState<PermissionPrompt | null>(null);
-  const [pendingClarification, setPendingClarification] =
+  const { pendingPermission, setPendingPermission, dismissPermission } = usePermissionQueue();
+  const [pendingClarification, setPendingClarificationState] =
     useState<ClarificationPrompt | null>(null);
   const runtimeSessionId = useRef<number | null>(null);
   const runtimeRunId = useRef<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const answeredClarifications = useRef(new Set<string>());
+  const resolvedClarifications = useRef(new Set<string>());
   const clarificationInFlight = useRef<string | null>(null);
   const pendingClarificationRef = useRef<ClarificationPrompt | null>(null);
-  pendingClarificationRef.current = pendingClarification;
+  const setPendingClarification = useCallback((prompt: ClarificationPrompt | null) => {
+    pendingClarificationRef.current = prompt;
+    setPendingClarificationState(prompt);
+  }, []);
+  const expireClarification = useCallback((requestId: string) => {
+    resolvedClarifications.current.add(`${runtimeSessionId.current}:${requestId}`);
+    if (pendingClarificationRef.current?.requestId === requestId) {
+      setPendingClarification(null);
+      setConnection("streaming");
+    }
+    setActivities((current) => current.map((item) =>
+      item.id === `clarify-${requestId}` && item.status === "permission_required"
+        ? { ...item, status: "cancelled", completedAt: new Date().toISOString() }
+        : item,
+    ));
+  }, [setPendingClarification]);
+  useClarificationDeadline(pendingClarification, expireClarification);
   // Garden Chat knows its canonical conversation before the runtime event
   // arrives. Keep that reference so Stop works during document preparation.
   const pendingSessionReference = useRef<string | number | null>(null);
   const requestController = useRef<AbortController | null>(null);
   const [yoloMode] = useYoloMode();
+  const yoloSync = useLiveYoloSwitch(runtimeSessionId, runtimeRunId);
+  const lastAutomatic = useRef<string | null>(null);
 
   const restoredReference = restored?.sessionReference;
   const restoredControl = restored?.runtimeControl;
@@ -61,16 +83,16 @@ export function useLegacyAgentActivity(restored?: {
     runtimeSessionId.current = restoredControl?.sessionId ?? null;
     runtimeRunId.current = restoredControl?.runId ?? null;
     setActiveRunId(restoredControl?.runId ?? null);
-    const question = restoredControl?.pendingClarification;
-    const key = question ? `${restoredControl.sessionId}:${question.requestId}` : null;
-    const pending = key && !answeredClarifications.current.has(key) && clarificationInFlight.current !== key ? question! : null;
+    const question = readPendingClarification(restoredControl?.pendingClarification);
+    const key = question ? `${restoredControl?.sessionId}:${question.requestId}` : null;
+    const pending = key && !resolvedClarifications.current.has(key) && clarificationInFlight.current !== key ? question : null;
     setPendingClarification(pending);
     setPendingPermission(null);
     setConnection(pending ? "waiting" : restoredControl ? "streaming" : "idle");
     setActivities(pending ? [{ id: `clarify-${pending.requestId}`, kind: "permission",
       label: "Waiting for your answer", detail: pending.question,
       status: "permission_required", startedAt: new Date().toISOString() }] : []);
-  }, [restoredReference, restoredControl]);
+  }, [restoredReference, restoredControl, setPendingClarification]);
 
   const start = useCallback((sessionReference?: string | number | null) => {
     const controller = new AbortController();
@@ -92,7 +114,7 @@ export function useLegacyAgentActivity(restored?: {
       },
     ]);
     return controller.signal;
-  }, []);
+  }, [setPendingClarification]);
 
   const bindSession = useCallback((reference: string | number | null) => {
     if (!requestController.current || reference === null) return;
@@ -177,7 +199,7 @@ export function useLegacyAgentActivity(restored?: {
         const item: ActivityItem = {
           id,
           kind: "artifact",
-          label: failed ? `Could not build ${title}` : `Building ${title}…`,
+          label: failed ? `Could not build ${title}` : `Building ${title}.`,
           detail: title,
           status: failed ? "failed" : completed ? "completed" : "running",
           startedAt: existing?.startedAt ?? new Date().toISOString(),
@@ -192,20 +214,11 @@ export function useLegacyAgentActivity(restored?: {
       return;
     }
     if (event.type === "clarify") {
-      const requestId =
-        typeof event.requestId === "string" ? event.requestId : "";
-      const question =
-        typeof event.question === "string" ? event.question.trim() : "";
-      if (!requestId || !question) return;
-      const prompt: ClarificationPrompt = {
-        requestId,
-        question,
-        choices: Array.isArray(event.choices)
-          ? event.choices.filter(
-              (value): value is string => typeof value === "string",
-            )
-          : [],
-      };
+      const prompt = readPendingClarification(event);
+      if (!prompt) return;
+      const { requestId, question } = prompt;
+      const key = `${runtimeSessionId.current}:${requestId}`;
+      if (resolvedClarifications.current.has(key) || clarificationInFlight.current === key) return;
       setPendingClarification(prompt);
       setConnection("waiting");
       setActivities((current) => [
@@ -222,26 +235,7 @@ export function useLegacyAgentActivity(restored?: {
       return;
     }
     if (event.type === "clarify_expired") {
-      const requestId =
-        typeof event.requestId === "string" ? event.requestId : "";
-      if (!requestId) return;
-      setPendingClarification((current) =>
-        current?.requestId === requestId ? null : current,
-      );
-      setConnection("streaming");
-      setActivities((current) =>
-        current.map((item) =>
-          item.id === `clarify-${requestId}` &&
-          item.status === "permission_required"
-            ? {
-                ...item,
-                status: "cancelled",
-                detail: "No answer arrived in time; the agent continued on its own.",
-                completedAt: new Date().toISOString(),
-              }
-            : item,
-        ),
-      );
+      if (typeof event.requestId === "string") expireClarification(event.requestId);
       return;
     }
     if (
@@ -295,15 +289,19 @@ export function useLegacyAgentActivity(restored?: {
       };
       if (isYoloModeEnabled()) {
         const sessionId = runtimeSessionId.current;
-        setPendingPermission(null);
         if (!sessionId) {
-          setConnection("error");
+          setPendingPermission(prompt);
+          setConnection("waiting");
           return;
         }
         setConnection("streaming");
-        void submitPermissionDecision(requestId, sessionId, "once").catch(
-          () => setConnection("error"),
-        );
+        const runId = runtimeRunId.current;
+        lastAutomatic.current = `${runId}:${requestId}`;
+        void yoloSync.current.then(() => submitPermissionDecision(requestId, sessionId, "once", true)).catch(() => {
+          if (runtimeSessionId.current !== sessionId || runtimeRunId.current !== runId) return;
+          setPendingPermission(prompt);
+          setConnection("waiting");
+        });
         return;
       }
       setPendingPermission(prompt);
@@ -320,7 +318,7 @@ export function useLegacyAgentActivity(restored?: {
         },
       ]);
     }
-  }, []);
+  }, [expireClarification, setPendingClarification]);
 
   const finish = useCallback((
     failed = false,
@@ -350,7 +348,7 @@ export function useLegacyAgentActivity(restored?: {
           : item,
       ),
     );
-  }, []);
+  }, [setPendingClarification]);
 
   const abort = useCallback(async (sessionReference?: string | number | null) => {
     // An explicit reference belongs to the selected chat. Runtime ids can
@@ -392,7 +390,7 @@ export function useLegacyAgentActivity(restored?: {
     // Callers that immediately replace the turn need the server-side run to be
     // closed before they dispatch its successor.
     return abortRequest ? await abortRequest : true;
-  }, []);
+  }, [setPendingClarification]);
 
   const steer = useCallback(async (
     text: string,
@@ -436,15 +434,16 @@ export function useLegacyAgentActivity(restored?: {
   }, []);
 
   const respondToPermission = useCallback(
-    async (decision: "once" | "always" | "reject") => {
+    async (decision: "once" | "always" | "reject", automatic = false) => {
       const prompt = pendingPermission;
       const sessionId = runtimeSessionId.current;
       if (!prompt || !sessionId) return;
       try {
+        if (automatic) await yoloSync.current;
         await submitPermissionDecision(
           prompt.requestId,
           sessionId,
-          decision,
+          decision, automatic,
         );
       } catch {
         setConnection("error");
@@ -460,7 +459,7 @@ export function useLegacyAgentActivity(restored?: {
         );
         return;
       }
-      setPendingPermission(null);
+      dismissPermission(prompt.requestId);
       setConnection("streaming");
       setActivities((current) =>
         current.map((item) =>
@@ -474,7 +473,7 @@ export function useLegacyAgentActivity(restored?: {
         ),
       );
     },
-    [pendingPermission],
+    [pendingPermission, dismissPermission],
   );
 
   const respondToClarification = useCallback(
@@ -484,16 +483,21 @@ export function useLegacyAgentActivity(restored?: {
       const runId = runtimeRunId.current;
       const trimmed = answer.trim();
       if (!prompt || !sessionId || !trimmed || clarificationInFlight.current) return false;
+      if (clarificationExpired(prompt)) {
+        expireClarification(prompt.requestId);
+        return false;
+      }
       const key = `${sessionId}:${prompt.requestId}`;
       clarificationInFlight.current = key;
-      pendingClarificationRef.current = null;
       setPendingClarification(null);
       setConnection("streaming");
       try {
         await submitClarificationAnswer(prompt.requestId, sessionId, trimmed);
-      } catch {
-        if (runtimeSessionId.current === sessionId && runtimeRunId.current === runId && !pendingClarificationRef.current) {
-          pendingClarificationRef.current = prompt;
+      } catch (error) {
+        if (runtimeSessionId.current !== sessionId || runtimeRunId.current !== runId) return false;
+        if (error instanceof ClarificationExpiredError || clarificationExpired(prompt)) {
+          expireClarification(prompt.requestId);
+        } else if (!pendingClarificationRef.current && !resolvedClarifications.current.has(key)) {
           setPendingClarification(prompt);
           setConnection("waiting");
           setActivities((current) =>
@@ -508,7 +512,7 @@ export function useLegacyAgentActivity(restored?: {
       } finally {
         if (clarificationInFlight.current === key) clarificationInFlight.current = null;
       }
-      answeredClarifications.current.add(key);
+      resolvedClarifications.current.add(key);
       if (runtimeSessionId.current !== sessionId || runtimeRunId.current !== runId) return true;
       setActivities((current) =>
         current.map((item) =>
@@ -524,13 +528,18 @@ export function useLegacyAgentActivity(restored?: {
       );
       return true;
     },
-    [],
+    [expireClarification, setPendingClarification],
   );
 
   useEffect(() => {
-    if (!yoloMode || !pendingPermission) return;
+    if (!yoloMode) lastAutomatic.current = null;
+    if (!yoloMode) { lastAutomatic.current = null; return; }
+    if (!pendingPermission) return;
+    const key = `${runtimeRunId.current}:${pendingPermission.requestId}`;
+    if (lastAutomatic.current === key) return;
     const timer = window.setTimeout(() => {
-      void respondToPermission("once");
+      lastAutomatic.current = key;
+      void respondToPermission("once", true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [pendingPermission, respondToPermission, yoloMode]);

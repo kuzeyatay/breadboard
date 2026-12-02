@@ -136,7 +136,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
             disabled={state.status === "saving" || workspaces === null}
             className="neu-button-primary shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {state.status === "saving" ? "Saving…" : "Save"}
+            {state.status === "saving" ? "Saving." : "Save"}
           </button>
         </div>
       )}
@@ -224,7 +224,7 @@ export function RunDrawer({ workflowId }: { workflowId: string }) {
           <input
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder="Optional input for this run…"
+            placeholder="Optional input for this run."
             disabled={status === "running"}
             className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-1.5 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-50"
           />
@@ -234,7 +234,7 @@ export function RunDrawer({ workflowId }: { workflowId: string }) {
             disabled={status === "running"}
             className="neu-button-primary flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <PlayIcon /> {status === "running" ? "Running…" : "Run"}
+            <PlayIcon /> {status === "running" ? "Running." : "Run"}
           </button>
         </div>
         <button

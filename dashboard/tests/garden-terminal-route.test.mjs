@@ -21,9 +21,9 @@ test("Garden arithmetic reaches exact-command approval and executes through the 
   const state = globalThis.__gardenTerminalRouteTest = {
     session: { id: 33, user_id: 7, surface: "garden_chat", conversation_id: 44,
       hermes_session_id: "runtime", garden_id: "health", cluster_id: 9,
-      allowed_garden_ids: "[9]", active_directory: process.cwd() },
+      allowed_garden_ids: "[9]", active_directory: process.cwd(), workspace_key: "garden-terminal-test" },
     conversation: { id: 44, public_id: "conv_garden_terminal", user_id: 7 },
-    run: { id: "run" }, executions: [], audits: [],
+    run: { id: "run" }, executions: [], audits: [], switches: {},
     authorizeTerminalCommand,
     async runAuthorizedTerminalCommand(command, options) {
       // Keep production token issuance, route authorization, command policy,
@@ -32,7 +32,7 @@ test("Garden arithmetic reaches exact-command approval and executes through the 
       state.executions.push({ command, options });
       const result = await executeTerminalCommand({
         identity: { jobId: "garden_arithmetic", attempt: 1, workerInstanceId: "test" },
-        request: { command, workspaceRoot: options.workspaceRoot, maxRuntimeMs: options.maxRuntimeMs },
+        request: { command, workspaceRoot: options.workspaceRoot, maxRuntimeMs: options.maxRuntimeMs, headless: options.headless },
       }, options.signal, { checkpoint() {} });
       return { ...result, running: false };
     },
@@ -42,6 +42,10 @@ test("Garden arithmetic reaches exact-command approval and executes through the 
       export const getRuntimeSessionByExternalId = (_runtime, id) => id === "runtime" ? s().session : null;
       export const getRuntimeSessionByHermesId = id => id === "runtime" ? s().session : null;
       export const getRuntimeSessionById = id => id === 33 ? s().session : null;
+      export const getHermesUserSettings = id => {
+        if (id !== s().session.user_id) throw new Error("Wrong account");
+        return { composerSwitches: s().switches };
+      };
       export const runtimeExternalSessionId = row => row.hermes_session_id;
       export const getActiveCapabilityDecision = () => null;
       export const recordAuditEvent = event => s().audits.push(event);`,
@@ -93,11 +97,12 @@ test("Garden arithmetic reaches exact-command approval and executes through the 
   if (process.platform === "win32") {
     // The runtime wrapper supplies this flag only after its native permission
     // request is approved (automatically when the turn's YOLO switch is on).
-    const response = await call({ permissionGranted: true });
+    const response = await call({ permissionGranted: true, headless: false });
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.data.exitCode, 0, body.data.stderr);
     assert.equal(body.data.timedOut, false);
+    assert.equal(state.executions[0].options.headless, true, "account default wins over tool input");
     assert.deepEqual(JSON.parse(body.data.stdout), {
       B6TotalMg: 15, B6AdultULMg: 12.5, B6PercentOfUL: 120,
       VitaminDTotalMcg: 35, VitaminDTotalIU: 1400, VitaminDAdultULMcg: 100,
@@ -174,4 +179,21 @@ print(result)
   state.session.surface = "dashboard_terminal";
   assert.equal((await call()).status, 428, "Terminal keeps its existing approval flow");
   assert.equal(state.executions.length, count, "rejected requests must not launch a worker");
+  if (process.platform === "win32") {
+    state.run.dispatch = { teamApproval: true };
+    for (const surface of ["garden_chat", "dashboard_terminal"]) {
+      state.session.surface = surface;
+      const before = state.executions.length;
+      const automatic = await call();
+      const body = await automatic.json();
+      assert.equal(automatic.status, 200, JSON.stringify(body));
+      assert.equal(body.data.exitCode, 0, body.data.stderr);
+      assert.equal(state.executions.length, before + 1, surface);
+    }
+    state.run.dispatch = {};
+  }
+  state.switches.headlessTerminals = false;
+  const visible = await call({ command: "pwd", headless: true });
+  assert.equal(visible.status, 200, JSON.stringify(await visible.json()));
+  assert.equal(state.executions.at(-1).options.headless, false);
 });

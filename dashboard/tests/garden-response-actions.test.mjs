@@ -22,7 +22,7 @@ const source = ts.createSourceFile(
 const declarations = new Set([
   "ChatTranscript", "buildTranscriptRows", "transcriptRowKey",
   "transcriptRowHeight", "EMPTY_CHAT_ANNOTATIONS",
-  "messageSelectionSourceId",
+  "messageSelectionSourceId", "isSteerMessage", "turnCorrections",
   "hasRunningExternalAgent",
 ]);
 const statements = source.statements.filter((node) =>
@@ -40,7 +40,7 @@ function visit(node) {
 statements.forEach(visit);
 const imports = [];
 const stubs = [];
-const realComponents = new Set(["ActivityPanel", "AssistantMessageActions", "MessageActionsSlot", "SelectableAssistantMarkdown"]);
+const realComponents = new Set(["ActivityPanel", "IntermediateTurn", "ClarificationCard", "AssistantMessageActions", "MessageActionsSlot", "SelectableAssistantMarkdown"]);
 for (const node of source.statements) {
   if (!ts.isImportDeclaration(node) || !node.importClause || node.importClause.isTypeOnly) continue;
   const clause = node.importClause;
@@ -73,6 +73,7 @@ const bundle = await esbuild.build({
     loader: "tsx", resolveDir: path.dirname(workspacePath),
   },
   bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
+  loader: { ".css": "empty" },
   alias: { "@": path.join(dashboardRoot, "src") },
   external: ["react", "react-dom", "react/jsx-runtime"],
   logLevel: "silent",
@@ -106,6 +107,19 @@ function render(overrides = {}) {
 function actionCount(html) {
   return (html.match(/aria-label="More response actions"/g) ?? []).length;
 }
+
+test("the pending question follows the current assistant's inline text", () => {
+  const html = render({
+    connection: "waiting", isStreaming: true,
+    messages: [
+      { role: "user", content: "Research the syllabus" },
+      { role: "assistant", content: "I found two editions." },
+    ],
+    pendingClarification: { requestId: "editions", question: "Which edition?", choices: [] },
+  });
+  assert.match(html, /I found two editions\.[\s\S]*Which edition\?/);
+  assert.equal(html.split("Which edition?").length - 1, 1);
+});
 
 test("Garden hides response buttons throughout external-agent preparation and connection transitions", () => {
   // prepareExternalAgentSession retires the draft before the launcher has a

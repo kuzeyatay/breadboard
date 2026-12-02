@@ -66,6 +66,7 @@ export default function BrainMapCanvas({
   const [path, setPath] = useState<string[] | null>(null);
   const [pathMessage, setPathMessage] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
+  const [exploreOpen, setExploreOpen] = useState(false);
   const latestCallbacksRef = useRef({ onOpen, onFailure });
   const projection = useMemo(() => projectBrainGraphToQuartzTopology(graph), [graph]);
 
@@ -82,7 +83,10 @@ export default function BrainMapCanvas({
   }, [projection]);
 
   // Every page, named "Title (Garden)" so equal titles in two Gardens stay apart.
+  const pageCount = projection.payload.nodes.length;
+  const needsPageOptions = listOpen || exploreOpen;
   const pages = useMemo(() => {
+    if (!needsPageOptions) return [];
     const gardenTitle = new Map(
       graph.nodes.filter((node) => node.kind === "garden").map((node) => [node.gardenSlug, node.label]),
     );
@@ -105,7 +109,7 @@ export default function BrainMapCanvas({
         };
       })
       .sort((left, right) => left.garden.localeCompare(right.garden) || left.title.localeCompare(right.title));
-  }, [graph, projection]);
+  }, [graph, projection, needsPageOptions]);
   const pageById = useMemo(() => new Map(pages.map((page) => [page.id, page])), [pages]);
 
   // The canvas shows the found path, else the chosen topic, else everything.
@@ -237,10 +241,10 @@ export default function BrainMapCanvas({
             ))}
           </details>
         )}
-        {loading && <p className="profile-quartz-topology-refresh">Updating Thought Topology…</p>}
+        {loading && <p className="profile-quartz-topology-refresh">Updating Thought Topology.</p>}
       </div>
 
-      {(topics.length > 0 || pages.length > 1) && <details className="knowledge-map-explore">
+      {(topics.length > 0 || pageCount > 1) && <details className="knowledge-map-explore" onToggle={event => setExploreOpen(event.currentTarget.open)}>
         <summary>Topics and paths{topicFilter !== null ? " · Topic selected" : path ? " · Path selected" : ""}</summary>
       {topics.length > 0 && (
         <div className="profile-quartz-topology-topics" role="group" aria-label="Topics">
@@ -270,7 +274,7 @@ export default function BrainMapCanvas({
         </div>
       )}
 
-      {pages.length > 1 && (
+      {exploreOpen && pageCount > 1 && (
         <form className="profile-quartz-topology-path" onSubmit={findPath} aria-label="Find a path between two pages">
           <datalist id="knowledge-pages">
             {pages.map((page) => <option key={page.id} value={page.label} />)}
@@ -338,12 +342,12 @@ export default function BrainMapCanvas({
         <div className="thought-callout" role="status" aria-live="polite" aria-hidden="true" />
       </div>
 
-      {pages.length > 0 && (
+      {pageCount > 0 && (
         <details
           className="profile-quartz-topology-list"
           onToggle={(event) => setListOpen((event.currentTarget as HTMLDetailsElement).open)}
         >
-          <summary>Browse all {pages.length} pages as a list</summary>
+          <summary>Browse all {pageCount} pages as a list</summary>
           {/* Rendered only while open: a large map lists thousands of pages. */}
           {listOpen && <PageList pages={pages} openLink={openLink} />}
         </details>

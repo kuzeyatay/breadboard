@@ -21,7 +21,6 @@ const loadingSurfaces = [
   "components/garden-video-import.tsx",
   "components/hermes/dashboard-agent-terminal.tsx",
   "components/hermes/inline-deep-research-run.tsx",
-  "components/hermes/inline-spotify-player.tsx",
   "buzz/components/message-row.tsx",
   "buzz/components/rail-views.tsx",
   "buzz/ui/spinner.tsx",

@@ -256,7 +256,7 @@ export function browserWebStoreInstallBootstrapScript(
   if (!isBrowserExtensionId(extensionId)) return "void 0";
   const labels: Record<BrowserWebStoreInstallState, string> = {
     available: "Add to Breadboard",
-    installing: "Adding…",
+    installing: "Adding.",
     installed: "Added to Breadboard",
     unsupported: "Not supported",
     failed: "Try again",
@@ -332,7 +332,7 @@ export function browserWebStoreInstallBootstrapScript(
     button.setAttribute("aria-label", ${JSON.stringify(label)});
     button.addEventListener("click", () => {
       button.disabled = true;
-      button.textContent = "Adding…";
+      button.textContent = "Adding.";
       button.setAttribute("aria-label", "Adding to Breadboard");
       button.removeAttribute("aria-describedby");
       root.querySelector(".error")?.remove();

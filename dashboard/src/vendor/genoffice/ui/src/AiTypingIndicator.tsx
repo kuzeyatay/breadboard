@@ -1,10 +1,5 @@
 import React, { useEffect, useState } from 'react'
 
-/** Some locales already end the label with an ellipsis — normalize to exactly one. */
-function withEllipsis(label: string): string {
-  return `${label.replace(/(?:…|\.{3})+$/u, '')}…`
-}
-
 /** Pre-stream thinking indicator , two mutually exclusive phases:
  *  grow/shrink blue dots first, then after ~1.2s only the shimmer label with a " · Ns" elapsed hint after 3s.
  *  The .ai-typing-* style classes are provided by each app's styles.css. */
@@ -25,7 +20,7 @@ export function AiTypingIndicator({ label }: { readonly label: string }): React.
     <span className="ai-typing" role="status" aria-label={label}>
       {showLabel ? (
         <span className="ai-typing-label">
-          {withEllipsis(label)}
+          {label}
           {elapsed >= 3 && (
             <span className="ai-typing-elapsed" aria-hidden>{` · ${elapsed}s`}</span>
           )}

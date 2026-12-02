@@ -77,18 +77,17 @@ test('web search suggestions use permitted browser captures and the account’s 
     assert.equal(options.forAgent, true);
     assert.equal(args.contentType, 'screen');
     return { hits: [
-      ['msedge.exe', 'Circuit damping - Google Search - Microsoft Edge'],
+      ['msedge.exe', 'Circuit damping - Google Search - Microsoft Edge', 'Circuit measurements show how the damping ratio affects settling time.'],
       ['Breadboard', 'Encoder calibration'], ['Breadboard', 'Personal notebook'],
       ['Notepad', 'Encoder calibration'], ['chrome', 'New Tab - Google Chrome'],
       ['chrome', 'Secret topic - Incognito'], ['Breadboard', 'Private — Encoder calibration'],
-    ].map(([app, window]) => ({ app, window, text: 'Page contents', timestamp: '2026-11-24' })) };
+    ].map(([app, window, text = window]) => ({ app, window, text, timestamp: '2026-11-24' })) };
   };
   const context = { surface: 'web-search' };
   const evidence = await sources.readRecommendationEvidence(1, context);
   assert.deepEqual(evidence.map(item => item.title), ['Circuit damping', 'Encoder calibration']);
   const fallback = await generateRecommendations({ context, evidence, model: 'none' });
-  assert.deepEqual(fallback.map(card => card.prompt), ['Circuit damping', 'Encoder calibration']);
-  assert.deepEqual(fallback.map(card => card.reason), evidence.map(page => `Recall suggested this because you recently viewed “${page.title}”.`));
+  assert.deepEqual(fallback, []);
   const question = 'How does damping affect circuit settling time?';
   const cards = await generateRecommendations({ context, evidence, model: 'test-model', fetcher: async (_url, init) => {
     const { messages } = JSON.parse(init.body);
@@ -96,8 +95,8 @@ test('web search suggestions use permitted browser captures and the account’s 
     const content = JSON.stringify([{ prompt: question, sourceIds: [evidence[0].id] }]);
     return Response.json({ choices: [{ message: { content } }] });
   } });
-  assert.equal(cards[0].prompt, question);
-  assert.equal(cards[0].reason, fallback[0].reason);
+  assert.deepEqual(cards.map(card => card.prompt), [question]);
+  assert.equal(cards[0].reason, 'Recall suggested this because you recently viewed “Circuit damping”.');
   assert.deepEqual(state.calls, []);
   assert.deepEqual(state.agendaCalls, []);
   state.settings.agentAccess = false;

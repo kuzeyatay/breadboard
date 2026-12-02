@@ -113,8 +113,8 @@ test("the original stays visible until the rewrite is saved, with separate statu
   await render(true);
   assert.equal(calls.length, 0, "do not rewrite the unfinished response");
   await render(false);
-  const status = page.getByLabel("Assistant response actions").getByRole("status");
-  await status.getByText("Writing naturally…", { exact: true }).waitFor();
+  const status = page.getByLabel("Assistant response actions").getByRole("status").filter({ hasText: /^Writing naturally\.$/ });
+  await status.waitFor();
   assert.equal(await page.locator("[data-answer]").innerText(), messages[1].content);
   assert.equal(await status.evaluate(node => node.previousElementSibling.querySelector("button")?.getAttribute("aria-label")), "More response actions");
   const meta = page.locator(".assistant-response-meta");
@@ -132,7 +132,7 @@ test("the original stays visible until the rewrite is saved, with separate statu
   release();
   await saving;
   assert.equal(await page.locator("[data-answer]").innerText(), messages[1].content, "the candidate is not shown before it is saved");
-  assert.equal(await status.innerText(), "Writing naturally…");
+  assert.equal(await status.innerText(), "Writing naturally.");
   releaseSave();
   await page.getByText(candidate.rewrittenText, { exact: true }).waitFor();
   assert.equal(await thinking.innerText(), "I’m explaining charge and fields.");
@@ -158,7 +158,7 @@ test("disabled switches and reopened history do not request a rewrite", async t 
 test("an unavailable rewriter explains the failure and preserves the answer", async t => {
   const { page, calls, release, render } = await setup(t, { status: 503, response: { error: "unavailable" } });
   await render(true); await render(false);
-  await page.getByLabel("Assistant response actions").getByText("Writing naturally…", { exact: true }).waitFor();
+  await page.getByLabel("Assistant response actions").getByText("Writing naturally.", { exact: true }).waitFor();
   release();
   await page.getByLabel("Assistant response actions").getByText("The local rewriter is unavailable. Original answer kept.", { exact: true }).waitFor();
   assert.equal(await page.locator("[data-answer]").innerText(), messages[1].content);
@@ -172,7 +172,7 @@ test("turning the switch off cancels pending rewriting without adopting a versio
     original: 0, rewrite: 0, delta: 0, tied: true, worsened: false, adopted: false, disposition: "kept_tied",
   } }];
   await render(true, reviewed); await render(false, reviewed);
-  await page.getByLabel("Assistant response actions").getByText("Writing naturally…", { exact: true }).waitFor();
+  await page.getByLabel("Assistant response actions").getByText("Writing naturally.", { exact: true }).waitFor();
   await page.evaluate(() => {
     localStorage.setItem("breadboard:humanizer-mode", "false");
     window.dispatchEvent(new Event("breadboard:humanizer-mode-change"));
@@ -186,7 +186,7 @@ test("turning the switch off cancels pending rewriting without adopting a versio
 test("late rewrite completion preserves edits and newer turns", async t => {
   const { page, release, render } = await setup(t);
   await render(true); await render(false);
-  await page.getByLabel("Assistant response actions").getByText("Writing naturally…", { exact: true }).waitFor();
+  await page.getByLabel("Assistant response actions").getByText("Writing naturally.", { exact: true }).waitFor();
   const newer = [...messages.slice(0, 1), { ...messages[1], content: "Edited explanation." },
     { role: "user", clientMessageId: "next-turn-123", content: "What produces the field?" }];
   await render(true, newer);

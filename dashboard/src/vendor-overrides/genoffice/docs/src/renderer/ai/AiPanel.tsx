@@ -451,7 +451,7 @@ export function AiPanel({
         {busy ? (
           <div className="ai-msg ai-msg-assistant ai-msg-streaming">
             <span className="ai-typing-row">
-              <AiTypingIndicator label="Bread is working in this document" />
+              <AiTypingIndicator label="Bread is working in this document." />
             </span>
           </div>
         ) : null}
@@ -473,9 +473,9 @@ export function AiPanel({
           iconOnly
           sendIconEnabled={<ComposerArrow />}
           sendIconDisabled={<ComposerArrow />}
-          placeholder={selectionPreview ? 'Ask Bread about the selection…' : 'Ask Bread about this document…'}
+          placeholder={selectionPreview ? 'Ask Bread about the selection.' : 'Ask Bread about this document.'}
           hintIdle="Enter to send · Shift+Enter for a new line"
-          hintBusy="Bread is working…"
+          hintBusy="Bread is working."
           hintIdleTitle="Send inside this document editor"
           sendLabel="Send"
           stopLabel="Stop"

@@ -7,6 +7,7 @@ import AssistantMessageActions from "@/app/components/assistant-message-actions"
 import AssistantResponseMeta from "@/app/components/assistant-response-meta";
 import ChatMarkdown from "@/app/components/chat-markdown";
 import AgentEditsCard from "@/app/components/hermes/agent-edits-card";
+import { parseExternalAgentEdits } from "@/lib/conversations/external-agent-runs.ts";
 import {
   normalizeChatTokenUsage,
   type ChatTokenUsage,
@@ -113,6 +114,7 @@ export default function InlineOpenCodeRun({
   persistedOutcome,
   persistedActivity,
   persistedEdits,
+  showEdits = true,
   persistedUsage,
   onTerminal,
   onRetry,
@@ -129,6 +131,7 @@ export default function InlineOpenCodeRun({
   persistedActivity?: ExternalAgentActivityEntry[];
   /** Snapshots bracketing the run, so its edits stay reviewable and undoable. */
   persistedEdits?: ExternalAgentEdits;
+  showEdits?: boolean;
   /** The stored tokens and duration, so a reloaded card keeps its meta row. */
   persistedUsage?: ChatTokenUsage;
   onTerminal?: (result: {
@@ -205,6 +208,7 @@ export default function InlineOpenCodeRun({
       outcome: ExternalAgentTerminalOutcome,
       content: string,
       durationMs?: number,
+      receipt?: unknown,
     ) => {
       const measured =
         durationMs ??
@@ -212,8 +216,9 @@ export default function InlineOpenCodeRun({
           ? undefined
           : Math.max(0, Date.now() - startedAtRef.current));
       const reportedUsage = usageWithDuration(usageRef.current, measured);
-      let finalized: ExternalAgentEdits | undefined;
-      if (gardenSlug) {
+      let finalized = parseExternalAgentEdits(receipt) ?? undefined;
+      if (finalized) setEdits(finalized);
+      else if (gardenSlug && (apiSlug === "codex" || apiSlug === "opencode")) {
         try {
           const response = await fetch("/api/agent-edits", {
             method: "POST",
@@ -308,7 +313,7 @@ export default function InlineOpenCodeRun({
           text:
             typeof payload.summary === "string"
               ? payload.summary
-              : "The model request failed before any changes were made. Retrying once…",
+              : "The model request failed before any changes were made. Retrying once.",
         });
       }
       if (event.type === "tool.completed") {
@@ -348,6 +353,7 @@ export default function InlineOpenCodeRun({
             "completed",
             summary,
             elapsedSec > 0 ? elapsedSec * 1_000 : undefined,
+            payload.edits,
           );
         }
       }
@@ -372,6 +378,7 @@ export default function InlineOpenCodeRun({
             outcome,
             message,
             failedAfterSec > 0 ? failedAfterSec * 1_000 : undefined,
+            payload.edits,
           );
         }
       }
@@ -589,7 +596,7 @@ export default function InlineOpenCodeRun({
           {terminalContent}
         </p>
       ) : null}
-      {terminal && shownEdits && gardenSlug ? (
+      {showEdits && terminal && shownEdits && gardenSlug ? (
         <AgentEditsCard gardenSlug={gardenSlug} edits={shownEdits} agentName={agentName} />
       ) : null}
       {terminal ? (

@@ -6,5 +6,6 @@ export function managedModelCacheEnvironment(dataRoot: string, environment?: Nod
 export function configuredManagedPayloadRoot(dataRoot: string, relative: string, configured?: string, environment?: NodeJS.ProcessEnv): string;
 export const BULK_READY_MARKER: string;
 export function managedPayloadReady(root: string, relative: string): boolean;
+export function managedPayloadFilesPresent(root: string, relative: string): boolean;
 export function clearManagedPayloadReady(dataRoot: string, relative: string, environment?: NodeJS.ProcessEnv): string;
 export function markManagedPayloadReady(dataRoot: string, relative: string, environment?: NodeJS.ProcessEnv): void;

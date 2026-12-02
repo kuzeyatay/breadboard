@@ -7,7 +7,7 @@ type Context = {
   multipleGardens: boolean
   visibleConnectionCount: number
 }
-type Answer = { text: string; nodes: Node[]; edges: PlannedEdge[] }
+type Answer = { recognized?: boolean; text: string; nodes: Node[]; edges: PlannedEdge[] }
 
 const normalize = (s: string) => (s.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")
 const filler = new Set(("a an and are as at be between by can connections connection connected connects connecting connect different do does each " +
@@ -48,7 +48,7 @@ function shortestPath(edges: PlannedEdge[], start: string, end: string) {
 
 /** Answers come from the current graph. Every returned ID can be shown on this map. */
 export function answerMapQuestion(nodes: Node[], edges: PlannedEdge[], question: string, context: Context): Answer {
-  const text = normalize(question)
+  const text = normalize(question).replace(/^find connections$/, context.selectedNodeId ? "find connections to this node" : "show strongest connections")
   const request = text.replace(/^(?:please |can you |could you )+/, "")
   const byId = new Map(nodes.map(n => [n.id, n]))
   const selected = byId.get(context.selectedNodeId ?? "")
@@ -84,7 +84,7 @@ export function answerMapQuestion(nodes: Node[], edges: PlannedEdge[], question:
   }
   const relation = /\b(?:connect(?:s|ed|ing|ions?)?|relat(?:e[sd]?|ionships?|ions?)|links?|linked|paths?|bridges?|affinit(?:y|ies)|neighbou?rs?|overlap)\b/.test(text)
   const mapRequest = /^(?:what|which|where|how|why|are|is|do|does|find|show|list|tell|give|explain|trace|explore|connect|connections?|links?|paths?|strongest|cross|inter|count)\b/.test(request)
-  if (!relation || !mapRequest) return empty(scopeMessage)
+  if (!relation || !mapRequest) return { ...empty(scopeMessage), recognized: false }
 
   const mentions = nodes.map(n => ({node: n, title: normalize(n.title)}))
     .filter(m => m.title && !filler.has(m.title) && hasWord(text, m.title))

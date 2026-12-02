@@ -169,7 +169,7 @@ export default function ProcessesPanel({
             disabled={refreshing}
             className="neu-button rounded-lg px-2.5 py-1.5 text-xs text-[var(--ink-muted)] disabled:opacity-50"
           >
-            {refreshing ? "Refreshing…" : "Refresh"}
+            {refreshing ? "Refreshing." : "Refresh"}
           </button>
         </div>
       </header>

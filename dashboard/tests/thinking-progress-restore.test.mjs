@@ -10,6 +10,7 @@ import esbuild from "esbuild";
 import { chromium } from "playwright";
 import { acquireDetachedEventPump, waitForDetachedEventPumps } from "../src/lib/hermes/detached-event-pump.ts";
 import { mergeProgressNote, mergeThinkingDetail } from "../src/lib/hermes/stream-progress.ts";
+import { withSqliteWrite } from "../src/lib/sqlite-concurrency.ts";
 import { createResponseTextRecovery, reasoningTextFromOutputItem, assistantTextFromOutputItem } from "../src/lib/responses-stream-text.ts";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-thinking-restore-"));
@@ -17,15 +18,16 @@ process.env.BREADBOARD_DATA_DIR = dataRoot;
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");
 const { persistAssistantProgress } = await import("../src/lib/conversations/live-progress.ts");
-const { presentHermesSessionDetail } = await import("../src/lib/hermes/session-presentation.ts");
+const { presentHermesSessionDetail, presentHermesSessionSummary } = await import("../src/lib/hermes/session-presentation.ts");
 db.prepare("INSERT INTO users(id, username, email, password_hash) VALUES (1, 'reader', 'reader@example.test', 'x')").run();
 db.prepare("INSERT INTO clusters(id, slug, name, user_id) VALUES (1, 'thinking', 'Thinking', 1)").run();
 
 // Garden tabs reload through this endpoint, whose legacy projection is not
 // read by the terminal session presenter used in the other checks below.
-globalThis.thinkingRestoreFixture = { db, store };
+globalThis.thinkingRestoreFixture = { db, store, presentHermesSessionSummary };
 const historyStubs = {
   "next/server": "export const NextResponse = Response;",
+  "@/lib/hermes/session-presentation": "export const {presentHermesSessionSummary} = globalThis.thinkingRestoreFixture;",
   "next-auth/next": "export const getServerSession = async () => ({ user: { id: '1' } });",
   "@/lib/auth-options": "export const authOptions = {};",
   "@/lib/db": "export default globalThis.thinkingRestoreFixture.db;",
@@ -207,7 +209,7 @@ test("the session event pump saves progress and emits positions for replay over 
   ];
   await eventLoop("hermes/event-stream.ts", "subscribeAcrossRebinds()", {
     session: { row: { conversation_id: turn.conversationId } },
-    db, persistAssistantProgress,
+    db, persistAssistantProgress, withSqliteWrite, streamIntermediateResponses: false,
     subscribeAcrossRebinds: async function* () { yield* events; },
     getRuntimeRun: () => ({ status: "active" }),
     parseRuntimeRunDispatch: () => ({ clientMessageId: turn.clientMessageId }),
@@ -215,7 +217,7 @@ test("the session event pump saves progress and emits positions for replay over 
     adoptSavedProgress: () => {},
     emit: event => emitted.push(structuredClone(event)),
     emitArtifactEvents: () => {}, emitAgentLaunchRequests: () => {},
-  }, `let sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop;
+  }, `let sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop, openClarifyRequestId;
       let streamRun = {id: 'run'}, assistantMessageId = 'current', assistantText = '', reasoning = '';
       const narrationSegments = [];`)();
   const restored = restore(turn);
@@ -246,6 +248,40 @@ function gardenDriver(scope) {
 }
 
 
+test("a blocked Garden turn can be reviewed after refresh and a missing path asks for the target", async () => {
+  const drive = gardenDriver({
+    getAgentRuntimeByKind: () => ({}), acquireDetachedEventPump,
+    markStatus() {}, finishRuntimeRun() {}, revokeCapabilityDecision() {}, recordAuditEvent() {},
+    failAssistantMessage: store.failAssistantMessage, completeAssistantMessage: store.completeAssistantMessage,
+  });
+  for (const named of [true, false]) {
+    const turn = newTurn("garden_chat");
+    const request = { id: "folder", kind: "filesystem", capability: "filesystem_write", message: "Allow writing?",
+      ...(named ? { path: "C:/example" } : {}), operations: ["modify"] };
+    const response = drive(
+      { runtimeKind: "hermes", row: { id: 11, conversation_id: turn.conversation.id } },
+      new AbortController().signal,
+      { blocked: true, plan: { steps: [] }, grant: { grantedCapabilities: [] }, pendingPermissions: [request] },
+      turn.clientMessageId, turn.clientMessageId, { conversationPublicId: turn.conversation.public_id },
+      false, async () => assert.fail("Blocked turns must not prompt the model"), async () => assert.fail(),
+    );
+    const stream = await response.text();
+    const terminal = restore(turn);
+    const garden = await restoreGarden(turn);
+    if (named) {
+      assert.match(stream, /"type":"blocked"/);
+      for (const restored of [garden, terminal]) {
+        assert.match(restored.content, /Review this request in Terminal/);
+        assert.ok(restored.content.includes(turn.conversation.public_id));
+        assert.equal(restored.pendingPermissions[0].id, request.id);
+      }
+    } else {
+      assert.doesNotMatch(stream, /"type":"permission"|"type":"blocked"/);
+      for (const restored of [garden, terminal]) assert.match(restored.content, /Which file or folder/);
+    }
+  }
+});
+
 test("refreshing during a real Garden stream keeps the Thinking dropdown available", { timeout: 60_000 }, async () => {
   const turn = newTurn("garden_chat");
   let release;
@@ -267,7 +303,7 @@ test("refreshing during a real Garden stream keeps the Thinking dropdown availab
     getAgentRuntimeByKind: () => runtime,
     acquireDetachedEventPump, persistAssistantProgress,
     listAgentLaunchRequestsAfter: () => [], listArtifactEventsAfter: () => [],
-    touchRuntimeRunHeartbeat: () => {}, markRuntimeRunSubmitted: () => {},
+    queueRuntimeRunHeartbeat: async () => true, markRuntimeRunSubmitted: () => {},
     RUN_HEARTBEAT_INTERVAL_MS: 60_000,
     markStatus: () => {}, finishRuntimeRun: () => {}, revokeCapabilityDecision: () => {}, recordAuditEvent: () => {},
     failAssistantMessage: store.failAssistantMessage,

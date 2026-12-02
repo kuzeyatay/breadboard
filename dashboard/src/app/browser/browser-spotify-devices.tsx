@@ -11,7 +11,8 @@ function DeviceIcon({ type }: { type: string }) {
   return <Icon aria-hidden="true" />;
 }
 
-export function BrowserSpotifyDevices({ activeDeviceId, localDeviceId, busy, error, onSelect, onBack, onClose }: {
+export function BrowserSpotifyDevices({ open, activeDeviceId, localDeviceId, busy, error, onSelect, onBack, onClose }: {
+  open: boolean;
   activeDeviceId: string | null;
   localDeviceId: string | null;
   busy: boolean;
@@ -28,8 +29,9 @@ export function BrowserSpotifyDevices({ activeDeviceId, localDeviceId, busy, err
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
-  useEffect(() => { backRef.current?.focus(); }, []);
+  useEffect(() => { if (open) backRef.current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
+    if (!open) return;
     const controller = new AbortController();
     let cancelled = false;
     const load = async () => {
@@ -48,7 +50,7 @@ export function BrowserSpotifyDevices({ activeDeviceId, localDeviceId, busy, err
     };
     void load();
     return () => { cancelled = true; controller.abort(); };
-  }, [revision]);
+  }, [open, revision]);
 
   const refresh = () => { setLoading(true); setLoadError(""); setRevision(value => value + 1); };
   const select = async (device: SpotifyConnectDevice) => {
@@ -74,12 +76,12 @@ export function BrowserSpotifyDevices({ activeDeviceId, localDeviceId, busy, err
             <button key={device.id} type="button" className="browser-spotify-device-option" aria-pressed={active}
               disabled={busy || pendingId !== null || device.isRestricted} onClick={() => { if (!active) void select({ ...device, name }); }}>
               <DeviceIcon type={device.type} />
-              <span><strong>{name}</strong><small>{pendingId === device.id ? "Connecting…" : device.isRestricted ? "Unavailable for control" : active ? "Current device" : device.id === localDeviceId ? "This computer" : "Spotify Connect"}</small></span>
+              <span><strong>{name}</strong><small>{pendingId === device.id ? "Connecting." : device.isRestricted ? "Unavailable for control" : active ? "Current device" : device.id === localDeviceId ? "This computer" : "Spotify Connect"}</small></span>
               {active ? <Check aria-hidden="true" /> : null}
             </button>
           );
         })}
-        {loading ? <p className="browser-spotify-device-status" role="status">Finding devices…</p> : !devices.length && !loadError ? <p className="browser-spotify-device-status">No devices found yet.</p> : null}
+        {loading ? <p className="browser-spotify-device-status" role="status">Finding devices.</p> : !devices.length && !loadError ? <p className="browser-spotify-device-status">No devices found yet.</p> : null}
       </div>
       <footer className="browser-spotify-devices-footer">
         {loadError || error ? <p role="alert">{loadError || error}</p> : null}

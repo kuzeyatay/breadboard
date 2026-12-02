@@ -1,4 +1,5 @@
 import { systemPromptText } from "../system-prompts/service.ts";
+import { commandWriteTargets } from "../agent-edits/command-edits.ts";
 // Ruflo hive-mind runs.
 //
 // A run has two phases, both owned by Breadboard so the process handling,
@@ -67,7 +68,7 @@ interface RunState {
   /** Claude Code's own final answer, preferred over the streamed text parts. */
   finalResult: string;
   executorError: string | null;
-  pendingTools: Map<string, { tool: string; summary: string }>;
+  pendingTools: Map<string, { tool: string; summary: string; reviewPaths?: string[] }>;
   seenTools: Set<string>;
   completedWorkerCount: number;
   startedAt: number;
@@ -446,7 +447,10 @@ export function ingestClaudeFrame(run: RunState, frame: Record<string, unknown>)
         run.seenTools.add(callId);
         const tool = boundedText(block.name, 120) || "tool";
         const summary = toolSummary(block.input);
-        run.pendingTools.set(callId, { tool, summary });
+        const input = (block.input ?? {}) as Record<string, unknown>;
+        const paths = ["Write", "Edit", "MultiEdit"].includes(tool) && typeof input.file_path === "string"
+          ? [input.file_path] : tool === "Bash" && typeof input.command === "string" ? commandWriteTargets(input.command) : [];
+        run.pendingTools.set(callId, { tool, summary, ...(paths.length ? { reviewPaths: paths } : {}) });
         run.toolCount += 1;
         emit(run, "tool.started", {
           callId,
@@ -472,7 +476,10 @@ export function ingestClaudeFrame(run: RunState, frame: Record<string, unknown>)
       if (!tool) continue;
       run.pendingTools.delete(callId);
       if (value.is_error !== true && ["Agent", "Task", "mcp__ruflo__agent_execute"].includes(tool.tool)) run.completedWorkerCount += 1;
-      emit(run, "tool.completed", { ...tool, callId, status: value.is_error === true ? "failed" : "completed", swarm: tool.tool.startsWith("mcp__"), resultSummary: boundedText(value.content, 2_000) });
+      const { reviewPaths, ...details } = tool;
+      emit(run, "tool.completed", { ...details, callId, status: value.is_error === true ? "failed" : "completed",
+        ...(reviewPaths && (!value.is_error || tool.tool === "Bash") ? {reviewPaths} : {}),
+        swarm: tool.tool.startsWith("mcp__"), resultSummary: boundedText(value.content, 2_000) });
     }
     return;
   }

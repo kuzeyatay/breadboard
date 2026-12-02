@@ -133,7 +133,7 @@ export async function autoHumanizeMessage(input: {
   const report = (state: AutoHumanizeProgress["state"], message: string) =>
     input.onProgress?.({ state, message });
   try {
-    report("running", "Writing naturally…");
+    report("running", "Writing naturally.");
     const rewrite = await fetch("/api/humanizer/rewrite", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

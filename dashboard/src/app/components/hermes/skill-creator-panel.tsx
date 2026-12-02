@@ -202,7 +202,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button disabled={busy} type="button" onClick={() => setReport(null)} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium">Back to editing</button>
             <button disabled={busy} type="button" onClick={() => void decide("reject")} className="rounded-lg border border-[#b87268] px-3 py-2 text-xs font-medium text-[#9a4438]">Discard</button>
-            <button disabled={busy || !report.integrityVerified || report.requestedPermissions.some(permission => !approvedPermissions.has(permission))} type="button" onClick={() => void decide("promote")} className="rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{busy ? "Installing…" : "Install"}</button>
+            <button disabled={busy || !report.integrityVerified || report.requestedPermissions.some(permission => !approvedPermissions.has(permission))} type="button" onClick={() => void decide("promote")} className="rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{busy ? "Installing." : "Install"}</button>
           </div>
         </div>
       ) : (
@@ -211,7 +211,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
             <label className="block text-xs font-medium text-[var(--ink-heading)]">Describe the skill you want (optional)
               <textarea value={intent} onChange={(event) => setIntent(event.target.value)} rows={2} placeholder="Turn my lecture notes into spaced-repetition flashcards with cloze deletions" className={`${inputClass} resize-y bg-[var(--paper-raised)]`} />
             </label>
-            <button type="button" disabled={drafting || !intent.trim()} onClick={() => void draftWithAi()} className="mt-2 rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium text-[var(--botanical)] disabled:opacity-40">{drafting ? "Drafting…" : "Draft with AI"}</button>
+            <button type="button" disabled={drafting || !intent.trim()} onClick={() => void draftWithAi()} className="mt-2 rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium text-[var(--botanical)] disabled:opacity-40">{drafting ? "Drafting." : "Draft with AI"}</button>
           </div>
 
           <label className="mt-4 block text-xs font-medium text-[var(--ink-heading)]">Skill name
@@ -225,7 +225,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
           <p className="mt-1 text-[11px] text-[var(--ink-muted)]">Describe what the skill does and when to use it.</p>
 
           <label className="mt-3 block text-xs font-medium text-[var(--ink-heading)]">Instructions
-            <textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={10} placeholder={"## Workflow\n1. Read the source notes…\n2. …\n\n## Output format\n…"} className={`${inputClass} resize-y font-mono text-xs`} />
+            <textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={10} placeholder={"## Workflow\n1. Read the source notes.\n2. …\n\n## Output format\n…"} className={`${inputClass} resize-y font-mono text-xs`} />
           </label>
           <p className="mt-1 text-[11px] text-[var(--ink-muted)]">List the steps and expected output. Keep under 500 lines; put extra detail in reference docs.</p>
 
@@ -252,7 +252,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
           {message ? <p role="status" className="mt-3 rounded-lg bg-[var(--paper-surface)] px-3 py-2 text-xs text-[var(--ink)]">{message}</p> : null}
 
           <div className="mt-4 flex justify-end">
-            <button type="button" disabled={busy || !name.trim() || !description.trim() || !instructions.trim()} onClick={() => void stageForReview()} className="rounded-lg bg-[var(--botanical)] px-4 py-2 text-xs font-medium text-white disabled:opacity-40">{busy ? "Checking…" : "Review installation"}</button>
+            <button type="button" disabled={busy || !name.trim() || !description.trim() || !instructions.trim()} onClick={() => void stageForReview()} className="rounded-lg bg-[var(--botanical)] px-4 py-2 text-xs font-medium text-white disabled:opacity-40">{busy ? "Checking." : "Review installation"}</button>
           </div>
         </>
       )}

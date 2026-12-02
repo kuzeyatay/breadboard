@@ -4,6 +4,7 @@ import { capabilityForInternalToolRequest } from "@/lib/hermes/tool-service-auth
 import { tokenAllows, verifyCapabilityToken } from "@/lib/hermes/capability-token.ts";
 import {
   getActiveCapabilityDecision,
+  getHermesUserSettings,
   getRuntimeSessionById,
   recordAuditEvent,
   runtimeExternalSessionId,
@@ -18,9 +19,12 @@ import { createHash } from "node:crypto";
 import {
   matchingTerminalCommandRule,
   rememberPendingTerminalCommand,
-  takePendingTerminalCommand,
 } from "@/lib/hermes/terminal-command-rules.ts";
 import { getConversationById } from "@/lib/conversations/store.ts";
+import { chatEditRecorder } from "@/lib/agent-edits/chat-edit-recorder.ts";
+import { beginCommandEdits } from "@/lib/agent-edits/command-edits.ts";
+import { directoryForWorkspaceKey } from "@/lib/hermes/workspace.ts";
+import { readHermesConfig } from "@/lib/hermes/config.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -103,9 +107,6 @@ export async function POST(request: Request) {
     // native permission request resolves. It is not part of either model tool
     // schema, so the model can choose the command but cannot self-approve it.
     const permissionGranted = body.permissionGranted === true;
-    // The approved retry ends this command's wait, including YOLO approvals
-    // that never pass through the permission route.
-    if (permissionGranted) takePendingTerminalCommand(session.id);
     // A standing "always allow" prefix the user saved from an earlier card.
     const standingRule = permissionGranted
       ? null
@@ -158,9 +159,17 @@ export async function POST(request: Request) {
     if (!authorization.allowed) {
       throw new ApiError(403, "terminal_command_denied", authorization.reason);
     }
+    const record = chatEditRecorder(conversation.id, parseRuntimeRunDispatch(run).clientMessageId, authorization.workspaceRoot);
+    // YOLO can label even a simple read "approved"; classify the underlying
+    // command separately before spending any time on a file baseline.
+    const category = authorizeTerminalCommand(command, { ...terminalScope, approvedCommand: undefined }).category;
+    const track = record && category !== "inspect" && category !== "git_read" && category !== "verification";
     const result = await runAuthorizedTerminalCommand(command, {
+      beginEdits: track ? () => beginCommandEdits(command, authorization.workspaceRoot,
+        directoryForWorkspaceKey(readHermesConfig(), session.workspace_key), terminalScope.authorizedRoots, record) : undefined,
       runtimeSessionId: session.id,
       runtimeAuthority,
+      headless: getHermesUserSettings(session.user_id).composerSwitches.headlessTerminals !== false,
       signal: request.signal,
       ...terminalScope,
       ...(requestedMaxRuntimeMs !== undefined

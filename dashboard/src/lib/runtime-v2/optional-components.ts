@@ -12,6 +12,7 @@ import {
   submitManagedSetupJob,
 } from "./managed-setup-job.ts";
 import { runtimeV2PayloadRoot } from "../runtime-paths.ts";
+import { managedPayloadFilesPresent } from "../../../scripts/runtime-v2-bulk-paths.mjs";
 
 /**
  * Components the installer deliberately leaves out. Each one would push the
@@ -101,7 +102,10 @@ function probeInstalled(probe: string): boolean {
   const segments = probe.split("/");
   const file = segments.pop() ?? "";
   try {
-    return fs.existsSync(path.join(runtimeV2PayloadRoot(segments.join("/")), file));
+    const namespace = segments.join("/");
+    const root = runtimeV2PayloadRoot(namespace);
+    return fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isFile() === true &&
+      managedPayloadFilesPresent(root, namespace);
   } catch {
     return false;
   }
@@ -155,7 +159,7 @@ export async function inspectOptionalComponentJob(
   const job = await inspectRuntimeJob(authority(userId), jobId);
   if (job.jobType !== "managed-setup") throw new Error("Not an optional component job.");
   if (!TERMINAL.has(job.state)) {
-    return { jobId, state: job.state, done: false, ok: null, message: "Working…" };
+    return { jobId, state: job.state, done: false, ok: null, message: "Working." };
   }
   if (job.state !== "succeeded") {
     return {

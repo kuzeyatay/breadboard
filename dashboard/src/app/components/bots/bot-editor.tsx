@@ -58,7 +58,7 @@ export default function BotEditor({ initial, editing, busy, error, onSave, onCan
     {error ? <p role="alert" className="text-sm text-[var(--danger)]">{error}</p> : null}
     <p className="text-xs leading-5 text-[var(--ink-muted)]">Personality changes apply to the next message. Your bot uses the chat’s selected model, its own thinking effort when set, and existing tool permissions.</p>
     <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={onCancel} className="rounded-xl px-4 py-2 text-sm hover:bg-[var(--paper-strong)]">Cancel</button>
-      <button type="submit" disabled={busy || !draft.name.trim() || !draft.personality.trim()} className="rounded-xl bg-[var(--botanical)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{busy ? "Saving…" : editing ? "Save changes" : "Create bot"}</button>
+      <button type="submit" disabled={busy || !draft.name.trim() || !draft.personality.trim()} className="rounded-xl bg-[var(--botanical)] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{busy ? "Saving." : editing ? "Save changes" : "Create bot"}</button>
     </div>
   </form>;
 }

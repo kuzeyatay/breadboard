@@ -432,7 +432,7 @@ export default function SettingsAgentMemory() {
               disabled={pendingKey === "instruction" || !instruction.trim()}
               className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] text-[var(--ink)] disabled:opacity-50"
             >
-              {pendingKey === "instruction" ? "Saving…" : "Save to memory"}
+              {pendingKey === "instruction" ? "Saving." : "Save to memory"}
             </button>
           </div>
         </form>
@@ -497,7 +497,7 @@ export default function SettingsAgentMemory() {
                 disabled={pendingKey === "profile:edit" || profileContent.trim().length < 24}
                 className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] text-[var(--ink)] disabled:opacity-50"
               >
-                {pendingKey === "profile:edit" ? "Saving…" : "Save summary"}
+                {pendingKey === "profile:edit" ? "Saving." : "Save summary"}
               </button>
               <button
                 type="button"
@@ -526,7 +526,7 @@ export default function SettingsAgentMemory() {
           <div className="rounded-xl bg-[var(--paper-strong)] px-4 py-5 text-center">
             <p className="text-xs text-[var(--ink-muted)]">
               {loading
-                ? "Loading memory…"
+                ? "Loading memory."
                 : "Memory will appear here automatically as you continue chatting."}
             </p>
           </div>
@@ -572,7 +572,7 @@ export default function SettingsAgentMemory() {
                   }
                   className="rounded-lg px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--danger)] disabled:opacity-50"
                 >
-                  {pendingKey === "profile:clear" ? "Clearing…" : "Clear summary"}
+                  {pendingKey === "profile:clear" ? "Clearing." : "Clear summary"}
                 </button>
               </span>
             ) : null}
@@ -599,7 +599,7 @@ export default function SettingsAgentMemory() {
             <input
               type="search"
               aria-label="Search chat memory"
-              placeholder="Search chats…"
+              placeholder="Search chats."
               value={chatSearch}
               onChange={(event) => {
                 setChatSearch(event.target.value);
@@ -726,7 +726,7 @@ export default function SettingsAgentMemory() {
                         }
                         className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:opacity-50"
                       >
-                        {busy ? "Clearing…" : "Clear saved summary"}
+                        {busy ? "Clearing." : "Clear saved summary"}
                       </button> : null}
                     </div>
                   ) : null}

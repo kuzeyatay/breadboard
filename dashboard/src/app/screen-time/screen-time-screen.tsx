@@ -127,7 +127,7 @@ export default function ScreenTimeScreen({ initialRecallSettingsOpen = false }: 
   const rangeLabel = period === "day" ? date === localDate() ? "Today" : new Date(range.start).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
     : period === "month" ? new Date(range.start).toLocaleDateString([], { month: "long", year: "numeric" })
     : `${new Date(range.start).toLocaleDateString([], { month: "short", day: "numeric" })} – ${new Date(range.end - 1).toLocaleDateString([], { month: "short", day: "numeric" })}`;
-  const state = !settings.enabled ? current?.status.state === "paused" || !current?.status.available ? "Paused" : "Pausing…" : current?.status.state === "tracking" ? "Tracking on this device" : current?.status.state === "idle" ? "Away · tracking paused"
+  const state = !settings.enabled ? current?.status.state === "paused" || !current?.status.available ? "Paused" : "Pausing." : current?.status.state === "tracking" ? "Tracking on this device" : current?.status.state === "idle" ? "Away · tracking paused"
     : current?.status.state === "excluded" ? "Excluded activity" : current?.status.state === "error" ? "Tracker needs attention" : current?.status.state === "unsupported" ? "Windows desktop required"
     : current?.status.state === "starting" ? "Connecting to desktop" : "Desktop tracker offline";
   const maxBucket = Math.max(3600000 * (period === "day" ? .25 : 1), ...summary?.buckets.map(item => item.total) ?? []);
@@ -200,7 +200,7 @@ export default function ScreenTimeScreen({ initialRecallSettingsOpen = false }: 
           <div className={styles.sectionHeading}><h2>Usage breakdown</h2><span>{summary?.apps.length ?? 0} apps</span></div>
           <div className={styles.breakdownTabs} aria-label="Activity view">{([{ id: "apps", label: "Apps", icon: Monitor }, { id: "tabs", label: "Breadboard tabs", icon: Layers2 }, { id: "websites", label: "Websites", icon: Globe2 }] as const).map(({ id, label, icon: Icon }) =>
             <button key={id} aria-pressed={view === id} onClick={() => { setView(id); setQuery(""); }}><Icon size={14} />{label}</button>)}</div>
-          <label className={styles.search}><Search size={15} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={`Find ${view === "tabs" ? "a tab by name" : view === "apps" ? "an app" : "a website"}…`} aria-label="Filter activity" />{query && <button onClick={() => setQuery("")} aria-label="Clear filter"><X size={14} /></button>}</label>
+          <label className={styles.search}><Search size={15} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={`Find ${view === "tabs" ? "a tab by name" : view === "apps" ? "an app" : "a website"}.`} aria-label="Filter activity" />{query && <button onClick={() => setQuery("")} aria-label="Clear filter"><X size={14} /></button>}</label>
           <div className={styles.usageList}>
             {items.map(item => <button key={item.id} className={styles.usageRow} onClick={() => inspect(item)}>
               <AppMark name={item.name} category={item.category} breadboard={item.app === "Breadboard" && view !== "websites"} />
@@ -270,7 +270,7 @@ export default function ScreenTimeScreen({ initialRecallSettingsOpen = false }: 
       <label className={styles.suggestionToggle}><span>Use activity in Breadboard suggestions</span><input type="checkbox" checked={useForSuggestions} onChange={event => setUseForSuggestions(event.target.checked)} /></label>
       <p className={styles.settingsNote}>With personalization and Recall agent access enabled, recent app and tab names can inform suggestions through your chosen AI provider. No captured screen text is added by Screen Time.</p>
       {error && <p className={styles.error} role="alert">{error}</p>}
-      <button className={styles.primaryButton} disabled={saving} onClick={() => void saveSettings({ excluded: exclusions.split("\n").map(item => item.trim()).filter(Boolean), useForSuggestions })}>{saving ? "Saving…" : "Save preferences"}</button>
+      <button className={styles.primaryButton} disabled={saving} onClick={() => void saveSettings({ excluded: exclusions.split("\n").map(item => item.trim()).filter(Boolean), useForSuggestions })}>{saving ? "Saving." : "Save preferences"}</button>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <RecallDetail detail={detail} close={() => setDetail(null)} onOpenSettings={() => {
       setDetail(null);

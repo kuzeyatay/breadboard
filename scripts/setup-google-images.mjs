@@ -23,7 +23,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const cloneRoot = path.join(repoRoot, "mcp-google-images-search");
 
 function run(args, label) {
-  console.log(`[google-images] ${label}...`);
+  console.log(`[google-images] ${label}.`);
   const result = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
     cwd: cloneRoot,
     stdio: "inherit",

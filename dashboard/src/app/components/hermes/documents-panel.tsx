@@ -179,7 +179,7 @@ export default function DocumentsPanel({ attachedKeys, attachingKeys, onToggleAt
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error ? <p className="px-3 py-4 text-xs text-[#9a4438]">{error}</p> : null}
         {loading && documents.length === 0 ? (
-          <p className="px-3 py-8 text-center text-xs text-[var(--ink-muted)]">Loading documents…</p>
+          <p className="px-3 py-8 text-center text-xs text-[var(--ink-muted)]">Loading documents.</p>
         ) : visible.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <p className="text-sm font-medium text-[var(--ink-heading)]">

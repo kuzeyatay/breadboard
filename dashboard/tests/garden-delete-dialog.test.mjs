@@ -33,6 +33,6 @@ test("garden deletions run independently and survive page navigation", () => {
   assert.match(dashboard, /method: "DELETE",[\s\S]*?keepalive: true/);
   assert.match(dashboard, /data\?\.deleted !== true \|\| data\.verified !== true/);
   assert.match(dashboard, /backdrop-blur-\[1\.5px\]/);
-  assert.match(dashboard, /Deleting in background…/);
+  assert.match(dashboard, /Deleting in background\./);
   assert.doesNotMatch(dashboard, /disabled=\{isDeleting \|\| isPending\}/);
 });

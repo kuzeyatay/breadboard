@@ -218,9 +218,15 @@ export function clamp(value: number, minimum: number, maximum: number): number {
 export function cosineSimilarity(
   left: readonly number[],
   right: readonly number[],
+  normProduct?: number,
 ): number {
   if (left.length === 0 || left.length !== right.length) return 0;
   let dot = 0;
+  if (normProduct !== undefined) {
+    if (!(normProduct > 0)) return 0;
+    for (let index = 0; index < left.length; index++) dot += left[index] * right[index];
+    return clamp(dot / normProduct, -1, 1);
+  }
   let leftNorm = 0;
   let rightNorm = 0;
   for (let index = 0; index < left.length; index += 1) {
@@ -297,7 +303,7 @@ export function centeredCosine(
   );
 }
 
-function conceptWeights(
+export function conceptWeights(
   document: Pick<ScoringDocument, "primaryConcepts" | "supportingConcepts">,
 ) {
   const weights = new Map<string, number>();
@@ -336,17 +342,24 @@ export function idfWeightedConceptJaccard(
   right: Pick<ScoringDocument, "primaryConcepts" | "supportingConcepts">,
   idf: ReadonlyMap<string, number>,
 ): number {
-  const leftWeights = conceptWeights(left);
-  const rightWeights = conceptWeights(right);
-  const union = new Set([...leftWeights.keys(), ...rightWeights.keys()]);
+  return weightedConceptJaccard(conceptWeights(left), conceptWeights(right), idf);
+}
+
+export function weightedConceptJaccard(
+  leftWeights: ReadonlyMap<string, number>,
+  rightWeights: ReadonlyMap<string, number>,
+  idf: ReadonlyMap<string, number>,
+): number {
   let intersectionWeight = 0;
   let unionWeight = 0;
-  for (const concept of union) {
+  for (const [concept, leftWeight] of leftWeights) {
     const inverseFrequency = idf.get(concept) ?? 1;
-    const leftWeight = leftWeights.get(concept) ?? 0;
     const rightWeight = rightWeights.get(concept) ?? 0;
     intersectionWeight += Math.min(leftWeight, rightWeight) * inverseFrequency;
     unionWeight += Math.max(leftWeight, rightWeight) * inverseFrequency;
+  }
+  for (const [concept, rightWeight] of rightWeights) {
+    if (!leftWeights.has(concept)) unionWeight += rightWeight * (idf.get(concept) ?? 1);
   }
   return unionWeight > 0 ? intersectionWeight / unionWeight : 0;
 }
@@ -368,51 +381,53 @@ export type SparseVector = Map<string, number>;
 export function buildTfidfVectors(
   documents: readonly ScoringDocument[],
 ): Map<string, SparseVector> {
-  const tokenLists = new Map<string, string[]>();
-  const documentFrequency = new Map<string, number>();
+  const vectors = new Map<string, SparseVector>();
+  const termIdf = new Map<string, number>();
   for (const document of documents) {
-    const tokens = lexicalTokens(document.lexicalText);
-    tokenLists.set(document.id, tokens);
-    for (const token of new Set(tokens)) {
-      documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1);
+    const counts = new Map<string, number>();
+    for (const token of lexicalTokens(document.lexicalText)) counts.set(token, (counts.get(token) ?? 0) + 1);
+    vectors.set(document.id, counts);
+    for (const token of counts.keys()) {
+      termIdf.set(token, (termIdf.get(token) ?? 0) + 1);
     }
   }
 
-  const vectors = new Map<string, SparseVector>();
-  for (const document of documents) {
-    const tokens = tokenLists.get(document.id) ?? [];
-    const counts = new Map<string, number>();
-    for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
-    const vector = new Map<string, number>();
-    for (const [token, count] of counts) {
-      const idf =
-        Math.log(
-          (documents.length + 1) / ((documentFrequency.get(token) ?? 0) + 1),
-        ) + 1;
+  for (const [token, frequency] of termIdf) {
+    termIdf.set(token, Math.log((documents.length + 1) / (frequency + 1)) + 1);
+  }
+  for (const vector of vectors.values()) {
+    for (const [token, count] of vector) {
       // Sublinear term frequency: the twentieth "field" in a transcript
       // says little more than the fifth, and raw counts let a long page's
       // commonest words drown the terms that name its topic.
-      vector.set(token, (1 + Math.log(count)) * idf);
+      vector.set(token, (1 + Math.log(count)) * termIdf.get(token)!);
     }
-    vectors.set(document.id, vector);
   }
   return vectors;
+}
+
+export function vectorNorm(values: Iterable<number>): number {
+  let sum = 0;
+  for (const value of values) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return 0;
+    sum += number * number;
+  }
+  return Math.sqrt(sum);
 }
 
 export function sparseCosine(
   left: ReadonlyMap<string, number>,
   right: ReadonlyMap<string, number>,
+  leftNorm = vectorNorm(left.values()),
+  rightNorm = vectorNorm(right.values()),
 ): number {
   if (left.size === 0 || right.size === 0) return 0;
   const [small, large] =
     left.size <= right.size ? [left, right] : [right, left];
   let dot = 0;
-  let leftNorm = 0;
-  let rightNorm = 0;
-  for (const value of left.values()) leftNorm += value * value;
-  for (const value of right.values()) rightNorm += value * value;
   for (const [term, value] of small) dot += value * (large.get(term) ?? 0);
-  const denominator = Math.sqrt(leftNorm) * Math.sqrt(rightNorm);
+  const denominator = leftNorm * rightNorm;
   return denominator > 0 ? Math.max(0, dot / denominator) : 0;
 }
 
@@ -508,6 +523,9 @@ function* affinityPairs(
 ): Generator<AffinityCandidate> {
   const idf = buildConceptIdf(documents);
   const lexical = buildTfidfVectors(documents);
+  const concepts = documents.map(conceptWeights);
+  const vectors = documents.map(document => lexical.get(document.id)!);
+  const norms = vectors.map(vector => vectorNorm(vector.values()));
   const centering = embeddingAvailable
     ? embeddingCentering(documents)
     : undefined;
@@ -535,11 +553,8 @@ function* affinityPairs(
         : { value: 0 };
       const components = {
         embedding: embedding.value,
-        concept: idfWeightedConceptJaccard(left, right, idf),
-        lexical: sparseCosine(
-          lexical.get(left.id) ?? new Map(),
-          lexical.get(right.id) ?? new Map(),
-        ),
+        concept: weightedConceptJaccard(concepts[leftIndex], concepts[rightIndex], idf),
+        lexical: sparseCosine(vectors[leftIndex], vectors[rightIndex], norms[leftIndex], norms[rightIndex]),
       };
       const conceptAvailable = hasConcepts(left) && hasConcepts(right);
       yield {
@@ -583,7 +598,8 @@ export function adaptiveThreshold(
   return thresholdFromScoreBuffer(Float64Array.from(scores), centering);
 }
 
-function thresholdFromScoreBuffer(scores: Float64Array, centering: number): number {
+/** Consumes a caller-owned score buffer as scratch space for median and MAD. */
+export function thresholdFromScoreBuffer(scores: Float64Array, centering: number): number {
   const config = THOUGHT_TOPOLOGY_SCORING.threshold;
   const scale = thresholdScale(centering);
   if (scores.length < config.minimumDistributionSize)

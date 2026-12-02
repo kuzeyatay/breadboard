@@ -80,7 +80,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
     return () => { observer.disconnect(); window.removeEventListener("resize", align); };
   }, [topAnchorRef]);
 
-  const status = note.status === "loading" ? "Opening your note…" : note.status === "saving" ? "Saving…" : "All changes saved";
+  const status = note.status === "loading" ? "Opening your note." : note.status === "saving" ? "Saving." : "All changes saved";
   return <div ref={viewport} className={styles.viewport} data-terminal-notepad-layer>
     <aside ref={panelRef} aria-labelledby={headingId} className={styles.notepad}
       data-terminal-notepad data-ready={ready} data-dragging={dragging} data-collapsed={collapsed} data-enlarged={enlarged}>
@@ -98,7 +98,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
               onCloseAutoFocus={event => { if (focusEditor.current) event.preventDefault(); }}>
               <Menu.Label className={styles.menuLabel}>Your notes</Menu.Label>
               <Menu.Item className={styles.menuAction} disabled={notes.busy} onSelect={event => { event.preventDefault(); void createNote(); }}>
-                <Plus size={16} aria-hidden="true" />{notes.busy ? "Please wait…" : "New note"}
+                <Plus size={16} aria-hidden="true" />{notes.busy ? "Please wait." : "New note"}
               </Menu.Item>
               <Menu.Separator className={styles.menuSeparator} />
               <div className={styles.noteList}>
@@ -110,7 +110,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
                 </Menu.Item>)}
               </div>
               {notes.loaded && !notes.notes.length && <p className={styles.menuHint}>No notes yet. Start a new one.</p>}
-              {!notes.loaded && !notes.error && <p className={styles.menuHint}>Loading notes…</p>}
+              {!notes.loaded && !notes.error && <p className={styles.menuHint}>Loading notes.</p>}
               {notes.selectedId && <>
                 <Menu.Separator className={styles.menuSeparator} />
                 {confirmDelete ? <>
@@ -140,7 +140,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
         {notes.selectedId ? <>
         <input ref={titleRef} disabled={note.status === "loading" || note.status === "deleted"} className={styles.title} aria-label="Note title" placeholder="Title" value={note.note.title} maxLength={NOTE_TITLE_LIMIT}
           onChange={event => note.edit("title", event.target.value)} onBlur={note.flush} />
-        <textarea ref={editorRef} onPaste={event => { void pasteImage(event); }} disabled={note.status === "loading" || note.status === "deleted"} className={styles.editor} aria-label="Note text" placeholder="Start writing…" value={note.note.body} maxLength={NOTE_BODY_LIMIT}
+        <textarea ref={editorRef} onPaste={event => { void pasteImage(event); }} disabled={note.status === "loading" || note.status === "deleted"} className={styles.editor} aria-label="Note text" placeholder="Start writing." value={note.note.body} maxLength={NOTE_BODY_LIMIT}
           spellCheck onChange={event => note.edit("body", event.target.value)} onBlur={note.flush}
           onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); note.flush(); } }} />
         {images.length > 0 && <div className={styles.images}>

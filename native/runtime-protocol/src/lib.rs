@@ -5976,8 +5976,8 @@ mod tests {
             services
                 .services
                 .iter()
-                .all(|service| service.requirement.is_required() == (service.id != "acestep")),
-            "only the optional ACE-Step model service may be unavailable as a product capability"
+                .all(|service| service.requirement.is_required()),
+            "all registered service identities, including the on-demand ACE-Step provider, are required"
         );
         assert_eq!(
             services
@@ -6057,32 +6057,31 @@ mod tests {
         );
         assert_eq!(
             comfyui_profile.executable_authority,
-            ServiceExecutableAuthority::RuntimeRoot
+            ServiceExecutableAuthority::DataRoot
         );
         assert!(comfyui_profile.install_probe.contains(
-            ServiceInstallProbeAuthority::RuntimeRoot,
-            "runtimes/comfyui-python/python.exe",
+            ServiceInstallProbeAuthority::DataRoot,
+            "runtime-v2/services/comfyui/.venv/Scripts/python.exe",
         ));
         assert!(comfyui_profile.install_probe.contains(
-            ServiceInstallProbeAuthority::RuntimeRoot,
-            "runtimes/comfyui-python/runtime-artifact.json",
+            ServiceInstallProbeAuthority::DataRoot,
+            "runtime-v2/services/comfyui/.venv/.breadboard-comfyui-ready",
         ));
         for marker in [
-            "runtime-artifact.json",
-            "pylock.packaged.toml",
+            "requirements.txt",
             "main.py",
             "folder_paths.py",
             "server.py",
         ] {
             assert!(comfyui_profile.install_probe.contains(
-                ServiceInstallProbeAuthority::AppRoot,
-                &format!("comfyui/{marker}"),
+                ServiceInstallProbeAuthority::DataRoot,
+                &format!("runtime-v2/toolchains/comfyui/{marker}"),
             ));
         }
         assert!(comfyui_profile
             .arguments
-            .contains(&ServiceLaunchArgument::AppPath {
-                path: "comfyui/main.py".into(),
+            .contains(&ServiceLaunchArgument::DataPath {
+                path: "runtime-v2/toolchains/comfyui/main.py".into(),
             }));
         assert!(comfyui_profile
             .arguments
@@ -6091,8 +6090,8 @@ mod tests {
             }));
         assert_eq!(
             comfyui_profile.working_directory,
-            ServiceWorkingDirectoryPolicy::AppSubdirectory {
-                path: "comfyui".into(),
+            ServiceWorkingDirectoryPolicy::DataSubdirectory {
+                path: "runtime-v2/toolchains/comfyui".into(),
             }
         );
     }

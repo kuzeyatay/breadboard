@@ -2648,6 +2648,11 @@ def _pending_clarify_for_session(sid: str) -> dict | None:
 def _block(event: str, sid: str, payload: dict, timeout: float | None = 300) -> str:
     rid = uuid.uuid4().hex[:8]
     ev = threading.Event()
+    deadline = None
+    if event == "clarify.request" and timeout is not None:
+        # Reconnecting viewers inherit the original deadline.
+        deadline = time.monotonic() + timeout
+        payload["expires_at_ms"] = int((time.time() + timeout) * 1000)
     with _prompt_lock:
         _pending[rid] = (sid, ev)
         payload["request_id"] = rid
@@ -2660,7 +2665,7 @@ def _block(event: str, sid: str, payload: dict, timeout: float | None = 300) -> 
         # Natural Event semantics: None → wait forever (clarify configured with
         # clarify_timeout <= 0, released only by a real answer or
         # session.interrupt), 0 → return immediately, > 0 → bounded wait.
-        answered = ev.wait(timeout)
+        answered = ev.wait(timeout if deadline is None else max(0, deadline - time.monotonic()))
     finally:
         with _prompt_lock:
             _pending.pop(rid, None)
@@ -13208,6 +13213,7 @@ def _(rid, params: dict) -> dict:
                     session["session_key"],
                     params.get("choice", "deny"),
                     resolve_all=params.get("all", False),
+                    request_id=params.get("request_id"),
                 )
             },
         )
@@ -13434,6 +13440,8 @@ def _(rid, params: dict) -> dict:
         #     "manual" (bypass off). This DOES affect every session, the CLI,
         #     the TUI, and cron, and survives restarts.
         scope = str(params.get("scope") or "session").strip().lower()
+        if scope == "session" and params.get("session_id") and session is None:
+            return _err(rid, 4001, "session not found")
         try:
             from tools.approval import (
                 disable_session_yolo,

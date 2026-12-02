@@ -362,7 +362,7 @@ export default function InlineTradingAgentsRun({
               </ol>
             ) : (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                Starting the analysts and resolving the instrument…
+                Starting the analysts and resolving the instrument.
               </p>
             )}
           </section>

@@ -90,8 +90,8 @@ async function mutateVisual(
   })
   status.textContent =
     action === "regenerate"
-      ? "Generating a validated replacement…"
-      : "Restoring the previous version…"
+      ? "Generating a validated replacement."
+      : "Restoring the previous version."
   try {
     const response = await fetch(
       `${base}/api/gardens/${encodeURIComponent(gardenId)}/visualizations/${encodeURIComponent(manifest.id)}/${action}`,
@@ -116,7 +116,7 @@ async function mutateVisual(
         typeof body.error === "string" ? body.error : `Could not ${action} visualization`,
       )
     }
-    status.textContent = "Updated. Reloading the lesson…"
+    status.textContent = "Updated. Reloading the lesson."
     window.setTimeout(() => window.location.reload(), 1200)
   } catch (error) {
     buttons.forEach((button) => {

@@ -9,6 +9,7 @@ export interface SpotifyAmbientInput {
   playing: boolean;
 }
 export interface SpotifyAmbientSource extends SpotifyAmbientInput {
+  observedAt?: number;
   colors: string[] | null;
   previousColors: string[] | null;
   paletteAt: number;
@@ -31,22 +32,49 @@ function validSample(value: unknown): value is Sample {
 }
 
 function createStore(ownerKey: string) {
+  const storageKey = `breadboard:spotify-paused-display:${ownerKey}`;
   let current: Sample | null = null;
+  let restored = false;
+  let unfinishedCover = false;
   let channel: BroadcastChannel | null = null;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach(listener => listener());
   const apply = (sample: Sample) => {
     if (current && (sample.at < current.at || (sample.at === current.at && sample.id < current.id))) return;
-    if (current?.id === sample.id && sample.step < current.step) return;
-    if (JSON.stringify(sample) === JSON.stringify(current)) return;
+    if (current?.id === sample.id && sample.step <= current.step) return;
+    unfinishedCover = false;
     current = sample;
     notify();
   };
-  const send = (sample: Sample) => { apply(sample); channel?.postMessage({ type: "sample", sample }); };
+  const restore = () => {
+    if (restored || typeof window === "undefined") return;
+    restored = true;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw || raw.length > 8192) return;
+      const sample: unknown = JSON.parse(raw);
+      if (validSample(sample) && sample.source?.playing === false &&
+          Date.now() >= sample.at && Date.now() - sample.at < 12 * 60 * 60_000) {
+        current = sample;
+        unfinishedCover = sample.step === 0 && Boolean(sample.source.imageUrl && sample.source.imageUrl !== sample.source.paletteImageUrl);
+      }
+    } catch { /* Live samples still work when storage is disabled. */ }
+  };
+  const send = (sample: Sample) => {
+    const wasPaused = current?.source?.playing === false;
+    apply(sample);
+    try {
+      // Only a changed paused display is saved. Heartbeats never write to disk.
+      if (sample.source?.playing === false) window.localStorage.setItem(storageKey, JSON.stringify(sample));
+      else if (wasPaused) window.localStorage.removeItem(storageKey);
+    } catch { /* Broadcasting remains available in private browsing. */ }
+    channel?.postMessage({ type: "sample", sample });
+  };
   return {
-    read: () => current?.source ?? null,
+    read: () => { restore(); return current?.source ?? null; },
     subscribe: (listener: () => void) => {
+      restore();
       clearTimeout(releaseTimer);
       listeners.add(listener);
       if (!channel && typeof BroadcastChannel !== "undefined") {
@@ -61,17 +89,18 @@ function createStore(ownerKey: string) {
       return () => {
         listeners.delete(listener);
         if (!listeners.size) releaseTimer = setTimeout(() => {
-          if (!listeners.size) { channel?.close(); channel = null; current = null; }
+          if (!listeners.size) { channel?.close(); channel = null; current = null; restored = false; }
         }, 0);
       };
     },
-    publish: (input: SpotifyAmbientInput | null) => {
-      if (current && samePlayback(current.source, input)) return;
+    publish: (input: SpotifyAmbientInput | null, observedAt = Date.now()) => {
+      restore();
+      if (current && (observedAt < current.at || (samePlayback(current.source, input) && !unfinishedCover))) return;
       const before = current?.source;
       const sameImage = before?.paletteImageUrl === input?.imageUrl;
       const sample: Sample = {
-        at: Math.max(Date.now(), (current?.at ?? 0) + 1), id: crypto.randomUUID(), step: 0,
-        source: input ? { ...input,
+        at: Math.max(observedAt, (current?.at ?? 0) + 1), id: crypto.randomUUID(), step: 0,
+        source: input ? { ...input, observedAt,
           colors: input.imageUrl ? before?.colors ?? null : null,
           previousColors: before?.previousColors ?? null,
           paletteAt: before?.paletteAt ?? 0,

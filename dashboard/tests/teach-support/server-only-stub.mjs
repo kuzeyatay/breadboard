@@ -34,7 +34,7 @@ export async function resolve(specifier, context, nextResolve) {
       try {
         const { existsSync, statSync } = await import("node:fs");
         if (existsSync(candidate) && statSync(candidate).isFile()) {
-          return { url: pathToFileURL(candidate).href, shortCircuit: true, format: "module" };
+          return { url: pathToFileURL(candidate).href, shortCircuit: true };
         }
       } catch {
         // Fall through to the next candidate.

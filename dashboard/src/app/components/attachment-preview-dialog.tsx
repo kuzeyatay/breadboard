@@ -52,6 +52,7 @@ export interface AttachmentPreviewSource {
 
 interface Props {
   source: AttachmentPreviewSource;
+  defaultOpen?: boolean;
   children: ReactNode;
   className?: string;
   title?: string;
@@ -426,6 +427,7 @@ function FileBody({ source }: { source: AttachmentPreviewSource }) {
  */
 export default function AttachmentPreviewDialog({
   source,
+  defaultOpen = false,
   children,
   className,
   title,
@@ -434,7 +436,7 @@ export default function AttachmentPreviewDialog({
   const sourceIdentity = `${source.kind}:${source.href}:${source.name}`;
   const [dialogState, setDialogState] = useState(() => ({
     sourceIdentity,
-    open: false,
+    open: defaultOpen,
   }));
   const pointerActivationAtRef = useRef<number | null>(null);
   const open =

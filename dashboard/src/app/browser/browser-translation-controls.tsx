@@ -8,7 +8,7 @@ export default function BrowserTranslationControls({ browser }: { browser: Deskt
   const [error, setError] = useState("");
   const state = browser?.translation;
   const active = state && state.status !== "original";
-  const label = state?.status === "translating" ? "Translating page…" : state?.status === "translated" ? `Page translated to ${state.language}` : "Translate page";
+  const label = state?.status === "translating" ? "Translating page." : state?.status === "translated" ? `Page translated to ${state.language}` : "Translate page";
   return <>
     <button type="button" className="browser-translate-button" aria-label="Translate page" title={label}
       aria-pressed={Boolean(active)} disabled={!browser?.address}

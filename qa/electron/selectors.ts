@@ -169,7 +169,7 @@ export const SELECTORS = {
     toggleSidebar: role("button", "Toggle the sidebar", true),
     reconnect: role("button", /^(?:Reconnect terminal|Refreshing terminal connection)$/),
     runtimeStatus: role("status", /^Agent runtime is (?:available|unavailable)$/),
-    composer: placeholder(/^Ask anything across (?:your|all public) gardens…$/),
+    composer: placeholder(/^Ask anything across (?:your|all public) gardens\.$/),
     actions: role("navigation", "Terminal actions", true),
     newChat: role("button", "New chat", true),
     artifacts: role("button", "Artifacts", true),

@@ -88,13 +88,13 @@ async function generate(file: File, importFont = false) {
   const progress = dialog!.querySelector<HTMLProgressElement>('progress')!
   progress.hidden = false; progress.removeAttribute('value')
   dialog!.querySelector<HTMLButtonElement>('[data-cancel-generation]')!.hidden = false
-  setStatus(importFont ? 'Checking your font…' : 'Reading your handwriting…')
+  setStatus(importFont ? 'Checking your font.' : 'Reading your handwriting.')
   try {
     worker = new Worker(asset('worker.js'))
     worker.onerror = () => { if (current === generation) { cancelGeneration(); setStatus('Could not load handwriting processing. Check the connection and try again.', true) } }
     worker.onmessage = async event => {
       if (current !== generation) return
-      if (typeof event.data.progress === 'number') { progress.value = event.data.progress; setStatus(`Creating your font… ${event.data.progress}%`); return }
+      if (typeof event.data.progress === 'number') { progress.value = event.data.progress; setStatus(`Creating your font. ${event.data.progress}%`); return }
       cancelGeneration()
       if (event.data.error) { setStatus(event.data.error, true); return }
       try { await showPreview({ id: crypto.randomUUID(), name: file.name.replace(/\.[^.]+$/, '').slice(0,80) || 'My handwriting', bytes: event.data.font }) }

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { runElectronFixture } from "./helpers/run-electron-fixture";
 import {
   breadboardPdfViewerPath,
   breadboardVideoPlayerPath,
@@ -13,17 +14,17 @@ import {
 } from "../src/main/pdf-viewer-redirect";
 
 const origin = "http://127.0.0.1:52225";
-test("web PDF links reuse the authenticated navigation and retain browser Back and Reload", () => {
+test("web PDFs retain Back and Reload and a downloaded PDF opens in a temporary reader", async () => {
   const desktop = path.resolve(__dirname, "../..");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-web-pdf-"));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  delete env.NODE_TEST_CONTEXT;
   try {
-    const run = spawnSync(require("electron") as string, [path.join(desktop, "tests/fixtures/browser-web-pdf.cjs"), dir], {
-      cwd: desktop, env, encoding: "utf8", windowsHide: true, timeout: 45_000,
-    });
-    assert.equal(run.error, undefined, run.error?.message);
-    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const run = await runElectronFixture(require("electron") as string,
+      [path.join(desktop, "tests/fixtures/browser-web-pdf.cjs"), dir], desktop, env, 45_000);
+    assert.equal(run.error, undefined, `${run.error?.message}\n${run.output}`);
+    assert.equal(run.status, 0, run.output);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

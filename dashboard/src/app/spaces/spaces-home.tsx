@@ -79,7 +79,7 @@ function ShiftingBackground({ ownerKey }: { ownerKey: string }) {
 type Entry = { kind: "file"; file: OfficeFile; updatedAt: string } | { kind: "workflow"; workflow: WorkflowItem; updatedAt: string };
 
 const ROOT_NAME = "Root", NO_WORKSPACE = "none";
-const LOAD_ERROR = "Your files could not be loaded yet. Trying again…";
+const LOAD_ERROR = "Your files could not be loaded yet. Trying again.";
 const isRoot = (garden: OfficeWorkspace) => garden.name === ROOT_NAME;
 
 export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
@@ -324,7 +324,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
           </div>
           <div className={styles.table} role="table">
             <div className={styles.head} role="row"><span role="columnheader">Name</span><span role="columnheader">Workspace</span><span role="columnheader">Modified</span><span /></div>
-            {files === null && <p className={styles.empty}>Loading your files…</p>}
+            {files === null && <p className={styles.empty}>Loading your files.</p>}
             {files && !visible.length && <p className={styles.empty}>{files.length || workflows?.length ? "Nothing matches." : "Nothing here yet. Create something above, or ask Bread to make it."}</p>}
             {visible.map(entry => {
               if (entry.kind === "workflow") {

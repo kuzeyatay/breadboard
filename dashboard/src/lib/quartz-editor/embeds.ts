@@ -123,7 +123,7 @@ export function objectViews(transport: EditorTransport, actions: ObjectActions, 
       if (image.parentNode !== body) body.replaceChildren(image);
       body.querySelector('.bb-image-upload-status')?.remove();
       if (node.attrs.uploadId) {
-        const status = document.createElement('span'); status.className = 'bb-image-upload-status'; status.textContent = 'Uploading…'; body.append(status);
+        const status = document.createElement('span'); status.className = 'bb-image-upload-status'; status.textContent = 'Uploading.'; body.append(status);
       }
       return true;
     };
@@ -172,7 +172,7 @@ export function objectViews(transport: EditorTransport, actions: ObjectActions, 
       loadedRaw = node.attrs.raw;
       const raw = node.attrs.raw as string;
       if (renderImage()) return;
-      body.textContent = node.attrs.uploadId ? 'Uploading…' : node.attrs.label || (node.attrs.kind === 'source' ? raw : '');
+      body.textContent = node.attrs.uploadId ? 'Uploading.' : node.attrs.label || (node.attrs.kind === 'source' ? raw : '');
       if (node.attrs.uploadId) return;
       if (node.attrs.kind === 'footnote') { const reference = document.createElement('sup'); reference.textContent = `[${node.attrs.label}]`; body.replaceChildren(reference); return; }
       if (node.attrs.kind === 'math' || /^\$\$/.test(raw)) {

@@ -24,7 +24,7 @@ if (inspect.status !== 0 && checkOnly) {
   process.exit(1);
 }
 if (inspect.status !== 0) {
-  console.log(`Pulling ${image}…`);
+  console.log(`Pulling ${image}.`);
   const pull = run(["pull", image], { stdio: "inherit", encoding: undefined });
   if (pull.status !== 0) process.exit(pull.status ?? 1);
   inspect = run(["image", "inspect", image]);

@@ -189,11 +189,11 @@ export default function ChatSearchDialog({
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search chats, or describe one…"
+            placeholder="Search chats, or describe one."
             aria-label="Search chats"
             className="w-full bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
           />
-          {searchingNow ? <span className="text-[11px] text-[var(--ink-muted)]">Searching…</span> : null}
+          {searchingNow ? <span className="text-[11px] text-[var(--ink-muted)]">Searching.</span> : null}
         </div>
 
         <div className="max-h-[52vh] overflow-y-auto p-2">

@@ -368,7 +368,7 @@ export default function TeachWorkflow({
   if (!view?.draft) {
     return (
       <div className="neu-inset rounded-2xl border border-[var(--line)] p-8 text-center text-sm text-[var(--ink-muted)]">
-        Loading what Breadboard learned…
+        Loading what Breadboard learned.
       </div>
     );
   }
@@ -674,13 +674,13 @@ function ProcessingScreen(props: {
   const label = (() => {
     switch (props.processing?.stage) {
       case "installing-speech":
-        return props.processing.detail ?? "Preparing the local speech engine…";
+        return props.processing.detail ?? "Preparing the local speech engine.";
       case "transcribing":
-        return "Listening back to your narration…";
+        return "Listening back to your narration.";
       case "analysing":
-        return "Working out what the workflow actually is…";
+        return "Working out what the workflow actually is.";
       default:
-        return "Reading the demonstration…";
+        return "Reading the demonstration.";
     }
   })();
 

@@ -243,7 +243,7 @@ export async function retrieveTerminalGardenGrounding(input: {
   try {
     // The open Garden is searched in full; every other Garden the reader may
     // open can add passages that name what was asked (cross-garden-retrieval.ts).
-    const [{ lazyRetrievalGarden }, { retrieveAcrossGardens, graphEvidence, pastQuestionLinks }, { formatRetrievedEvidence }] = await Promise.all([
+    const [{ lazyRetrievalGarden }, { retrieveAcrossGardens, graphEvidence, pastQuestionLinks }, { formatRetrievedEvidence, readQueryTermWeights }] = await Promise.all([
       import("./garden-reader.ts"), import("./cross-garden-retrieval.ts"), import("../semantic-retrieval.ts"),
     ]);
     const lazy = (garden: { slug: string; name: string }) => lazyRetrievalGarden(contentRoot, garden);
@@ -310,10 +310,12 @@ export async function retrieveTerminalGardenGrounding(input: {
       const clusterId = everyGarden.find(garden => garden.slug === slug)?.id;
       if (!topology || clusterId === undefined) continue;
       const withChats = withViewerChats(topology, { userId: input.userId, clusterId, gardenSlug: slug, gardenDir: path.join(contentRoot, slug) });
-      links.push(...pastQuestionLinks({ query: input.request, gardenSlug: slug, topology: withChats }));
+      const weights = await readQueryTermWeights(input.request, [slug]);
+      links.push(...pastQuestionLinks({ query: input.request, gardenSlug: slug, topology: withChats, weights }));
     }
     const linked = graphEvidence({
       query: input.request,
+      weights: await readQueryTermWeights(input.request, [...new Set(links.map(link => link.gardenSlug))]),
       links,
       exclude: new Set(retrieval.chunks.map(chunk => `${chunk.gardenSlug}\0${chunk.pageRelPath}`)),
     });

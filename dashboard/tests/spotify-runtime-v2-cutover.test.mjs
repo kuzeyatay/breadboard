@@ -225,9 +225,10 @@ test("status is observational while POST acquires and DELETE releases", () => {
 test("the existing player renews a hidden view lease and releases it on unmount", () => {
   assert.match(player, /crypto\.randomUUID\(\)/u);
   assert.match(player, /ENGINE_VIEW_HEARTBEAT_MS = 20_000/u);
-  assert.match(player, /method: "POST"/u);
-  assert.match(player, /method: "DELETE"/u);
-  assert.match(player, /keepalive: true/u);
+  assert.match(player, /spotifyPlayerRequest\("engine", "POST"/u);
+  assert.match(player, /spotifyPlayerRequest\("engine", "DELETE"/u);
+  const transport = read("src/lib/spotify/control-request.ts");
+  assert.match(transport, /keepalive: method === "DELETE"/u);
   assert.match(player, /controller\.abort\(\)/u);
   assert.match(player, /window\.clearTimeout\(timer\)/u);
   assert.doesNotMatch(player, /service status|Runtime V2|memory control/iu);

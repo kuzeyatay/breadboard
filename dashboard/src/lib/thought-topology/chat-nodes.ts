@@ -13,10 +13,11 @@
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import db from "../db.ts";
+import { finishSteps } from "../cooperative-task.ts";
 import { embedTexts, embeddingSettings } from "../embeddings.ts";
 import { citedNotes } from "../hermes/chat-cocitation.ts";
 import { centeredVector, embeddingCentering, stableHashText } from "./scoring.ts";
-import { readThoughtTopologyCache, TOPOLOGY_CACHE_REL_PATH } from "./storage.ts";
+import { readThoughtTopologyCacheForMap, TOPOLOGY_CACHE_REL_PATH } from "./storage.ts";
 import type { ThoughtTopology, TopologyEdge, TopologyNode } from "./types.ts";
 
 export const CHATS_FOLDER_ID = "folder:$chats";
@@ -57,39 +58,53 @@ export interface ChatPageVector {
 const flat = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function chatTurns(conversationId: number, title: string, gardenSlug: string) {
-  const rows = db.prepare(
-    `SELECT id, role, content, created_at AS createdAt, client_message_id AS clientId FROM conversation_messages
-      WHERE conversation_id = ? ORDER BY order_index`,
-  ).all(conversationId) as Array<{ id: number; role: string; content: string | null; createdAt: string; clientId: string | null }>;
+  const since = Date.now() - 7 * 86400000;
   const activityTimes: number[] = [];
-  const turns: Array<ChatTurn & { answer: string }> = [];
+  const activity = db.prepare(`SELECT created_at FROM conversation_messages
+    WHERE conversation_id = ? AND role = 'user' AND julianday(created_at) >= julianday(?)
+    ORDER BY order_index`).pluck().iterate(conversationId, new Date(since).toISOString()) as Iterable<string>;
+  const timestamp = (value: string) => Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  for (const createdAt of activity) {
+    const at = timestamp(createdAt);
+    if (!Number.isFinite(at)) continue;
+    const last = activityTimes.at(-1);
+    if (last == null || at - last >= 30 * 60_000) activityTimes.push(at);
+    else activityTimes[activityTimes.length - 1] = Math.max(last, at);
+  }
+
+  // Read backwards on the conversation/order index. Old transcripts can be
+  // hundreds of MB; only the newest completed turns contribute to this map.
+  const rows = db.prepare(`SELECT id, role, content, created_at AS createdAt, client_message_id AS clientId
+    FROM conversation_messages WHERE conversation_id = ? ORDER BY order_index DESC`).iterate(conversationId) as
+    Iterable<{ id: number; role: string; content: string | null; createdAt: string; clientId: string | null }>;
+  const turns: ChatTurn[] = [];
+  let answer = "";
+  let answerId: string | null = null;
+  let citations: string[][] = [];
   for (const row of rows) {
-    if (row.role === "user") {
-      const at = Date.parse(row.createdAt.includes("T") ? row.createdAt : row.createdAt.replace(" ", "T") + "Z");
-      if (Number.isFinite(at)) {
-        const last = activityTimes.at(-1);
-        if (last == null || at - last >= 30 * 60_000) activityTimes.push(at);
-        else activityTimes[activityTimes.length - 1] = Math.max(last, at);
+    const content = row.content ?? "";
+    if (row.role === "assistant") {
+      const part = flat(content.replace(/\]\([^)]*\)/g, "]")).slice(0, TURN_TEXT_CHARS);
+      if (part) answer = (part + " " + answer).slice(0, TURN_TEXT_CHARS);
+      const cited = citedNotes(content, gardenSlug);
+      if (cited.length) citations.push(cited);
+      if (!answerId && row.clientId) answerId = row.clientId;
+    } else if (row.role === "user") {
+      const question = flat(content);
+      if (!question) continue;
+      if (answer) {
+        const at = timestamp(row.createdAt);
+        turns.push({ messageId: row.id, askedAt: Number.isFinite(at) ? at : undefined, answerId, question,
+          cited: [...new Set(citations.reverse().flat())],
+          text: `${title}. ${question.slice(0, QUESTION_CHARS)}. ${answer.trim()}`.slice(0, TURN_TEXT_CHARS) });
+        if (turns.length === TURNS_PER_CHAT) break;
       }
-      const question = flat(row.content ?? "");
-      if (question) turns.push({ messageId: row.id, askedAt: Number.isFinite(at) ? at : undefined, answerId: null, question, text: "", cited: [], answer: "" });
-    } else if (row.role === "assistant" && turns.length) {
-      const turn = turns[turns.length - 1];
-      const content = row.content ?? "";
-      turn.answer += ` ${flat(content.replace(/\]\([^)]*\)/g, "]"))}`;
-      turn.cited.push(...citedNotes(content, gardenSlug));
-      if (row.clientId) turn.answerId = row.clientId;
+      answer = "";
+      answerId = null;
+      citations = [];
     }
   }
-  const completed = turns
-    .filter((turn) => turn.answer.trim())
-    .slice(-TURNS_PER_CHAT)
-    .map(({ answer, ...turn }) => ({
-      ...turn,
-      cited: [...new Set(turn.cited)],
-      text: `${title}. ${turn.question.slice(0, QUESTION_CHARS)}. ${answer.trim()}`.slice(0, TURN_TEXT_CHARS),
-    }));
-  return { turns: completed, activityTimes: activityTimes.filter(t => t >= Date.now() - 7 * 86400000) };
+  return { turns: turns.reverse(), activityTimes };
 }
 
 /** The viewer's kept (non-temporary) chats in one Garden, turn by turn. */
@@ -98,13 +113,14 @@ export function readGardenChats(userId: number, clusterId: number, gardenSlug: s
     `SELECT cs.id, cs.title, cs.conversation_id AS conversationId
        FROM chat_sessions cs JOIN conversations c ON c.id = cs.conversation_id
       WHERE cs.cluster_id = ? AND cs.user_id = ? AND COALESCE(c.temporary, 0) = 0
-      ORDER BY cs.updated_at DESC LIMIT 400`,
+      ORDER BY cs.updated_at DESC, cs.id DESC LIMIT 400`,
   ).all(clusterId, userId) as Array<{ id: number; title: string | null; conversationId: number }>;
   return chats.flatMap((chat) => {
-    const firstQuestion = (db.prepare(
+    const savedTitle = flat(chat.title ?? "");
+    const firstQuestion = !savedTitle && (db.prepare(
       "SELECT content FROM conversation_messages WHERE conversation_id = ? AND role = 'user' ORDER BY order_index LIMIT 1",
     ).get(chat.conversationId) as { content: string | null } | undefined)?.content;
-    const title = flat(chat.title ?? "") || flat(firstQuestion ?? "").slice(0, 80);
+    const title = savedTitle || flat(firstQuestion || "").slice(0, 80);
     const { turns, activityTimes } = chatTurns(chat.conversationId, title, gardenSlug);
     return turns.length ? [{ id: chat.id, title, turns, activityTimes }] : [];
   });
@@ -343,24 +359,27 @@ export async function settleChatEmbedding(): Promise<void> {
 
 // --- The route's entry point -------------------------------------------------------
 
-/** One aggregate that moves whenever a Garden's chats, their messages or their
- * stored turn vectors do; cheap enough to ask on every map load. */
-function chatMarker(userId: number, clusterId: number): unknown {
+/** Read the same visible chat set as readGardenChats, including its order. */
+function chatMarker(userId: number, clusterId: number) {
   return db.prepare(
-    `SELECT COUNT(m.id) AS messages, MAX(m.id) AS lastId, SUM(LENGTH(m.content)) AS chars, COUNT(v.message_id) AS vectors,
-            COUNT(DISTINCT cs.id) AS chats, MAX(cs.updated_at) AS renamed, GROUP_CONCAT(DISTINCT cs.title) AS titles
+    `SELECT cs.id, cs.conversation_id, cs.title, cs.topology_revision
        FROM chat_sessions cs
        JOIN conversations c ON c.id = cs.conversation_id
-       LEFT JOIN conversation_messages m ON m.conversation_id = cs.conversation_id
-       LEFT JOIN thought_topology_chat_turn_vectors v ON v.message_id = m.id
-      WHERE cs.cluster_id = ? AND cs.user_id = ? AND COALESCE(c.temporary, 0) = 0`,
-  ).get(clusterId, userId);
+      WHERE cs.cluster_id = ? AND cs.user_id = ? AND COALESCE(c.temporary, 0) = 0
+      ORDER BY cs.updated_at DESC, cs.id DESC LIMIT 400`,
+  ).raw().all(clusterId, userId);
 }
 
 const pageCache = new Map<string, { mtimeMs: number; model: string; prepared: ReturnType<typeof preparePages> }>();
 const viewerCache = new Map<string, { signature: string; apply: (topology: ThoughtTopology) => ThoughtTopology }>();
 
-function preparedPages(gardenDir: string): { mtimeMs: number; model: string; prepared: ReturnType<typeof preparePages> } | null {
+function remember<T>(entries: Map<string, T>, key: string, value: T, limit: number) {
+  entries.delete(key);
+  entries.set(key, value);
+  if (entries.size > limit) entries.delete(entries.keys().next().value!);
+}
+
+function preparedPages(gardenDir: string, loadCache = readThoughtTopologyCacheForMap): { mtimeMs: number; model: string; prepared: ReturnType<typeof preparePages> } | null {
   let mtimeMs: number;
   try {
     mtimeMs = fs.statSync(path.join(gardenDir, TOPOLOGY_CACHE_REL_PATH)).mtimeMs;
@@ -369,7 +388,7 @@ function preparedPages(gardenDir: string): { mtimeMs: number; model: string; pre
   }
   const cached = pageCache.get(gardenDir);
   if (cached?.mtimeMs === mtimeMs) return cached;
-  const cache = readThoughtTopologyCache(gardenDir);
+  const cache = loadCache(gardenDir);
   if (!cache) return null;
   const records = Object.values(cache.nodes).filter((node) => node.embedding?.length);
   if (!records.length) return null;
@@ -378,7 +397,7 @@ function preparedPages(gardenDir: string): { mtimeMs: number; model: string; pre
     model: records[0].embeddingModel,
     prepared: preparePages(records.map((node) => ({ nodeId: node.id, embedding: node.embedding!, sections: node.sections }))),
   };
-  pageCache.set(gardenDir, entry);
+  remember(pageCache, gardenDir, entry, 8);
   return entry;
 }
 
@@ -389,15 +408,16 @@ function preparedPages(gardenDir: string): { mtimeMs: number; model: string; pre
  */
 export function withViewerChats(
   topology: ThoughtTopology,
-  input: { userId: number | null; clusterId: number; gardenSlug: string; gardenDir: string },
+  input: { userId: number | null; clusterId: number; gardenSlug: string; gardenDir: string; loadCache?: typeof readThoughtTopologyCacheForMap },
 ): ThoughtTopology {
   if (!Number.isInteger(input.userId)) return topology;
   try {
     // Reading every message and scoring every turn costs ~1.3 s on EC 2's 71
     // chats; nothing changes between loads unless a message, a stored vector
     // or the map does, which this one aggregate query notices.
-    const pages = topology.build.retrievalMode === "semantic-vector" ? preparedPages(input.gardenDir) : null;
     const marker = chatMarker(input.userId!, input.clusterId);
+    if (!marker.length) return topology;
+    const pages = topology.build.retrievalMode === "semantic-vector" ? preparedPages(input.gardenDir, input.loadCache) : null;
     const key = `${input.userId}:${input.clusterId}`;
     const signature = JSON.stringify([marker, topology.sourceRevision, topology.build.generatedAt, pages?.mtimeMs ?? 0]);
     const cached = viewerCache.get(key);
@@ -415,12 +435,12 @@ export function withViewerChats(
       nodes: result.nodes.slice(topology.nodes.length),
       edges: result.edges.slice(topology.edges.length),
     };
-    viewerCache.set(key, {
+    remember(viewerCache, key, {
       signature,
       apply: (base) => added.nodes.length
         ? { ...base, folders: [...base.folders, ...added.folders], nodes: [...base.nodes, ...added.nodes], edges: [...base.edges, ...added.edges] }
         : base,
-    });
+    }, 24);
     return result;
   } catch (error) {
     console.warn(`[topology-chats] skipped for ${input.gardenSlug}: ${error instanceof Error ? error.message : String(error)}`);
@@ -458,16 +478,27 @@ export function crossGardenChatLinks(
   userId: number,
   gardens: ReadonlyArray<{ clusterId: number; slug: string; gardenDir: string }>,
 ): CrossGardenChatLink[] {
+  return finishSteps(crossGardenChatSteps(userId, gardens));
+}
+
+export function* crossGardenChatSteps(
+  userId: number,
+  gardens: ReadonlyArray<{ clusterId: number; slug: string; gardenDir: string }>,
+): Generator<void, CrossGardenChatLink[]> {
   if (gardens.length < 2) return [];
   try {
     const targets = gardens.flatMap((garden) => {
       const pages = preparedPages(garden.gardenDir);
       if (!pages) return [];
-      return [{ slug: garden.slug, pages, units: pages.prepared.units.filter((unit) => unit.label === null) }];
+      const units = pages.prepared.units.filter((unit) => unit.label === null);
+      return units.length ? [{ slug: garden.slug, pages, units }] : [];
     });
+    if (!targets.length) return [];
     const targetSignature = JSON.stringify(targets.map((target) => [target.slug, target.pages.mtimeMs]));
     const links: CrossGardenChatLink[] = [];
     for (const source of gardens) {
+      yield;
+      if (targets.length === 1 && targets[0].slug === source.slug) continue;
       const key = `${userId}:${source.clusterId}`;
       const signature = JSON.stringify([chatMarker(userId, source.clusterId), targetSignature]);
       const cached = crossGardenCache.get(key);
@@ -487,6 +518,7 @@ export function crossGardenChatLinks(
             vectorsByModel.set(target.pages.model, vectors);
           }
           for (const turn of chat.turns) {
+            yield;
             const vector = vectors.get(turn.messageId);
             if (!vector?.length) continue;
             const centred = target.pages.prepared.center(vector);
@@ -510,7 +542,7 @@ export function crossGardenChatLinks(
           ...[...best.values()].sort((left, right) => right.score - left.score).slice(0, CROSS_GARDEN_LINKS_PER_CHAT),
         );
       }
-      crossGardenCache.set(key, { signature, links: found });
+      remember(crossGardenCache, key, { signature, links: found }, 24);
       links.push(...found);
     }
     return links;

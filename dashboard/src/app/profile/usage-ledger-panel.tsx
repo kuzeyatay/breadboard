@@ -326,7 +326,7 @@ export default function UsageLedgerPanel() {
               : total
                 ? `${report?.summary.requests ?? 0} requests · ${compact(total.total)} tokens (${compact(total.output)} written) across ${accounts.length} account${accounts.length === 1 ? "" : "s"}.`
                 : loading
-                  ? "Loading usage…"
+                  ? "Loading usage."
                   : "No usage in this period."}
           </p>
         </div>

@@ -112,6 +112,9 @@ export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
     workspaceRoot: input.workspaceRoot,
     isolated,
     confirmedPermissionIds: input.confirmedPermissionIds,
+    optionalFilesystemCapabilities: input.yoloMode === true
+      ? plan.requiredCapabilities.filter(capability => !planned.requiredCapabilities.includes(capability))
+      : undefined,
     interactiveApprovals: input.interactiveApprovals,
     superAgent: input.superAgent,
     researchPipeline: input.researchPipeline,

@@ -13,7 +13,7 @@ import type { Crumbs, OrgSignal } from "./core.ts";
 import type { BuzzBridge } from "./buzz-bridge.ts";
 
 export interface OrgListenerOptions {
-  crumbs: Pick<Crumbs, "status" | "streamOrgEvents">;
+  crumbs: Pick<Crumbs, "status" | "streamOrgEvents" | "dm">;
   bridge: Pick<BuzzBridge, "handleSignal">;
   /** Rooms that may have changed for this account; `null` means any of them. */
   onChange: (userId: number, roomIds: number[] | null) => void;
@@ -36,6 +36,8 @@ export function createOrgListener({ crumbs, bridge, onChange, retryMs = 2_000, m
       let queue: Promise<void> = Promise.resolve();
       const handle = (event: OrgSignal) => {
         if (event.kind === "ready") { entry.live = true; delay = retryMs; }
+        if (event.kind === "ready" || event.kind === "dm") void crumbs.dm.answerPending(userId).catch(() => {});
+        if (event.kind === "dm") { onChange(userId, null); return; }
         queue = queue.then(async () => {
           if (signal.aborted) return;
           const rooms = await bridge.handleSignal(userId, event).catch(() => [] as number[]);

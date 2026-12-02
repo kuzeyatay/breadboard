@@ -129,14 +129,14 @@ export default function DesignClient({ artifact, gardenFile = null, initialDesig
         <button type="button" className={styles.primary} disabled={!designId || save.state === "saving"} onClick={() => void saveToSpaces()}
           title={`Save the design into ${gardenFile.name} as a new version`}>
           {save.state === "saved" ? <Check size={15} /> : <Save size={15} />}
-          {save.state === "saving" ? "Saving…" : save.state === "saved" ? "Saved" : "Save"}
+          {save.state === "saving" ? "Saving." : save.state === "saved" ? "Saved" : "Save"}
         </button>
       )}
       {artifact && (
         <button type="button" className={styles.primary} disabled={!designId || save.state === "saving"} onClick={() => void saveToChat()}
           title="Add the current design to the chat as a new version of this image">
           {save.state === "saved" ? <Check size={15} /> : <Send size={15} />}
-          {save.state === "saving" ? "Saving…" : save.state === "saved" ? "Saved to chat" : "Save to chat"}
+          {save.state === "saving" ? "Saving." : save.state === "saved" ? "Saved to chat" : "Save to chat"}
         </button>
       )}
     </>}>

@@ -54,7 +54,7 @@ await esbuild.build({
   platform: "node",
   target: "node20",
   jsx: "automatic",
-  loader: { ".ts": "ts", ".tsx": "tsx" },
+  loader: { ".ts": "ts", ".tsx": "tsx", ".css": "empty" },
   alias: { "@": path.join(dashboardRoot, "src") },
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
   logLevel: "silent",

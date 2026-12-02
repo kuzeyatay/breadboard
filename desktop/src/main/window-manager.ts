@@ -24,7 +24,7 @@ import {
   waitForViewportFrame,
 } from "./first-paint";
 import { isFullScreenShortcut } from "./tab-model";
-import { TabManager } from "./tab-manager";
+import { loadRecoveryUrlIfAlive, TabManager } from "./tab-manager";
 import { observeTabMemoryPressure } from "./tab-memory-pressure";
 import { rebaseDashboardUrl } from "./tab-session";
 import { installRendererRecovery } from "./renderer-recovery";
@@ -196,6 +196,7 @@ export class WindowManager {
   private readonly options: WindowManagerOptions;
   private mainWindow: BrowserWindow | null = null;
   private dashboardUrl: string | null = null;
+  private presentation?: AbortController;
   /**
    * Set only by the native `close` event for the window that is still current.
    * A renderer/GPU failure can make Electron emit `closed` without that user
@@ -241,10 +242,8 @@ export class WindowManager {
       onBaseReplaced: window => {
         const state = this.localPageRecovery.get(window);
         if (state) {
-          this.clearLoadWatchdog(state);
-          if (state.timer) clearTimeout(state.timer);
-          if (state.heartbeat) clearInterval(state.heartbeat);
           this.localPageRecovery.delete(window);
+          this.retireLocalPageRecovery(state);
         }
         this.installLocalPageRecovery(window, this.page(window).getURL());
       },
@@ -606,7 +605,7 @@ export class WindowManager {
     };
     this.localPageRecovery.set(window, state);
     const contents = this.page(window);
-    const ownsPage = () => this.tabs.windowFor(contents) === window;
+    const ownsPage = () => this.localPageRecovery.get(window) === state && this.tabs.windowFor(contents) === window;
 
     const rememberAllowedUrl = (url: string) => {
       if (!ownsPage()) return;
@@ -665,15 +664,19 @@ export class WindowManager {
       this.scheduleLocalPageRecovery(window, state);
     });
     window.once("closed", () => {
-      if (state.timer !== null) clearTimeout(state.timer);
-      state.timer = null;
-      this.clearLoadWatchdog(state);
-      this.stopRecoveryHeartbeat(state);
-      state.paintToken += 1;
-      const replacement = state.replacement;
-      state.replacement = null;
-      if (replacement && !replacement.isDestroyed()) replacement.destroy();
+      this.retireLocalPageRecovery(state);
     });
+  }
+
+  private retireLocalPageRecovery(state: LocalPageRecoveryState): void {
+    if (state.timer !== null) clearTimeout(state.timer);
+    state.timer = null;
+    this.clearLoadWatchdog(state);
+    this.stopRecoveryHeartbeat(state);
+    state.paintToken += 1;
+    const replacement = state.replacement;
+    state.replacement = null;
+    if (replacement && !replacement.isDestroyed()) replacement.destroy();
   }
 
   private scheduleLocalPageRecovery(
@@ -687,13 +690,16 @@ export class WindowManager {
     if (window.isDestroyed() || state.timer !== null) return;
     const delay = localPageRecoveryDelayMs(state.attempt);
     state.attempt += 1;
+    const contents = this.page(window);
     state.timer = setTimeout(() => {
       state.timer = null;
-      if (window.isDestroyed()) return;
+      if (window.isDestroyed() || this.localPageRecovery.get(window) !== state) return;
       this.armLoadWatchdog(window, state, () =>
         this.scheduleLocalPageRecovery(window, state),
       );
-      void this.page(window).loadURL(state.url).catch(() => {
+      const watchdog = state.watchdog;
+      void loadRecoveryUrlIfAlive(contents, state.url).then(loaded => {
+        if (loaded || state.watchdog !== watchdog) return;
         this.clearLoadWatchdog(state);
         this.scheduleLocalPageRecovery(window, state);
       });
@@ -781,41 +787,69 @@ export class WindowManager {
     failedWindow: BrowserWindow,
     state: LocalPageRecoveryState,
   ): void {
-    if (failedWindow.isDestroyed() || state.replacement) return;
+    if (failedWindow.isDestroyed() || state.replacement || state.timer !== null) return;
     this.startupSoundAvailable = false;
 
-    if (state.timer !== null) clearTimeout(state.timer);
-    state.timer = null;
     state.paintToken += 1;
 
-    const replacement = this.buildWindow();
-    state.replacement = replacement;
-    this.parkOffscreen(replacement);
+    const retryWindow = () => {
+      this.retireLocalPageRecovery(state);
+      if (failedWindow.isDestroyed() || this.mainWindow !== failedWindow ||
+          this.localPageRecovery.get(failedWindow) !== state) return;
+      const delay = localPageRecoveryDelayMs(state.attempt++);
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        if (this.mainWindow === failedWindow && this.localPageRecovery.get(failedWindow) === state) {
+          this.beginMainWindowRecovery(failedWindow, state);
+        }
+      }, delay);
+    };
+    let replacement: BrowserWindow;
+    try {
+      replacement = this.buildWindow();
+      state.replacement = replacement;
+      this.parkOffscreen(replacement);
+    } catch (error) {
+      this.log(`could not prepare the reconnect window: ${error instanceof Error ? error.message : String(error)}`);
+      retryWindow();
+      return;
+    }
+    if (replacement.isDestroyed()) {
+      retryWindow();
+      return;
+    }
+    const onClosed = () => {
+      if (state.replacement === replacement) retryWindow();
+    };
+    replacement.once("closed", onClosed);
 
     const retry = () => this.scheduleMainWindowReplacementLoad(state);
-    this.page(replacement).on("did-fail-load", (
-      _event,
-      errorCode,
-      _description,
-      _failedUrl,
-      isMainFrame,
+    const contents = this.page(replacement);
+    const onFailedLoad = (
+      _event: Electron.Event,
+      errorCode: number,
+      _description: string,
+      _failedUrl: string,
+      isMainFrame: boolean,
     ) => {
       // -3 is an intentional aborted navigation, normally a redirect. Leaving
       // the watchdog armed through it is deliberate: the attempt is still in
       // flight, and a redirect chain that dies quietly must not end the loop.
-      if (!isMainFrame || errorCode === -3) return;
+      if (state.replacement !== replacement || !isMainFrame || errorCode === -3) return;
       this.clearLoadWatchdog(state);
       state.paintToken += 1;
       retry();
-    });
-    const disposeRendererRecovery = installRendererRecovery(this.page(replacement), () => {
+    };
+    contents.on("did-fail-load", onFailedLoad);
+    const disposeRendererRecovery = installRendererRecovery(contents, () => {
       if (state.replacement !== replacement) return;
       this.clearLoadWatchdog(state);
       state.paintToken += 1;
       retry();
     });
-    this.page(replacement).on("did-finish-load", () => {
-      const loadedUrl = this.page(replacement).getURL();
+    const onFinishedLoad = () => {
+      if (state.replacement !== replacement) return;
+      const loadedUrl = contents.getURL();
       this.clearLoadWatchdog(state);
       // Chromium finishes loading its own error document, so a finished load is
       // not yet a recovered one. Retrying rather than returning is what keeps a
@@ -833,21 +867,27 @@ export class WindowManager {
       const paintToken = ++state.paintToken;
       state.paintWaits += 1;
       void this.waitForFirstPaint(replacement).then(() => {
-        state.paintWaits -= 1;
         // A newer attempt owns the outcome now, and retired windows are somebody
         // else's to finish. Both are handled elsewhere; leaving is correct.
         if (state.replacement !== replacement || state.paintToken !== paintToken) return;
         if (replacement.isDestroyed()) return;
-        if (!this.isRecoverableLocalPage(this.page(replacement).getURL())) {
+        if (!this.isRecoverableLocalPage(contents.getURL())) {
           // It wandered off the app while painting. Nothing else is armed for
           // this attempt, so the retry has to be asked for here.
           retry();
           return;
         }
         disposeRendererRecovery();
+        contents.removeListener("did-fail-load", onFailedLoad);
+        contents.removeListener("did-finish-load", onFinishedLoad);
+        replacement.removeListener("closed", onClosed);
         this.swapToRecoveredMainWindow(failedWindow, replacement, state);
-      });
-    });
+      }).catch(error => {
+        this.log(`could not reveal the reconnect window: ${error instanceof Error ? error.message : String(error)}`);
+        if (state.replacement === replacement && state.paintToken === paintToken) retryWindow();
+      }).finally(() => { state.paintWaits -= 1; });
+    };
+    contents.on("did-finish-load", onFinishedLoad);
 
     // Replacing a crashed renderer with a file page gives immediate, reliable
     // feedback while the network-backed dashboard is unavailable.
@@ -865,6 +905,7 @@ export class WindowManager {
     if (!replacement || replacement.isDestroyed() || state.timer !== null) return;
     const delay = localPageRecoveryDelayMs(state.attempt);
     const attempt = (state.attempt += 1);
+    const contents = this.page(replacement);
     state.timer = setTimeout(() => {
       state.timer = null;
       if (state.replacement !== replacement || replacement.isDestroyed()) return;
@@ -877,7 +918,9 @@ export class WindowManager {
       this.armLoadWatchdog(replacement, state, () =>
         this.scheduleMainWindowReplacementLoad(state),
       );
-      void this.page(replacement).loadURL(state.url).catch(() => {
+      const watchdog = state.watchdog;
+      void loadRecoveryUrlIfAlive(contents, state.url).then(loaded => {
+        if (loaded || state.replacement !== replacement || state.watchdog !== watchdog) return;
         this.clearLoadWatchdog(state);
         this.scheduleMainWindowReplacementLoad(state);
       });
@@ -895,16 +938,8 @@ export class WindowManager {
       replacement.isDestroyed() ||
       state.replacement !== replacement
     ) {
-      if (!replacement.isDestroyed()) replacement.destroy();
-      state.replacement = null;
-      this.stopRecoveryHeartbeat(state);
-      // Giving up here is only correct when there is no longer a reconnect
-      // scene to lift. A window still sitting on one has to be handed a fresh
-      // attempt, or this is the quiet return that strands it.
-      if (this.mainWindow === failedWindow && !failedWindow.isDestroyed()) {
-        this.log(`reconnect attempt was retired before it landed; starting another`);
-        this.beginMainWindowRecovery(failedWindow, state);
-      }
+      if (state.replacement === replacement) this.retireLocalPageRecovery(state);
+      else if (!replacement.isDestroyed()) replacement.destroy();
       return;
     }
 
@@ -912,6 +947,8 @@ export class WindowManager {
     else if (failedWindow.isMaximized()) replacement.maximize();
     else replacement.setBounds(failedWindow.getBounds());
 
+    this.prepareWindowReveal(replacement);
+    this.unparkWindow(replacement);
     state.replacement = null;
     state.paintToken += 1;
     if (state.timer !== null) clearTimeout(state.timer);
@@ -920,13 +957,6 @@ export class WindowManager {
     this.stopRecoveryHeartbeat(state);
     this.log(`dashboard came back; handing the window over to ${state.url}`);
 
-    // These listeners belong only to the offscreen retry phase. The adopted
-    // window gets a fresh recovery state below; leaving both sets installed
-    // would make every later navigation run an obsolete paint probe as well.
-    this.page(replacement).removeAllListeners("did-fail-load");
-    this.page(replacement).removeAllListeners("did-finish-load");
-    this.prepareWindowReveal(replacement);
-    this.unparkWindow(replacement);
     this.mainWindowCloseRequested = false;
     this.mainWindow = replacement;
     this.installLocalPageRecovery(replacement, state.url);
@@ -1100,16 +1130,34 @@ export class WindowManager {
     await this.page(window).loadURL(targetUrl).catch(() => undefined);
   }
 
+  private beginPresentation(): AbortSignal {
+    this.presentation?.abort();
+    this.presentation = new AbortController();
+    return this.presentation.signal;
+  }
+
   async showStartupScreen(): Promise<void> {
+    const presentation = this.beginPresentation();
     this.tabs.setNotificationsVisible(false);
     const window = this.createMainWindow();
     // A fresh startup screen means a fresh welcome to dismiss, and any dashboard
     // loaded ahead of a service that has since died is not worth keeping.
     this.startupContinued = false;
     this.discardDashboardPreload();
-    await this.page(window).loadFile(this.options.startupHtmlPath, {
-      query: { theme: this.currentTheme },
-    });
+    if (window.isDestroyed()) return;
+    const contents = this.page(window);
+    if (contents.isDestroyed()) return;
+    try {
+      await contents.loadFile(this.options.startupHtmlPath, {
+        query: { theme: this.currentTheme },
+      });
+    } catch (error) {
+      const navigation = error as NodeJS.ErrnoException | null;
+      if (presentation.aborted || window.isDestroyed() || contents.isDestroyed() ||
+          navigation?.errno === -3 || navigation?.code === "ERR_ABORTED") return;
+      throw error;
+    }
+    if (presentation.aborted || window.isDestroyed() || contents.isDestroyed()) return;
     if (!window.isVisible()) window.show();
     this.startupShownAt = Date.now();
   }
@@ -1129,17 +1177,20 @@ export class WindowManager {
    */
   waitForStartupContinue(
     maxWaitMs: number = this.options.welcomeGateMaxWaitMs ?? WELCOME_GATE_MAX_WAIT_MS,
+    signal?: AbortSignal,
   ): Promise<void> {
-    if (this.startupContinued) return Promise.resolve();
+    if (this.startupContinued || signal?.aborted) return Promise.resolve();
     return new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout>;
       const settle = () => {
         this.startupContinueWaiters.delete(settle);
+        signal?.removeEventListener("abort", settle);
         clearTimeout(timer);
         resolve();
       };
       timer = setTimeout(settle, maxWaitMs);
       this.startupContinueWaiters.add(settle);
+      signal?.addEventListener("abort", settle, { once: true });
     });
   }
 
@@ -1302,6 +1353,7 @@ export class WindowManager {
   }
 
   async showDashboard(dashboardUrl: string, defaultScreenUrl = dashboardUrl): Promise<void> {
+    const presentation = this.beginPresentation();
     this.tabs.setNotificationsVisible(false);
     const previousDashboardUrl = this.dashboardUrl;
     this.dashboardUrl = dashboardUrl;
@@ -1321,6 +1373,7 @@ export class WindowManager {
         if (recovery) recovery.url = rebaseDashboardUrl(recovery.url, previousDashboardUrl, dashboardUrl);
       }
       await this.tabs.reconnectDashboard(previousDashboardUrl, dashboardUrl);
+      if (presentation.aborted) return;
     }
     // LocalStorage belongs to an origin, and the supervised dashboard can use a
     // different port on the next launch. Give a fresh or previously reused
@@ -1333,7 +1386,8 @@ export class WindowManager {
       const preload = this.beginDashboardPreload(launchUrl, dashboardUrl);
       // Hold the reveal until the person clicks through the welcome, so the
       // dashboard arrives into the dissolve rather than cutting across it.
-      await this.waitForStartupContinue();
+      await this.waitForStartupContinue(undefined, presentation);
+      if (presentation.aborted) return;
       const remaining = remainingStartupVisibleMs(
         this.startupShownAt,
         Date.now(),
@@ -1343,7 +1397,10 @@ export class WindowManager {
         await new Promise<void>((resolve) => setTimeout(resolve, remaining));
       }
       const outcome = await preload.settled;
-      if (outcome === "loaded" && (await this.swapToDashboardPreload())) {
+      if (presentation.aborted) return;
+      const swapped = outcome === "loaded" && await this.swapToDashboardPreload();
+      if (presentation.aborted) return;
+      if (swapped) {
         this.startupShownAt = null;
         this.tabs.setNotificationsVisible(true);
         return;
@@ -1372,14 +1429,15 @@ export class WindowManager {
       await this.page(window)
         .loadFile(this.loadingHtmlPath(), { query: { theme: this.currentTheme } })
         .catch(() => undefined);
-      if (window.isDestroyed()) return;
+      if (presentation.aborted || window.isDestroyed()) return;
     }
     await this.page(window).loadURL(launchUrl);
+    if (presentation.aborted || window.isDestroyed()) return;
     await Promise.all([
       this.tabs.prepareStartupWindow(window),
       this.restoreTabSession(dashboardUrl, defaultScreenUrl),
     ]);
-    if (window.isDestroyed() || this.mainWindow !== window) return;
+    if (presentation.aborted || window.isDestroyed() || this.mainWindow !== window) return;
     this.startupShownAt = null;
     this.startupSoundAvailable = false;
     this.tabs.setNotificationsVisible(true);
@@ -1400,9 +1458,10 @@ export class WindowManager {
 
   sendToRenderer(channel: string, payload: unknown): void {
     const window = this.mainWindow;
-    if (!window || window.isDestroyed() || this.page(window).isDestroyed()) return;
+    if (!window || window.isDestroyed()) return;
     try {
-      this.page(window).send(channel, payload);
+      const contents = this.page(window);
+      if (!contents.isDestroyed()) contents.send(channel, payload);
     } catch (error) {
       // A local dashboard restart can dispose its RenderFrameHost a fraction
       // before Electron marks the BrowserWindow/WebContents destroyed. Sending

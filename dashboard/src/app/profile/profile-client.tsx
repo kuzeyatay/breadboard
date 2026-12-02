@@ -12,7 +12,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { OptionalComponentsSection } from "./optional-components-section";
-import { invalidateAssistantPreferences } from "@/lib/assistant-bootstrap-client";
+import { invalidateAssistantPreferences, patchAssistantPreferences } from "@/lib/assistant-bootstrap-client";
 import { useRouter } from "next/navigation";
 import SignOutButton from "@/app/components/sign-out-button";
 import { FileArchive, RefreshCw } from "lucide-react";
@@ -623,7 +623,7 @@ function ThemePanel() {
 
   const status =
     locationStatus === "locating"
-      ? "Finding today’s local sunrise and sunset…"
+      ? "Finding today’s local sunrise and sunset."
       : locationStatus === "precise"
         ? "Using coarse location stored only on this device."
         : locationStatus === "fallback"
@@ -768,6 +768,39 @@ function IntermediateResponsesPanel({ initialEnabled }: { initialEnabled: boolea
           </p>
         </div>
         <Switch checked={enabled} label="Stream replies while Bread works" busy={busy} onChange={toggle} />
+      </div>
+      {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
+    </Card>
+  );
+}
+
+function TerminalWindowPanel({ initialEnabled }: { initialEnabled: boolean }) {
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    const next = !enabled;
+    setBusy(true);
+    setError(null);
+    try {
+      await patchAssistantPreferences({ switches: { headlessTerminals: next } });
+      setEnabled(next);
+    } catch {
+      setError("Could not save your terminal preference. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Terminal commands" hint="Choose whether new commands open a terminal window on Windows.">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-white">Run terminals headlessly</p>
+          <p className="mt-0.5 text-xs leading-5 text-gray-500">Command output is available in chat in either mode.</p>
+        </div>
+        <Switch checked={enabled} label="Run terminals headlessly" busy={busy} onChange={toggle} />
       </div>
       {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
     </Card>
@@ -1195,7 +1228,7 @@ function LocationPanel() {
   const status =
     displayState === "checking"
       ? {
-          title: "Checking…",
+          title: "Checking.",
           detail: "Asking this device for an approximate location.",
         }
       : displayState === "available"
@@ -1389,7 +1422,7 @@ function ReviewDeliveryPanel() {
     >
       {error ? <p className="mb-2 text-xs text-[#a45f56]">{error}</p> : null}
       {settings === null ? (
-        <p className="text-xs text-gray-500">Loading…</p>
+        <p className="text-xs text-gray-500">Loading.</p>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-2">
@@ -1696,7 +1729,7 @@ function IdentityPanel({
             disabled={!dirty || busy}
             className="neu-button shrink-0 rounded-lg border border-gray-800 px-3.5 py-2 text-sm text-gray-300 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {busy ? "Saving…" : "Save"}
+            {busy ? "Saving." : "Save"}
           </button>
         </div>
         {error && <p className="text-xs text-red-400">{error}</p>}
@@ -2264,7 +2297,7 @@ function ExportDiagnosticsButton() {
         className="neu-button flex items-center gap-1.5 rounded-lg border border-gray-800 px-3.5 py-2 text-sm text-gray-400 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
       >
         <FileArchive className="h-4 w-4 shrink-0" aria-hidden />
-        <span aria-live="polite">{busy ? "Exporting…" : "Export diagnostics"}</span>
+        <span aria-live="polite">{busy ? "Exporting." : "Export diagnostics"}</span>
       </button>
       {status && (
         <p
@@ -2334,7 +2367,7 @@ function RestartBreadboardButton() {
           className={`h-4 w-4 shrink-0 ${busy ? "motion-safe:animate-spin" : ""}`}
           aria-hidden
         />
-        <span aria-live="polite">{busy ? "Restarting…" : "Restart Breadboard"}</span>
+        <span aria-live="polite">{busy ? "Restarting." : "Restart Breadboard"}</span>
       </button>
       {error && (
         <p className="max-w-56 text-right text-xs text-red-400" role="alert">
@@ -2408,6 +2441,7 @@ export default function ProfileClient({
   initialThoughtTopologyAutoUpdate = true,
   initialWebPdfCleanup = true,
   initialIntermediateResponses = true,
+  initialHeadlessTerminals = true,
   initialAskPasswordAtStartup = true,
   initialClapAction,
   initialSnapAction,
@@ -2425,6 +2459,7 @@ export default function ProfileClient({
   initialThoughtTopologyAutoUpdate?: boolean;
   initialWebPdfCleanup?: boolean;
   initialIntermediateResponses?: boolean;
+  initialHeadlessTerminals?: boolean;
   initialAskPasswordAtStartup?: boolean;
   initialClapAction: ClapActionSettings;
   initialSnapAction: ClapActionSettings;
@@ -2691,6 +2726,10 @@ export default function ProfileClient({
 
           <Packed>
             <IntermediateResponsesPanel initialEnabled={initialIntermediateResponses} />
+          </Packed>
+
+          <Packed>
+            <TerminalWindowPanel initialEnabled={initialHeadlessTerminals} />
           </Packed>
 
           <Packed>

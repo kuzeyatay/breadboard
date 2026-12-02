@@ -124,7 +124,7 @@ export default function SocialsManagerPostArtifact({ stored, artifact }: Props) 
   }
 
   if (live.status === "loading") {
-    return <ArtifactPreviewLoading label="Opening the post…" />;
+    return <ArtifactPreviewLoading label="Opening the post." />;
   }
 
   if (live.status === "error") {

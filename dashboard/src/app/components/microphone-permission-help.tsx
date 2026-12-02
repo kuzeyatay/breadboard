@@ -101,7 +101,7 @@ export default function MicrophonePermissionHelp({
             disabled={opening}
             className={retryLeads ? secondaryButton : primaryButton}
           >
-            {opening ? "Opening settings…" : fix.action.label}
+            {opening ? "Opening settings." : fix.action.label}
           </button>
         ) : null}
         {retryLeads ? null : (

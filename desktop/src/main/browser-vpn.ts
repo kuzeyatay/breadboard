@@ -1,3 +1,4 @@
+import { onBrowserPageDestroyed } from "./browser-page-cleanup";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
@@ -78,10 +79,10 @@ export class BrowserVpn {
   }
 
   attachPage(contents: WebContents): void {
+    if (contents.isDestroyed() || this.pages.has(contents)) return;
     this.attachSession(contents.session);
-    if (this.pages.has(contents)) return;
     this.pages.add(contents);
-    contents.once("destroyed", () => this.pages.delete(contents));
+    onBrowserPageDestroyed(contents, () => this.pages.delete(contents));
     // Without this WebRTC sends UDP around the proxy and reveals the real address.
     if (this.enabled) contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   }

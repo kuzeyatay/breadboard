@@ -116,5 +116,12 @@ test("revision is order independent and changes only with visible graph material
     brainGraphRevision(scope, nodes, edges),
     brainGraphRevision(scope, [...nodes, node("c")], edges),
   );
+  assert.notEqual(brainGraphRevision(scope, nodes, edges), brainGraphRevision(scope,
+    [{ ...nodes[0], label: "Renamed" }, nodes[1]], edges));
+  assert.notEqual(brainGraphRevision(scope, nodes, edges), brainGraphRevision(scope,
+    nodes, [{ ...edges[0], explanation: "Updated relationship" }]));
+  const details = { warnings: [], scopeOptions: [], capabilities: { thoughtTopology: true, organization: false } };
+  assert.notEqual(brainGraphRevision(scope, nodes, edges, details), brainGraphRevision(scope,
+    nodes, edges, { ...details, scopeOptions: [{ id: "org", kind: "organization", label: "New scope" }] }));
 });
 

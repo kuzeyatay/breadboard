@@ -6,7 +6,7 @@ import {
   readJsonBody,
   requireEnabled,
 } from "@/lib/hermes/route-helpers.ts";
-import { spotifyPlaybackEngineStatus } from "@/lib/spotify/playback-engine.ts";
+import { registeredSpotifyPlaybackEngine, spotifyPlaybackEngineStatus } from "@/lib/spotify/playback-engine.ts";
 import { withSpotifyPlaybackRecovery } from "@/lib/spotify/playback-recovery.ts";
 import { controlSpotifyPlaybackRuntime } from "@/lib/spotify/runtime-service.ts";
 import { spotifyConnectDevices } from "@/lib/spotify/devices.ts";
@@ -18,6 +18,7 @@ import {
   spotifyConnectionStatus,
   spotifyCreateManagedPlaylist,
   spotifyCurrentPlaybackState,
+  recentSpotifySeekPlayback,
   spotifyDeletePlaylist,
   spotifyLibraryContains,
   spotifyListeningHistory,
@@ -168,7 +169,7 @@ export async function POST(request: Request) {
                 : action === "delete-playlist"
                   ? new Set(["action", "playlistId"])
                   : action === "seek"
-                    ? new Set(["action", "positionMs"])
+                    ? new Set(["action", "positionMs", "trackUri"])
                     : new Set(["action"]);
     if (TRANSPORT_ACTIONS.has(action)) allowedKeys.add("local");
     if (["transfer", "resume", "play-track", "play-playlist", "play-artist", "play-album"].includes(action)) allowedKeys.add("deviceId");
@@ -191,6 +192,9 @@ export async function POST(request: Request) {
       );
     }
     const trackUri = typeof body.trackUri === "string" ? body.trackUri : "";
+    if (action === "seek" && "trackUri" in body && !SPOTIFY_TRACK_URI.test(trackUri)) {
+      throw new ApiError(400, "invalid_spotify_track", "The Spotify track is invalid.");
+    }
     const playlistUri = typeof body.playlistUri === "string" ? body.playlistUri : "";
     const artistUri = typeof body.artistUri === "string" ? body.artistUri : "";
     const albumUri = typeof body.albumUri === "string" ? body.albumUri : "";
@@ -307,7 +311,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, refreshPlayback: true });
     }
 
-    let engine = await spotifyPlaybackEngineStatus(userId);
+    // Only the SDK can supply a usable local device ID. A supervisor health
+    // check adds no routing information and can hold up a remote play command.
+    let engine = registeredSpotifyPlaybackEngine(userId) ?? undefined;
     if (action === "transfer" && typeof body.deviceId === "string") {
       const devices = spotifyConnectDevices(await spotifyApiRequest({ userId, method: "GET", endpoint: "/v1/me/player/devices" }));
       const device = devices.find(item => item.id === body.deviceId);
@@ -320,7 +326,7 @@ export async function POST(request: Request) {
         userId, method: "PUT", endpoint: "/v1/me/player", body: { device_ids: [deviceId], play: false },
       });
       // Preserve playing/paused state, queue and position on the new device.
-      if (engine.ready && device.id === engine.deviceId) {
+      if (engine && device.id === engine.deviceId) {
         const recovered = await withSpotifyPlaybackRecovery(userId, device.id, transfer);
         device.id = recovered.deviceId;
         device.name = "Breadboard";
@@ -328,7 +334,7 @@ export async function POST(request: Request) {
       } else await transfer(device.id);
       return NextResponse.json({ ok: true, engine, device, refreshPlayback: true });
     }
-    if (body.local === true && engine.ready && engine.deviceId && TRANSPORT_ACTIONS.has(action)) {
+    if (body.local === true && engine && TRANSPORT_ACTIONS.has(action)) {
       const local = await controlSpotifyPlaybackRuntime({
         userId, deviceId: engine.deviceId,
         action: action as "pause" | "resume" | "next" | "previous" | "seek",
@@ -342,9 +348,13 @@ export async function POST(request: Request) {
     // phone, and do not need Breadboard's own playback engine to be ready.
     if (activeDeviceTransport) return await controlActiveDevice();
     if (action === "seek") {
-      const current = await spotifyCurrentPlaybackState(userId).catch(() => null);
+      const recent = trackUri && body.local !== true ? recentSpotifySeekPlayback(userId, trackUri) : null;
+      const current = recent || await spotifyCurrentPlaybackState(userId).catch(() => null);
       if (!current) {
         throw new ApiError(409, "spotify_playback_required", "Start a track in Spotify first.");
+      }
+      if (trackUri && trackUri !== current.track.uri) {
+        throw new ApiError(409, "spotify_track_changed", "The song changed before Spotify could seek.");
       }
       const positionMs = Math.min(Math.round(body.positionMs as number), Math.max(0, current.track.durationMs - 1));
       await spotifyApiRequest({
@@ -356,8 +366,9 @@ export async function POST(request: Request) {
       // Anchor at the accepted position while Spotify's read endpoint catches up.
       return NextResponse.json({ ok: true, engine, playback: { ...current, positionMs } });
     }
-    const remoteDeviceId = typeof body.deviceId === "string" && body.deviceId !== engine.deviceId ? body.deviceId : null;
-    if (!remoteDeviceId && (!engine.ready || !engine.deviceId)) {
+    const remoteDeviceId = typeof body.deviceId === "string" && body.deviceId !== engine?.deviceId ? body.deviceId : null;
+    const targetDeviceId = remoteDeviceId ?? engine?.deviceId;
+    if (!targetDeviceId) {
       throw new ApiError(
         409,
         "spotify_engine_starting",
@@ -367,7 +378,7 @@ export async function POST(request: Request) {
 
     const localCommand = async (command: (deviceId: string) => Promise<unknown>) => {
       if (remoteDeviceId) { await command(remoteDeviceId); return; }
-      const recovered = await withSpotifyPlaybackRecovery(userId, engine.deviceId!, command);
+      const recovered = await withSpotifyPlaybackRecovery(userId, targetDeviceId, command);
       engine = { ready: true, deviceId: recovered.deviceId, status: "ready", error: null };
     };
 

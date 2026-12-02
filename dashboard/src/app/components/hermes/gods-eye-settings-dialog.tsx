@@ -134,7 +134,7 @@ export default function GodsEyeSettingsDialog({ onClose }: { onClose: () => void
             </li>
           </ul>
         ) : (
-          <p className="text-xs text-[var(--ink-muted)]">Checking…</p>
+          <p className="text-xs text-[var(--ink-muted)]">Checking.</p>
         )}
 
         <div className="space-y-2 border-t border-[var(--line)] pt-3">
@@ -145,7 +145,7 @@ export default function GodsEyeSettingsDialog({ onClose }: { onClose: () => void
               onClick={() => void act({ action: "install" })}
               className="rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink-heading)] hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {running ? "Installing…" : status?.installed ? "Reinstall dependencies" : "Install"}
+              {running ? "Installing." : status?.installed ? "Reinstall dependencies" : "Install"}
             </button>
             {status?.service.running ? (
               <button

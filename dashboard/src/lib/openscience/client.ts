@@ -78,10 +78,11 @@ async function call<T>(
   path: string,
   init: RequestInit & { signal?: AbortSignal } = {},
 ): Promise<T> {
+  init.signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const forwarded = init.signal;
-  const onAbort = () => controller.abort();
+  const onAbort = () => controller.abort(forwarded?.reason);
   forwarded?.addEventListener("abort", onAbort, { once: true });
   try {
     const response = await fetch(new URL(path, connection.baseUrl), {
@@ -158,9 +159,11 @@ export async function grantTrust(
 export async function createSession(
   connection: Connection,
   title: string,
+  signal?: AbortSignal,
 ): Promise<SessionInfo> {
   return call<SessionInfo>(connection, "/session", {
     method: "POST",
+    signal,
     body: JSON.stringify({
       title: title.slice(0, 200),
       // Nobody is watching a headless run, and an unanswered question stalls
@@ -233,9 +236,15 @@ export async function respondToPermission(
 export async function listMessages(
   connection: Connection,
   sessionId: string,
+  signal?: AbortSignal,
 ): Promise<MessageRecord[]> {
-  return call<MessageRecord[]>(
+  const messages = await call<unknown>(
     connection,
     `/session/${encodeURIComponent(sessionId)}/message`,
-  ).catch(() => []);
+    { signal },
+  );
+  if (!Array.isArray(messages) || messages.some(message => !message || typeof message !== "object" || Array.isArray(message))) {
+    throw new Error("OpenScience returned an invalid session transcript.");
+  }
+  return messages;
 }

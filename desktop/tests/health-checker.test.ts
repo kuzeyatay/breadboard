@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as http from "node:http";
-import { runHealthCheck, waitForHealthy } from "../src/main/health-checker";
+import { runHealthCheck, runHealthProbe, waitForHealthy } from "../src/main/health-checker";
 import { findFreePort } from "../src/main/ports";
 
 async function withServer(
@@ -130,4 +130,30 @@ test("tcp check", async () => {
     await runHealthCheck({ type: "tcp", host: "127.0.0.1", port: deadPort, timeoutMs: 500 }),
     false,
   );
+});
+
+test("a service trickling an incomplete response cannot outlive the startup deadline", { timeout: 5_000 }, async () => {
+  let sent = 0;
+  await withServer((_request, response) => {
+    response.write("starting");
+    const drip = setInterval(() => { sent++; response.write("."); }, 20);
+    const limit = setTimeout(() => response.end(), 1_800);
+    response.on("close", () => { clearInterval(drip); clearTimeout(limit); });
+  }, async port => {
+    const spec = { type: "http" as const, url: `http://127.0.0.1:${port}/`, expectBodyIncludes: "ready", timeoutMs: 350 };
+    assert.equal(await runHealthProbe(spec), "timeout");
+    assert.ok(sent > 0);
+    const start = performance.now();
+    assert.equal((await waitForHealthy({ ...spec, timeoutMs: 2_000 }, { startupTimeoutMs: 350, intervalMs: 2_000 })).ok, false);
+    assert.ok(performance.now() - start < 1_500);
+  });
+});
+
+test("a ready marker may span chunks even if the server keeps the response open", async () => {
+  await withServer((_request, response) => {
+    response.write("rea");
+    setImmediate(() => response.write("dy"));
+  }, async port => {
+    assert.equal(await runHealthProbe({ type: "http", url: `http://127.0.0.1:${port}/`, expectBodyIncludes: "ready", timeoutMs: 1_000 }), "pass");
+  });
 });

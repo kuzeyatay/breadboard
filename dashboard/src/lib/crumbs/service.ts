@@ -13,6 +13,7 @@ import { storedFileAttachmentFormat, type StoredFileAttachmentFormat } from "../
 import { createOrgListener } from "./org-listener.ts";
 import { dashboardDataDir } from "../runtime-paths.ts";
 import { feedHistory } from "./feed-history.ts";
+import { filesOf } from "./chat-files.ts";
 
 /** Crumbs AI runs on the user's own fallback model, so it costs the service nothing. */
 async function complete(_userId: number, system: string, prompt: string): Promise<string> {
@@ -84,7 +85,7 @@ function createService() {
     crumbs, bridge: buzzBridge,
     onChange: (userId, roomIds) => { for (const listener of activity) { try { listener({ userId, roomIds }); } catch { /* one page's failure is not the others' */ } } },
   });
-  return { crumbs, drive, buzzBridge, activity, orgListener, lastRelay: new Map<string, number>(), outgoingTimer: null as ReturnType<typeof setInterval> | null };
+  return { crumbs, drive, buzzBridge, organizationFiles, activity, orgListener, lastRelay: new Map<string, number>(), outgoingTimer: null as ReturnType<typeof setInterval> | null };
 }
 const SERVICE_KEY = Symbol.for("breadboard.crumbs.service.v1");
 const holder = globalThis as typeof globalThis & { [SERVICE_KEY]?: ReturnType<typeof createService> };
@@ -97,6 +98,16 @@ export const orgListener = service.orgListener;
 const activity = service.activity;
 const lastRelay = service.lastRelay;
 
+export async function receiveDirectFile(userId: number, value: unknown) {
+  const ref = filesOf([value]).files?.[0];
+  if (!ref) throw new CrumbsError(400, "Invalid shared file.");
+  const cached = db.prepare("SELECT blob_id FROM crumbs_buzz_files WHERE user_id=? AND drive=? AND key=?").get(userId, ref.drive, ref.key) as { blob_id: string } | undefined;
+  if (cached && findStoredFileBlob({ userId, blobId: cached.blob_id })) return { blobId: cached.blob_id };
+  const local = await service.organizationFiles.receive(userId, ref);
+  db.prepare("INSERT OR REPLACE INTO crumbs_buzz_files(user_id, blob_id, drive, key) VALUES(?,?,?,?)").run(userId, local.blobId, ref.drive, ref.key);
+  return { blobId: local.blobId };
+}
+
 export function onOrganizationActivity(listener: (change: OrgActivity) => void): () => void {
   activity.add(listener);
   return () => { activity.delete(listener); };
@@ -108,8 +119,17 @@ export function onOrganizationActivity(listener: (change: OrgActivity) => void):
  * asked for it, such as an agent's answer that finished after its page closed.
  */
 export function startOrganizationListeners(): void {
-  for (const { user_id: userId } of db.prepare("SELECT user_id FROM crumbs_accounts").all() as Array<{ user_id: number }>) orgListener.start(userId);
+  const checkDirectMessages = () => {
+    for (const { user_id: userId } of db.prepare("SELECT user_id FROM crumbs_accounts WHERE needs_sign_in=0").all() as Array<{ user_id: number }>) {
+      orgListener.start(userId);
+      void crumbs.dm.answerPending(userId).catch(() => {});
+      void import("./direct-turns.ts").then(({ kickDirectTurns }) => kickDirectTurns(userId)).catch(() => {});
+    }
+  };
+  checkDirectMessages();
+  let nextCheck = Date.now() + 30_000;
   service.outgoingTimer ??= setInterval(() => {
+    if (Date.now() >= nextCheck) { nextCheck = Date.now() + 30_000; checkDirectMessages(); }
     for (const { user_id: userId } of db.prepare("SELECT DISTINCT user_id FROM crumbs_buzz_rooms").all() as Array<{ user_id: number }>) {
       if (orgListener.isLive(userId) && buzzBridge.hasOutgoing(userId)) void relayOrganizations(userId, undefined, { force: true });
     }
@@ -135,5 +155,5 @@ export async function relayOrganizations(userId: number, roomId?: number, option
 }
 
 export function crumbsErrorResponse(error: unknown): Response | null {
-  return error instanceof CrumbsError ? Response.json({ error: error.message }, { status: error.status, headers: { "Cache-Control": "no-store" } }) : null;
+  return error instanceof CrumbsError || error instanceof DriveError ? Response.json({ error: error.message }, { status: error.status, headers: { "Cache-Control": "no-store" } }) : null;
 }

@@ -30,13 +30,16 @@ test("the dock seeks with pointer and keyboard and keeps time between provider s
   const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8")
     .replace(/^@(?:import|source).*$/gm, "");
   const track = {id: "0123456789abcdefghijAB", uri: "spotify:track:0123456789abcdefghijAB", name: "Snap", artist: "manifest", album: "Snap", imageUrl: null, durationMs: 149000};
+  const second = {...track, id: "another0123456789ABC", uri:"spotify:track:another0123456789ABC", name:"Second song"};
+  const third = {...track, id: "lastsong0123456789AB", uri:"spotify:track:lastsong0123456789AB", name:"Last song"};
+  const history = [track, second, third];
   const engine = {ready: true, deviceId: "breadboard", status: "ready", error: null};
   let playback = {track, isPlaying: true, positionMs: 55000, deviceId: "breadboard", deviceName: "Breadboard"};
   let playbackError;
   let playbackErrorCode;
   let connected = true;
   let statusHttp = 200;
-  const state = () => ({connected, status: connected ? "connected" : "not_connected", engine, playback, savedTrack: false, history: [track], playbackError, playbackErrorCode});
+  const state = () => ({connected, status: connected ? "connected" : "not_connected", engine, playback, savedTrack: false, history, playbackError, playbackErrorCode});
   const requests = [];
   let holdStatus = false;
   let pendingStatus = null;
@@ -78,7 +81,7 @@ test("the dock seeks with pointer and keyboard and keeps time between provider s
       }
       if (body?.action === "pause") playback = {...playback, isPlaying: false};
       if (body?.action === "resume") playback = {...playback, isPlaying: true};
-      if (body?.action === "play-track") playback = {track,isPlaying:true,positionMs:0,deviceId:engine.deviceId,deviceName:"Breadboard"};
+      if (body?.action === "play-track") playback = {track:history.find(item=>item.uri===body.trackUri),isPlaying:true,positionMs:0,deviceId:engine.deviceId,deviceName:"Breadboard"};
       if (body?.action === "play-track" && acceptPlayOnly) return route.fulfill({json:{ok:true,engine,refreshPlayback:true}});
       if (body?.local && localReplies) return route.fulfill({json:{ok:true,localPlayback:{trackUri:playback.track.uri,isPlaying:playback.isPlaying,positionMs:playback.positionMs}}});
       const snapshot = JSON.stringify({...state(),...(!body && stalePlayback ? {playback:stalePlayback} : {})});
@@ -386,6 +389,36 @@ test("the dock seeks with pointer and keyboard and keeps time between provider s
     playbackError = 'Spotify is receiving too many requests. Try again in 2 minutes.';
     await refresh();
     await expect(dialog.getByRole('alert')).toContainText(playbackError);
+    playbackError = undefined;
+    await refresh();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    holdControl = true;
+    const playsBefore = requests.filter(r=>r.body?.action==="play-track").length;
+    await dialog.getByRole("button",{name:"Play Snap by manifest"}).click();
+    await expect.poll(()=>pendingControl!==null).toBe(true);
+    await dialog.getByRole("button",{name:"Play Second song by manifest"}).click();
+    await dialog.getByRole("button",{name:"Play Last song by manifest"}).click();
+    await expect(copy.locator("strong")).toHaveText("Last song");
+    await page.clock.runFor(1900);
+    await expect(times).toHaveText("0:00");
+    assert.equal(requests.filter(r=>r.body?.action==="play-track").length,playsBefore+1);
+    holdControl=false;
+    pendingControl();
+    await expect.poll(()=>playback.track.uri).toBe(third.uri);
+    await expect(dialog.getByRole("button",{name:"Pause Spotify",exact:true})).toBeEnabled();
+    assert.deepEqual(requests.filter(r=>r.body?.action==="play-track").slice(playsBefore).map(r=>r.body.trackUri),[track.uri,third.uri]);
+    holdControl=true;
+    const seekCount=seekRequests().length;
+    await slider.press("Home");
+    await expect.poll(()=>pendingControl!==null).toBe(true);
+    await slider.press("ArrowRight");
+    await slider.press("ArrowRight");
+    assert.equal(await slider.inputValue(),"10000");
+    assert.equal(seekRequests().length,seekCount+1);
+    holdControl=false;
+    pendingControl();
+    await expect.poll(()=>playback.positionMs).toBe(10000);
+    assert.deepEqual(seekRequests().slice(seekCount).map(r=>r.body.positionMs),[0,10000]);
     assert.deepEqual(errors, []);
   } finally {
     pendingStatus?.();

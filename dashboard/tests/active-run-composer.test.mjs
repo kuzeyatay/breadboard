@@ -166,7 +166,7 @@ test("the shared composer keeps its controls stable during an active run", () =>
   assert.match(runtimePanel, /disabled=\{conversationLocked\}/);
   assert.match(
     runtimePanel,
-    /placeholder=\{\s*runInFlight && !respondingToInlineSelection\s*\? "Follow up\."\s*: \(placeholder \?\? "Ask the agent…"\)\s*\}/,
+    /placeholder=\{\s*runInFlight && !respondingToInlineSelection\s*\? "Follow up\."\s*: \(placeholder \?\? "Ask the agent\."\)\s*\}/,
   );
   // A live durable run outlasts a disconnected browser stream. It must keep
   // the same Stop affordance and present-tense transcript state as a locally

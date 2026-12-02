@@ -54,13 +54,18 @@ export async function fillRetrievalVectorsSlice(input: {
   database?: Database;
   contentPath?: string;
 }): Promise<VectorFillResult | null> {
+  if (input.signal?.aborted) return null;
   const database = input.database ?? db;
   const contentPath = input.contentPath ?? process.env.QUARTZ_CONTENT_PATH?.trim();
   if (contentPath) refreshNextGarden(database, contentPath);
   // The first batch on a new install also loads the model (a one-time ~65 MB
   // download inside ChatMock); a batch that outlives this simply retries on
   // the next idle slice.
-  const provider = embeddingProviderFromEnv(BATCH_TIMEOUT_MS);
+  const provider = embeddingProviderFromEnv(BATCH_TIMEOUT_MS, input.signal);
   if (!provider) return null;
-  return fillMissingEmbeddings({ provider, budgetMs: input.budgetMs, signal: input.signal, database });
+  try { return await fillMissingEmbeddings({ provider, budgetMs: input.budgetMs, signal: input.signal, database }); }
+  catch (error) {
+    if (input.signal?.aborted) return null;
+    throw error;
+  }
 }

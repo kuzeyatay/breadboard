@@ -161,6 +161,7 @@ writeFileSync(
     "      - chat_search",
     "      - chat_list",
     "      - chat_send_message",
+    "      - bread_dm_send",
     "      - chat_wait",
     "      - garden_get_source_figure",
     "      - skill_open",

@@ -70,7 +70,7 @@ export function OptionalComponentsSection() {
 
   async function start(id: string, action: "install" | "remove") {
     if (action === "remove" && !window.confirm("Remove this component? It can be installed again later.")) return;
-    setJobs((current) => ({ ...current, [id]: { jobId: "", done: false, ok: null, message: "Starting…" } }));
+    setJobs((current) => ({ ...current, [id]: { jobId: "", done: false, ok: null, message: "Starting." } }));
     try {
       const response = await fetch("/api/optional-components", {
         method: "POST",
@@ -79,7 +79,7 @@ export function OptionalComponentsSection() {
       });
       const data = (await response.json()) as { ok: boolean; jobId?: string; error?: string };
       if (!response.ok || !data.ok || !data.jobId) throw new Error(data.error ?? `HTTP ${response.status}`);
-      setJobs((current) => ({ ...current, [id]: { jobId: data.jobId!, done: false, ok: null, message: action === "install" ? "Installing…" : "Removing…" } }));
+      setJobs((current) => ({ ...current, [id]: { jobId: data.jobId!, done: false, ok: null, message: action === "install" ? "Installing." : "Removing." } }));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setJobs((current) => ({ ...current, [id]: { jobId: "", done: true, ok: false, message } }));
@@ -118,7 +118,7 @@ export function OptionalComponentsSection() {
                 onClick={() => void start(row.id, row.installed ? "remove" : "install")}
                 className="neu-button rounded-lg border border-gray-800 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:text-white disabled:opacity-50"
               >
-                {busy ? "Working…" : row.installed ? "Remove" : "Install"}
+                {busy ? "Working." : row.installed ? "Remove" : "Install"}
               </button>
             </li>
           );

@@ -636,7 +636,7 @@ export default function TerminalScheduledPanel({ surface, gardenSlug = null }: P
                       <div className="my-1.5 border-t border-[var(--line)]" />
                       <div className="flex items-center justify-between px-2.5 pb-1 pt-1 text-xs text-[var(--ink-muted)]">
                         <span>Model</span>
-                        {modelsLoading ? <span>Loading…</span> : null}
+                        {modelsLoading ? <span>Loading.</span> : null}
                       </div>
                       {groupAssistantModels(models).map((group) => (
                         <div key={group.vendorId}>
@@ -834,7 +834,7 @@ export default function TerminalScheduledPanel({ surface, gardenSlug = null }: P
             {showActiveOnly ? "Active schedules" : "All schedules"}
           </h3>
           {loading && scoped.length === 0 ? (
-            <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">Loading schedules…</p>
+            <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">Loading schedules.</p>
           ) : visible.length === 0 ? (
             <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">
               {scoped.length === 0 ? "Nothing is scheduled yet." : "Nothing is active right now."}

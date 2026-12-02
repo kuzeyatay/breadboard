@@ -2,7 +2,7 @@ import fs, { statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { captureAgentEditsSnapshot } from "./runtime-v2-agent-edits-executor.mjs";
+import { attributedAgentEdits, captureAgentEditsSnapshot } from "./runtime-v2-agent-edits-executor.mjs";
 
 // The canonical assistant efforts (lib/assistant-reasoning.ts) include "max";
 // a user whose account default is "max" must not crash every worker at startup.
@@ -1967,16 +1967,24 @@ function codingRunSnapshot(request) {
     return { finish: () => null };
   }
   const before = captureAgentEditsSnapshot(request.repositoryPath);
+  const targets = new Set();
   let finished;
   return {
+    observe(events) {
+      for (const event of events) {
+        if (event.type !== "tool.completed" || !Array.isArray(event.payload?.reviewPaths)) continue;
+        for (const file of event.payload.reviewPaths) if (typeof file === "string" && file) targets.add(file);
+      }
+    },
     finish() {
       if (finished !== undefined) return finished;
-      if (!before) {
+      if (!before || !targets.size) {
         finished = null;
         return finished;
       }
       const after = captureAgentEditsSnapshot(request.repositoryPath);
-      finished = after ? { before, after } : null;
+      try { finished = attributedAgentEdits(request.repositoryPath, before, after, targets); }
+      catch { finished = null; }
       return finished;
     },
   };
@@ -2461,6 +2469,7 @@ export async function executeRuntimeV2OuterAgentAdapter({
         cursor,
       );
       if (next.length > 0) {
+        snapshots.observe?.(next);
         cursor = next.at(-1).sequenceNumber;
         const terminalIndex = next.findIndex((event) => TERMINAL_EVENTS.has(event.type));
         if (terminalIndex >= 0) {
@@ -2483,6 +2492,7 @@ export async function executeRuntimeV2OuterAgentAdapter({
           cursor,
         );
         const terminalIndex = finalEvents.findIndex((event) => TERMINAL_EVENTS.has(event.type));
+        snapshots.observe?.(finalEvents);
         if (terminalIndex >= 0) {
           if (terminalIndex > 0) update(finalEvents.slice(0, terminalIndex));
           const terminalEvent = withSnapshotReceipt(finalEvents[terminalIndex], snapshots);

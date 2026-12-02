@@ -1,31 +1,21 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/server-auth.ts";
-import {
-  buildBrainGraph,
-  buildBrainGraphAccessContext,
-} from "@/lib/profile/brain-graph.ts";
-import {
-  BrainGraphAccessError,
-  parseBrainScope,
-} from "@/lib/profile/brain-graph-auth.ts";
+import { dashboardReadWorker } from "@/lib/dashboard-read-worker.ts";
 
 export const dynamic = "force-dynamic";
 
+const readGraph = dashboardReadWorker<{ userId: number; query: string; revisionOnly: boolean; knownRevision?: string; gzip: boolean }, Uint8Array<ArrayBuffer>>(
+  "scripts/brain-graph-read-worker.mjs", "Knowledge map", 180_000,
+);
+
 const PRIVATE_HEADERS = {
   "Cache-Control": "private, no-store, no-cache, max-age=0, must-revalidate",
-  Vary: "Cookie",
+  Vary: "Cookie, Accept-Encoding",
 };
 
 function errorResponse(error: unknown): NextResponse {
-  const status =
-    error instanceof BrainGraphAccessError
-      ? error.status
-      : typeof (error as { status?: unknown } | null)?.status === "number"
-        ? ((error as { status: number }).status >= 400 &&
-          (error as { status: number }).status < 600
-            ? (error as { status: number }).status
-            : 500)
-        : 500;
+  const value = (error as { status?: unknown } | null)?.status;
+  const status = typeof value === "number" && value >= 400 && value < 600 ? value : 500;
   const message =
     status === 401
       ? "Sign in to view your Thought Topology."
@@ -40,20 +30,22 @@ function errorResponse(error: unknown): NextResponse {
 export async function GET(request: Request) {
   try {
     const userId = await requireUserId();
-    const context = buildBrainGraphAccessContext(userId);
     const { searchParams } = new URL(request.url);
-    const scope = parseBrainScope(searchParams, context);
-    const graph = await buildBrainGraph(context, scope, { signal: request.signal });
-    // The profile page polls for change every 30 s. Answering with the
-    // revision alone spares it a multi-megabyte body it would only compare
-    // and discard; the build behind it is served from cache while unchanged.
-    if (searchParams.get("revisionOnly") === "1") {
-      return NextResponse.json(
-        { revision: graph.revision, generatedAt: graph.generatedAt },
-        { headers: PRIVATE_HEADERS },
-      );
+    const query = new URLSearchParams();
+    for (const key of ["scope", "organization"]) {
+      const value = searchParams.get(key);
+      if (value !== null) query.set(key, value);
     }
-    return NextResponse.json(graph, { headers: PRIVATE_HEADERS });
+    const revisionOnly = searchParams.get("revisionOnly") === "1";
+    const knownRevision = searchParams.get("knownRevision")?.slice(0, 64);
+    const gzip = !revisionOnly && (request.headers.get("accept-encoding") ?? "").split(",").some(token => {
+      const [encoding, weight] = token.trim().toLowerCase().split(/\s*;\s*/);
+      return encoding === "gzip" && (weight === undefined || Number(weight.replace(/^q\s*=\s*/, "")) > 0);
+    });
+    const body = await readGraph({ userId, query: query.toString(), revisionOnly, knownRevision, gzip }, request.signal);
+    const headers = new Headers({ ...PRIVATE_HEADERS, "Content-Type": "application/json" });
+    if (gzip) headers.set("Content-Encoding", "gzip");
+    return new Response(body, { headers });
   } catch (error) {
     return errorResponse(error);
   }

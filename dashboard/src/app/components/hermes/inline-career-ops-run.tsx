@@ -331,7 +331,7 @@ export default function InlineCareerOpsRun({
             <p className="bb-agent-run-label">Workspace</p>
             {checking || !workspace ? (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {checking ? "Checking the career-ops workspace…" : "Waiting for the workspace check…"}
+                {checking ? "Checking the career-ops workspace." : "Waiting for the workspace check."}
               </p>
             ) : (
               <ul className="flex flex-wrap gap-[5px]">
@@ -393,7 +393,7 @@ export default function InlineCareerOpsRun({
               </ol>
             ) : (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {thinking || "Reading the workspace and the mode…"}
+                {thinking || "Reading the workspace and the mode."}
               </p>
             )}
           </section>

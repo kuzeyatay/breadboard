@@ -25,6 +25,7 @@ import {
   withCapabilityLease,
   withServiceLease,
 } from "../src/lib/supervisor-control.ts";
+const FIXTURE_CONTROL = "0123456789abcdef".repeat(2);
 
 test("read-only Runtime status requests use the short control deadline", async () => {
   const originalFetch = globalThis.fetch;
@@ -341,6 +342,57 @@ test("Voicebox acquire uses its manifest-derived cold-start deadline", async () 
   }
 });
 
+test("status and release remain available while cold service leases fill the connection pool", async t => {
+  const gate = Promise.withResolvers();
+  const occupied = Promise.withResolvers();
+  const allSubmitted = Promise.withResolvers();
+  let submitted = 0;
+  const fetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    const request = fetch(url, init);
+    if (String(url).endsWith("/voicebox/lease") && ++submitted === 10) allSubmitted.resolve();
+    return request;
+  });
+  async function within(promise, ms, label) {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label)), ms);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  let active = 0;
+  let peak = 0;
+  let released = false;
+  const harness = await controlHarness(async request => {
+    if (request.url === "/v1/services/voicebox/lease") {
+      const id = ++active;
+      peak = Math.max(peak, active);
+      if (active >= 6) occupied.resolve();
+      await gate.promise;
+      active--;
+      return { body: { serviceId: "voicebox", leaseId: String(id) } };
+    }
+    if (request.url === "/v1/leases/already-active/release") {
+      released = true;
+      return { body: { released: true } };
+    }
+    return { body: { services: [] } };
+  });
+  const starts = Promise.all(Array.from({ length: 10 }, () =>
+    acquireServiceLease("voicebox", "concurrent cold start", harness.env)));
+  try {
+    await within(Promise.race([Promise.all([allSubmitted.promise, occupied.promise]), starts]), 10_000, "cold starts did not arrive");
+    assert.deepEqual(await readServiceProblems(harness.env), []);
+    await within(releaseSupervisorLease("already-active", harness.env), 3_000, "release starved");
+    assert.equal(released, true);
+    assert.ok(peak <= 6, `held leases occupied ${peak} sockets while the control requests were served`);
+  } finally {
+    gate.resolve();
+    try { await starts; } finally { await harness.close(); }
+  }
+});
+
 test("service acquire fails closed before POST on a malformed deadline contract", async () => {
   const harness = await controlHarness(
     async () => {
@@ -574,6 +626,55 @@ test("bare dashboard development degrades to a local no-op lease", async () => {
   }, {});
   assert.equal(ran, true);
   assert.equal(result, 42);
+});
+
+test("a configured Runtime cannot admit work with an empty or unusable lease", async t => {
+  const env = {
+    BREADBOARD_SUPERVISOR_CONTROL_URL: "http://127.0.0.1:43121",
+    BREADBOARD_SUPERVISOR_CONTROL_TOKEN: FIXTURE_CONTROL,
+  };
+  let result;
+  t.mock.method(globalThis, "fetch", async url => String(url).endsWith("/lease-contract")
+    ? Response.json({ protocolVersion: 1, serviceId: "hermes", acquireTimeoutMs: 120_000 })
+    : Response.json(result));
+  let operations = 0;
+  for (const id of [null, "", "bad/id"]) {
+    result = id === null ? null : { serviceId: "hermes", leaseId: id };
+    await assert.rejects(withServiceLease("hermes", "test", async () => ++operations, env));
+    result = id === null ? null : { capabilityId: "document-ingestion", leaseId: id };
+    await assert.rejects(withCapabilityLease("document-ingestion", "test", async () => ++operations, env));
+  }
+  assert.equal(operations, 0);
+});
+
+test("a caller's lease wait limit includes the contract read and startup diagnostics", async t => {
+  const env = {
+    BREADBOARD_SUPERVISOR_CONTROL_URL: "http://127.0.0.1:43121",
+    BREADBOARD_SUPERVISOR_CONTROL_TOKEN: FIXTURE_CONTROL,
+  };
+  let mode = "slow contract";
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path.endsWith("/lease-contract") && mode !== "slow contract") {
+      return Response.json({ protocolVersion: 1, serviceId: "hermes", acquireTimeoutMs: 120_000 });
+    }
+    if (path.endsWith("/lease")) return Response.json({ code: "RUNTIME_UNAVAILABLE" }, { status: 503 });
+    return new Promise((_, reject) => {
+      init.signal.throwIfAborted();
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+  });
+  let started = performance.now();
+  await assert.rejects(acquireServiceLease("hermes", "optional", env, { timeoutMs: 80 }), { name: "TimeoutError" });
+  assert.ok(performance.now() - started < 1_500, "the contract read exceeded the caller's budget");
+  assert.equal(requests.some(p => p.endsWith("/lease")), false);
+  mode = "slow diagnostics";
+  started = performance.now();
+  await assert.rejects(acquireServiceLease("hermes", "optional", env, { timeoutMs: 80 }), error => error.status === 503);
+  assert.ok(performance.now() - started < 1_500, "failure diagnostics exceeded the caller's budget");
+  assert.ok(requests.includes("/v1/status"));
 });
 
 test("authenticated control responses are rejected above the byte ceiling", async () => {

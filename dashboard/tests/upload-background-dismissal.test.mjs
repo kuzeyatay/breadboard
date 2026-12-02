@@ -78,7 +78,7 @@ test("only a loading document row opens that task's status", () => {
   );
   assert.match(workspace, /onClick=\{\(\) => openUploadTask\(task\.id\)\}/);
   assert.match(workspace, /View upload progress for \$\{file\.name\}/);
-  assert.match(workspace, /step \|\| "Uploading…"/);
+  assert.match(workspace, /step \|\| "Uploading\."/);
   assert.doesNotMatch(
     workspace.match(/\{activeUploadTasks\.length > 0[\s\S]*?\n\s*\)\}/)?.[0] ?? "",
     /onClick=\{openUploadModal\}/,

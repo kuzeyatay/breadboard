@@ -272,7 +272,7 @@ export const PRODUCT_SEARCH_TOOLS = ["product_search"] as const;
 // applies the active surface (and active Garden on Garden Chat), excludes
 // temporary conversations, and returns navigation-only UI resources.
 export const CHAT_SEARCH_TOOLS = ["chat_search"] as const;
-export const CHAT_COORDINATION_TOOLS = ["chat_list", "chat_send_message", "chat_wait"] as const;
+export const CHAT_COORDINATION_TOOLS = ["chat_list", "chat_send_message", "chat_wait", "bread_dm_send"] as const;
 
 // A printer tool can prepare a review, never authorize physical execution.
 export const BAMBU_TOOLS = ["bambu_print_prepare"] as const;

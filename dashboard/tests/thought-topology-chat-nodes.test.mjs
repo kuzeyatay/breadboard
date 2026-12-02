@@ -193,6 +193,18 @@ test("a Quartz chat link may name an answer instead of a selection", () => {
   assert.equal(normalizeQuartzChatLink({ chatId: "12", selectionId: "", messageId: "bad id!", surface: "garden" }), null);
 });
 
+test("same-length edits and replaced vectors invalidate only the affected chat", () => {
+  const { id, conversationId } = chat(userId, "Edits", [["user", "question"], ["assistant", "first"]]);
+  const revision = () => db.prepare("SELECT topology_revision FROM chat_sessions WHERE id=?").pluck().get(id);
+  const before = revision();
+  db.prepare("UPDATE conversation_messages SET content='other' WHERE conversation_id=? AND role='assistant'").run(conversationId);
+  assert.equal(revision(), before + 1);
+  const message = db.prepare("SELECT id FROM conversation_messages WHERE conversation_id=? AND role='user'").pluck().get(conversationId);
+  db.prepare("INSERT INTO thought_topology_chat_turn_vectors(message_id,text_hash,model,vector) VALUES(?,'test','test',?)").run(message, Buffer.alloc(4));
+  db.prepare("UPDATE thought_topology_chat_turn_vectors SET vector=? WHERE message_id=?").run(Buffer.alloc(4, 1), message);
+  assert.equal(revision(), before + 3);
+});
+
 test("a chat's summary names it and gathers questions until it says something", () => {
   const turn = (question) => ({ question });
   assert.equal(chatNodes.chatSummary({ title: "Derivatives", turns: [turn("why did we use the derivative"), turn("is this important for em1?"), turn("third")] }),

@@ -630,12 +630,18 @@ export class RuntimeProcess {
         shell: false,
         detached: false,
       });
-      this.#child = child;
-      this.#observeExit(child);
       // Pipe errors are observations, never proof that the OS reaped the PID.
       child.stdin.on("error", () => undefined);
       child.stdout.on("error", () => undefined);
       child.stderr.on("error", () => undefined);
+      if (child.pid === undefined) {
+        // Node returns a pidless handle when the OS rejects spawn. It emits
+        // error and close, but there is no process to signal or await.
+        child.on("error", () => undefined);
+        throw new RuntimeProcessError("SPAWN_FAILED", "Runtime V2 could not launch its executable.");
+      }
+      this.#child = child;
+      this.#observeExit(child);
       const childPid = requirePositivePid(child.pid, "spawned runtime PID");
       this.#runtimePid = childPid;
       readyReader = readOneBoundedLine(child.stdout, MAX_RUNTIME_PROTOCOL_LINE_BYTES);
@@ -650,13 +656,13 @@ export class RuntimeProcess {
       void readyOrExit.catch(() => undefined);
 
       await withDeadline(
-        writePrivateBootstrap(child.stdin, bootstrapLine),
+        () => writePrivateBootstrap(child.stdin, bootstrapLine),
         deadline,
         "Runtime V2 did not accept its bootstrap before the startup deadline.",
       );
 
       const readyLine = await withDeadline(
-        readyOrExit,
+        () => readyOrExit,
         deadline,
         "Runtime V2 did not publish its ready handshake before the startup deadline.",
       );
@@ -669,6 +675,9 @@ export class RuntimeProcess {
           "SPAWN_FAILED",
           "Runtime V2 exited while its ready handshake was being accepted.",
         );
+      }
+      if (this.#terminationExpected || runtimeShutdownStarted(this.#state)) {
+        throw new RuntimeProcessError("SPAWN_FAILED", "Runtime V2 was stopped during startup.");
       }
 
       this.#controlBaseUrl = ready.controlBaseUrl;
@@ -704,7 +713,7 @@ export class RuntimeProcess {
         this.#state = "failed";
       }
       this.#clearControlAuthority();
-      this.#forceTerminate();
+      if (!this.#terminationExpected) this.#forceTerminate();
       await this.#waitForExit(this.#timeouts.forcedShutdown);
       if (startupError instanceof RuntimeProcessError) throw startupError;
       throw new RuntimeProcessError(
@@ -802,7 +811,14 @@ export class RuntimeProcess {
 
   /** Requests graceful shutdown once, then signals only the fixed runtime root. */
   stop(): Promise<RuntimeStopResult> {
-    if (!this.#stopPromise) this.#stopPromise = this.#stopOnce();
+    if (!this.#stopPromise) {
+      this.#stopPromise = this.#stopOnce().then((result) => {
+        // A timeout describes this attempt. A later retry must check the
+        // original child again before replacing it.
+        if (!result.exited) this.#stopPromise = null;
+        return result;
+      });
+    }
     return this.#stopPromise;
   }
 
@@ -1713,13 +1729,13 @@ function decodeProtocolUtf8(bytes: Uint8Array, label: string): string {
 }
 
 async function withDeadline<T>(
-  promise: Promise<T>,
+  start: () => Promise<T>,
   deadline: number,
   message: string,
 ): Promise<T> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw new RuntimeProcessError("STARTUP_TIMEOUT", message);
-  return withTimeout(promise, remaining, message, "STARTUP_TIMEOUT");
+  return withTimeout(start(), remaining, message, "STARTUP_TIMEOUT");
 }
 
 function withTimeout<T>(

@@ -17,6 +17,8 @@ import {
 } from "@/lib/spotify/service.ts";
 import { spotifyTargetDevice } from "@/lib/spotify/playback-target.ts";
 import { spotifyQueueStep } from "@/lib/spotify/queue.ts";
+import { recentSpotifyDevicePlayback } from "@/lib/spotify/playback-events.ts";
+import { controlSpotifyPlaybackRuntime } from "@/lib/spotify/runtime-service.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,34 +31,18 @@ function trackId(value: unknown): string {
   return id;
 }
 
-async function playbackAfterChange(
-  userId: number,
-  previousTrackId: string | null,
-) {
-  let playback = null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 160));
-    playback = await spotifyCurrentPlaybackState(userId);
-    if (playback && (!previousTrackId || playback.track.id !== previousTrackId)) break;
-  }
-  return playback;
-}
-
-async function playbackAtTrack(userId: number, trackId: string) {
-  let playback = null;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+async function playbackAtTrack(userId: number, deviceId: string, trackId: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    const playback = await spotifyCurrentPlaybackState(userId);
+    if (playback?.deviceId === deviceId && playback.track.id === trackId) return playback;
+    if (attempt === 8) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
-    playback = await spotifyCurrentPlaybackState(userId);
-    if (playback?.track.id === trackId) break;
   }
-  if (playback?.track.id !== trackId) {
-    throw new ApiError(
-      502,
-      "spotify_playlist_skip_failed",
-      "Spotify did not advance to the requested playlist track.",
-    );
-  }
-  return playback;
+  throw new ApiError(
+    502,
+    "spotify_playlist_skip_failed",
+    "Spotify did not advance to the requested playlist track.",
+  );
 }
 
 async function libraryState(userId: number, id: string | null | undefined) {
@@ -166,13 +152,18 @@ export async function POST(request: Request) {
     }
 
     if (action === "pause" || action === "resume") {
+      const deviceId = await playerDeviceId({ play: action === "resume" });
+      if (target === "inline") {
+        const result = await controlSpotifyPlaybackRuntime({ userId, deviceId, action });
+        if (result.handled) return NextResponse.json({ ok: true });
+      }
       await spotifyApiRequest({
         userId,
         method: "PUT",
         endpoint:
           action === "pause" ? "/v1/me/player/pause" : "/v1/me/player/play",
         query: {
-          device_id: await playerDeviceId({ play: action === "resume" }),
+          device_id: deviceId,
         },
       });
       return NextResponse.json({ ok: true });
@@ -183,10 +174,15 @@ export async function POST(request: Request) {
       if (!intent) {
         throw new ApiError(404, "spotify_track_not_ready", "The requested track is not ready yet.");
       }
-      const before = await spotifyCurrentPlaybackState(userId);
       const requestedTrackId = body.currentTrackId === undefined
         ? null
         : trackId(body.currentTrackId);
+      // Capture paused state before activating a phone. Local skips can use
+      // the authenticated SDK heartbeat from the exact playback device.
+      const localDeviceId = target === "inline" ? await playerDeviceId() : null;
+      const local = localDeviceId ? recentSpotifyDevicePlayback(userId, localDeviceId) : null;
+      const before = local && (!requestedTrackId || requestedTrackId === local.track.id)
+        ? local : await spotifyCurrentPlaybackState(userId);
       const providerTrackId =
         before && intent.queueUris.includes(before.track.uri)
           ? before.track.id
@@ -199,11 +195,12 @@ export async function POST(request: Request) {
       if (!step) {
         throw new ApiError(409, "spotify_queue_empty", "The playlist queue is empty.");
       }
+      const deviceId = localDeviceId ?? await playerDeviceId();
       await spotifyApiRequest({
         userId,
         method: "PUT",
         endpoint: "/v1/me/player/play",
-        query: { device_id: await playerDeviceId() },
+        query: { device_id: deviceId },
         body: { uris: step.playbackUris },
       });
       if (before?.isPlaying === false) {
@@ -211,10 +208,13 @@ export async function POST(request: Request) {
           userId,
           method: "PUT",
           endpoint: "/v1/me/player/pause",
-          query: { device_id: await playerDeviceId() },
+          query: { device_id: deviceId },
         });
       }
-      const playback = await playbackAtTrack(userId, step.targetId);
+      const [playback, library] = await Promise.all([
+        playbackAtTrack(userId, deviceId, step.targetId),
+        libraryState(userId, step.targetId).catch(() => null),
+      ]);
       return NextResponse.json({
         ok: true,
         playback,
@@ -223,28 +223,30 @@ export async function POST(request: Request) {
           index: step.targetIndex,
           length: intent.queueUris.length,
         },
-        library: await libraryState(userId, playback?.track.id).catch(() => null),
+        library,
       });
     }
 
     if (action === "seek") {
-      const positionMs = Number(body.positionMs);
-      if (!Number.isFinite(positionMs) || positionMs < 0) {
+      const positionMs = Math.round(Number(body.positionMs));
+      if (!Number.isSafeInteger(positionMs) || positionMs < 0) {
         throw new ApiError(400, "invalid_spotify_position", "The playback position is invalid.");
+      }
+      const deviceId = await playerDeviceId();
+      if (target === "inline") {
+        const result = await controlSpotifyPlaybackRuntime({ userId, deviceId, action, positionMs });
+        if (result.handled) return NextResponse.json({ ok: true, positionMs: result.positionMs });
       }
       await spotifyApiRequest({
         userId,
         method: "PUT",
         endpoint: "/v1/me/player/seek",
         query: {
-          position_ms: Math.round(positionMs),
-          device_id: await playerDeviceId(),
+          position_ms: positionMs,
+          device_id: deviceId,
         },
       });
-      return NextResponse.json({
-        ok: true,
-        playback: await playbackAfterChange(userId, null),
-      });
+      return NextResponse.json({ ok: true, positionMs });
     }
 
     if (action === "save" || action === "unsave") {

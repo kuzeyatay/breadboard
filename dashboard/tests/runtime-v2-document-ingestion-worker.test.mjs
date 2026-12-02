@@ -872,9 +872,9 @@ test("a Quartz failure after the garden commit still completes the upload", asyn
       failedPublish.stderr,
     );
     assert.equal(failedPublish.events.at(-1)?.type, "complete");
-    assert.equal(
-      fs.existsSync(path.join(first.dataRoot, "runtime", "ingest-recovery")),
-      false,
+    assert.deepEqual(
+      fs.readdirSync(path.join(first.dataRoot, "runtime", "ingest-recovery", first.executionScope.gardenId)),
+      [],
       "a document that reached the garden must not be kept as a failed upload",
     );
     assert.equal(
@@ -952,6 +952,18 @@ for (const faultPoint of [
         interrupted.stderr,
       );
 
+      const recoveryRoot = path.join(first.dataRoot, "runtime", "ingest-recovery", first.executionScope.gardenId);
+      if (faultPoint === "after-garden-mutations") {
+        const [recovery] = fs.readdirSync(recoveryRoot);
+        const kept = path.join(recoveryRoot, recovery);
+        const record = JSON.parse(fs.readFileSync(path.join(kept, "recovery.json"), "utf8"));
+        assert.equal(record.failure.kind, "interrupted");
+        assert.equal(record.failedJobId, first.identity.jobId);
+        fs.unlinkSync(first.blobPath);
+        assert.deepEqual(fs.readFileSync(path.join(kept, "source")), first.bytes);
+        fs.copyFileSync(path.join(kept, "source"), first.blobPath);
+      }
+
       const second = nextAttempt(first);
       const reconciled = await runWorkerProcess(second);
       assert.deepEqual(
@@ -960,6 +972,7 @@ for (const faultPoint of [
         reconciled.stderr,
       );
       assert.equal(reconciled.events.at(-1)?.type, "complete");
+      assert.deepEqual(fs.readdirSync(recoveryRoot), [], "committed uploads retire the restart copy");
       assert.ok(
         reconciled.events.every(
           (event, index) =>

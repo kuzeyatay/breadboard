@@ -77,7 +77,7 @@ if (!exportWindow.__quartzPageExports) {
         if (pending) return
         pending = true
         buttons.forEach(control => { control.disabled = true })
-        status.textContent = action === "copy" ? "Copying…" : "Preparing download…"
+        status.textContent = action === "copy" ? "Copying." : "Preparing download."
         try {
           await exportWindow.__quartzDocumentEditor?.flush()
           if (controller.signal.aborted) return

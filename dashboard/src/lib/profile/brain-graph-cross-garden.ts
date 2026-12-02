@@ -1,19 +1,24 @@
 import {
-  adaptiveThreshold,
+  thresholdFromScoreBuffer,
+  thresholdScale,
+  THOUGHT_TOPOLOGY_SCORING,
   buildConceptIdf,
   buildTfidfVectors,
   combinedAffinity,
   cosineSimilarity,
   embeddingCentering,
-  idfWeightedConceptJaccard,
+  conceptWeights,
+  weightedConceptJaccard,
+  vectorNorm,
   sparseCosine,
   centeredVector,
-  type AffinityCandidate,
   type EmbeddingCentering,
   type ScoringDocument,
 } from "../thought-topology/scoring.ts";
 import { brainEdgeId } from "./brain-graph-ids.ts";
 import type { BrainEdge, BrainNodeKind } from "./brain-graph-types.ts";
+
+import { finishSteps } from "../cooperative-task.ts";
 
 const MAX_DOCUMENTS = 600;
 const MAX_DOCUMENTS_PER_GARDEN = 120;
@@ -106,10 +111,12 @@ export interface CrossGardenDocument extends ScoringDocument {
   wordCount: number;
 }
 
-interface CrossGardenCandidate extends AffinityCandidate {
+interface CrossGardenCandidate {
+  source: string;
+  target: string;
+  score: number;
   gardenPair: string;
   threshold: number;
-  embeddingAvailable: boolean;
 }
 
 function gardenPair(left: string, right: string): string {
@@ -128,6 +135,12 @@ function documentRank(document: CrossGardenDocument): number {
   return kind * 1_000_000 + concepts * 10_000 + Math.min(document.wordCount, 9_999);
 }
 
+export function topCrossGardenDocuments(group: CrossGardenDocument[]): CrossGardenDocument[] {
+  return group.sort(
+    (left, right) => documentRank(right) - documentRank(left) || left.id.localeCompare(right.id),
+  ).slice(0, MAX_DOCUMENTS_PER_GARDEN);
+}
+
 /** Keep the cross-Garden pass bounded without letting one large Garden use the
  * whole budget. Round-robin selection preserves representation from every
  * authorized Garden, while each Garden contributes its most useful pages first. */
@@ -140,13 +153,7 @@ function boundedDocuments(documents: readonly CrossGardenDocument[]): CrossGarde
   }
   const orderedGroups = [...groups.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([, group]) =>
-      group
-        .sort(
-          (left, right) => documentRank(right) - documentRank(left) || left.id.localeCompare(right.id),
-        )
-        .slice(0, MAX_DOCUMENTS_PER_GARDEN),
-    );
+    .map(([, group]) => topCrossGardenDocuments(group));
   const selected: CrossGardenDocument[] = [];
   for (let index = 0; selected.length < MAX_DOCUMENTS; index += 1) {
     let added = false;
@@ -283,72 +290,82 @@ function explanation(
  * survive—for example, an electromagnetics lecture on polarization can match
  * an optics page without treating every page from both courses as equivalent.
  */
-export function buildCrossGardenEdges(
-  input: readonly CrossGardenDocument[],
-): BrainEdge[] {
-  const documents = boundedDocuments(input);
-  if (new Set(documents.map((document) => document.gardenSlug)).size < 2) return [];
+export function buildCrossGardenEdges(input: readonly CrossGardenDocument[]): BrainEdge[] {
+  return finishSteps(crossGardenEdgeSteps(input));
+}
 
-  const byId = new Map(documents.map((document) => [document.id, document]));
+export function* crossGardenEdgeSteps(
+  input: readonly CrossGardenDocument[],
+): Generator<void, BrainEdge[]> {
+  const documents = boundedDocuments(input);
+  const byGarden = new Map<string, number[]>();
+  documents.forEach((document, index) => {
+    const group = byGarden.get(document.gardenSlug);
+    if (group) group.push(index);
+    else byGarden.set(document.gardenSlug, [index]);
+  });
+  if (byGarden.size < 2) return [];
+
+  const byId = new Map(documents.map(document => [document.id, document]));
   const centers = gardenCentering(documents);
   const conceptIdf = buildConceptIdf(documents);
   const lexicalVectors = buildTfidfVectors(documents);
-  const candidates: Array<Omit<CrossGardenCandidate, "threshold">> = [];
+  const prepared = documents.map(document => {
+    const lexical = lexicalVectors.get(document.id)!;
+    const embedding = centeredEmbedding(document, centers);
+    return {
+      embedding,
+      embeddingNorm: embedding ? vectorNorm(embedding) : 0,
+      model: embeddingIdentity(document),
+      concepts: conceptWeights(document),
+      hasConcepts: hasConcepts(document),
+      lexical,
+      lexicalNorm: vectorNorm(lexical.values()),
+    };
+  });
 
-  for (let leftIndex = 0; leftIndex < documents.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < documents.length; rightIndex += 1) {
-      const left = documents[leftIndex];
-      const right = documents[rightIndex];
-      if (left.gardenSlug === right.gardenSlug) continue;
-      const leftEmbedding = centeredEmbedding(left, centers);
-      const rightEmbedding = centeredEmbedding(right, centers);
-      const embeddingAvailable = Boolean(
-        leftEmbedding &&
-        rightEmbedding &&
-        embeddingIdentity(left) === embeddingIdentity(right) &&
-        leftEmbedding.length === rightEmbedding.length,
-      );
-      const components = {
-        embedding: embeddingAvailable
-          ? cosineSimilarity(leftEmbedding!, rightEmbedding!)
-          : 0,
-        concept: idfWeightedConceptJaccard(left, right, conceptIdf),
-        lexical: sparseCosine(
-          lexicalVectors.get(left.id) ?? new Map(),
-          lexicalVectors.get(right.id) ?? new Map(),
-        ),
-      };
-      candidates.push({
-        source: left.id,
-        target: right.id,
-        sourceFolderId: left.folderId,
-        targetFolderId: right.folderId,
-        components,
-        score: combinedAffinity(
-          components,
-          embeddingAvailable,
-          hasConcepts(left) && hasConcepts(right),
-        ),
-        gardenPair: gardenPair(left.gardenSlug, right.gardenSlug),
-        embeddingAvailable,
-      });
-    }
-  }
-
-  const candidatesByGardenPair = new Map<string, typeof candidates>();
-  for (const candidate of candidates) {
-    const group = candidatesByGardenPair.get(candidate.gardenPair) ?? [];
-    group.push(candidate);
-    candidatesByGardenPair.set(candidate.gardenPair, group);
-  }
+  // One pair of Gardens supplies one threshold. Keep its scalar scores in
+  // document order so only links that pass the threshold need an object.
+  const groups = [...byGarden];
+  const smallPairThreshold = thresholdScale(1).smallGardenFallback;
   const eligible: CrossGardenCandidate[] = [];
-  for (const group of candidatesByGardenPair.values()) {
-    // Independently-centred vector scores use the same scale as a normal
-    // Thought Topology build. Lexical-only matches share that conservative
-    // minimum and must still clear the pair's observed distribution.
-    const threshold = adaptiveThreshold(group.map((candidate) => candidate.score), 1);
-    for (const candidate of group) {
-      if (candidate.score >= threshold) eligible.push({ ...candidate, threshold });
+  for (let a = 0; a < groups.length; a++) {
+    const [slug, group] = groups[a];
+    for (let b = a + 1; b < groups.length; b++) {
+      const [otherSlug, other] = groups[b];
+      const scores = new Float64Array(group.length * other.length);
+      let index = 0;
+      for (const i of group) {
+        yield;
+        for (const j of other) {
+          // Keep the original round-robin orientation for equal-score ties.
+          const left = prepared[Math.min(i, j)];
+          const right = prepared[Math.max(i, j)];
+          const comparable = !!(left.embedding && right.embedding && left.model === right.model);
+          scores[index++] = combinedAffinity({
+            embedding: comparable ? cosineSimilarity(left.embedding!, right.embedding!, left.embeddingNorm * right.embeddingNorm) : 0,
+            concept: weightedConceptJaccard(left.concepts, right.concepts, conceptIdf),
+            lexical: sparseCosine(left.lexical, right.lexical, left.lexicalNorm, right.lexicalNorm),
+          }, comparable, left.hasConcepts && right.hasConcepts);
+        }
+      }
+      const threshold = scores.length < THOUGHT_TOPOLOGY_SCORING.threshold.minimumDistributionSize
+        ? smallPairThreshold
+        : thresholdFromScoreBuffer(scores.slice(), 1);
+      const pair = gardenPair(slug, otherSlug);
+      index = 0;
+      for (const i of group) {
+        for (const j of other) {
+          const score = scores[index++];
+          if (score >= threshold) eligible.push({
+            source: documents[Math.min(i, j)].id,
+            target: documents[Math.max(i, j)].id,
+            gardenPair: pair,
+            score,
+            threshold,
+          });
+        }
+      }
     }
   }
 

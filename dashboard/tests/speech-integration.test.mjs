@@ -387,7 +387,7 @@ test("the response menu saves the spoken reading as a keepable .mp3", () => {
   assert.match(actions, /await responseTextForSpeech\(content, \{ signal: controller.signal \}\)/);
   // Synthesis of a long answer takes as long as saying it, so the wait is
   // visible in the menu and a second press cancels it.
-  assert.match(actions, /Preparing dictation…/);
+  assert.match(actions, /Preparing dictation\./);
   assert.match(actions, /dictationState === "preparing"[\s\S]*?dictationAbortRef\.current\?\.abort\(\)/);
 
   // The download route holds the reading long enough to seal it as a Runtime
@@ -576,7 +576,7 @@ test("a model row only shows a control when there is a real action behind it", (
   // goes on the left, and the action slot stays empty rather than holding a
   // dot that reads as a dead button.
   assert.match(speechSettings, /\{ready \|\| model\.downloading \? null : \(/);
-  assert.match(speechSettings, /Downloading… this continues in the background/);
+  assert.match(speechSettings, /Downloading\. This continues in the background/);
   assert.doesNotMatch(speechSettings, /Cancel download/);
   assert.doesNotMatch(speechSettings, /models\/download\/cancel/);
 });

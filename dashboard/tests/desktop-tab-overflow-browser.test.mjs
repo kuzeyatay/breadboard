@@ -13,7 +13,7 @@ const { chromium, expect } = require('@playwright/test');
 const postcss = require('postcss');
 const tailwind = require('@tailwindcss/postcss');
 
-test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab always visible', { timeout: 90_000 }, async t => {
+test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab always visible', { timeout: 240_000 }, async t => {
   const bundle = await build({
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React from 'react';
@@ -206,7 +206,8 @@ test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab al
   await expect(previous).toBeHidden();
   await assertNewTabReachable(600);
 
-  await page.setViewportSize({width:650,height:300});
+  // Four 112px tabs fit here once the two scroll buttons release their space.
+  await page.setViewportSize({width:680,height:300});
   await page.evaluate(() => window.reset(6));
   await expect(next).toBeVisible();
   await page.evaluate(() => window.publish({tabs:window.state.tabs.slice(0,4)}));

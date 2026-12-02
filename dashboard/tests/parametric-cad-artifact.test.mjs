@@ -645,7 +645,7 @@ test("the CAD canvas stays contained through resizing, details and viewer-only f
     const viewport = page.getByRole("region", { name: "CAD viewer", exact: true });
     const canvas = viewport.locator("canvas");
     await page.getByText(/^\d+(\.\d+)? mm grid$/).waitFor();
-    await page.getByText("Loading the 3D model…", { exact: true }).waitFor({ state: "hidden" });
+    await page.getByText("Loading the 3D model.", { exact: true }).waitFor({ state: "hidden" });
     await canvas.evaluate(element => { window.originalCadCanvas = element; });
     const initial = await viewport.boundingBox();
     assert.ok(initial.height >= 640 && initial.y < 100, JSON.stringify(initial));

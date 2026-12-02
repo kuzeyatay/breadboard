@@ -114,7 +114,7 @@ export default function VideoStudioClient({ source, gardenFile = null, garden, s
         files = await Promise.all(items.map(item => fileFrom(item.url, item.filename, (loaded, total) => {
           if (Date.now() - last < 250) return;
           last = Date.now();
-          setLoadingMedia(`Loading the video into the editor… ${total ? `${Math.floor(loaded / total * 100)}% of ${gigabytes(total)}` : gigabytes(loaded)}`);
+          setLoadingMedia(`Loading the video into the editor. ${total ? `${Math.floor(loaded / total * 100)}% of ${gigabytes(total)}` : gigabytes(loaded)}`);
         })));
       } finally { setLoadingMedia(null); }
     }
@@ -316,7 +316,7 @@ export default function VideoStudioClient({ source, gardenFile = null, garden, s
           </ul>
         )}
       </div>
-      {save.state !== "idle" && <span role="status" className={own.loading}>{save.state === "saving" ? "Saving export…" : <><Check size={13} /> Export saved{spacesFile ? " to Spaces" : " as a new version"}</>}</span>}
+      {save.state !== "idle" && <span role="status" className={own.loading}>{save.state === "saving" ? "Saving export." : <><Check size={13} /> Export saved{spacesFile ? " to Spaces" : " as a new version"}</>}</span>}
     </>}>
       {error ? (
         <p role="alert" className={styles.failure}>

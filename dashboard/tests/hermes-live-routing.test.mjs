@@ -216,20 +216,10 @@ test("terminal preflight permissions create a scoped folder grant and resume the
 
 test("a YOLO turn auto-grants its preflight permissions server-side, so navigating away cannot strand it", () => {
   const turnService = read("dashboard/src/lib/conversations/turn-service.ts");
-  // The auto-grant must run before the blocked branch fails the message...
-  assert.ok(
-    turnService.indexOf("if (prepared.blocked && input.yoloMode === true)") <
-      turnService.indexOf("if (prepared.blocked)"),
-    "the YOLO auto-grant must be attempted before the turn is failed as awaiting_permission",
-  );
-  // ...mirror the client's "once" decision (one-time scope, named operations),
-  assert.match(turnService, /scope: "one_time"/);
-  // ...re-broker with the grants in place rather than mutating the decision,
-  assert.match(turnService, /const regranted = prepareTurn\(/);
-  // ...and leave no standing authority behind: created rows are revoked and
-  // overwritten rows restored once the decision has captured the roots.
-  assert.match(turnService, /revokeFilesystemGrant\(input\.conversation\.user_id, grantId\)/);
-  assert.match(turnService, /widenedGrants/);
+  const prepare = turnService.indexOf("const preflight = prepareChatTurn(");
+  assert.ok(prepare >= 0 && prepare < turnService.indexOf("if (prepared.blocked)"));
+  const shared = read("dashboard/src/lib/hermes/turn-preflight.ts");
+  assert.doesNotMatch(shared, /createFilesystemGrant|revokeFilesystemGrant/);
   assert.match(turnService, /conversation\.permission_auto_granted/);
 });
 
@@ -238,7 +228,7 @@ test("a stranded awaiting-permission turn is rebuilt into a live approval card o
   // The transcript API surfaces the persisted request only for the paused shape.
   assert.match(
     presentation,
-    /presented\.status === "failed" &&[\s\S]*error === "awaiting_permission" &&[\s\S]*pendingPermissions/,
+    /presented\.status === "failed"[\s\S]*error === "awaiting_permission" &&[\s\S]*pendingPermissions/,
   );
   const hook = read(
     "dashboard/src/app/components/hermes/use-agent-session.ts",
@@ -279,7 +269,7 @@ test("YOLO answers a preflight pause without ever mounting the approval card", (
   // reads as a flicker, so the YOLO branch must not reach setPendingPermission.
   assert.match(
     hook,
-    /if \(isYoloModeEnabled\(\)\) \{\s*setAutoApprovedPreflight\(prompt\);/,
+    /if \(isYoloModeEnabled\(\) && !prompt\.preflight\?\.standingApprovalChecked\) \{\s*setAutoApprovedPreflight\(prompt\);/,
   );
   // A failed auto-grant restores a real card. Without the decided-ids guard the
   // auto-approval answers that card again and retries the same doomed request.
@@ -291,9 +281,9 @@ test("terminal planning receives the current conversation's recent user requests
   const turnService = read("dashboard/src/lib/conversations/turn-service.ts");
   assert.match(
     turnService,
-    /const priorRequests = currentConversationMessages[\s\S]*filter\(\(message\) => message\.role === "user"\)[\s\S]*slice\(-8\)[\s\S]*map\(\(message\) => message\.content\)/,
+    /const priorRequests = currentConversationMessages[\s\S]*filter\(\(message\) => message\.role === "user" && !presentConversationMessage\(message\)\.metadata\.chatCoordination\)[\s\S]*slice\(-8\)[\s\S]*map\(\(message\) => message\.content\)/,
   );
-  assert.match(turnService, /prepareTurn\(\{[\s\S]*request: input\.text,[\s\S]*priorRequests,/);
+  assert.match(turnService, /prepareChatTurn\(\{[\s\S]*request: input\.text,[\s\S]*priorRequests,/);
 });
 
 test("Hermes model provider is environment-driven ChatMock", () => {

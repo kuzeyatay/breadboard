@@ -180,7 +180,7 @@ export default function InlineGadget({ artifact }: Props) {
         </span>
         {artifact.status === "failed"
           ? `${artifact.title} could not be built.`
-          : `Building ${artifact.title}…`}
+          : `Building ${artifact.title}.`}
       </div>
     );
   }
@@ -265,7 +265,7 @@ export default function InlineGadget({ artifact }: Props) {
                     onClick={() => void decide(action.id, "approve")}
                     className="neu-button rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink-heading)] disabled:opacity-50"
                   >
-                    {busy === action.id ? "Working…" : "Do it"}
+                    {busy === action.id ? "Working." : "Do it"}
                   </button>
                   <button
                     type="button"

@@ -210,6 +210,24 @@ const spotifyRequestPolicy = spotifyRequestGlobal.spotifyRequestPolicy ??= {
   reads: new Map(),
 };
 
+// Use a recent provider sample only for the same account and visible track.
+// Each read owns its slot, so a response overtaken by a write cannot re-arm it.
+const seekSamples = new Map<number, { account: string; at: number; playback: SpotifyPlaybackState | null }>();
+function spotifyAccountKey(userId: number) {
+  const token = readConnectedAppTokens(userId, SPOTIFY_CONNECTION_SLUG)?.accessToken ?? "";
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+export function recentSpotifySeekPlayback(userId: number, trackUri: string) {
+  const sample = seekSamples.get(userId);
+  const playback = sample?.playback;
+  if (!sample || !playback?.deviceId || playback.track.uri !== trackUri) return null;
+  const age = Date.now() - sample.at;
+  if (age < 0 || age > 10_000 || sample.account !== spotifyAccountKey(userId)) return null;
+  if (playback.isPlaying && playback.positionMs + age + 1_000 >= playback.track.durationMs) return null;
+  return playback;
+}
+
 function spotifyCooldownError(retryAfterMs: number): ApiError {
   const seconds = Math.max(1, Math.ceil(retryAfterMs / 1_000));
   const wait = seconds < 60 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
@@ -247,6 +265,13 @@ export async function spotifyApiRequest(input: {
   const readKey = input.method === "GET" ? `${input.userId}:${input.endpoint}:${JSON.stringify(input.query ?? {})}` : null;
   const pending = readKey ? spotifyRequestPolicy.reads.get(readKey) : null;
   if (pending) return pending;
+  const seekWrite = input.method === "PUT" && input.endpoint === "/v1/me/player/seek";
+  const seekSample = seekWrite ? seekSamples.get(input.userId) : null;
+  const playbackWrite = input.method !== "GET" && resource === "/v1/me/player" && !seekWrite;
+  if (playbackWrite) {
+    seekSamples.delete(input.userId);
+    spotifyRequestPolicy.reads.delete(`${input.userId}:/v1/me/player:{}`);
+  }
   const send = () => embeddedProviderRequest({
     userId: input.userId,
     integration,
@@ -268,7 +293,19 @@ export async function spotifyApiRequest(input: {
       await new Promise(resolve => setTimeout(resolve, 250));
       return send();
     }
+  }).then(value => {
+    if (seekSample?.playback && seekSample === seekSamples.get(input.userId) &&
+      seekSample.playback.deviceId === input.query?.device_id && typeof input.query.position_ms === "number") {
+      // Detach any read that started before the acknowledgement. It may still
+      // resolve for its caller, but cannot overwrite this position or extend its age.
+      seekSamples.set(input.userId, {
+        ...seekSample, playback: { ...seekSample.playback, positionMs: input.query.position_ms },
+      });
+      spotifyRequestPolicy.reads.delete(`${input.userId}:/v1/me/player:{}`);
+    }
+    return value;
   }).catch((error: unknown) => {
+    if (seekWrite && seekSamples.get(input.userId) === seekSample) seekSamples.delete(input.userId);
     if (error instanceof ApiError && error.code === "spotify_rate_limited") {
       const supplied = (error as ApiError & { retryAfterMs?: number }).retryAfterMs;
       const retryAfterMs = typeof supplied === "number" && Number.isFinite(supplied) ? Math.max(1_000, supplied) : 60_000;
@@ -281,6 +318,10 @@ export async function spotifyApiRequest(input: {
     }
     throw error;
   }).finally(() => {
+    if (playbackWrite) {
+      seekSamples.delete(input.userId);
+      spotifyRequestPolicy.reads.delete(`${input.userId}:/v1/me/player:{}`);
+    }
     if (readKey && spotifyRequestPolicy.reads.get(readKey) === request) spotifyRequestPolicy.reads.delete(readKey);
   });
   if (readKey) spotifyRequestPolicy.reads.set(readKey, request);
@@ -467,20 +508,30 @@ function spotifyPlaylistCapabilities(
 export async function spotifyCurrentPlaybackState(
   userId: number,
 ): Promise<SpotifyPlaybackState | null> {
+  const started = Date.now();
+  const account = spotifyAccountKey(userId);
+  const previous = seekSamples.get(userId);
+  const sample = { account, at: previous?.at ?? 0, playback: previous?.account === account ? previous.playback : null };
+  seekSamples.set(userId, sample);
+  if (seekSamples.size > 256) seekSamples.delete(seekSamples.keys().next().value!);
   const playback = objectRecord(
     await spotifyApiRequest({
       userId,
       method: "GET",
       endpoint: "/v1/me/player",
+    }).catch((error: unknown) => {
+      if (seekSamples.get(userId) === sample) seekSamples.delete(userId);
+      throw error;
     }),
   );
   const track = spotifyTrack(playback?.item);
-  if (!playback || !track) return null;
+  if (!playback || !track) { sample.playback = null; return null; }
   const device = objectRecord(playback.device);
   const progressMs = Number(playback.progress_ms);
   const providerDeviceId = typeof device?.id === "string" ? device.id : null;
-  if (playback.is_playing === true) spotifyListeningHistory.record(userId, track);
-  return {
+  if (playback.is_playing === true && seekSamples.get(userId) === sample) spotifyListeningHistory.record(userId, track);
+  sample.at = started;
+  sample.playback = {
     track,
     isPlaying: playback.is_playing === true,
     positionMs: Number.isFinite(progressMs)
@@ -490,6 +541,7 @@ export async function spotifyCurrentPlaybackState(
     deviceId: providerDeviceId,
     deviceName: typeof device?.name === "string" ? device.name.trim() || null : null,
   };
+  return sample.playback;
 }
 
 export async function spotifyPhonePlaybackDevice(

@@ -480,6 +480,7 @@ const publicStages = [
   "working",
   "generating",
   "waiting-external",
+  "waiting-memory",
   "processing",
   "persisting",
   "finalizing",
@@ -623,7 +624,7 @@ const jobEventRules = {
   "job-cancelling": stateEventRule("runtime", "runtime-current", "cancelling"),
   "job-cancelled": stateEventRule("runtime", "runtime-current", "cancelled"),
   "job-succeeded": stateEventRule("runtime", "runtime-attempt", "succeeded"),
-  "job-failed": stateEventRule("runtime", "runtime-attempt", "failed"),
+  "job-failed": stateEventRule("runtime", "runtime-current", "failed"),
   "job-resource-exhausted": {
     origin: "runtime",
     fence: "runtime-current",
@@ -1703,6 +1704,7 @@ requireEqual(
   8,
   "control.maximumDashboardServiceConnections",
 );
+requireEqual(contract.control?.reservedDashboardServiceStatusConnections, 2, "control.reservedDashboardServiceStatusConnections");
 requireEqual(
   contract.control?.minimumLifecycleConnectionReserve,
   8,
@@ -1728,7 +1730,7 @@ requireEqual(
 );
 requireEqual(
   contract.control?.requestPreludeDeadlineMs,
-  2_000,
+  10_000,
   "control.requestPreludeDeadlineMs",
 );
 requireEqual(
@@ -1765,6 +1767,7 @@ requireStrings(
     "lookupJob",
     "cancelJobByIdempotencyKey",
     "submitLearnRecovery",
+    "storageMaintenance",
     "inspectJob",
     "replayJobEvents",
     "cancelJob",
@@ -1815,6 +1818,9 @@ requireEqual(
   "/v1/internal/jobs/learn-recovery",
   "control.submitLearnRecovery.path",
 );
+requireJson(contract.control?.storageMaintenance, {
+  method: "POST", path: "/v1/internal/storage/maintenance", maximumRequestBodyBytes: 2, requestBody: "{}",
+}, "control.storageMaintenance");
 requireEqual(contract.control?.inspectJob?.method, "GET", "control.inspectJob.method");
 requireEqual(
   contract.control?.inspectJob?.pathTemplate,
@@ -2818,8 +2824,8 @@ requirePattern(
 );
 requirePattern(
   nextTransport,
-  /export const RUNTIME_JOB_CONTROL_CONNECTIONS\s*=\s*16;[\s\S]*?export const RUNTIME_SERVICE_CONTROL_CONNECTIONS\s*=\s*8;[\s\S]*?connections:\s*RUNTIME_JOB_CONTROL_CONNECTIONS[\s\S]*?connections:\s*RUNTIME_SERVICE_CONTROL_CONNECTIONS/,
-  "Next control transport does not preserve the bounded split job/service pools",
+  /export const RUNTIME_JOB_CONTROL_CONNECTIONS\s*=\s*16;[\s\S]*?export const RUNTIME_SERVICE_CONTROL_CONNECTIONS\s*=\s*8;[\s\S]*?export const RUNTIME_SERVICE_STATUS_CONNECTIONS\s*=\s*2;[\s\S]*?transport\("service", RUNTIME_SERVICE_STATUS_CONNECTIONS\)[\s\S]*?transport\("service", RUNTIME_SERVICE_CONTROL_CONNECTIONS - RUNTIME_SERVICE_STATUS_CONNECTIONS\)[\s\S]*?transport\("job", RUNTIME_JOB_CONTROL_CONNECTIONS\)/,
+  "Next control transport must reserve service control capacity within the 24-connection job and service budget",
 );
 requirePattern(
   nextTransport,
@@ -2848,12 +2854,17 @@ requirePattern(
 );
 requirePattern(
   rustControl,
-  /fn request_body_limit\(method:\s*&str,\s*path:\s*&str\)\s*->\s*usize\s*\{\s*if method == "POST" && path == "\/v1\/jobs"\s*\{\s*MAX_REQUEST_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/internal\/jobs\/learn-recovery"\s*\{\s*MAX_LEARN_RECOVERY_REQUEST_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/jobs\/lookup"\s*\{\s*MAX_JOB_LOOKUP_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/jobs\/cancel-by-idempotency"\s*\{\s*MAX_JOB_IDEMPOTENCY_CANCELLATION_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/job-inputs"\s*\{\s*MAX_JOB_INPUT_RESERVATION_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/services\/recall\/reconcile"\s*\{\s*MAX_RECALL_RECONCILE_REQUEST_BODY_BYTES\s*\}\s*else if \(method == "POST" && path == "\/v1\/services\/recall\/status"\)\s*\|\| is_lease_mutation_route\(method, path\)\s*\|\| is_lifecycle_retry_route\(method, path\)\s*\|\| is_schedule_gateway_route\(method, path\)\s*\{\s*MAX_SERVICE_LEASE_REQUEST_BODY_BYTES\s*\}\s*else\s*\{\s*0\s*\}\s*\}/,
+  /fn request_body_limit\(method:\s*&str,\s*path:\s*&str\)\s*->\s*usize\s*\{\s*if method == "POST" && path == "\/v1\/internal\/storage\/maintenance"\s*\{\s*(?:\/\/[^\r\n]*\s*)*2\s*\}\s*else if method == "POST" && path == "\/v1\/jobs"\s*\{\s*MAX_REQUEST_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/internal\/jobs\/learn-recovery"\s*\{\s*MAX_LEARN_RECOVERY_REQUEST_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/jobs\/lookup"\s*\{\s*MAX_JOB_LOOKUP_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/jobs\/cancel-by-idempotency"\s*\{\s*MAX_JOB_IDEMPOTENCY_CANCELLATION_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/job-inputs"\s*\{\s*MAX_JOB_INPUT_RESERVATION_BODY_BYTES\s*\}\s*else if method == "POST" && path == "\/v1\/services\/recall\/reconcile"\s*\{\s*MAX_RECALL_RECONCILE_REQUEST_BODY_BYTES\s*\}\s*else if \(method == "POST" && path == "\/v1\/services\/recall\/status"\)\s*\|\| is_lease_mutation_route\(method, path\)\s*\|\| is_lifecycle_retry_route\(method, path\)\s*\|\| is_schedule_gateway_route\(method, path\)\s*\{\s*MAX_SERVICE_LEASE_REQUEST_BODY_BYTES\s*\}\s*else\s*\{\s*0\s*\}\s*\}/,
   "Rust control server must bound every typed JSON mutation and deny bodies on every other route",
 );
 requirePattern(
   rustControl,
-  /const DASHBOARD_CLIENT_POOL_CEILING:\s*usize\s*=\s*24;[\s\S]*?const MIN_CROSS_REALM_DASHBOARD_RESERVE:\s*usize\s*=\s*8;[\s\S]*?const MAX_ACTIVE_DASHBOARD_CONNECTIONS:\s*usize\s*=\s*DASHBOARD_CLIENT_POOL_CEILING\s*\+\s*MIN_CROSS_REALM_DASHBOARD_RESERVE;[\s\S]*?const MIN_LIFECYCLE_CONNECTION_RESERVE:\s*usize\s*=\s*8;[\s\S]*?const MAX_ACTIVE_CONNECTIONS:\s*usize\s*=\s*MAX_ACTIVE_DASHBOARD_CONNECTIONS\s*\+\s*MIN_LIFECYCLE_CONNECTION_RESERVE;[\s\S]*?const REQUEST_PRELUDE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(2\);[\s\S]*?const DEVELOPMENT_REQUEST_PRELUDE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(60\);[\s\S]*?const REQUEST_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(2\);[\s\S]*?const RESPONSE_WRITE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(2\);/,
+  /\("POST",\s*"\/v1\/internal\/storage\/maintenance"\)\s*=>\s*\{\s*if &\*request\.body != b"\{\}"\s*\{[\s\S]*?\b400,\s*"Bad Request"[\s\S]*?\}\s*else\s*\{\s*match job_control\.storage_maintenance\(\)/,
+  "Rust storage maintenance must require the exact empty JSON object before dispatch",
+);
+requirePattern(
+  rustControl,
+  /const DASHBOARD_CLIENT_POOL_CEILING:\s*usize\s*=\s*24;[\s\S]*?const MIN_CROSS_REALM_DASHBOARD_RESERVE:\s*usize\s*=\s*8;[\s\S]*?const MAX_ACTIVE_DASHBOARD_CONNECTIONS:\s*usize\s*=\s*DASHBOARD_CLIENT_POOL_CEILING\s*\+\s*MIN_CROSS_REALM_DASHBOARD_RESERVE;[\s\S]*?const MIN_LIFECYCLE_CONNECTION_RESERVE:\s*usize\s*=\s*8;[\s\S]*?const MAX_ACTIVE_CONNECTIONS:\s*usize\s*=\s*MAX_ACTIVE_DASHBOARD_CONNECTIONS\s*\+\s*MIN_LIFECYCLE_CONNECTION_RESERVE;[\s\S]*?const REQUEST_PRELUDE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(10\);[\s\S]*?const DEVELOPMENT_REQUEST_PRELUDE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(60\);[\s\S]*?const REQUEST_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(2\);[\s\S]*?const RESPONSE_WRITE_DEADLINE:\s*Duration\s*=\s*Duration::from_secs\(2\);/,
   "Rust control server connection and deadline bounds differ from the contract",
 );
 requirePattern(
@@ -2955,7 +2966,7 @@ requirePattern(
   // A fresh acquire derives its pending deadline from the manifest; an
   // override only carries an already-derived deadline through an idle-stop
   // wait or a worker-dependency restart, never extending it.
-  /fn begin_owned_acquire\([\s\S]*?begin_owned_acquire_with_deadline\(authority,\s*owner,\s*reply,\s*None[\s\S]*?fn begin_owned_acquire_with_deadline\([\s\S]*?self\.registry\.service\(&service_id\)[\s\S]*?service_acquire_timeouts\(definition\.readiness\.startup_timeout_ms,\s*definition\.graceful_shutdown_ms\)[\s\S]*?pending_deadline:\s*pending\.then\(\|\|\s*\{\s*pending_deadline_override\.unwrap_or_else\(\|\|\s*\{\s*Instant::now\(\)\s*\.checked_add\(timeouts\.pending\)/,
+  /fn begin_owned_acquire\([\s\S]*?begin_owned_acquire_with_deadline\(authority,\s*owner,\s*reply,\s*None[\s\S]*?fn begin_owned_acquire_with_deadline\([\s\S]*?self\.registry\.service\(&service_id\)[\s\S]*?service_acquire_timeouts\(definition\.readiness\.startup_timeout_ms,\s*definition\.graceful_shutdown_ms\)[\s\S]*?let pending_deadline\s*=\s*pending_deadline_override\.unwrap_or_else\(\|\|\s*\{\s*Instant::now\(\)\s*\.checked_add\(timeouts\.pending\)[\s\S]*?pending_deadline:\s*pending\.then_some\(pending_deadline\)/,
   "Rust controller does not independently enforce the trusted manifest readiness deadline",
 );
 requirePattern(
@@ -3045,8 +3056,13 @@ requirePattern(
 );
 requirePattern(
   rustStore,
-  /const SCHEMA_VERSION:\s*i64\s*=\s*13;[\s\S]*?const SCHEMA_V10:[\s\S]*?CREATE TABLE runtime_job_idempotency_cancellations[\s\S]*?owner_principal TEXT NOT NULL[\s\S]*?user_id INTEGER NOT NULL[\s\S]*?garden_id TEXT NOT NULL[\s\S]*?conversation_id TEXT NOT NULL[\s\S]*?idempotency_key TEXT NOT NULL[\s\S]*?expires_at INTEGER NOT NULL[\s\S]*?CREATE UNIQUE INDEX runtime_job_idempotency_cancellations_scope_idx[\s\S]*?owner_principal, user_id, garden_id, conversation_id, idempotency_key[\s\S]*?PRAGMA user_version = 10[\s\S]*?const SCHEMA_V13_REBUILD_SERVICE_AUTHORITY:[\s\S]*?PRAGMA user_version = 13/,
+  /const SCHEMA_VERSION:\s*i64\s*=\s*15;[\s\S]*?const SCHEMA_V10:[\s\S]*?CREATE TABLE runtime_job_idempotency_cancellations[\s\S]*?owner_principal TEXT NOT NULL[\s\S]*?user_id INTEGER NOT NULL[\s\S]*?garden_id TEXT NOT NULL[\s\S]*?conversation_id TEXT NOT NULL[\s\S]*?idempotency_key TEXT NOT NULL[\s\S]*?expires_at INTEGER NOT NULL[\s\S]*?CREATE UNIQUE INDEX runtime_job_idempotency_cancellations_scope_idx[\s\S]*?owner_principal, user_id, garden_id, conversation_id, idempotency_key[\s\S]*?PRAGMA user_version = 10[\s\S]*?const SCHEMA_V13_REBUILD_SERVICE_AUTHORITY:[\s\S]*?PRAGMA user_version = 13/,
   "Rust durable cancellation tombstone schema is not exact-authority scoped and versioned",
+);
+requirePattern(
+  rustStore,
+  /if version == 13\s*\{\s*validate_schema_v13_shape\(&transaction\)\?;\s*transaction\.execute_batch\(crate::storage_maintenance::SCHEMA\)\?;\s*version = 14;[\s\S]*?if version == 14\s*\{[\s\S]*?validate_storage_schema\(&transaction, 14, false\)\?;\s*transaction\.execute_batch\(crate::storage_maintenance::SCHEMA_V15\)\?;\s*version = 15;/,
+  "Runtime storage migrations must validate the preceding schema before each upgrade",
 );
 requirePattern(
   rustStore,
@@ -3725,8 +3741,8 @@ requireAbsent(
 );
 requirePattern(
   next,
-  // A caller-supplied timeout may only shorten the contract deadline.
-  /export async function acquireServiceLease\([\s\S]*?const contractTimeoutMs = await serviceLeaseControlTimeoutMs\(serviceId,\s*env\)[\s\S]*?Math\.min\(options\.timeoutMs,\s*contractTimeoutMs \?\? CONTROL_TIMEOUT_MS\)[\s\S]*?:\s*contractTimeoutMs \?\? CONTROL_TIMEOUT_MS[\s\S]*?`\/v1\/services\/\$\{serviceId\}\/lease`[\s\S]*?\{ reason \}[\s\S]*?typeof result\.leaseId !== "string"[\s\S]*?result\.serviceId !== serviceId[\s\S]*?targetId:\s*serviceId/,
+  // The caller's remaining wait may only shorten the authenticated contract deadline.
+  /function remainingLeaseWait\([\s\S]*?Math\.min\(maximum, Math\.ceil\(deadline - performance\.now\(\)\)\)[\s\S]*?export async function acquireServiceLease\([\s\S]*?performance\.now\(\) \+ options\.timeoutMs[\s\S]*?serviceLeaseControlTimeoutMs\(serviceId, env, deadline\)[\s\S]*?remainingLeaseWait\(deadline, contractTimeoutMs\)[\s\S]*?`\/v1\/services\/\$\{serviceId\}\/lease`[\s\S]*?\{ reason \}[\s\S]*?!isRuntimeIdentifier\(result\.leaseId\)[\s\S]*?result\.serviceId !== serviceId[\s\S]*?targetId:\s*serviceId/,
   "Next service acquire is not bound to the requested service and opaque lease ID",
 );
 requirePattern(

@@ -194,6 +194,7 @@ app.whenReady().then(async () => {
   // The window's own page is its first tab.
   const initial = await stateIn(base);
   trace("initial " + JSON.stringify(initial));
+  await until(() => visibleViews(window)[0]?.webContents === base, "the initial tab below the title bar");
 
   // "Open in new tab" from the context menu: beside this page, in the background.
   const openedInBackground = await command(base, { type: "open", url: origin + "/garden", background: true });

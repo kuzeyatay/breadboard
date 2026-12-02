@@ -213,7 +213,7 @@ export default function VideoUseSetup() {
             onClick={() => void submit("recheck_speech")}
             className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
           >
-            {busy ? "Checking…" : "Recheck"}
+            {busy ? "Checking." : "Recheck"}
           </button>
           {health?.scriberr.url ? (
             <span className="truncate text-[10px] text-[var(--ink-muted)]">
@@ -246,7 +246,7 @@ export default function VideoUseSetup() {
               className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
             >
               {busy
-                ? "Working…"
+                ? "Working."
                 : health.subtitles.available
                   ? "Rebuild environment"
                   : "Build environment"}

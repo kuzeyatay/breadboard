@@ -24,8 +24,8 @@ export function goalContinuationCurrent(conversationId: number, sourceRunId: str
   if (!conversation || conversation.archived_at) return false;
   const goal = readGoalModeState(conversation.public_id);
   if (!goalCanContinue(goal) || goal?.goal_id !== goalId) return false;
-  const latest = db.prepare(`SELECT r.id, r.status FROM hermes_runs r
-    JOIN hermes_runtime_sessions s ON s.id=r.runtime_session_id
+  const latest = db.prepare(`SELECT r.id, r.status FROM hermes_runtime_sessions s
+    CROSS JOIN hermes_runs r ON r.runtime_session_id=s.id
     WHERE s.conversation_id=?
     AND (r.status='active' OR COALESCE(json_extract(r.dispatch_json, '$.clientMessageId'),'') NOT LIKE 'chat-message:%')
     ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`)
@@ -34,7 +34,7 @@ export function goalContinuationCurrent(conversationId: number, sourceRunId: str
   if (db.prepare(`SELECT 1 FROM conversation_messages pending WHERE pending.conversation_id=? AND ${livePendingReplySql("pending")}
     AND pending.client_message_id<>? LIMIT 1`).get(conversationId, ownClientMessageId)) return false;
   if (db.prepare(`SELECT 1 FROM conversation_messages WHERE conversation_id=?
-    AND json_extract(metadata, '$.externalAgentOutcome')='running' LIMIT 1`).get(conversationId)) return false;
+    AND json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.externalAgentOutcome')='running' LIMIT 1`).get(conversationId)) return false;
   return !db.prepare(`SELECT 1 FROM hermes_steer_requests q
     JOIN hermes_runtime_sessions s ON s.id=q.runtime_session_id
     WHERE s.conversation_id=? AND q.status='pending' LIMIT 1`).get(conversationId);
@@ -88,7 +88,7 @@ async function continueGoal(conversationId: number, sourceRunId?: string): Promi
     superAgent: dispatch.goalMode.superAgent,
     personalize: dispatch.goalMode.personalize,
     adhdMode: dispatch.goalMode.adhdMode,
-    yoloMode: dispatch.goalMode.yoloMode,
+    yoloMode: dispatch.goalMode.yoloMode ?? dispatch.teamApproval,
     internalAgentContinuation: true,
     goalContinuation: { sourceRunId: run.id, goalId: goal.goal_id },
     });

@@ -13,7 +13,11 @@ export class TabSurfaceCache {
     return this.pressure === "normal" ? this.capacity
       : this.pressure === "constrained" ? Math.floor(this.capacity / 4) : 0;
   }
-  get bytes(): number { return [...this.entries.values()].reduce((sum, size) => sum + size, 0); }
+  get bytes(): number {
+    let total = 0;
+    for (const bytes of this.entries.values()) total += bytes;
+    return total;
+  }
   get canPrewarm(): boolean { return this.pressure === "normal"; }
   setPressure(pressure: TabMemoryPressure): void { this.pressure = pressure; }
   forget(id: number): void { this.entries.delete(id); }
@@ -27,7 +31,8 @@ export class TabSurfaceCache {
   /** Active/pending surfaces are necessary display resources, not cache entries. */
   trim(protectedIds: ReadonlySet<number>): number[] {
     const evicted: number[] = [];
-    let bytes = [...this.entries].reduce((sum, [id, size]) => sum + (protectedIds.has(id) ? 0 : size), 0);
+    let bytes = this.bytes;
+    for (const id of protectedIds) bytes -= this.entries.get(id) ?? 0;
     for (const [id, size] of this.entries) {
       if (bytes <= this.budget) break;
       if (protectedIds.has(id)) continue;

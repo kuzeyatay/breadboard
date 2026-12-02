@@ -63,7 +63,7 @@ export async function distillDocument(
     try {
       options.signal?.throwIfAborted();
       if (attempt > 0) {
-        options.onStatus?.(`Reconnecting to ${attachment.name}…`);
+        options.onStatus?.(`Reconnecting to ${attachment.name}.`);
         await retryDelay(options.signal);
       }
       const response = await fetch("/api/document-skills/build", {

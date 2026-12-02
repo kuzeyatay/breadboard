@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 import { skillProductDescription } from "../src/lib/hermes/skill-product-copy.ts";
 
 test("skill discovery shows product copy, preserves originals, and passes unchanged selections", { timeout: 60_000 }, async t => {
@@ -33,7 +34,7 @@ test("skill discovery shows product copy, preserves originals, and passes unchan
     if(req.url.startsWith("/api/")) {
       res.setHeader("Content-Type","application/json");
       let data;
-      if(req.url.startsWith("/api/hermes/commands")) data = { groups: { skills: [command], agents: [], prompts: [], mcp: [] } };
+      if(req.url.startsWith("/api/hermes/commands")) data = commandCatalog({ skills: [command] });
       else if(req.url.startsWith("/api/hermes/agency-agents")) data = {ok:true, agents:[{id:"other",slug:"other",name:"Other",division:"general",services:[]}], divisions:[{id:"general",name:"General"}]};
       else if(req.url.startsWith("/api/hermes/skills/detail")) data = {skill:known, detail:{id:known.upstreamId, hash:"test-reviewed-hash", files:[]}, audits:[]};
       else data = {skills:[known,custom],pagination:{page:0,perPage:50,total:2,hasMore:false}};

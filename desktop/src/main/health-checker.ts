@@ -60,9 +60,9 @@ export type HealthProbeResult = "pass" | "answered" | "timeout" | "unreachable";
 export async function runHealthProbe(spec: HealthCheckSpec): Promise<HealthProbeResult> {
   switch (spec.type) {
     case "http":
-      return httpProbe(spec);
+      return httpProbe(spec).catch(() => "unreachable");
     case "tcp":
-      return (await tcpCheck(spec.host, spec.port, spec.timeoutMs)) ? "pass" : "unreachable";
+      return (await tcpCheck(spec.host, spec.port, spec.timeoutMs).catch(() => false)) ? "pass" : "unreachable";
     case "process":
       // Liveness of the child process is tracked by the supervisor itself.
       return "pass";
@@ -84,7 +84,9 @@ function httpProbe(
     headers["Content-Length"] = String(Buffer.byteLength(body));
   }
   return new Promise((resolve) => {
-    const request = http.request(url, { method, headers, timeout: timeoutMs }, (response) => {
+    const request = http.request(url, { method, headers }, (response) => {
+      response.on("error", () => finish("unreachable"));
+      response.on("aborted", () => finish("unreachable"));
       const status = response.statusCode ?? 0;
       const statusOk = spec.acceptStatuses
         ? spec.acceptStatuses.includes(status)
@@ -92,30 +94,36 @@ function httpProbe(
           ? status > 0
           : status >= 200 && status < 400;
       if (!statusOk) {
-        response.resume();
-        resolve("answered");
+        finish("answered");
         return;
       }
       if (!expectBodyIncludes) {
-        response.resume();
-        resolve("pass");
+        finish("pass");
         return;
       }
       let received = "";
       response.setEncoding("utf8");
       response.on("data", (chunk: string) => {
-        if (received.length < 512 * 1024) received += chunk;
+        const limit = 512 * 1024;
+        const overlap = Math.max(0, received.length - expectBodyIncludes.length + 1);
+        received += chunk.slice(0, limit - received.length);
+        if (received.includes(expectBodyIncludes, overlap)) finish("pass");
+        else if (received.length === limit) finish("answered");
       });
-      response.on("end", () =>
-        resolve(received.includes(expectBodyIncludes) ? "pass" : "answered"),
-      );
-      response.on("error", () => resolve("unreachable"));
+      response.on("end", () => finish("answered"));
     });
-    request.on("timeout", () => {
+    // Socket inactivity timeouts reset on every byte. A service still warming
+    // up can stream a partial reply indefinitely and hold up every dependent.
+    const deadline = setTimeout(() => finish("timeout"), timeoutMs);
+    let settled = false;
+    function finish(result: HealthProbeResult) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(result);
       request.destroy();
-      resolve("timeout");
-    });
-    request.on("error", () => resolve("unreachable"));
+    }
+    request.on("error", () => finish("unreachable"));
     request.end(body);
   });
 }
@@ -143,12 +151,15 @@ export async function waitForHealthy(
     shouldAbort?: () => string | null;
   },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const deadline = Date.now() + options.startupTimeoutMs;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + options.startupTimeoutMs;
+  while (performance.now() < deadline) {
     const abortReason = options.shouldAbort?.() ?? null;
     if (abortReason !== null) return { ok: false, reason: abortReason };
-    if (await runHealthCheck(spec)) return { ok: true };
-    await delay(options.intervalMs);
+    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+    const probe = spec.type === "process" ? spec : { ...spec, timeoutMs: Math.min(spec.timeoutMs, remaining) };
+    if (await runHealthCheck(probe)) return { ok: true };
+    const pause = Math.min(options.intervalMs, deadline - performance.now());
+    if (pause > 0) await delay(pause);
   }
   return { ok: false, reason: `health check timed out after ${options.startupTimeoutMs}ms` };
 }

@@ -20,7 +20,7 @@ const ModelViewer = dynamic(() => import("@/app/components/cad/model-viewer"), {
   ssr: false,
   loading: () => (
     <p className="flex h-full items-center justify-center text-sm text-[var(--ink-muted)]">
-      Loading the 3D viewer…
+      Loading the 3D viewer.
     </p>
   ),
 });
@@ -407,7 +407,7 @@ export default function UploadsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error ? <p className="px-3 py-4 text-xs text-[#9a4438]">{error}</p> : null}
         {loading ? (
-          <p className="px-3 py-8 text-center text-xs text-[var(--ink-muted)]">Loading uploads…</p>
+          <p className="px-3 py-8 text-center text-xs text-[var(--ink-muted)]">Loading uploads.</p>
         ) : visible.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <p className="text-sm font-medium text-[var(--ink-heading)]">

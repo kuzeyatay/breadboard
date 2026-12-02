@@ -73,7 +73,7 @@ export default function TerminalWorkspaceMenu({
             </ContextMenu.RadioItem>
             <ContextMenu.Separator className={CONTEXT_MENU_SEPARATOR_CLASS} />
             {loading ? (
-              <ContextMenu.Item disabled className={CONTEXT_MENU_ITEM_CLASS}>Loading workspaces…</ContextMenu.Item>
+              <ContextMenu.Item disabled className={CONTEXT_MENU_ITEM_CLASS}>Loading workspaces.</ContextMenu.Item>
             ) : error ? (
               <ContextMenu.Item className={CONTEXT_MENU_ITEM_CLASS} onSelect={(event) => {
                 event.preventDefault();

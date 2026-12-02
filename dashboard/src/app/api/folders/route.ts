@@ -72,7 +72,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   try {
     if (params.get('render') === '1') {
       const { readGardenFolderPage } = await import('@/lib/garden-folder-reader');
-      return json({ success: true, reader: await readGardenFolderPage(context.clusterSlug, params.get('folder') ?? '') }, {
+      return json({ success: true, reader: await readGardenFolderPage(context.clusterSlug, params.get('folder') ?? '', request.signal) }, {
         headers: { 'Cache-Control': 'no-store' },
       });
     }

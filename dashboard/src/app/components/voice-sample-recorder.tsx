@@ -269,7 +269,7 @@ export default function VoiceSampleRecorder({ passage, onRecorded, disabled = fa
           disabled={disabled || busy}
           aria-pressed={recording}
         >
-          {state === "requesting" ? "Opening microphone…" : state === "preparing" ? "Preparing audio…" : recording ? "Stop recording" : take ? "Record again" : "Start recording"}
+          {state === "requesting" ? "Opening microphone." : state === "preparing" ? "Preparing audio." : recording ? "Stop recording" : take ? "Record again" : "Start recording"}
         </button>
 
         {recording ? (

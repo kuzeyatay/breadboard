@@ -1343,8 +1343,10 @@ for (const relative of [
 const learnScriptsTarget = path.join(dashboardTarget, "dashboard", "scripts");
 fs.mkdirSync(learnScriptsTarget, { recursive: true });
 for (const entry of [
+  "brain-graph-read-worker.mjs",
   "learn-worker.mjs",
   "learn-worker-import-hook.mjs",
+  "source-repair-release.mjs",
   "windows-breakaway-process.mjs",
 ]) {
   fs.copyFileSync(

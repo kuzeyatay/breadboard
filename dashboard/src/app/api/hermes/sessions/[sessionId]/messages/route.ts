@@ -106,7 +106,7 @@ export async function POST(
       personalize: body.personalize !== false,
       // Hermes keeps YOLO on the live session, but the browser setting remains
       // authoritative. Every message therefore reasserts the current value.
-      yoloMode: body.yoloMode === true,
+      yoloMode: typeof body.yoloMode === "boolean" ? body.yoloMode : undefined,
       currentLocation:
         parseCurrentLocationPayload(body.currentLocation) ?? undefined,
       browserAccess: surface !== "quartz_ai" ? parseBrowserTerminalAccess(body.browserAccess) : undefined,

@@ -88,7 +88,7 @@ export default function PersonProfileDialog({
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : "Loading…"}
+                  : "Loading."}
             </p>
           </div>
           <button
@@ -129,7 +129,7 @@ export default function PersonProfileDialog({
           <section className="mt-4">
             <h3 className="mb-2 text-sm font-semibold text-white">Shared gardens</h3>
             {profile === null ? (
-              <p className="text-xs text-gray-600">Loading…</p>
+              <p className="text-xs text-gray-600">Loading.</p>
             ) : profile.gardens.length === 0 ? (
               <p className="text-xs text-gray-600">
                 {profile.username} has not shared any garden you can open.

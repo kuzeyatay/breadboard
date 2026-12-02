@@ -35,7 +35,7 @@ test("new garden only shows a pending state after its own form is submitted", ()
   );
   assert.match(
     createDialog,
-    /\{isCreatingGarden \? "Creating\.\.\." : "Create"\}/,
+    /\{isCreatingGarden \? "Creating\." : "Create"\}/,
   );
   assert.doesNotMatch(createDialog, /\bisPending\b/);
 });

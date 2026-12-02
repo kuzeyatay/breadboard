@@ -18,6 +18,8 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 #[cfg(test)]
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
@@ -1161,6 +1163,27 @@ impl fmt::Debug for TrustedProcessLaunch {
     }
 }
 
+#[cfg(windows)]
+fn worker_console_flags(
+    source: breadboard_runtime_protocol::TrustedWorkerEnvironmentSource,
+    start: &PreparedWorkerStart,
+) -> Result<u32, PathError> {
+    use breadboard_runtime_protocol::TrustedWorkerEnvironmentSource::Terminal;
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+
+    if source != Terminal {
+        return Ok(0);
+    }
+    // The worker inherits the supervisor's console. Select it before either
+    // process starts, retaining the control and output pipes in both modes.
+    let request = start.request_payload()?;
+    Ok(if request.get("headless") == Some(&Value::Bool(false)) {
+        CREATE_NEW_CONSOLE
+    } else {
+        CREATE_NO_WINDOW
+    })
+}
+
 impl TrustedProcessLaunch {
     fn revalidate_pins(&self) -> Result<(), ProcessOwnerError> {
         self.environment.validate_purpose(&self.purpose)?;
@@ -2177,6 +2200,20 @@ impl RunningProcessOwner {
                 }
             };
         let mut command = Command::new(launch.supervisor.absolute());
+        if let (TrustedProcessEnvironment::Worker(env), TrustedProcessTarget::Worker(start)) =
+            (&launch.environment, &launch.target)
+        {
+            let flags = match worker_console_flags(env.source(), start) {
+                Ok(flags) => flags,
+                Err(error) => {
+                    return ProcessSpawnAttempt::NotCreated {
+                        launch: Box::new(launch),
+                        error: ProcessOwnerError::Path(error),
+                    };
+                }
+            };
+            command.creation_flags(flags);
+        }
         command
             .env_clear()
             .envs(
@@ -4807,6 +4844,38 @@ mod tests {
             "hermes"
         );
         assert!(!format!("{worker:?}").contains('='));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn terminal_window_mode_is_scoped_to_the_worker_and_its_pinned_request() {
+        use breadboard_runtime_protocol::TrustedWorkerEnvironmentSource::{Minimal, Terminal};
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for name in ["data", "app", "runtime"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        let paths =
+            RuntimePaths::new(root.join("data"), root.join("app"), root.join("runtime")).unwrap();
+        for (job_id, request, flags) in [
+            ("legacy", r#"{}"#, CREATE_NO_WINDOW),
+            ("hidden", r#"{"headless":true}"#, CREATE_NO_WINDOW),
+            ("visible", r#"{"headless":false}"#, CREATE_NEW_CONSOLE),
+        ] {
+            drop(paths.stage_job_input(job_id, request.as_bytes()).unwrap());
+            let identity = WorkerIdentity {
+                job_id: job_id.into(),
+                attempt: 1,
+                worker_instance_id: "worker_1".into(),
+            };
+            let start = paths
+                .prepare_worker_start(&identity, &WorkerExecutionScope::unscoped(), &[])
+                .unwrap();
+            assert_eq!(worker_console_flags(Terminal, &start).unwrap(), flags);
+            assert_eq!(worker_console_flags(Minimal, &start).unwrap(), 0);
+        }
     }
 
     #[cfg(windows)]

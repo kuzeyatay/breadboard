@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import { createHash } from "node:crypto";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-terminal-rules-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
@@ -62,8 +63,13 @@ test("a saved rule allows matching commands only, for its own user", () => {
   assert.equal(commandMatchesPrefix("winget", ["winget", "install"]), false);
 });
 
-test("the pending command is taken once", () => {
+test("parallel commands match only their own responded card", () => {
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const request = command => "1".repeat(32) + ":" + hash("plugin_rule:breadboard-terminal:" + hash(command));
   rules.rememberPendingTerminalCommand(77, "winget install x");
-  assert.equal(rules.takePendingTerminalCommand(77), "winget install x");
-  assert.equal(rules.takePendingTerminalCommand(77), null);
+  rules.rememberPendingTerminalCommand(77, "npm run dev");
+  assert.equal(rules.takePendingTerminalCommand(78, request("npm run dev")), null);
+  assert.equal(rules.takePendingTerminalCommand(77, request("winget install x")), "winget install x");
+  assert.equal(rules.takePendingTerminalCommand(77, request("winget install x")), null);
+  assert.equal(rules.takePendingTerminalCommand(77, request("npm run dev")), "npm run dev");
 });

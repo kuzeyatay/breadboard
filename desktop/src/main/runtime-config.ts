@@ -342,10 +342,20 @@ export function atomicWriteFile(filePath: string, contents: string): void {
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(
     dir,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
+    `.${path.basename(filePath)}.${crypto.randomUUID()}.tmp`,
   );
-  fs.writeFileSync(tmp, contents, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, contents, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, filePath);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 export function loadOrCreatePersistentConfig(

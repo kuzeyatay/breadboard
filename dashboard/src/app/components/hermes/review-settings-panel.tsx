@@ -39,7 +39,7 @@ export default function ReviewSettingsPanel({ gardenSlug, onClose }: Props) {
       ) : null}
 
       {review.loading && !review.data ? (
-        <p className="py-8 text-center text-xs text-gray-500">Loading…</p>
+        <p className="py-8 text-center text-xs text-gray-500">Loading.</p>
       ) : review.data ? (
         <ReviewSettingsFields review={review} data={review.data} />
       ) : null}

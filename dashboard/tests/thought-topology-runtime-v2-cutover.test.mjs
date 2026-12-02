@@ -92,11 +92,12 @@ test("heavy scan, embedding, model, and atomic commit live only in worker source
   assert.match(builder, /commitThoughtTopology/);
 });
 
-test("Runtime manifest binds the topology worker to ChatMock only", () => {
+test("Runtime manifest permits four topology workers and binds them to ChatMock only", () => {
   const manifest = JSON.parse(fs.readFileSync(new URL("../../desktop/runtime-v2/manifests/workers.json", import.meta.url), "utf8"));
   const entry = manifest.workers.find((candidate) => candidate.kind === "thought-topology-node");
   assert.deepEqual(entry.jobTypes, ["thought-topology"]);
   assert.equal(entry.resourceClass, "document-processing");
+  assert.equal(entry.maximumConcurrency, 4);
   assert.deepEqual(entry.serviceDependencies.map((dependency) => dependency.serviceId).sort(), ["chatmock"]);
 });
 

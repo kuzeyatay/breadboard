@@ -213,7 +213,7 @@ export default function ParametricCadArtifact({
     }
 
     setSaving(true);
-    setSaveMessage("Rebuilding and re-validating…");
+    setSaveMessage("Rebuilding and re-validating.");
     const requestSignature = JSON.stringify([design.projectId, design.revision, changed]);
     const requestId =
       parameterRequestIds.current.get(requestSignature) ?? crypto.randomUUID();
@@ -648,7 +648,7 @@ export default function ParametricCadArtifact({
               disabled={saving || !conversationId}
               onClick={() => void submitParameters()}
             >
-              {saving ? "Rebuilding…" : "Rebuild with these values"}
+              {saving ? "Rebuilding." : "Rebuild with these values"}
             </button>
             {saveMessage ? (
               <span className="text-xs text-[var(--ink-muted)]">{saveMessage}</span>

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const { pathToFileURL } = require("node:url");
-const { app, ipcMain, session } = require("electron");
+const { app, ipcMain, session, webContents } = require("electron");
 // Drive memory transitions explicitly so this fixture is independent of other
 // applications on the developer machine. The production observer is unchanged.
 require("../../dist-tests/src/main/tab-memory-pressure.js").observeTabMemoryPressure = () => () => {};
@@ -103,9 +103,23 @@ app.whenReady().then(async () => {
 
   // With all new responses blocked, opening must still work in this same turn.
   hold = true;
+  const outgoingId = host.presentedId;
+  const frameReady = manager.tabs.frameReady;
+  let releaseFrame;
+  const frameGate = new Promise(resolve => { releaseFrame = resolve; });
+  manager.tabs.frameReady = async function (tab, signal) {
+    if (tab === first) await frameGate;
+    return frameReady.call(this, tab, signal);
+  };
   const started = performance.now();
-  assert.equal(manager.tabs.handleCommand(manager.page(window), { type: "new" }), true);
+  await host.shell.contents.mainFrame.executeJavaScript(`document.querySelector('button[aria-label="New tab"]').click()`);
+  await until(() => host.activeId === first.id, "plus selected the prepared Terminal");
   assert.equal(host.activeId, first.id);
+  assert.equal(host.presentedId, outgoingId);
+  assert.equal(host.pendingAtFront, false, "the previous page covers the window until Terminal repaints");
+  assert.ok(first.view.getBounds().x >= window.getContentSize()[0] - 1);
+  manager.tabs.frameReady = frameReady;
+  releaseFrame();
   // A detached view may have lost its frame, so it proves one offscreen first;
   // that is two animation frames, never a network wait: every request is held here.
   await until(() => host.pending === null, "prepared page revealed with the network held");
@@ -124,18 +138,24 @@ app.whenReady().then(async () => {
   // away from the person running the tests.
   const isFocused = window.isFocused;
   const focus = first.contents.focus;
+  const getFocused = webContents.getFocusedWebContents;
   let returnedFocus = 0;
   window.isFocused = () => true;
   first.contents.focus = () => { returnedFocus++; };
   try {
+    first.contents.emit("focus");
+    webContents.getFocusedWebContents = () => second.contents;
     second.contents.emit("focus");
+    await new Promise(setImmediate);
     assert.equal(returnedFocus, 1, "the hidden spare returns keyboard focus to the active chat");
     window.isFocused = () => false;
     second.contents.emit("focus");
+    await new Promise(setImmediate);
     assert.equal(returnedFocus, 1, "background preparation cannot activate an unfocused window");
   } finally {
     window.isFocused = isFocused;
     first.contents.focus = focus;
+    webContents.getFocusedWebContents = getFocused;
   }
   manager.tabs.handleCommand(first.contents, { type: "new" });
   assert.equal(host.activeId, second.id);

@@ -176,7 +176,7 @@ export default function SettingsGuardrails() {
   }, [tryText, patternsDraft]);
 
   if (settings === null) {
-    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking…</p>;
+    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking.</p>;
   }
 
   const patternsValue = patternsDraft ?? formatPatterns(settings.customPatterns);
@@ -231,7 +231,7 @@ export default function SettingsGuardrails() {
             disabled={busy !== null || patternsDraft === null}
             className="neu-button rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs disabled:opacity-60"
           >
-            {busy === "patterns" ? "Saving…" : "Save patterns"}
+            {busy === "patterns" ? "Saving." : "Save patterns"}
           </button>
         </div>
       </div>
@@ -243,7 +243,7 @@ export default function SettingsGuardrails() {
           onChange={(event) => setTryText(event.target.value)}
           rows={3}
           className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--line-strong)]"
-          placeholder="Paste a message to see what would be masked…"
+          placeholder="Paste a message to see what would be masked."
         />
         <div className="flex justify-end">
           <button
@@ -252,7 +252,7 @@ export default function SettingsGuardrails() {
             disabled={tryBusy || !tryText.trim()}
             className="neu-button-accent rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-60"
           >
-            {tryBusy ? "Checking…" : "Preview mask"}
+            {tryBusy ? "Checking." : "Preview mask"}
           </button>
         </div>
         {tryError ? <p className="text-xs text-[var(--danger)]">{tryError}</p> : null}

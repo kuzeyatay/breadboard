@@ -109,7 +109,7 @@ export default function DeerFlowSetup() {
     setNotice(
       action.id === "install"
         ? "Building the environment. This takes several minutes — you can close this panel."
-        : `${action.label}…`,
+        : `${action.label}.`,
     );
     setDetail("");
     try {
@@ -196,7 +196,7 @@ export default function DeerFlowSetup() {
                 title={action.unlocks}
                 className="neu-button rounded-xl px-3 py-2 text-xs text-[var(--ink-heading)] disabled:opacity-50"
               >
-                {running === action.id ? "Working…" : done ? `${action.label} ✓` : action.label}
+                {running === action.id ? "Working." : done ? `${action.label} ✓` : action.label}
               </button>
             );
           })}

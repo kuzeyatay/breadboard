@@ -1,5 +1,7 @@
 export type PermissionDecision = "once" | "always" | "reject";
 
+export class ClarificationExpiredError extends Error {}
+
 export interface ClarificationAnswerResult {
   courseCorrectionTargetClientMessageId?: string;
   courseCorrectionOffset?: number;
@@ -34,6 +36,7 @@ export async function submitClarificationAnswer(
     persisted?: unknown;
   };
   if (!response.ok) {
+    if (response.status === 410) throw new ClarificationExpiredError(body.error ?? "The question has expired.");
     throw new Error(body.error ?? "The runtime rejected the answer.");
   }
   return {
@@ -53,6 +56,7 @@ export async function submitPermissionDecision(
   requestId: string,
   sessionId: string | number,
   decision: PermissionDecision,
+  automatic = false,
 ): Promise<void> {
   let response: Response;
   try {
@@ -61,13 +65,14 @@ export async function submitPermissionDecision(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, decision }),
+        body: JSON.stringify({ sessionId, decision, ...(automatic ? { automatic: true } : {}) }),
       },
     );
   } catch {
     throw new Error("Could not send your permission choice. Try again.");
   }
 
+  if (response.status === 410) return; // A closed request can be dismissed on every client.
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as {
       error?: string;

@@ -33,11 +33,13 @@ const graphAuth = read("src/lib/profile/brain-graph-auth.ts");
 const gardenSource = read("src/lib/profile/brain-graph-sources/gardens.ts");
 const crossGardenSource = read("src/lib/profile/brain-graph-cross-garden.ts");
 const overviewRoute = read("src/app/api/profile/brain-graph/route.ts");
+const graphWorker = read("scripts/brain-graph-read-worker.mjs");
+const graphFetch = read("src/lib/profile/fetch-brain-graph.ts");
 
 const publicProfile = read("src/app/profile/[username]/page.tsx");
 
 test("Knowledge has its own page and Terminal shortcut; Settings has no switcher", () => {
-  assert.match(knowledgePage, /<BrainMapPanel initialScope=\{initialScope\} \/>/);
+  assert.match(knowledgePage, /<BrainMapPanel initialScope=\{initialScope\} userId=\{userId\} \/>/);
   assert.match(knowledgePage, />Knowledge<\/h1>/);
   assert.match(knowledgePage, /callbackUrl=\/knowledge/);
   assert.match(profilePage, /rawTab === "knowledge" \|\| rawTab === "brain"/);
@@ -58,9 +60,11 @@ test("Knowledge has its own page and Terminal shortcut; Settings has no switcher
   assert.doesNotMatch(profileClient, /OrganizationPanel/);
   assert.match(
     brainClient,
-    /dynamic\(\(\) => import\("\.\/brain-map-canvas\.tsx"\)/,
+    /void import\("\.\/brain-map-canvas\.tsx"\)\.then/,
   );
   assert.match(brainCanvas, />Thought Topology</);
+  assert.match(read("src/app/profile/brain-map-skeleton.tsx"), />\s*Updating Thought Topology\.\s*<\/p>/);
+  assert.match(brainCanvas, />Updating Thought Topology\.<\/p>/);
   assert.match(brainCanvas, /Private Thought Topology/);
   assert.match(
     knowledgePage,
@@ -71,7 +75,8 @@ test("Knowledge has its own page and Terminal shortcut; Settings has no switcher
 });
 
 test("Thought Topology fetches start only inside the mounted tab and stale work is aborted", () => {
-  assert.match(brainClient, /fetch\(`\/api\/profile\/brain-graph\?/);
+  assert.match(brainClient, /fetchBrainGraph\(scopeQuery\(nextScope\), controller\.signal\)/);
+  assert.match(graphFetch, /`\/api\/profile\/brain-graph\?/);
   assert.match(brainClient, /fetchRef\.current\?\.abort\(\)/);
   assert.doesNotMatch(brainClient, /"mode"/, "the map is never cut off, so there is one mode");
   assert.match(brainClient, /setRendererFailed\(false\)/);
@@ -99,8 +104,8 @@ test("the profile graph reads Thought Topology artifacts rather than the retired
 
 test("Knowledge derives and refreshes semantic links across Garden boundaries", () => {
   assert.match(gardenSource, /readThoughtTopologyCache/);
-  assert.match(gardenSource, /buildCrossGardenEdges/);
-  assert.match(crossGardenSource, /left\.gardenSlug === right\.gardenSlug/);
+  assert.match(gardenSource, /runCooperatively\(crossGardenEdgeSteps\(/);
+  assert.match(crossGardenSource, /let b = a \+ 1; b < groups\.length/);
   assert.match(crossGardenSource, /embeddingCentering/);
   assert.match(crossGardenSource, /MAX_LINKS_PER_NODE = 2/);
   assert.match(crossGardenSource, /semanticRelation: "cross-garden-related"/);
@@ -112,9 +117,11 @@ test("Knowledge derives and refreshes semantic links across Garden boundaries", 
 test("authenticated APIs fail closed and forbid public caching", () => {
   for (const route of [overviewRoute]) {
     assert.match(route, /requireUserId\(\)/);
-    assert.match(route, /buildBrainGraphAccessContext\(userId\)/);
+    assert.match(route, /readGraph\(\{ userId,/);
+    assert.match(graphWorker, /buildBrainGraphAccessContext\(userId\)/);
+    assert.match(graphWorker, /parseBrainScope\(new URLSearchParams\(query\), context\)/);
     assert.match(route, /Cache-Control": "private, no-store/);
-    assert.match(route, /Vary: "Cookie"/);
+    assert.match(route, /Vary: "Cookie, Accept-Encoding"/);
     assert.doesNotMatch(route, /searchParams\.get\(["']user(?:Id)?["']\)/);
   }
 
@@ -250,7 +257,7 @@ test("Knowledge shows every page, topic chips, a path finder, and a keyboard pag
   assert.match(brainCanvas, /var\(--topology-topic-\$\{topic\.index\}\)/);
   assert.match(brainCanvas, /shortestTopologyPath\(projection\.payload\.edges/);
   assert.match(brainCanvas, />Find path</);
-  assert.match(brainCanvas, /Browse all \{pages\.length\} pages as a list/);
+  assert.match(brainCanvas, /Browse all \{pageCount\} pages as a list/);
   assert.match(globals, /vendor\/quartz-thought-topology\/viewer\.css/);
   assert.match(read("src/vendor/quartz-thought-topology/viewer.css"), /--topology-topic-7:/);
 });

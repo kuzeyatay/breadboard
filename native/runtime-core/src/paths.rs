@@ -358,6 +358,14 @@ impl fmt::Debug for PreparedWorkerStart {
 }
 
 impl PreparedWorkerStart {
+    #[cfg(windows)]
+    pub(crate) fn request_payload(&self) -> Result<serde_json::Value, PathError> {
+        let bytes = self
+            .input_manifest
+            .read_bounded_revalidated(MAX_REQUEST_BODY_BYTES)?;
+        serde_json::from_slice(&bytes).map_err(|_| PathError::InvalidJobInput)
+    }
+
     pub(crate) fn manifest(&self) -> &WorkerStartManifest {
         &self.manifest
     }

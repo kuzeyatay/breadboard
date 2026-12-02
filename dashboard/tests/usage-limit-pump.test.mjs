@@ -26,10 +26,11 @@ process.env.BREADBOARD_DATA_DIR = directory;
 process.env.BREADBOARD_GOAL_HOME = path.join(directory, 'goals');
 const {default: db} = await import('../src/lib/db.ts');
 const {createConversation, reserveConversationTurn} = await import('../src/lib/conversations/store.ts');
-const {createRuntimeSession, setHermesSessionId} = await import('../src/lib/hermes/runtime-store.ts');
+const {createRuntimeSession, getRuntimeSessionById, setHermesSessionId} = await import('../src/lib/hermes/runtime-store.ts');
 const {beginRuntimeRun, getRuntimeRun, parseRuntimeRunDispatch} = await import('../src/lib/hermes/run-store.ts');
 const {currentRuntimeIdentity} = await import('../src/lib/hermes/session-service.ts');
-const {waitForSessionEventPump} = await import('../src/lib/hermes/event-stream.ts');
+const {buildSessionEventStream, waitForSessionEventPump} = await import('../src/lib/hermes/event-stream.ts');
+const {PRE_DISPATCH_STREAM_TIMEOUT_MS} = await import('../src/lib/hermes/stream-supervisor.ts');
 const {HermesRuntimeAdapter} = await import('../src/lib/agent-runtime/adapters/hermes.ts');
 const {cancelTaskRecovery, taskRecoveryCurrent} = await import('../src/lib/hermes/task-recovery.ts');
 const {activateGoalMode, readGoalModeState} = await import('../src/lib/goal-mode.ts');
@@ -50,12 +51,16 @@ HermesRuntimeAdapter.prototype.streamSession = async function* (_input, _signal,
   for (const event of script) yield structuredClone(event);
 };
 
-function turn(dispatchExtra, model = 'groq/llama-4') {
+function newSession() {
   const conversation = createConversation({userId:1, surface:'dashboard_terminal'});
   const row = createRuntimeSession({conversationId:conversation.id, surface:conversation.surface, userId:1,
     chatSessionId:null, agentName:'breadboard-assistant', clusterId:null, gardenId:null, pageSlug:null,
     workspaceKey:conversation.public_id, activeDirectory:directory, filesystemMode:'restricted'});
   setHermesSessionId(row.id, `external-${row.id}`);
+  return { conversation, row };
+}
+function turn(dispatchExtra, model = 'groq/llama-4') {
+  const {conversation, row} = newSession();
   const clientMessageId = `request-${conversation.id}`;
   const request = 'Summarise the attached minutes';
   reserveConversationTurn({conversation, clientMessageId, surface:conversation.surface, content:request});
@@ -131,4 +136,66 @@ test('an ordinary failure is left exactly as it was', async () => {
   const state = parseRuntimeRunDispatch(getRuntimeRun(s.run.id)).taskRecovery;
   assert.equal(state.checkpoint?.usageLimit, undefined);
   cancelTaskRecovery(s.conversation.id);
+});
+
+test('a session read failure on the supervisor timer fails only the affected chat', { timeout: 7_000 }, async t => {
+  const s = turn(() => ({}));
+  const session = currentRuntimeIdentity(s.row.id);
+  let listening = false;
+  let injected = false;
+  let aborted = false;
+  const prepare = db.prepare;
+  t.mock.method(db, 'prepare', function (sql, ...args) {
+    if (listening && !injected && sql === 'SELECT * FROM hermes_runtime_sessions WHERE id = ?') {
+      injected = true;
+      throw new Error('injected session read failure');
+    }
+    return prepare.call(this, sql, ...args);
+  });
+  t.mock.method(HermesRuntimeAdapter.prototype, 'streamSession', async function* (_input, signal, onConnected) {
+    onConnected?.();
+    listening = true;
+    await new Promise(resolve => {
+      const deadline = setTimeout(resolve, 3_000);
+      signal.addEventListener('abort', () => { aborted = true; clearTimeout(deadline); resolve(); }, { once: true });
+    });
+  });
+  await waitForSessionEventPump(session);
+  assert.ok(injected);
+  assert.ok(aborted);
+  assert.equal(assistant(s).status, 'failed');
+  assert.match(JSON.parse(assistant(s).metadata).error, /session state/i);
+  assert.equal(getRuntimeRun(s.run.id).status, 'error');
+});
+
+test('a failed pre-dispatch deadline closes its viewer without marking a run failed', { timeout: 5_000 }, async t => {
+  const {row, conversation} = newSession();
+  const session = currentRuntimeIdentity(row.id);
+  const initialStatus = getRuntimeSessionById(row.id).status;
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) =>
+    schedule(callback, ms === PRE_DISPATCH_STREAM_TIMEOUT_MS ? 10 : ms, ...args));
+  let listening = false;
+  let injected = false;
+  const prepare = db.prepare;
+  t.mock.method(db, 'prepare', function (sql, ...args) {
+    if (listening && !injected && sql.includes('FROM hermes_runs')) {
+      injected = true;
+      throw new Error('injected pre-dispatch read failure');
+    }
+    return prepare.call(this, sql, ...args);
+  });
+  t.mock.method(HermesRuntimeAdapter.prototype, 'streamSession', async function* (_input, signal, onConnected) {
+    onConnected?.();
+    listening = true;
+    await new Promise(resolve => {
+      const deadline = schedule(resolve, 2_000);
+      signal.addEventListener('abort', () => { clearTimeout(deadline); resolve(); }, { once: true });
+    });
+  });
+  const response = buildSessionEventStream(session, new AbortController().signal);
+  assert.match(await response.text(), /session state/i);
+  assert.ok(injected);
+  assert.equal(getRuntimeSessionById(row.id).status, initialStatus);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM conversation_messages WHERE conversation_id=?').get(conversation.id).n, 0);
 });

@@ -127,7 +127,8 @@ async function buildBrainGraphUncached(
     crossActivity.delete(key); crossActivity.set(key, next);
     if (crossActivity.size > 24) crossActivity.delete(crossActivity.keys().next().value!);
   }
-  const revision = brainGraphRevision(scope, normalized.nodes, normalized.edges);
+  const details = { warnings, scopeOptions: brainScopeOptions(context), capabilities: capabilities(context) };
+  const revision = brainGraphRevision(scope, normalized.nodes, normalized.edges, details);
   const buildMs = Math.round((performance.now() - started) * 10) / 10;
   const diagnostics = {
     buildMs,
@@ -146,9 +147,7 @@ async function buildBrainGraphUncached(
     nodes: normalized.nodes,
     edges: normalized.edges,
     counts: normalized.counts,
-    warnings,
-    scopeOptions: brainScopeOptions(context),
-    capabilities: capabilities(context),
+    ...details,
     diagnostics,
   };
 }

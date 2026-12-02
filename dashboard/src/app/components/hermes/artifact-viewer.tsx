@@ -123,7 +123,7 @@ const MarkdownArtifactEditor = dynamic(
   {
     ssr: false,
     loading: () => (
-      <ArtifactPreviewLoading label="Opening Markdown editor…" />
+      <ArtifactPreviewLoading label="Opening Markdown editor." />
     ),
   },
 );
@@ -1233,7 +1233,7 @@ export default function ArtifactViewer({
           </div>
         );
       }
-      if (artifact.status !== "ready") return <ArtifactPreviewLoading label="Generating preview…" />;
+      if (artifact.status !== "ready") return <ArtifactPreviewLoading label="Generating preview." />;
       return (
         <div ref={previewTextReveal} className="flex h-full min-h-40 items-center justify-center text-sm text-[var(--ink-muted)]">
           No inline preview is available for this format. Use Download to open it.
@@ -1529,7 +1529,7 @@ export default function ArtifactViewer({
               title={activeGardenSave?.status === "added" ? "Saved in the artifacts folder" : undefined}
             >
               {activeGardenSave?.status === "adding"
-                ? "Adding…"
+                ? "Adding."
                 : activeGardenSave?.status === "added"
                   ? "Added to garden"
                   : "Add to garden"}

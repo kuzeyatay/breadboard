@@ -18,7 +18,7 @@ import { botHandle } from "@/lib/bots/mentions";
 
 import { requestJson } from "../lib/message-state";
 
-import type { BuzzMember, BuzzPersona, BuzzRespondTo } from "../types";
+import type { BuzzMember, BuzzPersona, BuzzRespondTo, RoomDetail } from "../types";
 
 
 
@@ -36,7 +36,7 @@ const RESPONSES: Array<{ value: BuzzRespondTo; label: string; title: string }> =
 
 
 
-export function MembersPanel({ members, personas, roomPublicId, rosterReady, selfMemberId, canManage = false, onClose, onAddPersona, onAddPerson, onRemove, onRespondToChange }: {
+export function MembersPanel({ members, personas, roomPublicId, rosterReady, selfMemberId, organizationRoles, canManage = false, onClose, onAddPersona, onAddPerson, onRemove, onPromote, onRespondToChange }: {
 
   members: BuzzMember[]; personas: BuzzPersona[]; roomPublicId: string | null; rosterReady: boolean; selfMemberId?: number | null; canManage?: boolean;
 
@@ -48,6 +48,8 @@ export function MembersPanel({ members, personas, roomPublicId, rosterReady, sel
   onAddPerson: (person: { userId: number; did?: string }) => Promise<AddPersonOutcome> | AddPersonOutcome;
 
   onRemove: (memberId: number) => Promise<void> | void;
+  organizationRoles?: RoomDetail["organizationRoles"];
+  onPromote: (memberId: number) => Promise<void>;
 
   onRespondToChange: (memberId: number, respondTo: BuzzRespondTo) => Promise<void> | void;
 
@@ -68,6 +70,8 @@ export function MembersPanel({ members, personas, roomPublicId, rosterReady, sel
   const [searching, setSearching] = useState(false);
 
   const people = members.filter(member => member.kind === "human");
+  const myRole = selfMemberId == null ? null : organizationRoles?.[selfMemberId];
+  const canPromote = myRole === "owner" || myRole === "admin";
 
   const agents = members.filter(member => member.kind === "agent");
 
@@ -169,7 +173,7 @@ export function MembersPanel({ members, personas, roomPublicId, rosterReady, sel
 
         {picker === "agents" && agency ? <button className="mb-2 flex items-center gap-1 text-xs text-muted-foreground" onClick={() => { setAgency(false); setQuery(""); }}><ChevronLeft className="size-3.5" />Breadboard agents</button> : null}
 
-        <input autoFocus aria-label={picker === "people" ? "Search people" : "Search agents"} value={query} onChange={event => setQuery(event.target.value)} placeholder={picker === "people" ? "Search people…" : agency ? "Search Agency Agents…" : "Search Breadboard agents…"} className="neu-control mb-2 w-full rounded-xl px-3 py-2 text-xs outline-hidden" />
+        <input autoFocus aria-label={picker === "people" ? "Search people" : "Search agents"} value={query} onChange={event => setQuery(event.target.value)} placeholder={picker === "people" ? "Search people." : agency ? "Search Agency Agents." : "Search Breadboard agents."} className="neu-control mb-2 w-full rounded-xl px-3 py-2 text-xs outline-hidden" />
 
         <div className="buzz-content-scrollbar max-h-72 overflow-y-auto">
 
@@ -197,7 +201,26 @@ export function MembersPanel({ members, personas, roomPublicId, rosterReady, sel
 
           <p className="buzz-panel-label mb-2 px-1 text-xs font-semibold text-muted-foreground">People<span className="tabular-nums">: {people.length}</span></p>
 
-          {people.map(member => <div key={member.id} className="group flex min-h-9 items-center justify-between rounded-lg px-1"><span className="flex min-w-0 items-center gap-2"><UserAvatar avatarUrl={member.avatarUrl ?? null} displayName={member.displayName} size="sm" /><span className="truncate text-xs">{member.displayName}</span></span>{canManage && member.id !== selfMemberId ? <button disabled={busy} onClick={() => void action(() => onRemove(member.id))} className="flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-destructive" aria-label={`Remove ${member.displayName}`}><UserMinus className="size-3.5" /></button> : null}</div>)}
+          {people.map(member => {
+            const role = organizationRoles?.[member.id];
+            return <div key={member.id} className="group flex min-h-9 items-center gap-2 rounded-lg px-1 py-1">
+              <UserAvatar avatarUrl={member.avatarUrl ?? null} displayName={member.displayName} size="sm" />
+              <div className="min-w-0 flex-1 text-xs">
+                <p className="truncate">{member.displayName}</p>
+                {(role === "admin" || role === "owner") && <span className="text-muted-foreground">{role === "owner" ? "Owner" : "Admin"}</span>}
+                {canPromote && role === "member" && <button type="button" disabled={busy}
+                  aria-label={`Promote ${member.displayName} to admin`}
+                  className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:underline"
+                  onClick={() => void action(async () => {
+                    await onPromote(member.id);
+                    setNotice(`${member.displayName} is now an organization admin.`);
+                  })}>Promote to admin</button>}
+              </div>
+              {canManage && member.id !== selfMemberId && <button disabled={busy} onClick={() => void action(() => onRemove(member.id))}
+                className="flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-destructive"
+                aria-label={`Remove ${member.displayName}`}><UserMinus className="size-3.5" /></button>}
+            </div>;
+          })}
 
         </section>
 

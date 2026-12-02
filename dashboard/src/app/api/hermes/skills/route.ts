@@ -78,7 +78,7 @@ function publicDocumentSkill(record: DocumentSkillRecord) {
       record.status === "ready"
         ? `${record.chapterCount} sections distilled from ${origin}.`
         : record.status === "building"
-          ? `Being distilled from ${origin}…`
+          ? `Being distilled from ${origin}.`
           : `Could not be distilled from ${origin}: ${record.error ?? "unknown error"}`,
     descriptionLoaded: true,
     upstreamHash: record.contentHash,

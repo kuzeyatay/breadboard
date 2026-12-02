@@ -184,7 +184,7 @@ export async function ensureVlmOcrServer(
     );
   }
 
-  onProgress?.("Waiting for the local OCR model server…");
+  onProgress?.("Waiting for the local OCR model server.");
   const waitMs = config.startupTimeoutMs;
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {

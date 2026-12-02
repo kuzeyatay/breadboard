@@ -8,14 +8,18 @@ export interface BrowserNavigationEntry {
  * Forward always produce a visible page navigation.
  */
 export function browserNavigationTargetIndex(
-  entries: readonly BrowserNavigationEntry[],
+  history: readonly BrowserNavigationEntry[] | { length(): number; getEntryAtIndex(index: number): BrowserNavigationEntry },
   activeIndex: number,
   currentTopLevelUrl: string,
   direction: "back" | "forward",
 ): number | null {
   const delta = direction === "back" ? -1 : 1;
-  for (let index = activeIndex + delta; index >= 0 && index < entries.length; index += delta) {
-    if (entries[index]?.url !== currentTopLevelUrl) return index;
+  // Electron history entries include serialized page state. Read only as far
+  // as the next distinct page, including any same-URL iframe entries.
+  const length = typeof history.length === "number" ? history.length : history.length();
+  for (let index = activeIndex + delta; index >= 0 && index < length; index += delta) {
+    const entry = "getEntryAtIndex" in history ? history.getEntryAtIndex(index) : history[index];
+    if (entry?.url !== currentTopLevelUrl) return index;
   }
   return null;
 }

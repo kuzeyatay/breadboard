@@ -8,7 +8,49 @@ import Database from "better-sqlite3";
 import {
   SQLITE_BUSY_TIMEOUT_MS,
   configureSqliteConcurrency,
+  withSqliteWrite,
 } from "../src/lib/sqlite-concurrency.ts";
+
+test("a competing writer leaves queued writes ordered and cancellable while reads continue", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-write-queue-"));
+  const file = path.join(directory, "test.db");
+  const database = new Database(file);
+  const holder = new Database(file);
+  t.after(() => { holder.close(); database.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  configureSqliteConcurrency(database);
+  database.pragma("busy_timeout = 1500");
+  database.exec("CREATE TABLE edits(value TEXT)");
+  holder.exec("BEGIN IMMEDIATE");
+  const write = (value, signal) => withSqliteWrite(database, () => {
+    assert.equal(database.pragma("busy_timeout", { simple: true }), 1500);
+    database.prepare("INSERT INTO edits(value) VALUES(?)").run(value);
+    return value;
+  }, signal);
+  const controller = new AbortController();
+  const first = write("first");
+  const skipped = assert.rejects(write("cancelled", controller.signal), { name: "AbortError" });
+  const last = write("last");
+  controller.abort();
+  assert.equal(database.pragma("busy_timeout", { simple: true }), 1500);
+  assert.equal(database.prepare("SELECT count(*) FROM edits").pluck().get(), 0);
+  await new Promise(resolve => setTimeout(resolve, 65));
+  holder.exec("COMMIT");
+  await skipped;
+  assert.deepEqual(await Promise.all([first, last]), ["first", "last"]);
+  assert.deepEqual(database.prepare("SELECT value FROM edits ORDER BY rowid").pluck().all(), ["first", "last"]);
+  let executions = 0;
+  await assert.rejects(withSqliteWrite(database, () => {
+    executions++;
+    database.exec("DELETE FROM edits");
+    throw Object.assign(new Error("body failed"), { code: "SQLITE_BUSY" });
+  }), /body failed/);
+  assert.equal(executions, 1);
+  assert.equal(database.prepare("SELECT count(*) FROM edits").pluck().get(), 2);
+  holder.exec("BEGIN IMMEDIATE");
+  database.pragma("busy_timeout = 65");
+  await assert.rejects(write("expired"), { code: "SQLITE_BUSY", status: 503 });
+  assert.equal(database.pragma("busy_timeout", { simple: true }), 65);
+});
 
 test("shared SQLite configuration enables WAL with a bounded busy timeout", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-sqlite-"));

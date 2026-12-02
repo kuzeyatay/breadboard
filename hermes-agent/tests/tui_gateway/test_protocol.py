@@ -20,9 +20,9 @@ def _restore_stdout():
 
 
 @pytest.fixture()
-def server():
+def server(tmp_path):
     with patch.dict("sys.modules", {
-        "hermes_constants": MagicMock(get_hermes_home=MagicMock(return_value="/tmp/hermes_test")),
+        "hermes_constants": MagicMock(get_hermes_home=MagicMock(return_value=str(tmp_path / "hermes_test"))),
         "hermes_cli.env_loader": MagicMock(),
         "hermes_cli.banner": MagicMock(),
         "hermes_state": MagicMock(),
@@ -58,6 +58,18 @@ def capture(server):
 def test_unknown_method(server):
     resp = server.handle_request({"id": "1", "method": "bogus"})
     assert resp["error"]["code"] == -32601
+
+
+@pytest.mark.parametrize("value", ["1", "0"])
+def test_yolo_for_gone_session_does_not_change_process_mode(server, monkeypatch, value):
+    import os
+    original = "0" if value == "1" else "1"
+    monkeypatch.setenv("HERMES_YOLO_MODE", original)
+    response = server._methods["config.set"]("r1", {
+        "key": "yolo", "value": value, "session_id": "closed-session",
+    })
+    assert response["error"]["code"] == 4001
+    assert os.environ["HERMES_YOLO_MODE"] == original
 
 
 def test_turn_result_returns_exact_cached_completion(server):
@@ -596,12 +608,14 @@ def test_block_and_respond(capture):
 )
 def test_sensitive_prompt_timeout_emits_expiry(capture, event):
     server, buf = capture
-
+    started_ms = int(time.time() * 1000)
     assert server._block(event, "s1", {}, timeout=0) == ""
 
     messages = [json.loads(line) for line in buf.getvalue().splitlines()]
     request, expiry = [message["params"] for message in messages]
     assert request["type"] == event
+    if event == "clarify.request":
+        assert started_ms <= request["payload"]["expires_at_ms"] <= int(time.time() * 1000)
     assert expiry["type"] == event.removesuffix(".request") + ".expire"
     assert expiry["session_id"] == "s1"
     assert expiry["payload"]["request_id"] == request["payload"]["request_id"]

@@ -310,7 +310,7 @@ export default function ChatgptVoiceScreen({ messages, onRecord, onClose, compac
         if (ended) return;
         id = null;
         sessionIdRef.current = null;
-        if (alive) { setStage('reconnecting'); setNote(current => current ?? 'Reconnecting voice…'); }
+        if (alive) { setStage('reconnecting'); setNote(current => current ?? 'Reconnecting voice.'); }
         await wait(RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
         attempt += 1;
       }

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
+import { readThoughtTopologyCache, readThoughtTopologyCacheForMap, readTopologyArtifactStatus } from "../src/lib/thought-topology/storage.ts";
 
 import {
   BrainGraphCache,
@@ -58,6 +60,44 @@ function statTable(files) {
     return null;
   };
 }
+
+test("a failed source can recover on the next read", async () => {
+  const cache = new BrainGraphCache();
+  const ctx = context([]);
+  const scope = { kind: "all" };
+  const degraded = { ...response("unavailable"), warnings: [{ code: "source_unavailable" }] };
+  assert.equal(await cache.build(ctx, scope, async () => degraded), degraded);
+  assert.equal(cache.peek(ctx, scope), null);
+  const ready = response("ready");
+  assert.equal(await cache.build(ctx, scope, async () => ready), ready);
+});
+
+test("the map can use a published artifact when its private vector cache is too large", t => {
+  t.mock.method(fs, "statSync", () => ({ isFile: () => true, size: 257 * 1024 * 1024 }));
+  const read = t.mock.method(fs, "readFileSync", () => { throw new Error("unexpected cache read"); });
+  assert.throws(() => readThoughtTopologyCache("fixture"), /read limit/);
+  assert.equal(readThoughtTopologyCacheForMap("fixture"), null);
+  assert.equal(read.mock.callCount(), 0);
+});
+
+test("repeated status polls read a published artifact once and notice atomic replacement and removal", t => {
+  let version = 1;
+  t.mock.method(fs, "statSync", () => {
+    if (!version) throw new Error("file removed");
+    return { isFile: () => true, size: 1024, ino: version, ctimeMs: 1, mtimeMs: 1 };
+  });
+  const read = t.mock.method(fs, "readFileSync", () => JSON.stringify({
+    schemaVersion: 1, sourceRevision: String(version), nodes: [{}], edges: [], build: { state: "ready" },
+  }));
+  const first = readTopologyArtifactStatus("poll-fixture");
+  assert.equal(readTopologyArtifactStatus("poll-fixture"), first);
+  assert.equal(read.mock.callCount(), 1);
+  version = 2;
+  assert.equal(readTopologyArtifactStatus("poll-fixture").sourceRevision, "2");
+  version = 0;
+  assert.equal(readTopologyArtifactStatus("poll-fixture"), null);
+  assert.equal(read.mock.callCount(), 2);
+});
 
 test.beforeEach(() => {
   process.env.QUARTZ_CONTENT_PATH = "/content";
@@ -139,6 +179,19 @@ test("database-backed sources are never older than the max age", async () => {
   now = 61_000;
   await cache.build(ctx, { kind: "all" }, builder);
   assert.equal(builds, 2);
+});
+
+test("revoked Garden access takes effect during a slow build and survives its completion", async () => {
+  const cache = new BrainGraphCache({ stat: () => null });
+  const scope = { kind: "all" };
+  const before = context([garden("shared")]);
+  const after = context([]);
+  const old = Promise.withResolvers();
+  const first = cache.build(before, scope, () => old.promise);
+  const fresh = await cache.build(after, scope, async () => response("after revocation"));
+  old.resolve(response("before revocation"));
+  await first;
+  assert.equal(cache.peek(after, scope), fresh);
 });
 
 test("a failed build leaves nothing cached and releases the in-flight slot", async () => {

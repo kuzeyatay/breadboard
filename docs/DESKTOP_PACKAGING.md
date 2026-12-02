@@ -2,11 +2,12 @@
 
 ## Build pipeline
 
-**Disk space**: the full pipeline needs roughly **12 GB free**: staged
-resources ~2.5 GB, `win-unpacked` ~2.7 GB, the NSIS installer ~0.7 GB, plus
-NSIS's temporary 64 MB-chunked output buffer and the dashboard/Quartz build
-caches. `makensis` fails with `Error: can't write 67108864 bytes to output`
-when the volume runs out — free space and re-run.
+**Disk space.** Budget for the staged resources, a second copy in
+`win-unpacked`, the compressed application archive, and the final installer.
+For scale, the 0.1.25 release contains about 5.8 GB of application files before
+compression. The dashboard and Quartz build caches need additional space.
+`makensis` reports `Error: can't write 67108864 bytes to output` if its
+volume fills during packaging.
 
 **OneDrive**: if the repository lives inside a OneDrive-synced folder, the
 release output must not. `desktop/scripts/dist-win.mjs` therefore defaults the
@@ -82,7 +83,8 @@ disk space is tight — the staged `build-resources` tree can be deleted first
 and regenerated later with `npm run desktop:prepare`):
 
 ```bat
-npx electron-builder --win nsis --x64 --prepackaged "<release>\win-unpacked" -c.directories.output="<release>"
+set "BREADBOARD_DESKTOP_RELEASE_DIR=<release>"
+node desktop\scripts\dist-win.mjs --prepackaged "<release>\win-unpacked"
 ```
 
 ## Runtime packaging decisions
@@ -108,6 +110,13 @@ npx electron-builder --win nsis --x64 --prepackaged "<release>\win-unpacked" -c.
 - `resources/licenses/` — MIT/PSF notices for bundled components.
 - NSIS: per-user (`perMachine: false`), `deleteAppDataOnUninstall: false`
   (uninstall never deletes user data), desktop + start-menu shortcuts.
+- The Windows download is one offline installer. The release script uses solid
+  7z compression at level 5. Setup expands the payload into a temporary folder
+  on the installation volume, then moves its top-level entries into place.
+  The desktop npm postinstall applies the embedded-package hook to the pinned
+  electron-builder template. Revisit that hook if enabling differential updates.
+- Setup uses the standalone 7-Zip extractor, copyright Igor Pavlov, licensed
+  under the GNU LGPL. [7-Zip source and license](https://www.7-zip.org/).
 
 ## Native modules
 

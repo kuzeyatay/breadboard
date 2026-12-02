@@ -202,7 +202,7 @@ function OpenPlanterGraph({
         </div>
       ) : (
         <div className="flex h-36 items-center justify-center text-[11px] text-[var(--ink-muted)]">
-          Building the source map…
+          Building the source map.
         </div>
       )}
     </section>

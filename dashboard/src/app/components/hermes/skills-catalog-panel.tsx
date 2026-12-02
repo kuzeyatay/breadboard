@@ -554,7 +554,7 @@ export default function SkillsCatalogPanel({
   async function prepareReview() {
     if (!selected) return;
     setActionBusy(true);
-    setActionMessage("Checking this skill before installation…");
+    setActionMessage("Checking this skill before installation.");
     try {
       const response = await fetch("/api/hermes/skills/install", {
         method: "POST",
@@ -690,7 +690,7 @@ export default function SkillsCatalogPanel({
           <div className="min-w-0">
             <h3 className="break-words text-base font-semibold text-[var(--ink-heading)]">{selected.name}</h3>
             <p className="mt-1 font-mono text-xs text-[var(--ink-muted)]">{selected.command}</p>
-            <p className="mt-1 text-sm text-[var(--ink)]">{description || "Loading description…"}</p>
+            <p className="mt-1 text-sm text-[var(--ink)]">{description || "Loading description."}</p>
             {originalDescription && description !== originalDescription ? (
               <details className="mt-2 text-xs text-[var(--ink-muted)]">
                 <summary className="cursor-pointer">Original description</summary>
@@ -715,7 +715,7 @@ export default function SkillsCatalogPanel({
               <button type="button" disabled={actionBusy} onClick={() => void satisfyRequirement(setupRequirement)} className="neu-button-accent rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white">Set up</button>
             ) : null}
             {!report && canInstall && (selected.installationStatus !== "installed" || selected.updateStatus === "update_available" || selected.availability === "needs_review" || (!canUseSkill(selected) && !setupRequirement)) ? (
-              <button type="button" disabled={actionBusy} onClick={() => void prepareReview()} className="neu-button-accent rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{actionBusy ? "Checking…" : selected.updateStatus === "update_available" ? "Review update" : selected.installationStatus !== "installed" ? "Install skill" : selected.availability === "needs_review" ? "Review access" : "Repair installation"}</button>
+              <button type="button" disabled={actionBusy} onClick={() => void prepareReview()} className="neu-button-accent rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{actionBusy ? "Checking." : selected.updateStatus === "update_available" ? "Review update" : selected.installationStatus !== "installed" ? "Install skill" : selected.availability === "needs_review" ? "Review access" : "Repair installation"}</button>
             ) : null}
             {isLocallyOwnedSkill(selected) ? null : (
               <a href={selected.pageUrl ?? `https://skills.sh/${selected.source}/${selected.slug}`} target="_blank" rel="noreferrer" className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium text-[var(--ink)]">Open source</a>
@@ -723,7 +723,7 @@ export default function SkillsCatalogPanel({
           </div>
         </div>
 
-        {detailLoading ? <p role="status" className="mt-5 text-sm text-[var(--ink-muted)]">Loading files and reviews…</p> : null}
+        {detailLoading ? <p role="status" className="mt-5 text-sm text-[var(--ink-muted)]">Loading files and reviews.</p> : null}
         {actionMessage ? <p role="status" className="mt-4 rounded-lg bg-[var(--paper-surface)] px-3 py-2 text-xs text-[var(--ink)]">{actionMessage}</p> : null}
         {selected.availability && selected.availability !== "ready" && !(report && selected.availability === "needs_review") ? (
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2 text-xs text-[var(--ink)]">
@@ -811,7 +811,7 @@ export default function SkillsCatalogPanel({
             <SkillAccessReview report={report} approved={approvedPermissions} onChange={setApprovedPermissions} disabled={actionBusy} />
             <div className="mt-4 flex justify-end gap-2">
               <button disabled={actionBusy} type="button" onClick={() => void decideReview("reject")} className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium">Cancel</button>
-              <button disabled={actionBusy || !report.integrityVerified || report.requestedPermissions.some((permission) => !approvedPermissions.has(permission))} type="button" onClick={() => void decideReview("promote")} className="neu-button-accent rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{actionBusy ? "Installing…" : selected.updateStatus === "update_available" ? "Install update" : "Install"}</button>
+              <button disabled={actionBusy || !report.integrityVerified || report.requestedPermissions.some((permission) => !approvedPermissions.has(permission))} type="button" onClick={() => void decideReview("promote")} className="neu-button-accent rounded-lg bg-[var(--botanical)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50">{actionBusy ? "Installing." : selected.updateStatus === "update_available" ? "Install update" : "Install"}</button>
             </div>
           </div>
         ) : detail?.detail ? (
@@ -971,7 +971,7 @@ export default function SkillsCatalogPanel({
               </div>
             ) : null}
           </div>
-          <button type="button" disabled={refreshing} onClick={() => void refresh()} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium disabled:opacity-50">{refreshing ? "Refreshing…" : "Refresh"}</button>
+          <button type="button" disabled={refreshing} onClick={() => void refresh()} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium disabled:opacity-50">{refreshing ? "Refreshing." : "Refresh"}</button>
           <button type="button" onClick={() => setCreating(true)} className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-medium text-[var(--botanical)]">Create</button>
         </div>
         <p className="mt-2 text-[10px] text-[var(--ink-muted)]" role="status">
@@ -988,7 +988,7 @@ export default function SkillsCatalogPanel({
         ) : null}
       </div>
       <div onKeyDown={onRowsKeyDown}>
-        {loading ? <p className="px-3 py-8 text-center text-sm text-[var(--ink-muted)]">Loading skills…</p> : skills.length ? (
+        {loading ? <p className="px-3 py-8 text-center text-sm text-[var(--ink-muted)]">Loading skills.</p> : skills.length ? (
           <ul role="listbox" aria-label={localView ? "My skills" : "Public skills"} className="divide-y divide-[var(--line)]">
             {skills.map((skill, index) => {
               const identity = `skill:${skill.upstreamId}`;
@@ -1004,7 +1004,7 @@ export default function SkillsCatalogPanel({
                       <span className="flex items-start justify-between gap-3">
                         <span className="min-w-0">
                           <span className="block break-all font-mono text-sm font-medium text-[var(--ink-heading)]">{skill.command}</span>
-                          <span className="mt-0.5 block line-clamp-2 text-xs text-[var(--ink)]">{skillProductDescription(skill) || (skill.descriptionLoaded ? skill.description : "Loading description…")}</span>
+                          <span className="mt-0.5 block line-clamp-2 text-xs text-[var(--ink)]">{skillProductDescription(skill) || (skill.descriptionLoaded ? skill.description : "Loading description.")}</span>
                           <span className="mt-1 block break-all text-[10px] text-[var(--ink-muted)]">{skill.sourceType === "first-party" ? "Built into Breadboard" : skill.sourceType === "document" ? "From your document" : skill.sourceType === "local-install" ? "Installed in Breadboard" : <>{skill.source} · {formatInstalls(skill.installs)} installs{skill.duplicate ? " · duplicate" : ""}</>}</span>
                         </span>
                         <span className="shrink-0 pt-0.5 text-[10px] font-medium text-[var(--ink-muted)]">{rowAction(skill)}</span>

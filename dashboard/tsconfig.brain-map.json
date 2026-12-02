@@ -7,6 +7,10 @@
   "include": [
     "next-env.d.ts",
     "tests/brain-map-types.d.ts",
+    "src/types/busboy.d.ts",
+    "src/types/html-to-text.d.ts",
+    "src/app/garden/assistant-frame/**/*.tsx",
+    "src/app/api/knowledge-chat/route.ts",
     "src/app/api/profile/brain-graph/**/*.ts",
     "src/app/profile/brain-map-*.tsx",
     "src/app/profile/page.tsx",

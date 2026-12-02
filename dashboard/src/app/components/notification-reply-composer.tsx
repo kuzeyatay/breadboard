@@ -55,8 +55,8 @@ export default function NotificationReplyComposer({ id, value, onChange, onSubmi
     return () => { observer.disconnect(); window.removeEventListener('resize', resize); };
   }, [resize]);
 
-  const sendButton = <button type="submit" disabled={sendDisabled} aria-label={sending ? 'Sending…' : sendLabel}
-    title={sending ? 'Sending…' : sendLabel} className={styles.send}>
+  const sendButton = <button type="submit" disabled={sendDisabled} aria-label={sending ? 'Sending.' : sendLabel}
+    title={sending ? 'Sending.' : sendLabel} className={styles.send}>
     <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden>
       <path strokeLinecap="round" strokeLinejoin="round" d="M12 19.5v-15m0 0-6 6m6-6 6 6" />
     </svg>

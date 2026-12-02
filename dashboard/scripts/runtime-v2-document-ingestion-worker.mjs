@@ -99,7 +99,7 @@ export function gardenBusyNote(conflict) {
   } else if (jobId.startsWith("content:")) {
     owner = "a note save";
   }
-  return `Waiting for ${owner}…`;
+  return `Waiting for ${owner}.`;
 }
 
 export async function retryGardenMutationBusy(
@@ -1023,7 +1023,7 @@ function createProgressReporter(launch, events, isStopped) {
   let writes = 0;
   let revision = 0;
   let checkpointAnnounced = false;
-  let step = "Preparing the staged document…";
+  let step = "Preparing the staged document.";
   let stage = "preparing";
   let tokenUsage = null;
   let failure = null;
@@ -1114,7 +1114,7 @@ export function ingestRecoveryRoot(dataRoot, gardenId) {
   return path.join(dataRoot, "runtime", "ingest-recovery", gardenId);
 }
 
-function removeIngestRecoveryRecordsForDigest(root, sha256) {
+function removeIngestRecoveryRecordsForDigest(root, sha256, keepId = null) {
   let entries;
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
@@ -1122,7 +1122,7 @@ function removeIngestRecoveryRecordsForDigest(root, sha256) {
     return;
   }
   for (const entry of entries) {
-    if (!entry.isDirectory() || !INGEST_RECOVERY_ID.test(entry.name)) continue;
+    if (!entry.isDirectory() || entry.name === keepId || !INGEST_RECOVERY_ID.test(entry.name)) continue;
     const directory = path.join(root, entry.name);
     let manifest;
     try {
@@ -1179,13 +1179,12 @@ export function retainIngestRecovery({
   if (typeof gardenId !== "string" || !gardenId) return null;
   const root = ingestRecoveryRoot(launch.dataRoot, gardenId);
   fs.mkdirSync(root, { recursive: true });
-  removeIngestRecoveryRecordsForDigest(root, launch.inputBlob.sha256);
   const recoveryId = `rec_${randomBytes(16).toString("hex")}`;
   const directory = path.join(root, recoveryId);
   fs.mkdirSync(directory, { recursive: false });
   try {
     const pendingSource = path.join(directory, `${INGEST_RECOVERY_SOURCE_FILE}.pending`);
-    fs.copyFileSync(blobPath, pendingSource, fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(blobPath, pendingSource, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
     const copied = fs.statSync(pendingSource);
     if (copied.size !== launch.inputBlob.sizeBytes) {
       fail("The retained ingestion source size does not match the staged blob.");
@@ -1214,25 +1213,28 @@ export function retainIngestRecovery({
       failedAt: nowMs,
       failure: {
         message: publicMessage,
-        kind: failureKind === "provider-quota" ? "provider-quota" : "runtime",
+        kind: ["provider-quota", "interrupted"].includes(failureKind) ? failureKind : "runtime",
       },
       lastStep: boundedUtf8(
         typeof lastStep === "string" && lastStep ? lastStep : "",
         MAX_INGEST_RECOVERY_STEP_BYTES,
       ),
-      resumedJobId: null,
-      resumedAt: null,
+      resumedJobId: failureKind === "interrupted" ? launch.identity.jobId : null,
+      resumedAt: failureKind === "interrupted" ? nowMs : null,
     };
     atomicWrite(
       path.join(directory, INGEST_RECOVERY_MANIFEST_FILE),
       Buffer.from(`${JSON.stringify(manifest)}\n`, "utf8"),
       false,
     );
-    return recoveryId;
   } catch (error) {
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
   }
+  // Publish the replacement before retiring the previous copy. A shutdown
+  // between the two must always leave a complete recovery record.
+  removeIngestRecoveryRecordsForDigest(root, launch.inputBlob.sha256, recoveryId);
+  return recoveryId;
 }
 
 export function serializeRuntimeV2DocumentIngestionResult({
@@ -1371,8 +1373,17 @@ async function runRuntimeV2DocumentIngestionWorker() {
     await yieldForSupervisorInput();
     if (stop.requested()) return;
     progress = createProgressReporter(launch, events, () => stop.requested());
-    progress.note("Preparing the staged document…");
+    progress.note("Preparing the staged document.");
     openedBlob = openCanonicalRuntimeV2IngestBlob(launch);
+    try {
+      retainIngestRecovery({
+        launch, blobPath: openedBlob.blobPath, failureKind: "interrupted",
+        publicMessage: "Document processing was interrupted. Your upload is saved.",
+        lastStep: "",
+      });
+    } catch (error) {
+      console.error("[runtime-v2-ingestion-worker] Could not keep a restart copy of the upload:", error);
+    }
     await yieldForSupervisorInput();
     if (stop.requested()) return;
 
@@ -1533,7 +1544,7 @@ async function runRuntimeV2DocumentIngestionWorker() {
         knowledgeWriteTransaction.readCommittedResult(),
         launch.identity.jobId,
       );
-      progress.note("Finishing document ingestion…");
+      progress.note("Finishing document ingestion.");
       // The prior attempt already crossed its irreversible garden/result
       // boundary. Release that commit before publishing; publication failure
       // must leave the committed pair available for another fenced recovery.
@@ -1647,7 +1658,7 @@ async function runRuntimeV2DocumentIngestionWorker() {
     await yieldForSupervisorInput();
     if (stop.requested()) return;
     if (protocolFault) throw protocolFault;
-    progress.note("Finishing document ingestion…");
+    progress.note("Finishing document ingestion.");
     const resultValue = {
       ...value,
       durationMs: Date.now() - startedAt,

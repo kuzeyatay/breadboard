@@ -54,7 +54,7 @@ export default function ArtifactVvvebEditor({ artifact, onSaved }: Props) {
   const conversationId = artifact.conversationId;
   const [status, setStatus] = useState<SaveStatus>({
     phase: "loading",
-    message: "Opening visual editor…",
+    message: "Opening visual editor.",
   });
   const statusReveal = useLoadingTextReveal(status.phase === "loading");
 
@@ -106,7 +106,7 @@ export default function ArtifactVvvebEditor({ artifact, onSaved }: Props) {
       pendingHtml = null;
       saving = true;
       let failed = false;
-      setStatus({ phase: "saving", message: "Saving changes…" });
+      setStatus({ phase: "saving", message: "Saving changes." });
       postToEditor({ type: "breadboard:vvveb-save-status", status: "saving" });
 
       try {
@@ -182,7 +182,7 @@ export default function ArtifactVvvebEditor({ artifact, onSaved }: Props) {
         typeof event.data.html === "string"
       ) {
         pendingHtml = event.data.html;
-        setStatus({ phase: "dirty", message: "Unsaved changes…" });
+        setStatus({ phase: "dirty", message: "Unsaved changes." });
         postToEditor({ type: "breadboard:vvveb-save-status", status: "dirty" });
         if (event.data.type === "breadboard:vvveb-flush") void persistPending();
         else scheduleSave();
@@ -190,7 +190,7 @@ export default function ArtifactVvvebEditor({ artifact, onSaved }: Props) {
     };
 
     window.addEventListener("message", receive);
-    setStatus({ phase: "loading", message: "Opening visual editor…" });
+    setStatus({ phase: "loading", message: "Opening visual editor." });
     void fetch(editEndpoint, { cache: "no-store" })
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));

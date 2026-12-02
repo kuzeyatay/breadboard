@@ -387,7 +387,7 @@ export default function InlineLegalRun({
               </ol>
             ) : (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {note || "Opening the documents…"}
+                {note || "Opening the documents."}
               </p>
             )}
           </section>

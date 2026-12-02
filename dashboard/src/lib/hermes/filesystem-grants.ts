@@ -160,6 +160,34 @@ export interface FilesystemGrantStore {
   resolveAlias(userId: number, alias: string): ApprovedFilesystemRoot | null;
 }
 
+export function validateFilesystemGrant(request: GrantRequest) {
+  const canonical = canonicalizePath(request.requestedPath);
+  if (!canonical) {
+    throw new GrantError("invalid_path", "A grant requires an absolute path.");
+  }
+  let stats: fs.Stats;
+  try {
+    stats = fs.statSync(canonical);
+  } catch {
+    throw new GrantError("path_not_found", "That folder does not exist.");
+  }
+  if (!stats.isDirectory()) {
+    throw new GrantError("not_a_directory", "A grant must target a folder.");
+  }
+  // Store the symlink-resolved location so replacing the link later cannot
+  // silently redirect an existing grant somewhere else.
+  const real = realPathAllowingMissing(canonical);
+  const permissions: FilesystemPermissions = {
+    read: request.permissions.read ?? true,
+    create: request.permissions.create ?? false,
+    modify: request.permissions.modify ?? false,
+    move: request.permissions.move ?? false,
+    delete: request.permissions.delete ?? false,
+    execute: request.permissions.execute ?? false,
+  };
+  return { canonicalPath: real, displayName: request.displayName?.trim() || path.basename(real) || real, permissions };
+}
+
 export function createFilesystemGrantStore(
   database: DatabaseHandle,
 ): FilesystemGrantStore {
@@ -175,30 +203,7 @@ export function createFilesystemGrantStore(
   }
 
   function grant(request: GrantRequest): ApprovedFilesystemRoot {
-    const canonical = canonicalizePath(request.requestedPath);
-    if (!canonical) {
-      throw new GrantError("invalid_path", "A grant requires an absolute path.");
-    }
-    let stats: fs.Stats;
-    try {
-      stats = fs.statSync(canonical);
-    } catch {
-      throw new GrantError("path_not_found", "That folder does not exist.");
-    }
-    if (!stats.isDirectory()) {
-      throw new GrantError("not_a_directory", "A grant must target a folder.");
-    }
-    // Store the symlink-resolved location so replacing the link later cannot
-    // silently redirect an existing grant somewhere else.
-    const real = realPathAllowingMissing(canonical);
-    const permissions: FilesystemPermissions = {
-      read: request.permissions.read ?? true,
-      create: request.permissions.create ?? false,
-      modify: request.permissions.modify ?? false,
-      move: request.permissions.move ?? false,
-      delete: request.permissions.delete ?? false,
-      execute: request.permissions.execute ?? false,
-    };
+    const { canonicalPath: real, displayName, permissions } = validateFilesystemGrant(request);
     database
       .prepare(
         `INSERT INTO hermes_filesystem_grants
@@ -219,7 +224,7 @@ export function createFilesystemGrantStore(
       .run(
         request.userId,
         real,
-        request.displayName?.trim() || path.basename(real) || real,
+        displayName,
         permissions.read ? 1 : 0,
         permissions.create ? 1 : 0,
         permissions.modify ? 1 : 0,

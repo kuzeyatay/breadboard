@@ -8,8 +8,8 @@ import { BrowserSpotifyArtistProfile } from './browser-spotify-artist-profile';
 import { BrowserSpotifyDevices } from './browser-spotify-devices';
 import type { SpotifyConnectDevice } from '@/lib/spotify/devices';
 import { ForegroundEventSource } from '@/lib/foreground-event-source';
-import { spotifyControlRequest, spotifyPlayerRequest } from '@/lib/spotify/control-request';
-import { usePublishSpotifyAmbient } from '@/app/components/spotify-ambient-context';
+import { spotifyControlRequest, spotifyPlayerRequest, usesNativeSpotifyControl } from '@/lib/spotify/control-request';
+import { usePublishSpotifyAmbient, useSpotifyAmbientSource } from '@/app/components/spotify-ambient-context';
 import { openAuthorizationUrl } from '@/lib/auth-window';
 
 import {
@@ -79,6 +79,7 @@ import { hasSquircleCorners } from "@/lib/squircle-corner";
 import {
   DEFAULT_PLAYER_PALETTE,
   paletteFromCover,
+  playerPaletteFromDominant,
 } from "@/lib/spotify/player-palette";
 
 export interface BrowserLink {
@@ -399,7 +400,7 @@ export function BrowserQuickLinks({
           {error || shortcutStore.error || editsStore.error ? <p role="alert">{error || shortcutStore.error || editsStore.error}</p> : null}
           {shortcutStore.error && !shortcutStore.ready && <button type="button" onClick={shortcutStore.retry}>Retry loading shortcuts</button>}
           <button type="submit" className="browser-shortcut-save" disabled={!canEdit}>
-            {shortcutStore.saving || editsStore.saving ? "Saving…" : editing ? "Save changes" : "Add shortcut"}
+            {shortcutStore.saving || editsStore.saving ? "Saving." : editing ? "Save changes" : "Add shortcut"}
           </button>
         </form>
         {!editing && customLinks.length ? (
@@ -685,6 +686,7 @@ interface SpotifyDockPlaylist {
 }
 
 interface SpotifyDockState {
+  observedAt?: number;
   connected: boolean;
   playbackError?: string;
   playbackErrorCode?: string;
@@ -741,22 +743,28 @@ function useSpotifyDock(active: boolean) {
   const eventsRef = useRef<ForegroundEventSource | null>(null);
   const connectedRef = useRef(false);
   const controlPendingRef = useRef(false);
+  const [busyAction, setBusyAction] = useState<SpotifyDockAction | null>(null);
+  type TrackSelection = {
+    action: SpotifyDockAction; extra: Record<string, unknown>;
+    deviceId: string | null; resolve: (accepted: boolean) => void;
+  };
+  const queuedSelection = useRef<TrackSelection | null>(null);
+  const [queuedTrack, setQueuedTrack] = useState<SpotifyDockTrack | null>(null);
+  const streamSuspendedRef = useRef(false);
   const playbackRevisionRef = useRef(0);
   const expectedPlaybackRef = useRef<{ trackUri: string; isPlaying: boolean; positionMs: number; sampledAtMs: number; until: number } | null>(null);
   const playbackDeviceRef = useRef<string | null>(null);
   const expectedDeviceRef = useRef<{ id: string; until: number } | null>(null);
+  const pendingRemoteSkipRef = useRef<{ trackUri: string; deviceId: string; readsLeft: number } | null>(null);
   const refreshRef = useRef<() => void>(() => {});
   const [spotify, setSpotify] = useState<SpotifyDockState | null>(null);
   const [initializing, setInitializing] = useState(true);
-  // A playback status is enough to render the real widget. Starting the local
-  // audio engine may take 30s; it continues independently of opening Terminal.
-  useStartupLoading(active && initializing);
-  const [busy, setBusy] = useState(false);
+  const busy = busyAction !== null;
   const [error, setError] = useState("");
 
   useEffect(() => {
     activeRef.current = active;
-    eventsRef.current?.setActive(active && !controlPendingRef.current);
+    eventsRef.current?.setActive(active && !streamSuspendedRef.current);
     if (active) refreshRef.current();
   }, [active]);
 
@@ -770,6 +778,9 @@ function useSpotifyDock(active: boolean) {
     let refreshTimer: number | undefined;
     let engineTimer: number | undefined;
     let renewing = false;
+    let firstLoad = true;
+    let connectionChecked = false;
+    let startupEngine: SpotifyDockState["engine"] | null = null;
     let historyMigrated = false;
     const engineWarmupDeadline = Date.now() + 30_000;
     let localPlayback: SpotifyDockState["playback"] = null;
@@ -778,15 +789,16 @@ function useSpotifyDock(active: boolean) {
     const hasRecentPlayback = () => confirmedPlaybackAt !== null &&
       performance.now() - confirmedPlaybackAt < 30_000;
     const releaseLease = () => spotifyPlayerRequest("engine", "DELETE", { viewId }).catch(() => undefined);
-    const renewLease = async () => {
-      if (cancelled || renewing || !connectedRef.current) return;
+    const renewLease = async (starting = false) => {
+      if (cancelled || renewing || (!starting && !connectedRef.current)) return;
       renewing = true;
       window.clearTimeout(engineTimer);
       try {
         const response = await spotifyPlayerRequest("engine", "POST", { viewId });
         if (!response.ok) throw new Error("Spotify player unavailable");
         const engine = (await response.json()) as SpotifyDockState["engine"];
-        if (cancelled || !connectedRef.current) return;
+        if (cancelled || (connectionChecked && !connectedRef.current)) return;
+        if (!connectionChecked) startupEngine = engine;
         if (activeRef.current) setSpotify(current => current?.connected ? { ...current, engine } : current);
         if (engine.status === "starting" && !engine.ready && Date.now() < engineWarmupDeadline) {
           engineTimer = window.setTimeout(() => void renewLease(), 1_000);
@@ -796,7 +808,7 @@ function useSpotifyDock(active: boolean) {
       } finally {
         renewing = false;
         // A renewal that finishes after unmount must not recreate an orphan lease.
-        if (cancelled || !connectedRef.current) void releaseLease();
+        if (cancelled || (connectionChecked && !connectedRef.current)) void releaseLease();
       }
     };
     const load = async () => {
@@ -804,6 +816,12 @@ function useSpotifyDock(active: boolean) {
       if (running || controlPendingRef.current) { refreshRequested = true; return; }
       refreshRequested = false;
       running = true;
+      if (firstLoad) {
+        firstLoad = false;
+        // The lease endpoint verifies the connection before starting audio.
+        // Warm the SDK while history, cloud playback and library state load.
+        void renewLease(true);
+      }
       const revision = playbackRevisionRef.current;
       try {
         if (!historyMigrated) {
@@ -821,6 +839,7 @@ function useSpotifyDock(active: boolean) {
             }
           }
         }
+        const observedAt = Date.now();
         const statusResponse = await spotifyPlayerRequest();
         if (!statusResponse.ok) throw new Error("Spotify status unavailable");
         let next = (await statusResponse.json()) as SpotifyDockState;
@@ -843,13 +862,18 @@ function useSpotifyDock(active: boolean) {
             playbackError: undefined, playbackErrorCode: undefined };
         }
         const wasConnected = connectedRef.current;
+        connectionChecked = true;
         connectedRef.current = next.connected;
         if (!next.connected) {
           playbackDeviceRef.current = null;
           expectedDeviceRef.current = null;
           confirmedPlaybackAt = null;
-          if (wasConnected) void releaseLease();
-        } else if (!wasConnected) void renewLease();
+          if (wasConnected || startupEngine) void releaseLease();
+        } else if (!wasConnected) {
+          if (startupEngine?.ready && !next.engine.ready) next = { ...next, engine: startupEngine };
+          if (!startupEngine?.ready) void renewLease();
+        }
+        startupEngine = null;
         // Show the playback sample immediately; renewing the protected-audio
         // lease must not delay an already-ready player's UI.
         if (!cancelled && activeRef.current && revision === playbackRevisionRef.current) {
@@ -868,15 +892,20 @@ function useSpotifyDock(active: boolean) {
           }
           setSpotify(current => {
             const selectedDevice = next.connected && (!next.playback || deviceSettling) ? current?.selectedDevice : null;
-            const state = { ...next, selectedDevice };
+            const state = { ...next, selectedDevice, observedAt };
             return recovering && current ? {
               ...state, playback: current.playback, savedTrack: current.savedTrack,
               playbackError: undefined, playbackErrorCode: undefined,
-            } : settling && current ? { ...state, playback: current.playback } : state;
+            } : settling && current ? { ...state, playback: current.playback, savedTrack: current.savedTrack } : state;
           });
-          if (settling) {
+          const skip = pendingRemoteSkipRef.current;
+          const staleSkip = skip && !next.playbackError && next.playback?.deviceId === skip.deviceId &&
+            next.playback.track.uri === skip.trackUri && skip.readsLeft > 0;
+          if (staleSkip) skip.readsLeft -= 1;
+          else pendingRemoteSkipRef.current = null;
+          if (settling || staleSkip) {
             window.clearTimeout(refreshTimer);
-            refreshTimer = window.setTimeout(() => void load(), 750);
+            refreshTimer = window.setTimeout(() => void load(), staleSkip && skip.readsLeft === 1 ? 300 : 750);
           } else expectedPlaybackRef.current = null;
           setError(recovering ? "" : next.playbackError ?? (next.playback ? "" : next.engine.error) ?? "");
           setInitializing(false);
@@ -926,7 +955,8 @@ function useSpotifyDock(active: boolean) {
         expectedPlaybackRef.current = null;
         playbackDeviceRef.current = playback.deviceId;
         if (connectedRef.current) playbackRevisionRef.current += 1;
-        setSpotify(current => current?.connected ? { ...current, playback,
+        const observedAt = Date.now();
+        setSpotify(current => current?.connected ? { ...current, playback, observedAt,
           playbackError: undefined, playbackErrorCode: undefined,
           savedTrack: current.playback?.track.uri === playback.track.uri && current.savedTrack,
           history: playback.isPlaying ? [playback.track, ...current.history.filter(track => track.uri !== playback.track.uri)].slice(0, 50) : current.history,
@@ -941,6 +971,8 @@ function useSpotifyDock(active: boolean) {
     window.addEventListener('focus', refreshPlayback);
     return () => {
       cancelled = true;
+      queuedSelection.current?.resolve(false);
+      queuedSelection.current = null;
       window.clearInterval(timer);
       window.clearInterval(leaseTimer);
       window.clearTimeout(engineTimer);
@@ -950,23 +982,33 @@ function useSpotifyDock(active: boolean) {
       refreshRef.current = () => {};
       window.removeEventListener('breadboard:spotify-playback-changed', refreshPlayback);
       window.removeEventListener('focus', refreshPlayback);
-      if (connectedRef.current) {
+      if (connectedRef.current || startupEngine) {
         void releaseLease();
       }
     };
   }, []);
 
-  const control = async (
+  const control = useCallback(async (
     action: SpotifyDockAction,
     extra?: Record<string, unknown>,
   ): Promise<boolean> => {
-    if (controlPendingRef.current) return false;
+    if (controlPendingRef.current) {
+      if (!extra?.previewTrack || (busyAction !== "play-track" && busyAction !== "play-playlist")) return false;
+      const track = extra.previewTrack as SpotifyDockTrack;
+      queuedSelection.current?.resolve(false);
+      return new Promise(resolve => {
+        queuedSelection.current = { action, extra, deviceId: spotify?.playback?.deviceId ?? null, resolve };
+        setQueuedTrack(track);
+      });
+    }
     controlPendingRef.current = true;
     // Release the UI update stream's HTTP slot before sending a control on
     // older shells/browsers. The audio engine remains connected throughout.
-    eventsRef.current?.setActive(false);
+    streamSuspendedRef.current = !usesNativeSpotifyControl(action);
+    if (streamSuspendedRef.current) eventsRef.current?.setActive(false);
     const controlRevision = ++playbackRevisionRef.current;
     expectedPlaybackRef.current = null;
+    pendingRemoteSkipRef.current = null;
     const previousPlayback = spotify?.playback ?? null;
     const { previewTrack, ...requestExtra } = extra ?? {};
     const previousDeviceId = playbackDeviceRef.current;
@@ -978,8 +1020,10 @@ function useSpotifyDock(active: boolean) {
     }
     const local = ["pause", "resume", "next", "previous", "seek"].includes(action) &&
       Boolean(previousPlayback?.deviceId && previousPlayback.deviceId === spotify?.engine.deviceId);
+    if (action === "seek" && !local && previousPlayback) requestExtra.trackUri = previousPlayback.track.uri;
     const sampledAtMs = performance.now();
-    const optimisticPlayback = action === "play-track" && previewTrack
+    const selectingTrack = Boolean(previewTrack && (action === "play-track" || action === "play-playlist"));
+    const optimisticPlayback = selectingTrack
       ? { track: previewTrack as SpotifyDockTrack, isPlaying: true, positionMs: 0, sampledAtMs,
         deviceId: remoteDeviceId ?? spotify?.engine.deviceId ?? null, deviceName: remoteDeviceId ? previousPlayback?.deviceName ?? spotify?.selectedDevice?.name ?? null : "Breadboard" }
       : previousPlayback && (action === "pause" || action === "resume")
@@ -987,14 +1031,22 @@ function useSpotifyDock(active: boolean) {
           positionMs: Math.min(previousPlayback.track.durationMs, previousPlayback.positionMs +
             (previousPlayback.isPlaying ? Math.max(0, sampledAtMs - (previousPlayback.sampledAtMs ?? sampledAtMs)) : 0)) }
         : null;
-    if (optimisticPlayback) setSpotify(current => current ? { ...current, playback: optimisticPlayback } : current);
+    const observedAt = Date.now();
+    if (optimisticPlayback) setSpotify(current => current ? { ...current, playback: optimisticPlayback, observedAt,
+      savedTrack: current.playback?.track.uri === optimisticPlayback.track.uri && current.savedTrack } : current);
     if (optimisticPlayback) expectedPlaybackRef.current = {
       trackUri: optimisticPlayback.track.uri, isPlaying: optimisticPlayback.isPlaying,
       // Until the command is acknowledged, an old SDK heartbeat is not a
       // rejection of the user's pause or newly selected song.
       positionMs: optimisticPlayback.positionMs, sampledAtMs, until: Number.POSITIVE_INFINITY,
     };
-    setBusy(true);
+    if (action === "seek" && previousPlayback && typeof requestExtra.positionMs === "number") {
+      expectedPlaybackRef.current = {
+        trackUri: previousPlayback.track.uri, isPlaying: previousPlayback.isPlaying,
+        positionMs: requestExtra.positionMs, sampledAtMs, until: Number.POSITIVE_INFINITY,
+      };
+    }
+    setBusyAction(action);
     setError("");
     try {
       const response = await spotifyControlRequest({ action, ...requestExtra, ...(local ? { local: true } : {}) });
@@ -1028,7 +1080,7 @@ function useSpotifyDock(active: boolean) {
         engine: payload.engine ?? current.engine,
         playback: sampledPlayback === undefined || controlRevision !== playbackRevisionRef.current ? current.playback : sampledPlayback,
         savedTrack: payload.savedTrack ?? current.savedTrack,
-        history: payload.history ?? current.history,
+        history: controlRevision === playbackRevisionRef.current ? payload.history ?? current.history : current.history,
       } : current);
       if (payload.localPlayback && action !== "next" && action !== "previous" && controlRevision === playbackRevisionRef.current) {
         const localPlayback = payload.localPlayback;
@@ -1039,10 +1091,10 @@ function useSpotifyDock(active: boolean) {
         } : current);
       }
       if (optimisticPlayback && !payload.localPlayback && controlRevision === playbackRevisionRef.current) {
-        const acceptedPlayback = action === "play-track"
+        const acceptedPlayback = selectingTrack
           ? { ...optimisticPlayback, sampledAtMs: performance.now() }
           : optimisticPlayback;
-        if (action === "play-track" && payload.playback === undefined) {
+        if (selectingTrack && payload.playback === undefined) {
           setSpotify(current => current ? { ...current, playback: acceptedPlayback } : current);
         }
         expectedPlaybackRef.current = {
@@ -1052,6 +1104,11 @@ function useSpotifyDock(active: boolean) {
         };
       }
       if (payload.refreshPlayback) {
+        if ((action === "next" || action === "previous") && remoteDeviceId && previousPlayback) {
+          // Connect may still return the old song on the first read after a
+          // skip. Take up to two extra samples without locking the controls.
+          pendingRemoteSkipRef.current = { trackUri: previousPlayback.track.uri, deviceId: remoteDeviceId, readsLeft: 2 };
+        }
         // Release controls as soon as the command is accepted; status polling
         // reconciles in the background instead of keeping every button locked.
         controlPendingRef.current = false;
@@ -1061,17 +1118,37 @@ function useSpotifyDock(active: boolean) {
     } catch (reason) {
       if (action === "transfer") { expectedDeviceRef.current = null; playbackDeviceRef.current = previousDeviceId; }
       if (controlRevision === playbackRevisionRef.current) expectedPlaybackRef.current = null;
-      if (optimisticPlayback && controlRevision === playbackRevisionRef.current) setSpotify(current => current ? { ...current, playback: previousPlayback } : current);
+      if (optimisticPlayback && controlRevision === playbackRevisionRef.current) setSpotify(current => current ? {
+        ...current, playback: previousPlayback, observedAt: Date.now(), savedTrack: spotify?.savedTrack ?? false,
+      } : current);
       setError(reason instanceof Error ? reason.message : "Spotify could not do that.");
       return false;
     } finally {
+      if (expectedPlaybackRef.current?.until === Number.POSITIVE_INFINITY) expectedPlaybackRef.current = null;
       controlPendingRef.current = false;
-      setBusy(false);
+      streamSuspendedRef.current = false;
+      setBusyAction(null);
       eventsRef.current?.setActive(activeRef.current);
     }
-  };
+  }, [busyAction, spotify]);
 
-  return { spotify, initializing, busy, error, control };
+  useEffect(() => {
+    const queued = queuedSelection.current;
+    if (busy || !queued) return;
+    queuedSelection.current = null;
+    setQueuedTrack(null);
+    if (!spotify?.connected || (queued.deviceId && spotify.playback?.deviceId !== queued.deviceId)) {
+      queued.resolve(false);
+      return;
+    }
+    void control(queued.action, queued.extra).then(queued.resolve);
+  }, [busy, control, spotify?.connected, spotify?.playback?.deviceId]);
+
+  const displayedSpotify = queuedTrack && spotify?.playback ? {
+    ...spotify, savedTrack: false,
+    playback: { ...spotify.playback, track: queuedTrack, positionMs: 0, sampledAtMs: undefined, isPlaying: true },
+  } : spotify;
+  return { spotify: displayedSpotify, initializing, busy, busyAction, error, control };
 }
 
 function SpotifyArtwork({
@@ -1115,7 +1192,9 @@ function SpotifyPlaylistArtwork({
 function BrowserSpotifyDock({
   spotify,
   initializing,
+  preparingDisplay = true,
   busy,
+  busyAction,
   error,
   control,
   open,
@@ -1123,7 +1202,9 @@ function BrowserSpotifyDock({
 }: {
   spotify: SpotifyDockState | null;
   initializing: boolean;
+  preparingDisplay?: boolean;
   busy: boolean;
+  busyAction?: SpotifyDockAction | null;
   error: string;
   control: (action: SpotifyDockAction, extra?: Record<string, unknown>) => Promise<boolean>;
   open: boolean;
@@ -1131,7 +1212,13 @@ function BrowserSpotifyDock({
 }) {
   const rootRef = useRef<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const trackReveal = useLoadingTextReveal(initializing);
+  const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shared = useSpotifyAmbientSource();
+  const pausedPreview = shared?.playing === false && (initializing ||
+    (spotify?.connected && (shared.observedAt ?? 0) > (spotify.observedAt ?? 0))) ? shared : null;
+  const loadingSummary = initializing && !pausedPreview;
+  useStartupLoading(preparingDisplay && loadingSummary);
+  const trackReveal = useLoadingTextReveal(loadingSummary);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [view, setView] = useState<"search" | "playlists">("search");
   const [query, setQuery] = useState("");
@@ -1165,6 +1252,11 @@ function BrowserSpotifyDock({
   });
 
   const track = spotify?.playback?.track ?? null;
+  const summaryTrack = pausedPreview ?? track;
+  const coverUrl = summaryTrack?.imageUrl;
+  const dominant = coverUrl && coverUrl === shared?.paletteImageUrl ? shared.colors?.[0] : undefined;
+  const knownDominant = sampledPalette.source === coverUrl ? undefined : dominant;
+  const sharedPalette = useMemo(() => playerPaletteFromDominant(knownDominant), [knownDominant]);
   const isPlaying = spotify?.playback?.isPlaying === true;
   useEffect(() => { if (isPlaying) return holdForegroundAudio(); }, [isPlaying]);
   const playbackDeviceName = spotify?.playback?.deviceName?.trim() || spotify?.selectedDevice?.name || (
@@ -1174,17 +1266,21 @@ function BrowserSpotifyDock({
   );
   const playbackDeviceLabel = track ? `${isPlaying ? "Playing" : "Paused"} on ${playbackDeviceName}` : spotify?.selectedDevice ? `Listen on ${playbackDeviceName}` : "Choose a device";
   const canPlay = spotify?.engine.ready || Boolean(spotify?.playback?.deviceId || spotify?.selectedDevice);
+  const trackButtonsBusy = busy && busyAction !== "play-track" && busyAction !== "play-playlist";
   const playLabel = spotify?.playback?.deviceId && spotify.playback.deviceId !== spotify.engine.deviceId
     ? `Play Spotify on ${playbackDeviceName}` : "Play Spotify in Breadboard";
-  const openDevices = () => { setSelectedArtist(null); setDevicesOpen(true); setOpen(true); };
-  const closeDevices = () => {
-    setOpen(false);
-    window.requestAnimationFrame(() => {
-      const label = rootRef.current?.querySelector<HTMLButtonElement>(".browser-spotify-summary .browser-spotify-device");
-      const trigger = label?.getClientRects().length ? label : rootRef.current?.querySelector<HTMLButtonElement>(".browser-spotify-summary-open");
-      trigger?.focus();
-    });
+  const openDevices = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!open) drawerTriggerRef.current = event.currentTarget;
+    setSelectedArtist(null);
+    setDevicesOpen(true);
+    setOpen(true);
   };
+  const closePlayer = useCallback(() => {
+    const trigger = drawerTriggerRef.current;
+    const summary = rootRef.current?.querySelector<HTMLButtonElement>(".browser-spotify-summary-open");
+    (trigger?.getClientRects().length ? trigger : summary)?.focus({ preventScroll: true });
+    setOpen(false);
+  }, [setOpen]);
   const backFromDevices = () => {
     setDevicesOpen(false);
     window.requestAnimationFrame(() => rootRef.current?.querySelector<HTMLButtonElement>(".browser-spotify-popover .browser-spotify-device")?.focus());
@@ -1216,23 +1312,29 @@ function BrowserSpotifyDock({
 
   useEffect(() => {
     let cancelled = false;
-    if (!track?.imageUrl) return;
-    void paletteFromCover(track.imageUrl)
+    if (!coverUrl || sharedPalette) return;
+    void paletteFromCover(coverUrl)
       .then((nextPalette) => {
-        if (!cancelled) setSampledPalette({ source: track.imageUrl, palette: nextPalette });
+        if (!cancelled) setSampledPalette({ source: coverUrl, palette: nextPalette });
       })
       .catch(() => {
-        if (!cancelled) setSampledPalette({ source: track.imageUrl, palette: DEFAULT_PLAYER_PALETTE });
+        if (!cancelled) setSampledPalette({ source: coverUrl, palette: DEFAULT_PLAYER_PALETTE });
       });
     return () => {
       cancelled = true;
     };
-  }, [track?.imageUrl]);
+  }, [coverUrl, sharedPalette]);
+
+  // On a cold open the existing image sampler settles this hold on either
+  // success or failure. A restored palette is immediately presentable.
+  const waitingForPausedCover = Boolean(preparingDisplay && coverUrl && !isPlaying &&
+    !sharedPalette && sampledPalette.source === null);
+  useStartupLoading(waitingForPausedCover);
 
   // Keep the current colors while the next cover is sampled. Resetting to the
   // default palette here caused a green flash between every pair of tracks.
-  const palette = track?.imageUrl
-    ? sampledPalette.palette
+  const palette = coverUrl
+    ? sharedPalette ?? sampledPalette.palette
     : DEFAULT_PLAYER_PALETTE;
 
   useEffect(() => {
@@ -1245,7 +1347,7 @@ function BrowserSpotifyDock({
         if (devicesOpen) {
           setDevicesOpen(false);
           window.requestAnimationFrame(() => rootRef.current?.querySelector<HTMLButtonElement>(".browser-spotify-popover .browser-spotify-device")?.focus());
-        } else setOpen(false);
+        } else closePlayer();
       }
     };
     document.addEventListener("pointerdown", dismiss);
@@ -1254,13 +1356,18 @@ function BrowserSpotifyDock({
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, setOpen, devicesOpen]);
+  }, [open, setOpen, devicesOpen, closePlayer]);
 
   useEffect(() => {
-    if (!open || view !== "search" || selectedArtist) return;
-    const frame = window.requestAnimationFrame(() => searchRef.current?.focus());
+    if (!open || devicesOpen || selectedArtist) return;
+    const frame = window.requestAnimationFrame(() => {
+      const drawer = rootRef.current?.querySelector(".browser-spotify-popover");
+      if (!drawer || drawer.contains(document.activeElement)) return;
+      const target = view === "search" ? searchRef.current : drawer.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+      target?.focus({ preventScroll: true });
+    });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, view, selectedArtist]);
+  }, [open, view, selectedArtist, devicesOpen]);
 
   useEffect(() => {
     if (!open || view !== "search") return;
@@ -1504,7 +1611,7 @@ function BrowserSpotifyDock({
     setLibraryNotice(`Deleted ${deletedName} from your library.`);
     setLibraryRevision((current) => current + 1);
   };
-  const dockStyle = track?.imageUrl ? {
+  const dockStyle = coverUrl ? {
     backgroundColor: palette.surface,
     color: palette.foreground,
     "--browser-spotify-muted": palette.muted,
@@ -1533,8 +1640,8 @@ function BrowserSpotifyDock({
       style={dockStyle}
     >
       <span className="browser-spotify-background" aria-hidden="true">
-        {track?.imageUrl ? (
-          <span className="browser-spotify-ambient" style={{ backgroundImage: `url("${track.imageUrl.replace(/"/gu, "%22")}")` }} />
+        {coverUrl ? (
+          <span className="browser-spotify-ambient" style={{ backgroundImage: `url("${coverUrl.replace(/"/gu, "%22")}")` }} />
         ) : null}
         <span className="browser-spotify-tint" />
       </span>
@@ -1543,21 +1650,28 @@ function BrowserSpotifyDock({
         type="button"
         className="browser-spotify-summary-open"
         data-dock-popup-trigger
-        onClick={() => { setDevicesOpen(false); openPlayer(); }}
+        onClick={(event) => {
+          if (!open) {
+            drawerTriggerRef.current = event.currentTarget;
+            setDevicesOpen(false);
+          }
+          openPlayer();
+        }}
         disabled={initializing}
         aria-busy={initializing || undefined}
+        aria-haspopup={spotify?.connected ? "dialog" : undefined}
         aria-expanded={spotify?.connected ? open : undefined}
         aria-controls={spotify?.connected ? "browser-spotify-player" : undefined}
         aria-label={initializing ? "Loading Spotify connection" : spotify?.connected ? "Open Spotify player" : spotify ? "Connect Spotify" : "Spotify unavailable"}
       />
-        {initializing ? (
+        {loadingSummary ? (
           <span className="browser-spotify-cover browser-spotify-cover-loading" aria-hidden="true"><LoaderCircle {...loadingIconMotion} /></span>
         ) : (
-          <SpotifyArtwork imageUrl={track?.imageUrl} label={track?.album ?? "Spotify album art"} className="browser-spotify-cover" />
+          <SpotifyArtwork imageUrl={coverUrl} label={pausedPreview?.name ?? track?.album ?? "Spotify album art"} className="browser-spotify-cover" />
         )}
         <span ref={trackReveal} className="browser-spotify-copy">
-          <strong>{initializing ? "Loading Spotify…" : track?.name ?? (spotify?.connected ? "Spotify is ready" : spotify ? "Connect Spotify" : "Spotify unavailable")}</strong>
-          <small>{initializing ? "Checking your connection" : error || track?.artist || (spotify?.connected ? (spotify.engine.ready ? "Search music or browse playlists" : "Starting player…") : spotify ? (connectError || (connecting ? "Opening Spotify sign-in…" : "Sign in to play music here")) : "Trying again shortly")}</small>
+          <strong>{loadingSummary ? "Loading Spotify." : summaryTrack?.name ?? (spotify?.connected ? "Spotify is ready" : spotify ? "Connect Spotify" : "Spotify unavailable")}</strong>
+          <small>{loadingSummary ? "Checking your connection" : error || summaryTrack?.artist || (spotify?.connected ? (spotify.engine.ready ? "Search music or browse playlists" : "Starting player.") : spotify ? (connectError || (connecting ? "Opening Spotify sign-in." : "Sign in to play music here")) : "Trying again shortly")}</small>
           {spotify?.connected ? <button type="button" className="browser-spotify-device" title="Choose a Spotify device" aria-haspopup="dialog" aria-expanded={open && devicesOpen} aria-controls="browser-spotify-player" onClick={openDevices}>{playbackDeviceLabel}<ChevronUp aria-hidden="true" /></button> : null}
         </span>
         {spotify?.connected ? <span className="browser-spotify-open-cue" aria-hidden="true"><ChevronUp /></span> : null}
@@ -1573,6 +1687,7 @@ function BrowserSpotifyDock({
       ) : null}
 
       {spotify?.connected ? (
+        <div className="browser-spotify-drawer-viewport">
         <section
           id="browser-spotify-player"
           className="browser-spotify-popover"
@@ -1588,15 +1703,15 @@ function BrowserSpotifyDock({
             <span className="browser-spotify-popover-ambient" aria-hidden="true" style={{ backgroundImage: `url("${track.imageUrl.replace(/"/gu, "%22")}")` }} />
           ) : null}
           <span className="browser-spotify-popover-tint" aria-hidden="true" />
-          {devicesOpen && open ? (
-            <BrowserSpotifyDevices activeDeviceId={spotify.playback?.deviceId ?? spotify.selectedDevice?.id ?? null} localDeviceId={spotify.engine.deviceId}
+          {devicesOpen ? (
+            <BrowserSpotifyDevices open={open} activeDeviceId={spotify.playback?.deviceId ?? spotify.selectedDevice?.id ?? null} localDeviceId={spotify.engine.deviceId}
               busy={busy} error={error} onSelect={device => control("transfer", { deviceId: device.id })}
-              onBack={backFromDevices} onClose={closeDevices} />
+              onBack={backFromDevices} onClose={closePlayer} />
           ) : selectedArtist ? (
             <BrowserSpotifyArtistProfile
-              key={selectedArtist.id} artist={selectedArtist} active={open} busy={busy} ready={Boolean(canPlay)} playbackError={error}
+              key={selectedArtist.id} artist={selectedArtist} active={open} busy={busy} trackButtonsBusy={trackButtonsBusy} ready={Boolean(canPlay)} playbackError={error}
               onBack={() => { setSelectedArtist(null); window.requestAnimationFrame(() => { if (libraryRef.current) libraryRef.current.scrollTop = searchScrollRef.current; }); }}
-              onClose={() => setOpen(false)}
+              onClose={closePlayer}
               playArtist={() => { void control("play-artist", {artistUri: selectedArtist.uri}); }}
               playTrack={(item, queue) => { void playTrack(item, queue); }}
               playRelease={release => { void control("play-album", {albumUri: release.uri}); }}
@@ -1615,11 +1730,11 @@ function BrowserSpotifyDock({
                 key={`${track?.uri ?? "none"}:${spotify.playback?.deviceId ?? "active"}`}
                 playback={spotify.playback}
                 active={open}
-                busy={busy}
+                busy={busy && busyAction !== "seek"}
                 seek={(positionMs) => control("seek", { positionMs })}
               />
             </div>
-            <button type="button" className="browser-spotify-close" onClick={() => setOpen(false)} aria-label="Close Spotify"><X aria-hidden="true" /></button>
+            <button type="button" className="browser-spotify-close" onClick={closePlayer} aria-label="Close Spotify"><X aria-hidden="true" /></button>
           </header>
           <div className="browser-spotify-popover-controls" aria-label="Playback controls">
             <button
@@ -1686,7 +1801,7 @@ function BrowserSpotifyDock({
                 <div ref={libraryReveal} className="browser-spotify-result-list">
                   {(query.trim() ? searchResults : history).map((item) => (
                     <div key={item.uri} className="browser-spotify-managed-track">
-                      <button type="button" className="browser-spotify-result" disabled={busy || !canPlay} onClick={() => { if (query.trim()) rememberSearch(query); void playTrack(item, []); }} aria-label={`Play ${item.name} by ${item.artist}`}>
+                      <button type="button" className="browser-spotify-result" disabled={trackButtonsBusy || !canPlay} onClick={() => { if (query.trim()) rememberSearch(query); void playTrack(item, []); }} aria-label={`Play ${item.name} by ${item.artist}`}>
                         <SpotifyArtwork imageUrl={item.imageUrl} label={`${item.album} cover`} className="browser-spotify-result-art" />
                         <span><strong>{item.name}</strong><small>{item.artist} · {item.album}</small></span>
                         <Play aria-hidden="true" />
@@ -1718,9 +1833,9 @@ function BrowserSpotifyDock({
                 <div ref={libraryReveal} className="browser-spotify-result-list">
                   {playlistTracks.map((item, index) => (
                     <div key={`${item.uri}-${index}`} className="browser-spotify-managed-track">
-                      <button type="button" className="browser-spotify-result" disabled={busy || !canPlay} onClick={() => {
+                      <button type="button" className="browser-spotify-result" disabled={trackButtonsBusy || !canPlay} onClick={() => {
                         if (selectedPlaylist.kind === "liked-songs") void playTrack(item, playlistTracks.slice(index));
-                        else void control("play-playlist", { playlistUri: selectedPlaylist.uri, offsetUri: item.uri });
+                        else void control("play-playlist", { playlistUri: selectedPlaylist.uri, offsetUri: item.uri, previewTrack: item });
                       }} aria-label={`Play ${item.name} by ${item.artist}`}>
                         <SpotifyArtwork imageUrl={item.imageUrl} label={`${item.album} cover`} className="browser-spotify-result-art" />
                         <span><strong>{item.name}</strong><small>{item.artist} · {item.album}</small></span>
@@ -1759,7 +1874,7 @@ function BrowserSpotifyDock({
               </>
             )}
             {libraryNotice ? <p className="browser-spotify-notice" role="status">{libraryNotice}</p> : null}
-            {loading ? <p className="browser-spotify-loading" role="status"><span {...loadingIconMotion} aria-hidden="true"><span /></span>Loading Spotify…</p> : null}
+            {loading ? <p className="browser-spotify-loading" role="status"><span {...loadingIconMotion} aria-hidden="true"><span /></span>Loading Spotify.</p> : null}
             {displayedLibraryError ? (
               <div className="browser-spotify-error" role="alert">
                 <p ref={libraryReveal}>{displayedLibraryError}</p>
@@ -1770,6 +1885,7 @@ function BrowserSpotifyDock({
           </>
           )}
         </section>
+        </div>
       ) : null}
     </section>
   );
@@ -1794,13 +1910,13 @@ export function BrowserDock({
   const network = useNetworkStatus();
   const readWidgets = active || preparing;
   const { weather, status: weatherStatus, retry: retryLocalWeather } = useDockWeather(readWidgets);
-  const { spotify, initializing: spotifyInitializing, busy: spotifyBusy, error: spotifyError, control: controlSpotify } = useSpotifyDock(readWidgets);
+  const { spotify, initializing: spotifyInitializing, busy: spotifyBusy, busyAction: spotifyAction, error: spotifyError, control: controlSpotify } = useSpotifyDock(readWidgets);
   usePublishSpotifyAmbient(spotify?.connected && spotify.playback ? {
     imageUrl: spotify.playback.track.imageUrl,
     name: spotify.playback.track.name,
     artist: spotify.playback.track.artist,
     playing: spotify.playback.isPlaying,
-  } : null, active && spotify !== null, spotify?.playback?.sampledAtMs);
+  } : null, readWidgets && spotify !== null && (!spotify.connected || !spotify.playbackError), spotify?.playback?.sampledAtMs, spotify?.observedAt);
 
   useEffect(() => {
     if (!readWidgets) return;
@@ -1813,7 +1929,7 @@ export function BrowserDock({
   const time = now?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "--:--";
   const day = now?.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) ?? "Today";
   const currentWeather = weatherStatus === "ready" || weatherStatus === "stale" ? weather : null;
-  const weatherMessage = weatherStatus === "off" ? "Location is off" : weatherStatus === "loading" ? "Checking…" : "Unavailable";
+  const weatherMessage = weatherStatus === "off" ? "Location is off" : weatherStatus === "loading" ? "Checking." : "Unavailable";
 
   return (
     <div ref={dockRef} className="browser-dock" role="group" aria-label="Quick tools">
@@ -1854,7 +1970,7 @@ export function BrowserDock({
             </span>
             <strong className="browser-weather-temperature" aria-hidden="true">{currentWeather ? `${currentWeather.temperatureC}°` : "–°"}</strong>
             <span className="browser-weather-detail" aria-hidden="true">
-              <span>{weatherStatus === "stale" ? "Updating…" : currentWeather?.condition ?? weatherMessage}</span>
+              <span>{weatherStatus === "stale" ? "Updating." : currentWeather?.condition ?? weatherMessage}</span>
               {currentWeather ? <span>Feels like {currentWeather.apparentC}°</span> : <span>{weatherStatus === "off" ? "Enable in Settings" : "Local forecast"}</span>}
             </span>
           </button>
@@ -1895,7 +2011,9 @@ export function BrowserDock({
       <BrowserSpotifyDock
         spotify={spotify}
         initializing={spotifyInitializing}
+        preparingDisplay={readWidgets}
         busy={spotifyBusy}
+        busyAction={spotifyAction}
         error={spotifyError}
         control={controlSpotify}
         open={active && openPanel === "spotify"}

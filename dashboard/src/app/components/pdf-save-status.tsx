@@ -22,7 +22,7 @@ export default function PdfSaveStatus() {
       {queue.snapshot.state === "error" ? <>
         Could not save {queue.title}: {queue.snapshot.error}{" "}
         <button type="button" className="cursor-pointer underline" onClick={() => { void queue.flush(); }}>Retry saving</button>
-      </> : `Saving ${queue.title} in the background…`}
+      </> : `Saving ${queue.title} in the background.`}
     </p>)}
   </div>;
 }

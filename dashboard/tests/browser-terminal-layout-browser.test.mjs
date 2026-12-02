@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
+import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
 
@@ -59,9 +60,17 @@ test('browser Terminal keeps its composer and Intelligence menu inside the drawe
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('http://terminal-layout.test/**', route => new URL(route.request().url()).pathname === '/'
-    ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-theme="light"><body><div id="root"></div></body></html>' })
-    : route.fulfill({ json: { ok:true,skills:[],agents:[],sessions:[],groups:[],items:[],goals:[] } }));
+  t.after(() => assert.deepEqual(errors, []));
+  await page.route('http://terminal-layout.test/**', route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/') {
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-theme="light"><body><div id="root"></div></body></html>' });
+    }
+    if (pathname === '/api/hermes/commands') {
+      return route.fulfill({ json: commandCatalog() });
+    }
+    return route.fulfill({ json: { ok:true,skills:[],agents:[],sessions:[],groups:[],items:[],goals:[] } });
+  });
   await page.goto('http://terminal-layout.test/');
   await page.addStyleTag({ content: css + bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n') });
   await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
@@ -94,5 +103,4 @@ test('browser Terminal keeps its composer and Intelligence menu inside the drawe
     }
     await page.getByRole('button', { name:'Close intelligence menu', exact:true }).click({ position:{x:5,y:5}, force:true });
   }
-  assert.deepEqual(errors, []);
 });

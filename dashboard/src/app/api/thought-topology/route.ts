@@ -10,7 +10,8 @@ import { withViewerChats } from "@/lib/thought-topology/chat-nodes";
 import {
   readThoughtTopology,
   rendererArtifactContainsVector,
-  thoughtTopologyHasCompleteConnections,
+  readTopologyArtifactStatus,
+  topologyArtifactStatus,
 } from "@/lib/thought-topology/storage";
 import {
   THOUGHT_TOPOLOGY_SCHEMA_VERSION,
@@ -52,7 +53,7 @@ function readPathRepairDue(cluster: { id: number }, now: number): boolean {
 async function queueRebuildForStoredTopology(
   cluster: { id: number; slug: string },
   gardenDir: string,
-  topology: ThoughtTopology,
+  topology: ReturnType<typeof topologyArtifactStatus>,
 ): Promise<boolean> {
   if (!readPathRepairDue(cluster, Date.now())) return false;
   // Old builds could publish budget-deferred connection explanations. Repair
@@ -72,9 +73,9 @@ async function queueRebuildForStoredTopology(
 async function topologyRebuildReason(
   cluster: { slug: string },
   gardenDir: string,
-  topology: ThoughtTopology,
+  topology: ReturnType<typeof topologyArtifactStatus>,
 ): Promise<string | null> {
-  return !thoughtTopologyHasCompleteConnections(topology)
+  return !topology.complete
     ? `Thought Topology for ${cluster.slug} has incomplete connection explanations`
     : scoringVersionOrdinal(topology.scoringVersion) < 4
       ? `Thought Topology for ${cluster.slug} is missing source-anchor connections`
@@ -121,7 +122,12 @@ function buildingTopology(cluster: { id: number; slug: string; name: string }): 
   };
 }
 
-function response(body: ThoughtTopologyApiResponse, request: Request): NextResponse {
+type TopologyStatusResponse = Omit<Extract<ThoughtTopologyApiResponse, { enabled: true }>, "topology"> & {
+  hasPublishedTopology: boolean;
+  topology: Pick<ReturnType<typeof topologyArtifactStatus>, "sourceRevision" | "build">;
+};
+
+function response(body: ThoughtTopologyApiResponse | TopologyStatusResponse, request: Request): NextResponse {
   return NextResponse.json(body, {
     headers: {
       ...corsHeaders(request.headers.get("origin")),
@@ -200,12 +206,13 @@ function monotonicRuntimeProgress(runtimeJobId: string, candidate: number): numb
   return progress;
 }
 
-async function resubmitStrandedQueueRow(cluster: { id: number; slug: string }, latest: LatestQueueRow | undefined): Promise<void> {
-  if (!latest || !["queued", "running"].includes(latest.status) || hasInspectableRuntimeJob(latest)) return;
+async function resubmitStrandedQueueRow(cluster: { id: number; slug: string }, latest: LatestQueueRow | undefined): Promise<boolean> {
+  if (!latest || !["queued", "running"].includes(latest.status) || hasInspectableRuntimeJob(latest)) return false;
   const now = Date.now();
-  if (now - (lastResubmitAt.get(cluster.id) ?? 0) < DRIFT_CHECK_INTERVAL_MS) return;
+  if (now - (lastResubmitAt.get(cluster.id) ?? 0) < DRIFT_CHECK_INTERVAL_MS) return false;
   lastResubmitAt.set(cluster.id, now);
   await resubmitQueuedThoughtTopologyJob(cluster.slug).catch(() => false);
+  return true;
 }
 
 async function queueFirstBuild(cluster: { id: number; slug: string }): Promise<void> {
@@ -318,7 +325,8 @@ export async function OPTIONS(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    const slug = new URL(request.url).searchParams.get("clusterSlug")?.trim();
+    const params = new URL(request.url).searchParams;
+    const slug = params.get("clusterSlug")?.trim();
     if (!slug) return NextResponse.json({ error: "clusterSlug is required" }, { status: 400 });
     const { cluster, userId } = await requireReadableClusterFromSlugOrPublic(slug);
 
@@ -332,19 +340,18 @@ export async function GET(request: Request) {
     const contentRoot = process.env.QUARTZ_CONTENT_PATH;
     if (!contentRoot) throw new Error("QUARTZ_CONTENT_PATH not configured");
     const gardenDir = path.join(contentRoot, cluster.slug);
-    const storedTopology = readThoughtTopology(gardenDir);
+    const statusOnly = params.get("summary") === "1";
+    const artifact = statusOnly ? null : readThoughtTopology(gardenDir);
+    const storedTopology = statusOnly ? readTopologyArtifactStatus(gardenDir) : artifact && topologyArtifactStatus(artifact);
     // Never send a partially enriched snapshot to Quartz. The placeholder is
     // the only topology visible until the worker has generated every
     // connection explanation and atomically committed the complete artifact.
-    const topology = storedTopology && thoughtTopologyHasCompleteConnections(storedTopology)
-      ? storedTopology
-      : null;
-    const renderer = topology ?? buildingTopology(cluster);
+    const topology = storedTopology?.complete ? storedTopology : null;
+    const renderer = topology && artifact ? artifact : buildingTopology(cluster);
     let latest = latestQueueRow(cluster.id);
-    if (automatic) await resubmitStrandedQueueRow(cluster, latest);
     // Submission persists the Runtime identity immediately. Refresh so this
     // response can inspect progress without waiting for another browser poll.
-    latest = latestQueueRow(cluster.id);
+    if (automatic && await resubmitStrandedQueueRow(cluster, latest)) latest = latestQueueRow(cluster.id);
     const observations = new Map<string, RuntimeJobSnapshot | null>();
     if (hasInspectableRuntimeJob(latest) && ["queued", "running"].includes(latest.status)) {
       const snapshot = await inspectRuntimeJobForStatus(
@@ -393,6 +400,18 @@ export async function GET(request: Request) {
       // A paused empty map must not start the renderer's build-and-poll loop.
       if (!topology) renderer.build.state = "degraded";
     }
+    const statusFields = {
+      autoUpdate: automatic,
+      retryAvailable: !automatic && (status?.state === "stale" || status?.state === "failed"),
+      ...(!topology || status?.state === "failed" || status?.state === "stale" ? { stale: true } : {}),
+      ...(status ? { status } : {}),
+    };
+    if (statusOnly) {
+      const { sourceRevision, build } = topology ?? renderer;
+      return response({ enabled: true, mode: "thought-topology", ...statusFields, hasPublishedTopology: Boolean(topology), topology: {
+        sourceRevision, build: { state: build.state, generatedAt: build.generatedAt, contentFingerprint: build.contentFingerprint },
+      } }, request);
+    }
     if (rendererArtifactContainsVector(renderer)) {
       throw new Error("Thought Topology renderer payload failed its privacy boundary.");
     }
@@ -402,17 +421,14 @@ export async function GET(request: Request) {
     const withChats = topology
       ? withViewerChats(renderer, { userId: viewerId, clusterId: cluster.id, gardenSlug: cluster.slug, gardenDir })
       : renderer;
-    if (rendererArtifactContainsVector(withChats)) {
+    if (withChats !== renderer && rendererArtifactContainsVector(withChats)) {
       throw new Error("Thought Topology renderer payload failed its privacy boundary.");
     }
     return response({
       enabled: true,
       mode: "thought-topology",
       topology: withChats,
-      autoUpdate: automatic,
-      retryAvailable: !automatic && (status?.state === "stale" || status?.state === "failed"),
-      ...(!topology || status?.state === "failed" || status?.state === "stale" ? { stale: true } : {}),
-      ...(status ? { status } : {}),
+      ...statusFields,
     }, request);
   } catch (error) {
     const errorResponse = routeErrorResponse(error);

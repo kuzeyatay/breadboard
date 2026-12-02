@@ -230,7 +230,7 @@ export default function InboxZeroSettingsDialog({ onClose }: { onClose: () => vo
                   health?.setup.ready ? "bg-[var(--botanical)]" : "bg-amber-500"
                 }`}
               />
-              {health?.setup.ready ? "Ready to run" : loading ? "Checking…" : "Setup needed"}
+              {health?.setup.ready ? "Ready to run" : loading ? "Checking." : "Setup needed"}
             </span>
             <button
               type="button"
@@ -254,7 +254,7 @@ export default function InboxZeroSettingsDialog({ onClose }: { onClose: () => vo
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {loading && !health ? (
             <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">
-              Checking Inbox Zero…
+              Checking Inbox Zero.
             </div>
           ) : health ? (
             <>
@@ -319,7 +319,7 @@ export default function InboxZeroSettingsDialog({ onClose }: { onClose: () => vo
                     disabled={busy || !health.installed}
                     className="neu-button shrink-0 rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                   >
-                    {busy ? "Working…" : stateFor("stack_not_running") === "done" ? "Stop" : "Start"}
+                    {busy ? "Working." : stateFor("stack_not_running") === "done" ? "Stop" : "Start"}
                   </button>
                 </Row>
                 <Row

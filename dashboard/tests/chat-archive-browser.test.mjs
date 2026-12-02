@@ -34,6 +34,7 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
       import React, {useEffect, useRef, useState} from 'react';
       import {createRoot} from 'react-dom/client';
       import TerminalSidebar from './src/app/components/hermes/terminal-sidebar';
+      import SidePanelDock from './src/app/components/hermes/side-panel-dock';
       import ArchivedChatsPanel from './src/app/components/hermes/archived-chats-panel';
       import {HERMES_SESSIONS_CHANGED_EVENT, notifyHermesSessionsChanged} from './src/lib/hermes/session-client';
       const garden = location.pathname === '/garden';
@@ -45,6 +46,7 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
         const [sidePanel, setSidePanel] = useState(null), [collapsed, setCollapsed] = useState(false);
         const [opened, setOpened] = useState('Transcript stays open');
         ${handler("src/app/components/hermes/dashboard-agent-terminal.tsx", "archiveHistorySession")}
+        ${handler("src/app/gardens/[clusterSlug]/workspace-client.tsx", "isLinkedRailChat")}
         ${handler("src/app/gardens/[clusterSlug]/workspace-client.tsx", "patchChatMark")}
         useEffect(() => {
           const refresh = () => fetch('/history').then(r => r.json()).then(rows => {setHistory(rows.filter(r => !r.archived)); setChatSessions(rows)});
@@ -59,8 +61,10 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
             onOpenChat={chat=>setOpened(chat.id)} onRenameChat={()=>{}} onTogglePin={()=>{}}
             onArchiveChat={chat=>garden ? void patchChatMark(chat,{archived:true},'This chat could not be archived.') : void archiveHistorySession(chat)}
             onDeleteChat={()=>{}} onDeleteChats={()=>{}} onHighlightChat={()=>{}}/>
-          <div style={{width:500}}>{sidePanel==='archived' && <ArchivedChatsPanel gardenSlug={garden?'garden':undefined} onOpenChat={setOpened}/>}</div>
-          <output aria-label='Opened chat'>{opened}</output>
+          <output aria-label='Opened chat' style={{flex:1,minWidth:0}}>{opened}</output>
+          {sidePanel==='archived' && <SidePanelDock label="Archived chats" defaultWidth={460} storageKey="test:archive-width">
+            <ArchivedChatsPanel gardenSlug={garden?'garden':undefined} onOpenChat={setOpened}/>
+          </SidePanelDock>}
         </main>;
       }
       createRoot(document.getElementById('root')).render(<App/>);
@@ -72,10 +76,11 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   t.after(() => browser.close());
   for (const garden of [false, true]) {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    const page = await browser.newPage({ viewport: { width: 1100, height: 760 }, reducedMotion: "reduce" });
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     let archived = false, failPatch = false, releaseArchive;
+    let archiveRead = Promise.withResolvers();
     const id = garden ? 42 : "conv_terminal";
     const row = () => ({ id, title: "Saved lesson", updatedAt: "2026-09-26T12:00:00Z", archived, pinned: true, highlight: "sage", active: false, unread: false, isOwn: true });
     await page.route("https://archive.test/**", async route => {
@@ -83,6 +88,7 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
       if (url.pathname === "/history") return route.fulfill({ json: [row()] });
       if (url.pathname === "/api/archived-chats") {
         assert.equal(url.searchParams.get("gardenSlug"), garden ? "garden" : null);
+        if (!(await archiveRead.promise)) return route.fulfill({ status: 503, json: {} });
         return route.fulfill({ json: { chats: archived ? [{ id: "conv_terminal", chatId: String(id), title: "Saved lesson", originLabel: garden ? "Garden" : "Terminal", archivedAt: "2026-09-26T12:00:00Z" }] : [] } });
       }
       if (route.request().method() === "PATCH") {
@@ -112,7 +118,46 @@ test("terminal and garden menus archive, reopen and restore chats with failure r
     releaseArchive();
     await nav.getByRole("button", { name: "Archived", exact: true }).click();
     const panel = page.getByRole("region", { name: "Archived chats" });
+    const loader = panel.getByRole("status", { name: "Loading archived chats" });
+    await expect(loader).toBeVisible();
+    await expect(panel.getByText(/No archived chats yet/)).toHaveCount(0);
+    archiveRead.resolve(false);
+    await expect(panel.getByRole("alert")).toContainText("could not be loaded");
+    await expect(loader).toHaveCount(0);
+    archiveRead = Promise.withResolvers();
+    await panel.getByRole("button", { name: "Retry" }).click();
+    await expect(loader).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    archiveRead.resolve(true);
     await expect(panel.getByText("Saved lesson", { exact: true })).toBeVisible();
+    await expect(loader).toHaveCount(0);
+    archiveRead = Promise.withResolvers();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(loader).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Restore Saved lesson" })).toBeEnabled();
+    archiveRead.resolve(true);
+    await expect(loader).toHaveCount(0);
+    if (!garden) {
+      const dock = page.getByRole("complementary", { name: "Archived chats" });
+      const divider = page.getByRole("button", { name: "Toggle the Archived chats panel" });
+      const transcript = page.getByLabel("Opened chat");
+      const chatBox = await transcript.boundingBox();
+      const dockBox = await dock.boundingBox();
+      const edge = await divider.boundingBox();
+      assert.equal(chatBox.x + chatBox.width, dockBox.x, "the terminal meets the panel edge");
+      assert.equal(edge.x + edge.width / 2, dockBox.x, "the resize target straddles the edge");
+      await page.mouse.move(dockBox.x, edge.y + edge.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(dockBox.x + 50, edge.y + edge.height / 2);
+      await page.mouse.up();
+      await expect.poll(async () => (await dock.boundingBox()).width).toBe(dockBox.width - 50);
+      await divider.click();
+      await expect(divider).toHaveAttribute("aria-expanded", "false");
+      const collapsedEdge = await divider.boundingBox();
+      assert.equal(collapsedEdge.x + collapsedEdge.width, page.viewportSize().width);
+      await divider.press("Enter");
+      await expect.poll(async () => (await dock.boundingBox()).width).toBe(dockBox.width - 50);
+    }
     if (process.env.BREADBOARD_ARCHIVE_SCREENSHOT_DIR) {
       await page.screenshot({ path: path.join(process.env.BREADBOARD_ARCHIVE_SCREENSHOT_DIR, `archive-${garden ? "garden" : "terminal"}.png`) });
     }

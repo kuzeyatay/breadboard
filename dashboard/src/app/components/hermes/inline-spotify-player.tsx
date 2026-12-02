@@ -11,7 +11,8 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import BreadboardLoader from "@/app/components/breadboard-loader";
+import { BrowserSpotifyProgress } from "@/app/browser/browser-spotify-progress";
+import { spotifyInlineRequest, spotifyPlayerRequest } from "@/lib/spotify/control-request";
 import { parseChatTimestamp } from "@/lib/chat-time-separators";
 import {
   DEFAULT_PLAYER_PALETTE,
@@ -59,6 +60,7 @@ interface ManagedPlaybackState {
 
 interface PlaybackActionResponse {
   ok?: boolean;
+  positionMs?: number;
   revision?: string;
   playback?: ManagedPlaybackState | null;
   library?: SpotifyLibraryState | null;
@@ -80,11 +82,6 @@ function belongsToRequest(intent: PlaybackIntent | null, requestedAt?: string): 
   return intentTime === null || requestTime === null || intentTime >= requestTime;
 }
 
-function formatTime(milliseconds: number): string {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 function responseMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
   const record = payload as Record<string, unknown>;
@@ -102,6 +99,9 @@ export default function InlineSpotifyPlayer({
   turnPending?: boolean;
 }) {
   const playingRevisionRef = useRef<string | null>(null);
+  const controlRevision = useRef(0);
+  const pendingControl = useRef(false);
+  const expectedSeek = useRef<{ uri: string; positionMs: number; at: number } | null>(null);
   const [connection, setConnection] = useState<PlaybackResponse | null>(null);
   const [managedPlaying, setManagedPlaying] = useState(false);
   const [managedShuffle, setManagedShuffle] = useState(false);
@@ -109,6 +109,7 @@ export default function InlineSpotifyPlayer({
   const [managedTrack, setManagedTrack] = useState<SpotifyTrack | null>(null);
   const [deviceReady, setDeviceReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seeking, setSeeking] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [displayPosition, setDisplayPosition] = useState(0);
@@ -136,15 +137,12 @@ export default function InlineSpotifyPlayer({
     let foundIntent = false;
     const load = async () => {
       try {
-        const url = new URL(
-          "/api/hermes/connections/spotify/playback",
-          window.location.origin,
-        );
-        url.searchParams.set("conversation", conversationPublicId);
-        const response = await fetch(url, { cache: "no-store" });
+        if (pendingControl.current) return;
+        const revision = controlRevision.current;
+        const response = await spotifyInlineRequest(conversationPublicId);
         if (!response.ok || cancelled) return;
         const payload = (await response.json()) as PlaybackResponse;
-        if (!cancelled) {
+        if (!cancelled && revision === controlRevision.current && !pendingControl.current) {
           setConnection(payload);
           foundIntent = belongsToRequest(payload.intent, requestedAt);
         }
@@ -187,14 +185,9 @@ export default function InlineSpotifyPlayer({
     setDeviceReady(false);
     const renew = async () => {
       try {
-        const response = await fetch("/api/hermes/connections/spotify/engine", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ viewId }),
-          signal: controller.signal,
-        });
+        const response = await spotifyPlayerRequest("engine", "POST", { viewId }, controller.signal);
         const payload = await response.json();
-        if (cancelled) return;
+        if (cancelled) { release(); return; }
         if (!response.ok) throw new Error(responseMessage(payload, "Breadboard's Spotify player could not start."));
         setDeviceReady(payload.ready === true);
         setError(payload.error ?? null);
@@ -207,12 +200,7 @@ export default function InlineSpotifyPlayer({
       }
     };
     const release = () => {
-      void fetch("/api/hermes/connections/spotify/engine", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ viewId }),
-        keepalive: true,
-      }).catch(() => undefined);
+      void spotifyPlayerRequest("engine", "DELETE", { viewId }).catch(() => undefined);
     };
     window.addEventListener("pagehide", release);
     void renew();
@@ -240,15 +228,7 @@ export default function InlineSpotifyPlayer({
 
   const postAction = useCallback(
     async (action: string, extra?: Record<string, unknown>) => {
-      const response = await fetch("/api/hermes/connections/spotify/playback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversation: conversationPublicId,
-          action,
-          ...extra,
-        }),
-      });
+      const response = await spotifyInlineRequest(conversationPublicId, { action, ...extra });
       const payload = (await response.json()) as PlaybackActionResponse &
         Record<string, unknown>;
       if (!response.ok) throw new Error(responseMessage(payload, "Spotify could not play that."));
@@ -257,14 +237,23 @@ export default function InlineSpotifyPlayer({
     [conversationPublicId],
   );
 
-  const runControl = useCallback(async (control: () => Promise<void>) => {
+  const runControl = useCallback(async (control: () => Promise<void>, seek = false) => {
+    if (pendingControl.current) return false;
+    pendingControl.current = true;
+    controlRevision.current++;
+    expectedSeek.current = null;
+    setSeeking(seek);
     setBusy(true);
     setError(null);
     try {
       await control();
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Spotify playback failed.");
+      return false;
     } finally {
+      pendingControl.current = false;
+      setSeeking(false);
       setBusy(false);
     }
   }, []);
@@ -289,6 +278,13 @@ export default function InlineSpotifyPlayer({
     }
     playingRevisionRef.current = intentRevision;
     setManagedQueueLoaded(true);
+    const expected = expectedSeek.current;
+    if (expected && expected.uri === playback.track.uri) {
+      const age = performance.now() - expected.at;
+      const position = expected.positionMs + (playback.isPlaying ? age : 0);
+      if (age < 4_000 && Math.abs(playback.positionMs - position) > 2_500) return;
+    }
+    expectedSeek.current = null;
     applyManagedPlayback(playback);
   }, [
     applyManagedPlayback,
@@ -297,25 +293,22 @@ export default function InlineSpotifyPlayer({
     intentRevision,
   ]);
 
-  const togglePlayback = () =>
-    void runControl(async () => {
-      if (managedPlaying && playingRevisionRef.current === intentRevision) {
-        await postAction("pause");
-        setManagedPlaying(false);
-        return;
+  const togglePlayback = () => void runControl(async () => {
+    const action = playingRevisionRef.current !== intentRevision ? "play" : managedPlaying ? "pause" : "resume";
+    setManagedPlaying(action !== "pause");
+    try {
+      await postAction(action);
+      if (action === "play") {
+        playingRevisionRef.current = intentRevision ?? null;
+        setManagedQueueLoaded(true);
+        setManagedTrack(intent?.track ?? null);
+        setDisplayPosition(0);
       }
-      if (playingRevisionRef.current === intentRevision) {
-        await postAction("resume");
-        setManagedPlaying(true);
-        return;
-      }
-      await postAction("play");
-      playingRevisionRef.current = intentRevision ?? null;
-      setManagedQueueLoaded(true);
-      setManagedTrack(intent?.track ?? null);
-      setDisplayPosition(0);
-      setManagedPlaying(true);
-    });
+    } catch (reason) {
+      setManagedPlaying(managedPlaying);
+      throw reason;
+    }
+  });
 
   const visibleTrack = useMemo<SpotifyTrack | null>(
     () => managedTrack ?? intent?.track ?? null,
@@ -430,26 +423,20 @@ export default function InlineSpotifyPlayer({
               className="mt-3 flex items-center gap-2.5 text-[10px] tabular-nums"
               style={{ color: palette.muted }}
             >
-              <span>{formatTime(displayPosition)}</span>
-              <input
-                aria-label="Track position"
-                className="h-1 min-w-0 flex-1"
-                style={{ accentColor: palette.foreground }}
-                type="range"
-                min={0}
-                max={duration}
-                step={1_000}
-                value={Math.min(displayPosition, duration)}
-                onChange={(event) => setDisplayPosition(Number(event.target.value))}
-                onPointerUp={(event) => {
-                  const value = Number((event.currentTarget as HTMLInputElement).value);
-                  void runControl(async () => {
-                    const result = await postAction("seek", { positionMs: value });
-                    applyManagedPlayback(result.playback);
-                  });
-                }}
+              <BrowserSpotifyProgress
+                key={`${conversationPublicId}:${intentRevision}:${visibleTrack.uri}`}
+                playback={{ track: visibleTrack, positionMs: displayPosition, isPlaying }}
+                inlineColor={palette.foreground}
+                active={false}
+                busy={!deviceReady || !managedQueueLoaded || (busy && !seeking)}
+                seek={value => runControl(async () => {
+                  const positionMs = Math.min(value, duration - 1);
+                  const result = await postAction("seek", { positionMs });
+                  const accepted = result.positionMs ?? result.playback?.positionMs ?? positionMs;
+                  expectedSeek.current = { uri: visibleTrack.uri, positionMs: accepted, at: performance.now() };
+                  setDisplayPosition(accepted);
+                }, true)}
               />
-              <span>{formatTime(duration)}</span>
             </div>
           ) : null}
         </div>
@@ -502,9 +489,7 @@ export default function InlineSpotifyPlayer({
           prominent
           onClick={togglePlayback}
         >
-          {busy ? (
-            <BreadboardLoader className="size-5" />
-          ) : isPlaying ? (
+          {isPlaying ? (
             <Pause className="size-5 fill-current" />
           ) : (
             <Play className="size-5 fill-current" />

@@ -23,6 +23,7 @@
 // and OfficeCLI already make.
 
 import { spawnSync } from "node:child_process";
+import { plainOpensciencePath as plainPath } from "./state-paths.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { dashboardDataDir, repositoryRoot, runtimeV2ConfiguredPayloadRoot } from "../runtime-paths.ts";
@@ -117,10 +118,6 @@ export function managedCliRoot(env: NodeJS.ProcessEnv = process.env): string {
  * failed both ways and reported an installed CLI as "not installed yet";
  * every Max Research drive lost its workspace participant to that line.
  */
-function plainPath(value: string): string {
-  return value.replace(/^\\\\\?\\/u, "");
-}
-
 function nodeExecutable(): string {
   return plainPath(process.execPath);
 }

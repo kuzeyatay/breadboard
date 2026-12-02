@@ -1661,7 +1661,7 @@ export default function AssistantComposer({
         ) : null}
         {uploadQueued ? (
           <div role="status" className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-[var(--ink-muted)]">
-            <span>Message queued — waiting for files…</span>
+            <span>Message queued — waiting for files.</span>
             <button type="button" onClick={cancelUploadSend} className="shrink-0 underline underline-offset-2">Cancel queued send</button>
           </div>
         ) : attachmentUploadError ? (
@@ -1669,7 +1669,7 @@ export default function AssistantComposer({
             {attachmentUploadError} Add the file again to retry.
           </p>
         ) : isAddingDocuments ? (
-          <p role="status" className="px-3 py-1.5 text-xs text-[var(--ink-muted)]">{statusMessage || 'Preparing files…'}</p>
+          <p role="status" className="px-3 py-1.5 text-xs text-[var(--ink-muted)]">{statusMessage || 'Preparing files.'}</p>
         ) : null}
         {pendingWorkflow ? (
           <div className="flex items-center px-2 pb-1.5 pt-0.5">
@@ -2722,7 +2722,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                     onScroll={syncCommandBackdrop}
                     rows={1}
                     wrap="soft"
-                    placeholder={menuSearch ? (menuSearch.kind === 'add' ? 'Search additions…' : 'Search capabilities…') : promptSuggestion.text ? '' : placeholder}
+                    placeholder={menuSearch ? (menuSearch.kind === 'add' ? 'Search additions.' : 'Search capabilities.') : promptSuggestion.text ? '' : placeholder}
                     aria-label={menuSearch ? (menuSearch.kind === 'add' ? 'Search add menu' : 'Search capabilities') : placeholder}
                     aria-controls={menuSearch?.kind === 'add' ? 'composer-add-menu' : showSlashCommands ? 'direct-slash-command-menu' : undefined}
                     aria-describedby={sentenceCompletion.text ? sentenceCompletion.descriptionId : promptSuggestion.text ? promptSuggestion.descriptionId : undefined}
@@ -2859,7 +2859,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                 : canQueueFollowUp
                 ? 'Queue until the conversation is ready'
                 : loading
-                  ? 'Loading this chat…'
+                  ? 'Loading this chat.'
                   : formAgent
                   ? runInFlight
                     ? 'Wait for the running agent to finish'

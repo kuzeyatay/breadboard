@@ -188,7 +188,7 @@ export default function AgentRunDefaults({
   }
 
   if (values === null) {
-    return <p className="text-sm text-[var(--ink-muted)]">Reading your settings…</p>;
+    return <p className="text-sm text-[var(--ink-muted)]">Reading your settings.</p>;
   }
 
   return (
@@ -247,7 +247,7 @@ export default function AgentRunDefaults({
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className={primaryButton} disabled={busy || !dirty}>
-          {busy ? "Saving…" : dirty ? "Save settings" : "Saved"}
+          {busy ? "Saving." : dirty ? "Save settings" : "Saved"}
         </button>
         <button
           type="button"

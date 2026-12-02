@@ -883,7 +883,7 @@ export default function WorldMonitorClient({ panels }: Props) {
             {loading && !snapshot && (
               <li className="flex items-center gap-2 px-2.5 py-6 text-xs bb-wm-ink-muted">
                 <Spinner className="h-4 w-4" />
-                Reading the wire…
+                Reading the wire.
               </li>
             )}
             {streamItems.map((item) => (
@@ -1032,7 +1032,7 @@ export default function WorldMonitorClient({ panels }: Props) {
               {briefLoading && !brief && (
                 <p className="flex items-center gap-2 py-2 text-[0.7rem] bb-wm-ink-muted">
                   <Spinner className="h-3.5 w-3.5" />
-                  Reading {snapshot?.items.length ?? 0} stories…
+                  Reading {snapshot?.items.length ?? 0} stories.
                 </p>
               )}
               {briefError && <p ref={briefReveal} className="bb-wm-alert text-[0.7rem]">{briefError}</p>}

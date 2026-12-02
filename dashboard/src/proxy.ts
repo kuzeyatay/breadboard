@@ -3,6 +3,8 @@ import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 
 export async function proxy(request: NextRequest) {
+  // Published readers can load the shared drawer. Each chat API authorizes its own Garden or Knowledge scope.
+  if (request.nextUrl.pathname.replace(/\/$/, '') === '/garden/assistant-frame') return NextResponse.next();
   // File links authorize the Garden and the individual file on the server.
   // This lets an explicitly shared file in a public Garden open anonymously.
   if (/^\/garden\/[^/]+\/files\/gf_[a-f0-9]{32}\/?$/.test(request.nextUrl.pathname)) return NextResponse.next();

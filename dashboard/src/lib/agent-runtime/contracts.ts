@@ -106,6 +106,8 @@ export interface StartRuntimeRunInput {
    * filesystem policy still run independently.
    */
   yoloMode?: boolean;
+  /** Re-read the run policy after preparation or recovery, just before configuring Hermes. */
+  currentApprovalBypass?: () => boolean;
   /**
    * False when nobody can answer a mid-turn question (Telegram, WhatsApp,
    * email and hook turns). The runtime then answers a `clarify` itself so the
@@ -185,13 +187,13 @@ export interface AgentRuntime {
     onConnected?: () => void,
   ): AsyncIterable<NormalizedAgentEvent>;
   setApprovalBypass(
-    input: RuntimeSessionReference & { enabled: boolean },
+    input: RuntimeSessionReference & { enabled: boolean; isCurrent?: () => boolean; currentApprovalBypass?: () => boolean },
   ): Promise<void>;
-  resolveApproval(input: ResolveRuntimeApprovalInput): Promise<void>;
+  resolveApproval(input: ResolveRuntimeApprovalInput): Promise<boolean>;
   /** Answer a mid-turn `clarify` question so the blocked turn continues. */
   resolveClarification(
     input: ResolveRuntimeClarificationInput,
-  ): Promise<void>;
+  ): Promise<"answered" | "expired">;
   stopRun(input: RuntimeSessionReference): Promise<void>;
   disposeSession(input: RuntimeSessionReference): Promise<void>;
 

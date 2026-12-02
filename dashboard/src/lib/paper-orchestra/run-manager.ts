@@ -205,7 +205,7 @@ async function drive(run: RunState, input: StartPaperOrchestraRunInput, p: Retur
     }
     if (event.type === "stage") {
       if (event.status === "started") {
-        emit(run, "reasoning.completed", { text: `${String(event.label)}…` });
+        emit(run, "reasoning.completed", { text: `${String(event.label)}.` });
         return;
       }
       emit(run, "tool.completed", {

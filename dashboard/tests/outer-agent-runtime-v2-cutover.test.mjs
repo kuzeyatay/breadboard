@@ -578,7 +578,7 @@ test("stop input accepts one graceful Runtime record and no force or extra argv"
   }
 });
 
-function fakeCodexManagerSource() {
+function fakeCodexManagerSource(reportWrite) {
   return `
 import fs from "node:fs";
 import path from "node:path";
@@ -592,6 +592,11 @@ export function startRuntimeWorkerRun(input) {
   }] };
   runs.set(input.runtimeJobId, run);
   fs.writeFileSync(path.join(input.repositoryPath, "runtime-agent-edit.ts"), "export const changed = true;\\n");
+  if (${Boolean(reportWrite)}) run.events.push({
+    sequenceNumber: ++run.sequence, type: "tool.completed",
+    payload: { tool: "file_change", status: "completed", reviewPaths: ["runtime-agent-edit.ts"] },
+    at: new Date().toISOString(),
+  });
   setTimeout(() => {
     if (run.terminal) return;
     run.terminal = true;
@@ -627,12 +632,12 @@ export function abortRuntimeWorkerRun(_userId, runId) {
 `;
 }
 
-async function fakeAdapterRun({ abort = false } = {}) {
+async function fakeAdapterRun({ abort = false, reportWrite = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-outer-adapter-"));
   const sourceRoot = path.join(root, "src");
   const managerPath = path.join(sourceRoot, "lib", "codex", "run-manager.ts");
   fs.mkdirSync(path.dirname(managerPath), { recursive: true });
-  fs.writeFileSync(managerPath, fakeCodexManagerSource());
+  fs.writeFileSync(managerPath, fakeCodexManagerSource(reportWrite));
   const repositoryPath = path.join(root, "repository");
   fs.mkdirSync(repositoryPath);
   execFileSync("git", ["-C", repositoryPath, "init", "--initial-branch=main"], {
@@ -671,6 +676,8 @@ async function fakeAdapterRun({ abort = false } = {}) {
 }
 
 test("the adapter projects completion and turns Runtime cancellation into local abort", async () => {
+  const unrelated = await fakeAdapterRun({reportWrite:false});
+  assert.equal(unrelated.outcome.edits, null, "an unclaimed file change does not belong to this chat");
   const completed = await fakeAdapterRun();
   assert.equal(completed.outcome.status, "completed");
   assert.ok(completed.updates.flatMap((update) => update.events)

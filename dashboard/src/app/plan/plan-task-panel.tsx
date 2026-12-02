@@ -85,7 +85,7 @@ export default function PlanTaskPanel({
             Done
           </span>
         )}
-        {saving && <span className="text-[11px] text-gray-500">Saving…</span>}
+        {saving && <span className="text-[11px] text-gray-500">Saving.</span>}
         <button
           type="button"
           onClick={onClose}
@@ -268,7 +268,7 @@ export default function PlanTaskPanel({
                 }
               }}
               rows={2}
-              placeholder="Add a note…"
+              placeholder="Add a note."
               className="neu-control w-full resize-none rounded-lg border px-3 py-2 text-xs text-gray-300 placeholder:text-gray-600"
             />
           </form>

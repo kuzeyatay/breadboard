@@ -101,6 +101,16 @@ test("public enabled reads return only the sanitized renderer artifact", async (
   assert.equal(payload.topology.sourceRevision, "public-fixture");
   assert.deepEqual(payload.status, { state: "failed", message: "Showing the last available topology; the latest update failed." });
   assert.equal(payload.stale, true);
+  const summary = await route.GET(new Request("http://dashboard.local/api/thought-topology?clusterSlug=public-enabled&summary=1"));
+  const brief = await summary.json();
+  assert.equal(summary.status, 200);
+  assert.equal(brief.hasPublishedTopology, true);
+  assert.deepEqual(brief.topology, {
+    sourceRevision: topology.sourceRevision,
+    build: { state: topology.build.state, generatedAt: topology.build.generatedAt },
+  });
+  assert.deepEqual(brief.status, payload.status);
+  assert.equal(brief.stale, payload.stale);
 });
 
 test("saved maps missing source connections rebuild once; current and newer maps stay idle", async () => {

@@ -186,7 +186,7 @@ export default function OpenworkSettingsDialog({ onClose }: { onClose: () => voi
                   status?.ready ? "bg-[var(--botanical)]" : "bg-amber-500"
                 }`}
               />
-              {status?.ready ? "Ready to run" : loading ? "Checking…" : "Setup needed"}
+              {status?.ready ? "Ready to run" : loading ? "Checking." : "Setup needed"}
             </span>
             <button
               type="button"
@@ -207,7 +207,7 @@ export default function OpenworkSettingsDialog({ onClose }: { onClose: () => voi
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {loading && !status ? (
             <div className="px-4 py-16 text-center text-sm text-[var(--ink-muted)]">
-              Checking OpenWork…
+              Checking OpenWork.
             </div>
           ) : status ? (
             <ul className="divide-y divide-[var(--line)]">
@@ -244,7 +244,7 @@ export default function OpenworkSettingsDialog({ onClose }: { onClose: () => voi
                     disabled={preparing || !status.cloned || !status.bun.found}
                     className="neu-button shrink-0 rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
                   >
-                    {preparing ? "Preparing…" : status.prepared ? "Update" : "Prepare"}
+                    {preparing ? "Preparing." : status.prepared ? "Update" : "Prepare"}
                   </button>
                 )}
               </Row>

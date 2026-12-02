@@ -36,14 +36,14 @@ export default function TerminalBrowserSurface({ children, ownerKey, showFlowers
   // column drawn in the same update that reports the website; the controls
   // follow in a second, interruptible one.
   const controlsReady = useDeferredValue(browsing);
-  const inDesktop = tabs?.enabled === true;
+  const foregroundTerminal = tabs?.enabled === true && tabs.selfId === tabs.activeId && !tabs.preparingNewTab;
   useEffect(() => {
-    if (!inDesktop) return;
+    if (!foregroundTerminal) return;
     // Fetch the browser's code while the Terminal is idle, so the first search
     // from it does not also wait for a download.
     const idle = window.requestIdleCallback(() => { void loadBrowserClient().catch(() => undefined); }, { timeout: 4000 });
     return () => window.cancelIdleCallback(idle);
-  }, [inDesktop]);
+  }, [foregroundTerminal]);
   return <>
     <div style={{ display: browsing ? "none" : "contents" }} inert={browsing}>{children}</div>
     {browsing && <div className="browser-shell min-h-screen">

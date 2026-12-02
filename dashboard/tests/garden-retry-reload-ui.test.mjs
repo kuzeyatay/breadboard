@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 const root = path.resolve(import.meta.dirname, "..");
 const file = path.join(root, "src/app/gardens/[clusterSlug]/workspace-client.tsx");
 const tree = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const wanted = new Set(["ChatTranscript", "buildTranscriptRows", "transcriptRowKey", "transcriptRowHeight", "EMPTY_CHAT_ANNOTATIONS", "messageSelectionSourceId", "hasRunningExternalAgent"]);
+const wanted = new Set(["ChatTranscript", "buildTranscriptRows", "transcriptRowKey", "transcriptRowHeight", "EMPTY_CHAT_ANNOTATIONS", "messageSelectionSourceId", "hasRunningExternalAgent", "isSteerMessage", "turnCorrections"]);
 const statements = tree.statements.filter(node =>
   (ts.isFunctionDeclaration(node) && wanted.has(node.name?.text)) ||
   (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => wanted.has(d.name.getText(tree)))));
@@ -17,7 +17,7 @@ const used = new Set();
 function visit(node) { if (ts.isIdentifier(node)) used.add(node.text); ts.forEachChild(node, visit); }
 statements.forEach(visit);
 const imports = [], stubs = [];
-const real = new Set(["ActivityPanel", "AssistantMessageActions", "MessageActionsSlot", "SelectableAssistantMarkdown", "VirtualizedMessageList"]);
+const real = new Set(["ActivityPanel", "IntermediateTurn", "AssistantMessageActions", "MessageActionsSlot", "SelectableAssistantMarkdown", "VirtualizedMessageList", "TurnEditReview", "TurnEditReviewsProvider"]);
 for (const node of tree.statements) {
   if (!ts.isImportDeclaration(node) || !node.importClause || node.importClause.isTypeOnly) continue;
   const clause = node.importClause;
@@ -32,7 +32,7 @@ for (const node of tree.statements) {
   }
 }
 
-test("Garden Retry and completion update the real virtual transcript without a reload", { timeout: 30_000 }, async () => {
+test("Garden Retry, completion and file reviews update the real virtual transcript without a reload", { timeout: 90_000 }, async () => {
   const bundle = await build({ stdin: { resolveDir: path.dirname(file), loader: "tsx", contents: `
     ${imports.join('\n')}
     import React from 'react';import{createRoot}from'react-dom/client';
@@ -60,13 +60,22 @@ test("Garden Retry and completion update the real virtual transcript without a r
         annotationsByMessage={new Map()} delegationInFlight={false} transcriptScrollRef={scroll} transcriptVirtual={bridge} naturalRewriteFor={()=>undefined}
         onRetryAssistant={window.retryAt} onSwitchBranch={()=>{}}/></div>;
     }createRoot(document.getElementById('root')).render(<Boundary><App/></Boundary>);
-  ` }, bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic", alias: { "@": path.join(root, "src") }, logLevel: "silent" });
+  ` }, bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic",
+    loader: { ".css": "empty" }, define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+    alias: { "@": path.join(root, "src") }, logLevel: "silent" });
   const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
   const browser = await chromium.launch({ headless: true, ...(fs.existsSync(edge) ? { executablePath: edge } : {}) });
   try {
     const page = await browser.newPage(); const errors = [];
+    page.setDefaultTimeout(5000);
     page.on("pageerror", error => errors.push(error.message));
     await page.route("http://localhost:53147/**", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
+    await page.route("**/api/chat-edits?**", route => {
+      const params = new URL(route.request().url()).searchParams;
+      assert.equal(params.get("chatSessionId"), "1");
+      return route.fulfill({ json: params.get("edit") === "41" ? { patch: "@@ -1 +1 @@\n-old()\n+fixed()" }
+        : { files: [{ id: 41, clientMessageId: "wrote", path: "src/parser.ts", status: "modified", additions: 1, deletions: 1 }] } });
+    });
     await page.goto("http://localhost:53147/"); await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.errors?.length || document.querySelector('[data-chat-virtual-list]'));
     assert.deepEqual(await page.evaluate(() => window.errors), []);
@@ -106,6 +115,26 @@ test("Garden Retry and completion update the real virtual transcript without a r
     await page.getByText('Thinking', { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Copy response', exact: true }).count(), 1, 'the new response stays pending while the earlier controls remain available');
     assert.equal(await page.getByTestId('response-artifacts').count(), 1);
+    await page.evaluate(() => {
+      window.setBusy(false);
+      window.replaceMessages([
+        {role:'user',id:'u1',clientMessageId:'wrote',content:'Please fix this.'},
+        {role:'assistant',id:'a1',clientMessageId:'wrote',content:'I fixed the parser.'},
+      ]);
+    });
+    const footer = page.locator('section').filter({ has: page.getByRole('button', {name:'Review',exact:true}) }).last();
+    await footer.getByRole('button', { name: /parser.ts/ }).click();
+    await footer.getByText('+fixed()', {exact:true}).waitFor();
+    assert.equal(await page.getByRole('button', {name:'Review',exact:true}).count(), 1);
+    assert.equal(await page.getByRole('button', {name:'Undo',exact:true}).count(), 0);
+    assert.equal(await footer.evaluate(el => [...document.querySelectorAll('p')].some(p => p.textContent === 'I fixed the parser.' &&
+      Boolean(p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))), true, 'the review follows the completed answer');
+    await page.evaluate(() => window.replaceMessages([
+      {role:'user',id:'u2',clientMessageId:'read',content:'What does this code do?'},
+      {role:'assistant',id:'a2',clientMessageId:'read',content:'Here is the existing code.\n\n~~~ts\nread()\n~~~'},
+    ]));
+    await page.getByText('Here is the existing code.',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Review',exact:true}).count(),0);
     assert.deepEqual(await page.evaluate(() => window.errors), []);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

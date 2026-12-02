@@ -251,7 +251,7 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
       }}
       model={intelligence.model} models={models} onModelChange={intelligence.setModel}
       reasoningEffort={intelligence.reasoningEffort} onReasoningEffortChange={intelligence.setReasoningEffort}
-      intelligenceModes={intelligence.intelligenceModes} placeholder="Ask a side question…"
+      intelligenceModes={intelligence.intelligenceModes} placeholder="Ask a side question."
       emptyState={<p className="py-8 text-center text-sm text-[var(--ink-muted)]">Ask here while keeping your workspace open.</p>}
       starredMessageTarget={request.messageId && session.sessionId ? { chatId: session.sessionId, messageId: request.messageId, requestId: 1 } : undefined}
     />

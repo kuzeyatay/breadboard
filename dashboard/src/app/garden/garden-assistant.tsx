@@ -3,10 +3,12 @@
 import { notifyBotsChanged } from '@/lib/bots/client-cache';
 
 import { useStarredMessageJump, type StarredMessageTarget } from '@/app/components/use-starred-message-jump';
+import { publicPageTurn, restorePublishedChat, type PublishedPage } from '@/lib/published-page-chat';
+import { useAssistantMap } from './use-assistant-map';
 import AssistantPanelHeader, { AssistantEmptyState } from '@/app/components/chat/assistant-panel-header';
 import StarredMessagesPanel from '@/app/components/hermes/starred-messages-panel';
 import { starredMessageHref, type StarredMessage } from '@/lib/starred-messages-types';
-import { normalizeQuartzChatLink } from '@/lib/quartz-chat-link';
+import { normalizeQuartzChatLink, type QuartzChatLink } from '@/lib/quartz-chat-link';
 import { handleGardenSourceImportResult } from '@/lib/hermes/garden-source-import-client';
 import { useUnreadChats } from '@/lib/conversations/unread-client';
 import { useChatNotificationView } from '@/lib/use-chat-notification-view';
@@ -64,7 +66,7 @@ import ChatTimeSeparator from '@/app/components/chat-time-separator';
 import { useAssistantIntelligence } from '@/app/components/use-assistant-intelligence';
 import { isSuperAgentEnabled } from '@/app/components/use-agent-mode';
 import { isYoloModeEnabled } from '@/app/components/use-yolo-mode';
-import ActivityPanel from '@/app/components/hermes/activity-panel';
+import ActivityPanel, { ClarificationCard } from '@/app/components/hermes/activity-panel';
 import { IntermediateTurn, isLiveConnection } from '@/app/components/hermes/inline-progress-notes';
 import { applyAutoHumanizeOutcome, useAutoHumanize, type NaturalRewriteActivity } from '@/app/components/humanizer/use-auto-humanize';
 import { UserMessageText } from '@/app/components/hermes/command-text';
@@ -75,6 +77,7 @@ import { restoreQueuedFollowUpDraft, useQueuedFollowUps } from '@/app/components
 import { useChatDraft } from '@/app/components/hermes/use-chat-draft';
 import { forgetChatDrafts } from '@/lib/conversations/drafts';
 import AssistantRichResponse from '@/app/components/assistant-rich-response';
+import { MessageEditReview, TurnEditReviewsProvider } from '@/app/components/hermes/turn-edit-review';
 import InlineProposalCards, { InlineProposalCardsProvider } from '@/app/components/hermes/inline-proposal-cards';
 import { normalizeGenerativeUiResources, type GenerativeUiResource } from '@/lib/generative-ui/contracts';
 import { uiResourcesForUserRequest } from '@/lib/generative-ui/request-policy';
@@ -153,6 +156,7 @@ interface ChatMessage {
 }
 
 interface ChatSession {
+  publishedId?: string;
   runtimeControl?: ChatRuntimeControl | null;
   id: number;
   conversationId?: string | null;
@@ -299,7 +303,20 @@ interface ActiveMarkdown {
   loading?: boolean;
 }
 
+export interface KnowledgeAssistantScope {
+  publicPage?: PublishedPage;
+  userId: number;
+  scope: 'all' | 'organization' | 'organizations' | 'mine' | 'public';
+  organization?: string;
+  title: string;
+}
+
 interface Props {
+  publishedChatRequest?: { link: QuartzChatLink; clientToken?: string } | null;
+  knowledge?: KnowledgeAssistantScope;
+  /** Directly published Quartz hosts the drawer in a dashboard frame. */
+  parentOrigin?: string;
+  onDismiss?: () => void;
   activeClusterSlug: string | null;
   activeClusterName?: string;
   activeMarkdown?: ActiveMarkdown | null;
@@ -589,7 +606,7 @@ type TranscriptRowProps = {
   pendingPermission: AgentActivityProps['pendingPermission'];
   onPermissionDecision: AgentActivityProps['onPermissionDecision'];
   pendingClarification: AgentActivityProps['pendingClarification'];
-  onClarificationAnswer: AgentActivityProps['onClarificationAnswer'];
+  onClarificationAnswer: (answer: string) => void;
   /** Withheld while the answer is still being written. */
   showActions: boolean;
   onRetry?: () => void;
@@ -699,7 +716,6 @@ const TranscriptRow = memo(function TranscriptRow({
                 connection={connection}
                 pendingPermission={pendingPermission}
                 pendingClarification={pendingClarification}
-                onClarificationAnswer={onClarificationAnswer}
                 usage={message.usage}
                 responseDurationMs={message.responseDurationMs}
                 responseCompletedAt={message.responseCompletedAt}
@@ -721,6 +737,10 @@ const TranscriptRow = memo(function TranscriptRow({
               />
               <InlineProposalCards ownerMessageId={message.id ?? null} />
               {message.id ? <InlineArtifactCards ownerMessageId={message.artifactMessageId ?? message.id} thinking={!showActions} /> : null}
+              {showActions && !editingAssistant ? <MessageEditReview request={userRequest} message={{ ...message, content: visibleAssistantContent }} /> : null}
+              {pendingClarification ? (
+                <ClarificationCard key={pendingClarification.requestId} prompt={pendingClarification} onAnswer={onClarificationAnswer} />
+              ) : null}
             </div>
         )}
         {message.role === 'assistant' && showActions && (visibleAssistantContent || uiResources.length) ? (
@@ -747,6 +767,10 @@ const TranscriptRow = memo(function TranscriptRow({
 });
 
 export default function GardenAssistant({
+  publishedChatRequest,
+  knowledge,
+  parentOrigin,
+  onDismiss,
   activeClusterSlug,
   activeClusterName,
   activeMarkdown,
@@ -762,13 +786,15 @@ export default function GardenAssistant({
   pageKey,
 }: Props) {
   // Chats, their cache and the selected chat belong to this page of the garden.
-  const historyScope = !activeClusterSlug ? null : pageKey === undefined ? activeClusterSlug : `${activeClusterSlug}#${pageKey}`;
+  const knowledgeKey = knowledge ? `knowledge:${knowledge.userId}:${knowledge.scope}:${knowledge.publicPage?.pageSlug ?? knowledge.organization ?? ""}` : null;
+  const historyScope = knowledgeKey ?? (!activeClusterSlug ? null : pageKey === undefined ? activeClusterSlug : `${activeClusterSlug}#${pageKey}`);
   const resizeStartRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const previousClusterRef = useRef<string | null>(historyScope);
   const handledSelectionRequestRef = useRef<string | null>(null);
   const handledTopologyInvestigationRef = useRef<string | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [chatOpen, setChatOpen] = useState(initialOpen);
+  const map = useAssistantMap(chatOpen, quartzIframeRef, quartzOrigin, parentOrigin);
   const [chatQuestionTarget, setChatQuestionTarget] = useState<StarredMessageTarget | null>(null);
   const [input, setInput] = useState('');
   const [selectedTextContext, setSelectedTextContext] = useState<QuartzAssistantSelectionRequest | null>(null);
@@ -805,8 +831,8 @@ export default function GardenAssistant({
   const messageMutationPendingRef = useRef(false);
   const activeChat = chatSessions.find((session) => session.id === activeChatId) ?? null;
   const viewingConversationId = activeChat?.conversationId ?? undefined;
-  const starConversationId = viewingConversationId ?? (activeChatId === null ? undefined : String(activeChatId));
-  const canStar = !temporaryChat && activeChat?.isOwn !== false;
+  const starConversationId = viewingConversationId ?? (knowledge || activeChatId === null ? undefined : String(activeChatId));
+  const canStar = !knowledge && !temporaryChat && activeChat?.isOwn !== false;
   useChatNotificationView(chatOpen && activeClusterSlug && activeChatId !== null && !temporaryChat
     ? { surface: "garden_chat", gardenSlug: activeClusterSlug, chatId: String(activeChatId), conversationId: viewingConversationId }
     : null);
@@ -822,7 +848,7 @@ export default function GardenAssistant({
     setReasoningEffort,
     intelligenceModes,
   } = useAssistantIntelligence({
-    scope: `garden_assistant:${activeClusterSlug ?? "none"}`,
+    scope: `garden_assistant:${activeClusterSlug ?? knowledgeKey ?? "none"}`,
     sessionId: activeChatId,
     createdSessionId: createdChatId,
     persist: !temporaryChat,
@@ -855,7 +881,7 @@ export default function GardenAssistant({
   const [permissionRequest, setPermissionRequest] = useState<PermissionRequest | null>(null);
   const [approvingPermission, setApprovingPermission] = useState(false);
   const agentActivity = useLegacyAgentActivity({
-    sessionReference: activeChat?.conversationId ?? activeChatId,
+    sessionReference: knowledge ? null : activeChat?.conversationId ?? activeChatId,
     runtimeControl: activeChat?.isOwn === false ? null : activeChat?.runtimeControl,
   });
   const abortConversationActivity = agentActivity.abort;
@@ -1008,7 +1034,7 @@ export default function GardenAssistant({
       void (async () => {
         try {
           if (detail.file.size > MAX_DOCUMENT_ATTACHMENT_BYTES) throw new Error(`Chat attachments must be ${MAX_DOCUMENT_ATTACHMENT_BYTES / (1024 * 1024)} MB or smaller.`);
-          setAttachmentStatus(`Preparing ${detail.file.name}…`);
+          setAttachmentStatus(`Preparing ${detail.file.name}.`);
           const response = await fetch(`/api/gardens/${encodeURIComponent(detail.file.gardenId)}/files/${encodeURIComponent(detail.file.id)}/content?version=${detail.file.version}`);
           if (!response.ok) throw new Error('The file could not be attached. Try again from its file menu.');
           const blob = await response.blob();
@@ -1027,8 +1053,8 @@ export default function GardenAssistant({
   const [promptCategory, setPromptCategory] = useState('All');
   const [editingPrompt, setEditingPrompt] = useState<SavedPrompt | null>(null);
 
-  const hasActiveCluster = Boolean(activeClusterSlug);
-  const clusterLabel = activeClusterName || activeClusterSlug || 'Open a garden';
+  const hasActiveCluster = Boolean(activeClusterSlug || knowledge);
+  const clusterLabel = knowledge?.title || activeClusterName || activeClusterSlug || 'Open a garden';
   useEffect(() => {
     const storedWidth = window.localStorage.getItem(PANEL_WIDTH_KEY);
     if (storedWidth !== null) {
@@ -1060,7 +1086,7 @@ export default function GardenAssistant({
 
   useEffect(() => {
     if (
-      !activeClusterSlug ||
+      !hasActiveCluster ||
       !selectedTextRequest ||
       handledSelectionRequestRef.current === selectedTextRequest.requestId
     ) {
@@ -1078,13 +1104,13 @@ export default function GardenAssistant({
    
     setChatOpen(true);
     window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
-  }, [activeClusterSlug, selectedTextRequest]);
+  }, [hasActiveCluster, selectedTextRequest]);
 
   useEffect(() => {
     if (
-      !activeClusterSlug ||
+      !hasActiveCluster ||
       !topologyInvestigationRequest ||
-      topologyInvestigationRequest.clusterSlug !== activeClusterSlug ||
+      topologyInvestigationRequest.clusterSlug !== (activeClusterSlug ?? knowledge?.publicPage?.gardenId) ||
       handledTopologyInvestigationRef.current === topologyInvestigationRequest.requestId
     ) {
       return;
@@ -1101,7 +1127,7 @@ export default function GardenAssistant({
       composerTextareaRef.current?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeClusterSlug, topologyInvestigationRequest]);
+  }, [hasActiveCluster, activeClusterSlug, knowledge?.publicPage?.gardenId, topologyInvestigationRequest]);
 
   // The iframe keeps answers beside their marks in localStorage. Re-publish
   // completed inline turns from canonical chat history after a reload or page
@@ -1133,7 +1159,7 @@ export default function GardenAssistant({
   // under the cluster, since that is what the chats themselves are kept by.
   // Declared after the cluster-switch reset above so that on a switch the draft
   // of the cluster being opened has the last word over the emptying.
-  const draftSurface = `garden_assistant:${activeClusterSlug ?? 'none'}`;
+  const draftSurface = `garden_assistant:${activeClusterSlug ?? knowledgeKey ?? 'none'}`;
   useChatDraft({
     surface: draftSurface,
     sessionId: activeChatId === null ? null : String(activeChatId),
@@ -1148,6 +1174,7 @@ export default function GardenAssistant({
     // authoritative: a cached entry whose id no longer exists (notably the
     // legacy `Date.now()` ids this component used to mint) can never be
     // addressed by the Hermes runtime, so it is dropped on reconcile.
+    if (knowledgeKey && temporaryChat) return;
     const cached = loadQuartzChatSessions(historyScope);
     setChatSessions(cached);
     const savedSelection = loadQuartzChatSelection(historyScope);
@@ -1221,7 +1248,7 @@ export default function GardenAssistant({
     return () => {
       cancelled = true;
     };
-  }, [activeClusterSlug, historyScope, pageKey, temporaryChat]);
+  }, [activeClusterSlug, historyScope, knowledgeKey, pageKey, temporaryChat]);
 
   useEffect(() => {
     const restoredMessages = activeChat?.messages ?? [];
@@ -1337,26 +1364,23 @@ export default function GardenAssistant({
 
   // Rebuild reader links from durable question metadata when a chat is restored.
   useEffect(() => {
-    if (activeChatId === null || !quartzOrigin) return;
+    if (activeChatId === null || (!quartzOrigin && !parentOrigin)) return;
     for (const message of messages) {
       const selection = message.textSelection;
       if (message.role !== 'user' || !message.id || selection?.mode !== 'chat' ||
           !selection.sourceMessageId.startsWith('quartz:')) continue;
-      quartzIframeRef?.current?.contentWindow?.postMessage({
+      (parentOrigin ? window.parent : quartzIframeRef?.current?.contentWindow)?.postMessage({
         type: 'second-brain:assistant-chat-link', highlightId: selection.sourceMessageId.slice(7),
         pageSlug: selection.sourcePageSlug,
         chatLink: { chatId: String(activeChatId), selectionId: selection.id, surface: 'garden' },
-      }, quartzOrigin);
+      }, parentOrigin || quartzOrigin);
     }
-  }, [activeChatId, messages, quartzIframeRef, quartzOrigin]);
+  }, [activeChatId, messages, quartzIframeRef, quartzOrigin, parentOrigin]);
 
+  const lastPublishedRequest = useRef<typeof publishedChatRequest>(null);
   useEffect(() => {
     let cancelled = false;
-    const openQuestion = async (event: MessageEvent) => {
-      if (!quartzOrigin || event.origin !== quartzOrigin || event.source !== quartzIframeRef?.current?.contentWindow ||
-          event.data?.type !== 'second-brain:assistant-open-chat') return;
-      const link = normalizeQuartzChatLink(event.data.chatLink);
-      if (!link || link.surface !== 'garden') return;
+    const openQuestion = async (link: QuartzChatLink, clientToken?: string) => {
       setChatOpen(true);
      
       if (String(activeChatId) === link.chatId) {
@@ -1367,8 +1391,17 @@ export default function GardenAssistant({
         setAttachmentStatus('Stop the current response before opening another chat.');
         return;
       }
-      let selected = chatSessions.find(session => String(session.id) === link.chatId);
-      if (!selected && activeClusterSlug) {
+      let selected = chatSessions.find(session => link.surface === 'page' ? session.publishedId === link.chatId : String(session.id) === link.chatId);
+      if (!selected && link.surface === 'page' && knowledge?.publicPage) {
+        try {
+          selected = await restorePublishedChat(knowledge.publicPage, link.chatId, clientToken) ?? undefined;
+          if (cancelled) return;
+        } catch {
+          if (!cancelled) setAttachmentStatus('Could not open this page conversation.');
+          return;
+        }
+      }
+      if (!selected && activeClusterSlug && link.surface === 'garden') {
         try {
           const query = new URLSearchParams({ clusterSlug: activeClusterSlug, historySurface: 'assistant', sessionId: link.chatId });
           const response = await fetch(`/api/chat-sessions?${query}`, { cache: 'no-store' });
@@ -1384,12 +1417,23 @@ export default function GardenAssistant({
       if (selected) {
         setChatSessions(current => current.some(session => session.id === selected!.id) ? current : [...current, selected!]);
         openChatSession(selected);
-        setChatQuestionTarget({ ...link, messageId: link.messageId ?? '', requestId: Date.now() });
+        setChatQuestionTarget({ ...link, chatId: String(selected.id), clientMessageId: link.selectionId || link.messageId, messageId: link.messageId ?? '', requestId: Date.now() });
       } else setAttachmentStatus('This question’s chat is no longer available.');
     };
-    window.addEventListener('message', openQuestion);
-    return () => { cancelled = true; window.removeEventListener('message', openQuestion); };
-  }, [activeChatId, activeClusterSlug, chatSessions, chatIsStreaming, quartzIframeRef, quartzOrigin]);
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== quartzOrigin || event.source !== quartzIframeRef?.current?.contentWindow ||
+          event.data?.type !== 'second-brain:assistant-open-chat') return;
+      const link = normalizeQuartzChatLink(event.data.chatLink);
+      if (link?.surface === 'garden') void openQuestion(link);
+    };
+    if (publishedChatRequest && lastPublishedRequest.current !== publishedChatRequest) {
+      void openQuestion(publishedChatRequest.link, publishedChatRequest.clientToken).then(() => {
+        if (!cancelled) lastPublishedRequest.current = publishedChatRequest;
+      });
+    }
+    window.addEventListener('message', receive);
+    return () => { cancelled = true; window.removeEventListener('message', receive); };
+  }, [activeChatId, activeClusterSlug, chatSessions, chatIsStreaming, quartzIframeRef, quartzOrigin, publishedChatRequest, knowledge?.publicPage?.pageSlug]);
 
   // One tick per question asked. This panel hands the virtualizer `messages`
   // untouched, so a message's place in the conversation is also its row.
@@ -1430,6 +1474,7 @@ export default function GardenAssistant({
   function saveBranchGroups(groups: Record<string, ConversationBranchGroup<ChatMessage>>) {
     if (activeChatId === null) return;
     setBranchesByChat((current) => ({ ...current, [activeChatId]: groups }));
+    if (temporaryChat) return;
     try {
       window.localStorage.setItem(`${QUARTZ_BRANCH_KEY_PREFIX}${activeChatId}`, JSON.stringify(groups));
     } catch { /* Keep the in-memory branches when local storage is unavailable. */ }
@@ -1451,25 +1496,31 @@ export default function GardenAssistant({
     // the transcript here would take the message back off it.
     options: { keepMessages?: boolean; temporary?: boolean } = {},
   ): Promise<ChatSession | null> {
-    if (!activeClusterSlug) return null;
+    if (!hasActiveCluster) return null;
     const selectionVersion = chatSelectionVersionRef.current;
     try {
-      const response = await fetch('/api/chat-sessions', {
-        method: 'POST',
-        priority: 'high',
-        signal: AbortSignal.timeout(15_000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clusterSlug: activeClusterSlug,
-          title,
-          historySurface: 'assistant',
-          pageKey,
-          temporary: options.temporary ?? temporaryChat,
-        }),
-      });
-      if (!response.ok) return null;
-      const body = (await response.json()) as { session?: ChatSession };
-      const created = body.session;
+      let created: ChatSession | undefined;
+      if (knowledge) {
+        const now = new Date().toISOString();
+        created = { id: Date.now(), title, created_at: now, updated_at: now, messages: [], temporary: options.temporary ?? temporaryChat };
+      } else {
+        const response = await fetch('/api/chat-sessions', {
+          method: 'POST',
+          priority: 'high',
+          signal: AbortSignal.timeout(15_000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clusterSlug: activeClusterSlug,
+            title,
+            historySurface: 'assistant',
+            pageKey,
+            temporary: options.temporary ?? temporaryChat,
+          }),
+        });
+        if (!response.ok) return null;
+        const body = (await response.json()) as { session?: ChatSession };
+        created = body.session;
+      }
       if (!created || typeof created.id !== 'number') return null;
 
       const session: ChatSession = { ...created, isOwn: true, messages: [] };
@@ -1548,7 +1599,7 @@ export default function GardenAssistant({
         sessionId: session.id, clusterSlug, clientMessageId: run.clientMessageId,
         question, selection, quartzSelection, attachments, model, reasoningEffort, ...voice,
         activeMarkdown: activeMarkdownContext,
-        superAgent: isSuperAgentEnabled(), yoloMode: isSuperAgentEnabled() || isYoloModeEnabled(),
+        superAgent: isSuperAgentEnabled(), yoloMode: isYoloModeEnabled(),
         adhdMode: isDirectModeEnabled(), personalize: isPersonalizeEnabled(),
         sourceResponse: selectionMessages.find(message => message.id === selection.sourceMessageId)?.content,
         selectedDocumentSlugs: [], signal: run.controller.signal, viewerSignal: run.viewerController.signal,
@@ -1622,6 +1673,7 @@ export default function GardenAssistant({
     if (options.updateLocal !== false) {
       updateSessionMessages(sessionId, nextMessages, title);
     }
+    if (knowledge) return true;
     const version = (persistenceVersionsRef.current.get(sessionId) ?? 0) + 1;
     persistenceVersionsRef.current.set(sessionId, version);
     const previous = persistenceChainsRef.current.get(sessionId) ?? Promise.resolve(true);
@@ -1660,7 +1712,8 @@ export default function GardenAssistant({
   }
 
   function startNewChat() {
-    if (chatIsStreaming || !activeClusterSlug) return;
+    if (chatIsStreaming || !hasActiveCluster) return;
+    map.clear();
     // Opening a blank composer must not wait for a network connection. The
     // first turn creates its durable session through ensureTurnSession.
     chatSelectionVersionRef.current += 1;
@@ -1685,6 +1738,7 @@ export default function GardenAssistant({
 
   function openChatSession(session: ChatSession) {
     if (chatIsStreaming) return;
+    map.clear();
     chatSelectionVersionRef.current += 1;
     blankChatRequestedRef.current = false;
     persistQuartzChatSelection(historyScope, session.id);
@@ -1732,7 +1786,8 @@ export default function GardenAssistant({
   }, [activeClusterSlug, pageKey]);
 
   async function toggleTemporaryChat() {
-    if (chatIsStreaming || !activeClusterSlug) return;
+    if (chatIsStreaming || !hasActiveCluster) return;
+    map.clear();
     if (temporaryChat) {
       const previous = chatBeforeTemporary.current;
       chatBeforeTemporary.current = null;
@@ -1856,8 +1911,8 @@ export default function GardenAssistant({
       return;
     }
     const superAgentEnabled = isSuperAgentEnabled();
-    const yoloModeEnabled = superAgentEnabled || isYoloModeEnabled();
-    if (text && selectionContext?.mode === 'inline' && !messageMutationPendingRef.current && activeClusterSlug) {
+    const yoloModeEnabled = isYoloModeEnabled();
+    if (!knowledge && text && selectionContext?.mode === 'inline' && !messageMutationPendingRef.current && activeClusterSlug) {
       const selection = responseSelection ?? {
         id: selectionContext.requestId, mode: 'inline' as const,
         sourceMessageId: `quartz:${selectionContext.highlightId}`,
@@ -1873,7 +1928,7 @@ export default function GardenAssistant({
       await sendInlineQuestion(text, selection, pendingAttachments, responseSelection ? undefined : selectionContext, voice);
       return;
     }
-    if ((!text && pendingAttachments.length === 0) || chatIsStreaming || messageMutationPendingRef.current || !activeClusterSlug) return;
+    if ((!text && pendingAttachments.length === 0) || chatIsStreaming || messageMutationPendingRef.current || !hasActiveCluster) return;
 
     const history = historyOverride ?? messages;
     const branchSourceIndex = branchSource ? messages.indexOf(branchSource) : -1;
@@ -1897,6 +1952,7 @@ export default function GardenAssistant({
       start: 0, end: selectionContext.text.length, quote: selectionContext.text,
       prefix: selectionContext.prefix, suffix: selectionContext.suffix,
     } : undefined);
+    const currentPageGarden = activeMarkdown?.cluster || activeClusterSlug;
     const userMessage: ChatMessage = {
       clientMessageId,
       ...(branch ? { branchGroupId: branch.groupId } : {}),
@@ -1910,8 +1966,8 @@ export default function GardenAssistant({
         ...(activeMarkdown?.title ? [{ type: 'file' as const, name: 'Current page', context: 'web' as const, webPage: {
           title: activeMarkdown.title,
           // The card reopens this Quartz page in a popup from any chat surface.
-          ...((activeMarkdown.cluster || activeClusterSlug) && activeMarkdown.slug
-            ? { url: gardenPagePreviewHref(activeMarkdown.cluster || activeClusterSlug, activeMarkdown.slug) }
+          ...(currentPageGarden && activeMarkdown.slug
+            ? { url: gardenPagePreviewHref(currentPageGarden, activeMarkdown.slug) }
             : {}),
         } }] : []),
         ...chatMessageAttachments(pendingAttachments),
@@ -1955,7 +2011,7 @@ export default function GardenAssistant({
     let activityStarted = true;
 
     let session = activeChat;
-    let sessionTitle: string | undefined;
+    let sessionTitle: string | undefined = knowledge && !history.length ? displayText.slice(0, 90) : undefined;
     if (!session || session.isOwn === false) {
       session = await ensureTurnSession();
       if (!session) {
@@ -1981,28 +2037,30 @@ export default function GardenAssistant({
 
     // Bind before checkpoint I/O so the newly selected chat cannot mistake
     // its own first local turn for a stale stream from a different chat.
-    agentActivity.bindSession(session.conversationId ?? session.id);
+    if (!knowledge) agentActivity.bindSession(session.conversationId ?? session.id);
     updateSessionMessages(session.id, [...nextMessages, assistantMessage], sessionTitle);
 
     // Reserve the question and its pending answer atomically. This happens
     // before local markdown work and runtime dispatch alike, so every Garden
     // agent has a terminalizable turn after a service restart.
-    let checkpointSaved = false;
-    try {
-      const checkpoint = await reserveGardenTurnCheckpoint(session.id, clientMessageId, userMessage);
-      agentActivity.bindSession(checkpoint.conversationId ?? session.conversationId ?? null);
-      userMessage.id = checkpoint.userMessageId;
-      assistantMessage.id = checkpoint.assistantMessageId;
-      if (chatSelection?.sourceMessageId.startsWith('quartz:') && quartzOrigin) {
-        quartzIframeRef?.current?.contentWindow?.postMessage({
-          type: 'second-brain:assistant-chat-link', highlightId: chatSelection.sourceMessageId.slice(7),
-          pageSlug: chatSelection.sourcePageSlug,
-          chatLink: { chatId: String(session.id), selectionId: chatSelection.id, surface: 'garden' },
-        }, quartzOrigin);
+    let checkpointSaved = Boolean(knowledge);
+    if (!knowledge) {
+      try {
+        const checkpoint = await reserveGardenTurnCheckpoint(session.id, clientMessageId, userMessage);
+        agentActivity.bindSession(checkpoint.conversationId ?? session.conversationId ?? null);
+        userMessage.id = checkpoint.userMessageId;
+        assistantMessage.id = checkpoint.assistantMessageId;
+        if (chatSelection?.sourceMessageId.startsWith('quartz:') && (quartzOrigin || parentOrigin)) {
+          (parentOrigin ? window.parent : quartzIframeRef?.current?.contentWindow)?.postMessage({
+            type: 'second-brain:assistant-chat-link', highlightId: chatSelection.sourceMessageId.slice(7),
+            pageSlug: chatSelection.sourcePageSlug,
+            chatLink: { chatId: String(session.id), selectionId: chatSelection.id, surface: 'garden' },
+          }, parentOrigin || quartzOrigin);
+        }
+        checkpointSaved = true;
+      } catch {
+        checkpointSaved = false;
       }
-      checkpointSaved = true;
-    } catch {
-      checkpointSaved = false;
     }
     if (!checkpointSaved) {
       setMessages(current => preserveInlineQuestionMessages(branch ? messages : history, current));
@@ -2023,17 +2081,20 @@ export default function GardenAssistant({
       return;
     }
 
+    const mapTurn = map.begin(text);
+    let citedPages: string[] = [];
     let agentFailed = false;
     let pendingApproval: PermissionRequest | null = null;
+    let awaitingPermission = false;
     const viewerAbort = new AbortController();
     const viewerSignal = AbortSignal.any([turnSignal, viewerAbort.signal]);
     const recovered: { session: ChatSession | null } = { session: null };
     try {
       if (turnSignal.aborted) {
-        await abortGardenTurnCheckpoint(session.id, clientMessageId);
+        if (!knowledge) await abortGardenTurnCheckpoint(session.id, clientMessageId);
         turnSignal.throwIfAborted();
       }
-      if (activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text) && pendingAttachments.length === 0) {
+      if (!knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text) && pendingAttachments.length === 0) {
         const response = await fetch('/api/markdown-edit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2114,7 +2175,21 @@ export default function GardenAssistant({
           viewerAbort.abort();
         },
       };
-      const response = await fetchGardenChat(session.id, clientMessageId, {
+      const evidence = await mapTurn.evidence;
+      signal.throwIfAborted();
+      if (knowledge && evidence.answer && !pendingAttachments.length &&
+          /^(find connections|show strongest connections|explain this connection|summarize this map)\s*[?.!]?$/i.test(text.replace(/ (?:across Gardens|to this node)$/i, ''))) {
+        assistantMessage.content = evidence.answer;
+        mapTurn.update(evidence.answer);
+        const completed = [...nextMessages, assistantMessage];
+        setMessages(completed);
+        await persistChatSession(session.id, completed, sessionTitle ?? (history.length ? undefined : text.slice(0, 90)));
+        return;
+      }
+      if (knowledge?.userId === 0 && !knowledge.publicPage) {
+        throw new Error('Sign in to Breadboard to chat across Gardens.');
+      }
+      const init: RequestInit = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2130,7 +2205,10 @@ export default function GardenAssistant({
           browserAccess: voice?.browserAccess,
           voice: voice?.voice,
           voiceOpener: voice?.voiceOpener,
-          attachments: [...(voice?.attachments ?? []), ...pendingAttachments],
+          attachments: [...(voice?.attachments ?? []), ...pendingAttachments,
+            ...(evidence.context ? [{ type: 'text', name: 'Current knowledge map', text: evidence.context }] : []),
+            ...(knowledge && selectedText ? [{ type: 'text', name: 'Selected passage', text: selectedText }] : [])],
+          ...(knowledge ? { scope: knowledge.scope, organization: knowledge.organization, temporary: temporaryChat, pageTitle: knowledge.title } : {}),
           activeMarkdown: activeMarkdownContext,
           selectedText,
           selectedTextContext: selectionContext,
@@ -2140,25 +2218,35 @@ export default function GardenAssistant({
           personalize: isPersonalizeEnabled(),
         }),
         signal,
-      });
+      };
+      let responseData: AsyncIterable<string>;
+      if (knowledge?.publicPage) {
+        responseData = publicPageTurn(knowledge.publicPage, session.id, init, temporaryChat);
+      } else {
+        const response = knowledge
+          ? await fetch('/api/knowledge-chat', init)
+          : await fetchGardenChat(session.id, clientMessageId, init);
 
-      if (!response.ok || !response.body) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(typeof body.error === 'string' ? body.error : 'Assistant request failed');
+        if (!response.ok || !response.body) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(typeof body.error === 'string' ? body.error : 'Assistant request failed');
+        }
+
+        if (response.headers.get('X-Breadboard-AI-Fallback') === '1') {
+          assistantMessage = {
+            ...assistantMessage,
+            thinking: "The assistant is unavailable. Continuing in basic chat.\n",
+          };
+        }
+        responseData = readGardenResponseData(response.body, signal);
       }
 
-      if (response.headers.get('X-Breadboard-AI-Fallback') === '1') {
-        assistantMessage = {
-          ...assistantMessage,
-          thinking: "The assistant is unavailable. Continuing in basic chat.\n",
-        };
-      }
-
-      const updateAssistant = () => {
+      const updateAssistant = (workingText?: string) => {
+        mapTurn.update(workingText ? [assistantMessage.content, workingText].join('\n') : assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
         setMessages(current => preserveInlineQuestionMessages([...nextMessages, ...steerContext.messages, { ...assistantMessage }], current));
       };
 
-      for await (const payload of readGardenResponseData(response.body, signal)) {
+      for await (const payload of responseData) {
         if (!payload || payload === '[DONE]') continue;
         let event;
         try { event = JSON.parse(payload); }
@@ -2182,6 +2270,7 @@ export default function GardenAssistant({
           }
         }
         if (event.type === 'sources' && Array.isArray(event.sources)) {
+          citedPages = Array.isArray(event.mapNodes) ? event.mapNodes.filter((id: unknown) => typeof id === 'string') : [];
           assistantMessage = {
             ...assistantMessage,
             sources: Array.from(new Set(event.sources.filter((source: unknown) => typeof source === 'string'))),
@@ -2205,7 +2294,7 @@ export default function GardenAssistant({
             text: event.text,
             detailMode: event.detailMode,
           });
-          updateAssistant();
+          updateAssistant(event.text);
         }
         if (event.type === 'delta' && typeof event.text === 'string') {
           assistantMessage = applyGardenStableTextEvent(assistantMessage, {
@@ -2219,7 +2308,7 @@ export default function GardenAssistant({
             type: 'provisional',
             text: event.text,
           });
-          updateAssistant();
+          updateAssistant(event.text);
         }
         if (event.type === 'replace' && typeof event.text === 'string') {
           assistantMessage = applyGardenStableTextEvent(assistantMessage, {
@@ -2282,11 +2371,12 @@ export default function GardenAssistant({
             textSelection: responseSelection,
           };
         }
-        if (event.type === 'blocked' && pendingApproval) {
-          setPermissionRequest(pendingApproval);
+        if (event.type === 'blocked') {
+          awaitingPermission = true;
+          if (pendingApproval) setPermissionRequest(pendingApproval);
           assistantMessage = {
             ...assistantMessage,
-            content: assistantMessage.content || pendingApproval.message,
+            content: pendingApproval?.message ?? event.message,
           };
           updateAssistant();
         }
@@ -2296,7 +2386,7 @@ export default function GardenAssistant({
         responseDurationMs: Math.round(performance.now() - responseStartedAt),
         responseCompletedAt: new Date().toISOString(),
       };
-      if (pendingApproval) {
+      if (awaitingPermission) {
         // The adapter already persisted this as an awaiting-permission turn.
         // Keep the optimistic transcript/card, but do not PATCH the blank
         // assistant into a completed canonical answer.
@@ -2345,6 +2435,8 @@ export default function GardenAssistant({
       setMessages(current => preserveInlineQuestionMessages(finalMessages, current));
       await persistChatSession(session.id, finalMessages, sessionTitle);
     } finally {
+      mapTurn.update(assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
+      mapTurn.finish();
       if (turnObserverRef.current?.clientMessageId === clientMessageId) turnObserverRef.current = null;
       viewerAbort.abort();
       if (activityStarted) agentActivity.finish(agentFailed, turnSignal);
@@ -2586,7 +2678,7 @@ export default function GardenAssistant({
           naturalRewrite={naturalRewriteFor(message)}
           message={paced ? { ...message, content: revealedAssistantContent } : message}
           userRequest={messages.slice(0, storedIndex).findLast(item => item.role === 'user')?.content ?? ''}
-          chatSessionId={activeChatId}
+          chatSessionId={knowledge ? null : activeChatId}
           conversationId={starConversationId}
           canStar={canStar}
           sourceMessageId={gardenSelectionMessageId(message, storedIndex)}
@@ -2662,7 +2754,7 @@ export default function GardenAssistant({
     event.preventDefault();
 
     resizeStartRef.current = {
-      startX: event.clientX,
+      startX: event.screenX,
       startWidth: panelWidth,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2675,7 +2767,7 @@ export default function GardenAssistant({
     const resizeStart = resizeStartRef.current;
     if (!resizeStart) return;
 
-    setPanelWidth(clampPanelWidth(resizeStart.startWidth + resizeStart.startX - event.clientX));
+    setPanelWidth(clampPanelWidth(resizeStart.startWidth + resizeStart.startX - event.screenX));
   }
 
   function handlePanelResizeEnd(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -2725,7 +2817,7 @@ export default function GardenAssistant({
     !chatIsStreaming && messages.length === 0 && activeChat?.isOwn !== false;
   const recommendations = useRecommendations({
     gardenSlug: activeClusterSlug, pageTitle: activeMarkdown?.title,
-    temporary: temporaryChat, enabled: chatOpen && newChatPageSelected && hasActiveCluster,
+    temporary: temporaryChat, enabled: chatOpen && newChatPageSelected && Boolean(activeClusterSlug),
   });
   // The open page: openers and completions are about it, like the PDF assistant's.
   const viewedPage = useMemo(
@@ -2740,6 +2832,16 @@ export default function GardenAssistant({
   const resizeHandleStyle = {
     right: panelWidth,
   } as CSSProperties;
+  let contextualSuggestions = recommendations.map(item => item.prompt);
+  if (viewedPage) {
+    contextualSuggestions = pageSuggestions?.length ? pageSuggestions : [
+      'Explain ' + viewedPage.title, 'How does this page connect to my other notes?',
+    ];
+  } else if (map.suggestions.length) {
+    contextualSuggestions = map.suggestions;
+  } else if (knowledge || !contextualSuggestions.length) {
+    contextualSuggestions = ['Find connections', knowledge ? 'Which topics should I explore first?' : 'What are the main topics in this garden?'];
+  }
   const historyItems = useMemo(
     () => historySessions.map((session) => ({ id: String(session.id), title: session.title, updatedAt: session.updated_at, active: session.active })),
     [chatSessions], // eslint-disable-line react-hooks/exhaustive-deps -- historySessions is derived from it
@@ -2776,8 +2878,9 @@ export default function GardenAssistant({
     setChatQuestionTarget({ chatId: String(session.id), messageId: message.messageId, clientMessageId: message.clientMessageId ?? undefined, requestId: Date.now() });
   };
 
-  const chatPanel = (
+  const chatPanel = chatOpen ? (
     <aside
+      data-knowledge-drawer={knowledge ? true : undefined}
       data-garden-assistant-panel
       className="neu-surface-raised fixed inset-x-3 bottom-3 top-20 z-40 flex flex-col overflow-hidden rounded-md border border-gray-800 bg-gray-900 text-gray-100 lg:absolute lg:inset-y-0 lg:left-auto lg:right-0 lg:h-full lg:w-[var(--assistant-panel-width)] lg:rounded-none lg:border-y-0 lg:border-l lg:border-r-0"
       style={chatPanelStyle}
@@ -2789,13 +2892,13 @@ export default function GardenAssistant({
         onToggleStarred={() => setShowStarred((value) => !value)}
         items={historyItems}
         activeId={activeChatId === null ? null : String(activeChatId)}
-        currentLabel={pageKey ? 'This page' : 'This garden'}
+        currentLabel={knowledge ? knowledge.title : pageKey ? 'This page' : 'This garden'}
         onOpen={(id) => { const session = historySessions.find((item) => String(item.id) === id); if (session && !chatIsStreaming) openChatSession(session); }}
         searchOthers={activeClusterSlug ? searchOtherChats : undefined}
         onOpenOther={openOtherChat}
         onNewChat={() => void startNewChat()}
-        newChatDisabled={chatIsStreaming || !activeClusterSlug}
-        onClose={() => setChatOpen(false)}
+        newChatDisabled={chatIsStreaming || !hasActiveCluster}
+        onClose={onDismiss ?? (() => setChatOpen(false))}
       />
 
       {temporaryChat ? (
@@ -2837,7 +2940,7 @@ export default function GardenAssistant({
           <button
             type="button"
             onClick={() => void toggleTemporaryChat()}
-            disabled={chatIsStreaming || !activeClusterSlug}
+            disabled={chatIsStreaming || !hasActiveCluster}
             aria-pressed={temporaryChat}
             className={`absolute right-3 top-2 z-20 flex h-10 w-10 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
               temporaryChat
@@ -2879,21 +2982,24 @@ export default function GardenAssistant({
         >
           <SuggestionEmptyStatePresence visible={visibleMessages.length === 0} className="flex flex-1 flex-col">
             <AssistantEmptyState
-              line={!hasActiveCluster
+              line={knowledge?.publicPage ? 'Ask about ' + knowledge.title + ', or anything else.' : knowledge ? 'Ask about your knowledge, how ideas connect, or anything else.' : !hasActiveCluster
                 ? 'Open a garden to start asking.'
                 : viewedPage ? `Ask about ${viewedPage.title}, or anything in ${clusterLabel}.` : `Ask about ${clusterLabel}: its notes, sources and how they connect.`}
               cards={<ChatSuggestionCards
-                suggestions={(viewedPage ? pageSuggestions ?? [] : recommendations.map(item => item.prompt)).slice(0, 2)}
+                suggestions={contextualSuggestions.slice(0, 2)}
                 suggestionDetails={viewedPage
                   ? Object.fromEntries((pageSuggestions ?? []).map(prompt => [prompt, { label: 'This file' }]))
                   : Object.fromEntries(recommendations.map(item => [item.prompt, { label: item.sourceLabel, usefulness: item.usefulness, lesson: item.lesson }]))}
                 suggestionScopeKey={JSON.stringify([activeClusterSlug, viewedPage?.title, temporaryChat, activeChat?.isOwn !== false])}
                 disabled={chatIsStreaming || !hasActiveCluster}
-                onSelectSuggestion={prompt => { setInput(prompt); composerTextareaRef.current?.focus(); }}
+                onSelectSuggestion={prompt => { if (map.suggestions.includes(prompt) || prompt === 'Find connections') { void sendMessage(prompt); return; } setInput(prompt); composerTextareaRef.current?.focus(); }}
               />}
             />
           </SuggestionEmptyStatePresence>
-          <InlineArtifactCardsProvider legacyChatSessionId={activeChatId} gardenSlug={activeClusterSlug}>
+          <TurnEditReviewsProvider conversationId={activeChat?.isOwn !== false ? viewingConversationId : null}
+            chatSessionId={activeChat?.isOwn !== false && !knowledge ? activeChatId : null}
+            refreshKey={`${chatIsStreaming}:${messages.length}:${messages.at(-1)?.responseCompletedAt ?? ''}`}>
+          <InlineArtifactCardsProvider legacyChatSessionId={knowledge ? null : activeChatId} gardenSlug={activeClusterSlug}>
           <InlineProposalCardsProvider
             key={viewingConversationId}
             conversationId={activeChat?.isOwn !== false ? viewingConversationId : null}
@@ -2918,6 +3024,7 @@ export default function GardenAssistant({
           )}
           </InlineProposalCardsProvider>
           </InlineArtifactCardsProvider>
+          </TurnEditReviewsProvider>
           {visibleMessages.length > 0 ? <ChatDisclaimer /> : null}
         </div>
         <ChatMessageRail
@@ -2961,7 +3068,7 @@ export default function GardenAssistant({
                 onClick={() => approvePermission(permissionRequest, 'remembered')}
                 className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
               >
-                {approvingPermission ? 'Approving…' : 'Allow and remember'}
+                {approvingPermission ? 'Approving.' : 'Allow and remember'}
               </button>
               <button
                 type="button"
@@ -3000,7 +3107,7 @@ export default function GardenAssistant({
           </div>
         ) : null}
         <AssistantComposer
-          personalizedSuggestions={!temporaryChat && activeChat?.isOwn !== false}
+          personalizedSuggestions={!knowledge?.publicPage && !temporaryChat && activeChat?.isOwn !== false}
           suggestionPageTitle={activeMarkdown?.title}
           suggestionPage={viewedPage}
           viewportBoundedIntelligence
@@ -3012,7 +3119,7 @@ export default function GardenAssistant({
           onChange={setInput}
           onSubmit={voice => void sendMessage(undefined, undefined, undefined, undefined, undefined, undefined, undefined, voice)}
           history={sentMessages}
-          placeholder={hasActiveCluster ? 'Ask anything' : 'Open a garden first...'}
+          placeholder={hasActiveCluster ? 'Ask anything' : 'Open a garden first.'}
           disabled={!hasActiveCluster}
           isSending={chatIsStreaming}
           onSubmitDuringRun={textSelection.composerSelection?.mode === 'inline' || selectedTextContext?.mode === 'inline' ? () => void sendMessage() : undefined}
@@ -3068,7 +3175,7 @@ export default function GardenAssistant({
         />
       </div>
     </aside>
-  );
+  ) : null;
 
   const promptsPanel = showPrompts ? (
     <div
@@ -3104,7 +3211,7 @@ export default function GardenAssistant({
           <input
             value={promptSearch}
             onChange={(event) => setPromptSearch(event.target.value)}
-            placeholder="Search prompts..."
+            placeholder="Search prompts."
             className="neu-control w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white outline-none placeholder:text-gray-600 focus:border-gray-500"
           />
           <div className="flex gap-1.5 overflow-x-auto">

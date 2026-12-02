@@ -32,6 +32,7 @@ export const SERIAL_BROWSER_TEST_FILES = Object.freeze([
   "garden-pptx-source.test.mjs",
   "bots-mode.test.mjs",
   "chat-archive-browser.test.mjs",
+  "chat-hover-preview-browser.test.mjs",
   "garden-workspace-panels-browser.test.mjs",
   "authentication-flow-browser.test.mjs",
   "product-carousel-browser.test.mjs",

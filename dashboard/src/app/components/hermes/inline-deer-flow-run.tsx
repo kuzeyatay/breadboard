@@ -340,7 +340,7 @@ export default function InlineDeerFlowRun({
             <p className="bb-agent-run-text text-[var(--ink-muted)]">
               {service === "starting"
                 ? "Starting DeerFlow. The first task may take a moment."
-                : "Preparing the run…"}
+                : "Preparing the run."}
             </p>
           ) : null}
           {service === "ready" && coldStart && !terminal ? (
@@ -395,7 +395,7 @@ export default function InlineDeerFlowRun({
               </ol>
             ) : (
               <p className="bb-agent-run-text text-[var(--ink-muted)]">
-                {thinking || "Reading the task…"}
+                {thinking || "Reading the task."}
               </p>
             )}
           </section>

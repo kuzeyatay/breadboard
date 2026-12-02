@@ -102,8 +102,7 @@ app.whenReady().then(async () => {
   const readiness = manager.waitForDashboardPaint().then(() => { ready = true; });
   // Even an early click (or the welcome's own failsafe) cannot bypass loading.
   if (process.argv[3] !== "welcome") manager.markStartupContinued();
-  const overlayContents = view => view.children.find(child =>
-    child.webContents?.getURL() === origin + "/notification-overlay")?.webContents;
+  const overlayContents = view => view.webContents?.getURL() === origin + "/notification-overlay" ? view.webContents : undefined;
   const overlays = () => BrowserWindow.getAllWindows().flatMap(window =>
     window.contentView.children.filter(view => overlayContents(view)),
   );
@@ -151,10 +150,15 @@ app.whenReady().then(async () => {
     assert.equal(state.tabs.length, 5, "the whole saved strip is restored");
     const ungrouped = state.tabs.find(tab => tab.url.endsWith("/ungrouped"));
     assert.ok(ungrouped, "the restored tab keeps its address");
+    const host = manager.tabs.hosts.get(manager.window.id);
+    const restored = host.tabs.find(tab => tab.id === ungrouped.id);
+    assert.equal(restored.view, null, "an unopened local tab has no native view");
     assert.equal(ungrouped.title, "/ungrouped", "and its saved title");
     assert.equal(ungrouped.loading, false, "an unselected restored tab is not shown as loading");
     assert.equal(manager.tabs.handleCommand(manager.page(manager.window), { type: "activate", id: ungrouped.id }), true);
     await until(() => requests.has("/ungrouped"), "selecting a restored tab loads it");
+    assert.ok(restored.view, "selection creates the native view");
+    assert.equal(host.tabs.find(tab => tab.url.includes("/slow?")).view, null, "a sibling still has no native resources");
     assert.equal(requests.has("/slow"), false, "selecting one tab does not load the others");
     manager.tabs.freezeSession();
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
@@ -266,7 +270,11 @@ app.whenReady().then(async () => {
   assert.equal(overlays().length, 2);
   for (const view of overlays()) {
     assert.equal(visibilityCalls.get(view)?.at(-1), true, "pending notifications appear in every window after welcome");
-    assert.equal(view.getBounds().width, 400, "the pending card retains its measured size");
+    const host = manager.tabs.hosts.get(manager.tabs.windowFor(overlayContents(view)).id);
+    assert.equal(host.notificationOverlay.width, 400, "the pending card retains its measured size");
+    const bounds = view.getBounds();
+    if (host.window.isFocused()) assert.equal(bounds.width, Math.ceil(400 * overlayContents(view).getZoomFactor()));
+    else assert.equal(bounds.x, host.window.getContentSize()[0] - 1, "background cards stay parked");
   }
   await manager.showStartupScreen();
   assertNotificationsHidden();

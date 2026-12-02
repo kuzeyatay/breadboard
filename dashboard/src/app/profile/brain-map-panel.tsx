@@ -1,13 +1,5 @@
-"use client";
+import BrainMapClient from "./brain-map-client.tsx";
 
-import dynamic from "next/dynamic";
-import BrainMapSkeleton from "./brain-map-skeleton.tsx";
-
-const BrainMapClient = dynamic(() => import("./brain-map-client.tsx"), {
-  ssr: false,
-  loading: () => <BrainMapSkeleton />,
-});
-
-export default function BrainMapPanel({ initialScope }: { initialScope: string }) {
-  return <BrainMapClient initialScope={initialScope} />;
+export default function BrainMapPanel({ initialScope, userId }: { initialScope: string; userId: number }) {
+  return <BrainMapClient key={`${userId}:${initialScope}`} initialScope={initialScope} userId={userId} />;
 }

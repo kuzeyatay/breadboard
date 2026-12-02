@@ -859,6 +859,33 @@ html[data-theme="dark"] .profile-quartz-topology-path input {
   outline-offset: 2px;
 }
 
+/* The reader, Knowledge and the published frame all mount the Explore drawer. */
+[data-garden-assistant-panel] {
+  animation: assistant-drawer-enter 230ms cubic-bezier(.32,.72,0,1);
+}
+@keyframes assistant-drawer-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { [data-garden-assistant-panel] { animation: none; } }
+.knowledge-assistant-workspace [data-garden-assistant-panel] {
+  position: fixed; top: var(--breadboard-titlebar-height,0px); bottom: 0; right: 0; left: auto;
+  height: auto; width: min(100vw,var(--assistant-panel-width)); z-index: 1010; border-radius: 0;
+}
+.knowledge-assistant-workspace .garden-assistant-launcher { z-index: 1010; }
+.knowledge-assistant-workspace [aria-label="Resize assistant panel"] { position: fixed; z-index: 1011; }
+@media (min-width: 1024px) {
+  .knowledge-assistant-workspace { padding-right: var(--knowledge-drawer-width); }
+  .knowledge-assistant-workspace .profile-quartz-topology > .graph-outer[data-expanded="true"] { right: var(--knowledge-drawer-width); }
+}
+@media (max-width: 1023px) {
+  [data-garden-assistant-panel] { top: var(--breadboard-titlebar-height,0px); left: auto; right: 0; bottom: 0; width: min(100vw,var(--assistant-panel-width)); border-radius: 0; }
+}
+[data-garden-assistant-panel] [data-assistant-empty] { container-type: inline-size; }
+[data-garden-assistant-panel] [aria-label="Suggested next steps"] { grid-template-columns: minmax(0,1fr); }
+@container (min-width: 410px) {
+  [data-garden-assistant-panel] [aria-label="Suggested next steps"] { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+.published-assistant-frame [data-garden-assistant-panel] { position: fixed; inset: 0; width: 100%; height: 100%; border-radius: 0; border-width: 0 0 0 1px; animation: none; }
+.published-assistant-frame [aria-label="Resize assistant panel"] { display: flex; right: auto !important; left: 0; }
+
 .profile-quartz-topology > .graph-outer[data-expanded="true"] {
   position: fixed;
   z-index: 999;
@@ -2052,10 +2079,31 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
   cursor: default;
   user-select: none;
   touch-action: none;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    box-shadow 120ms ease;
+}
+
+/* Fade the small, already-painted tab face. The label, hit area and page
+   stay in place, and the shadow does not need repainting on every frame. */
+.bb-tab-selection {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--paper-raised);
+  --bb-tab-raised-shadow: 0 0 0 1px var(--line), 0 1px 3px rgba(15, 23, 18, 0.1);
+  box-shadow: var(--bb-tab-raised-shadow);
+  opacity: 0;
+}
+
+.bb-tab[data-active="true"] > .bb-tab-selection,
+.bb-tabstrip-scroll[data-pointer-selection] > .bb-tab:active:not(:has(> button:active)) > .bb-tab-selection {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bb-tabstrip-scroll[data-pointer-selection] > .bb-tab > .bb-tab-selection {
+    transition: opacity 125ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
 }
 
 /* A hairline between two flat tabs; it steps aside for the
@@ -2085,17 +2133,17 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
 }
 
 .bb-tab[data-active="true"] {
-  background: var(--paper-raised);
   color: var(--ink-heading);
   font-weight: 500;
-  box-shadow:
-    0 0 0 1px var(--line),
-    0 1px 3px rgba(15, 23, 18, 0.1);
 }
 
 .bb-tab[data-ai-opened="true"] {
   background: color-mix(in srgb, var(--botanical) 12%, var(--paper-raised));
   box-shadow: inset 0 2px var(--botanical);
+}
+
+.bb-tab[data-ai-opened="true"] > .bb-tab-selection {
+  background: transparent;
 }
 
 .bb-tab[data-highlighted="true"] {
@@ -2108,9 +2156,9 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
   background: color-mix(in srgb, #dcae34 30%, var(--paper));
 }
 
-.bb-tab[data-highlighted="true"][data-active="true"] {
+.bb-tab[data-highlighted="true"] > .bb-tab-selection {
   background: color-mix(in srgb, #dcae34 34%, var(--paper-raised));
-  box-shadow: inset 0 2px #dcae34, 0 0 0 1px var(--line), 0 1px 3px rgba(15, 23, 18, 0.1);
+  box-shadow: inset 0 2px #dcae34, var(--bb-tab-raised-shadow);
 }
 
 .bb-tab-ai-badge {
@@ -2132,6 +2180,10 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
   box-shadow:
     0 0 0 1px var(--line),
     0 6px 16px rgba(15, 23, 18, 0.18);
+}
+
+.bb-tab:is([data-dragging="true"], [data-group-target="true"]) > .bb-tab-selection {
+  visibility: hidden;
 }
 
 .bb-tab-glyph {
@@ -2181,8 +2233,10 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
 
 /* The glyph gives a small nod when the pointer arrives: a lift and a tilt
    that settles back, so a row of tabs answers the hand moving over it. */
-.bb-tab:hover > .bb-tab-glyph > svg {
-  animation: bb-glyph-nod 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .bb-tab:hover > .bb-tab-glyph > svg {
+    animation: bb-glyph-nod 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
 }
 
 @keyframes bb-glyph-nod {
@@ -5487,14 +5541,22 @@ html[data-theme="dark"] .browser-spotify-cover {
   font-size: 11px;
 }
 
-.browser-spotify-popover {
+.browser-spotify-drawer-viewport {
   position: absolute;
   z-index: 30;
   right: -11px;
   bottom: calc(100% + 12px);
-  display: grid;
   width: min(570px, calc(100vw - 72px));
   height: clamp(260px, calc(100vh - 245px), 560px);
+  clip-path: inset(-90px -90px -6px);
+  pointer-events: none;
+}
+
+.browser-spotify-popover {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
   min-height: 0;
   grid-template-rows: auto auto auto minmax(0, 1fr);
   overflow: hidden;
@@ -5508,19 +5570,18 @@ html[data-theme="dark"] .browser-spotify-cover {
   color: inherit;
   opacity: 0;
   pointer-events: none;
-  transform: translateY(var(--browser-spotify-popover-offset, 12px)) scale(0.97);
-  transform-origin: calc(100% - 88px) 100%;
+  transform: translateY(var(--browser-spotify-drawer-travel, calc(100% + 8px)));
   visibility: hidden;
   transition:
-    opacity 240ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 240ms cubic-bezier(0.23, 1, 0.32, 1),
-    visibility 0s linear 240ms;
+    opacity 180ms ease-out,
+    transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s linear 260ms;
 }
 
 .browser-spotify-popover[data-open="true"] {
   opacity: 1;
   pointer-events: auto;
-  transform: translateY(0) scale(1);
+  transform: translateY(0);
   visibility: visible;
   transition-delay: 0s;
 }
@@ -6436,6 +6497,17 @@ html[data-theme="dark"] .browser-spotify-cover {
   border-right: 1px solid color-mix(in srgb, var(--line-strong) 68%, transparent);
   background: color-mix(in srgb, var(--paper-bg) 93%, var(--botanical-3));
   box-shadow: 4px 0 14px rgb(38 50 42 / 6%);
+  transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.browser-side-rail[data-hidden="true"] {
+  transform: translateX(-100%);
+  pointer-events: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-side-rail { transition: none; }
 }
 
 .browser-side-rail[data-open="true"] {
@@ -7260,7 +7332,7 @@ html[data-theme="dark"] .browser-spotify-cover {
   }
 
   .browser-spotify-popover {
-    transform: translateY(0) scale(1);
+    transform: none;
     transition: opacity 160ms ease, visibility 0s linear 160ms;
   }
 

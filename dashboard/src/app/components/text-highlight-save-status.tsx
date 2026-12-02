@@ -14,6 +14,6 @@ export function TextHighlightSaveStatus({ error, className = "px-4 py-2 text-xs 
   return <p role="status" className={className}>
     {error}{" "}<button type="button"
       className="pointer-events-auto cursor-pointer rounded px-2 py-1 underline [-webkit-app-region:no-drag] focus-visible:outline-2 disabled:cursor-wait"
-      disabled={saving} aria-busy={saving} onClick={retry}>{saving ? "Saving…" : "Retry saving"}</button>
+      disabled={saving} aria-busy={saving} onClick={retry}>{saving ? "Saving." : "Retry saving"}</button>
   </p>;
 }

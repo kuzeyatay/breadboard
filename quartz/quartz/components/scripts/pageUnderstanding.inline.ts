@@ -81,7 +81,7 @@ document.addEventListener("nav", () => {
     // reaches it. Further clicks during a save replace the queued intent.
     checkbox.disabled = !loaded || signedOut
     footer.dataset.understood = String(understood)
-    const status = failure || (saving || pendingValue !== undefined ? "Saving…" : !loaded ? "Loading…" : saved ? "Saved" : "")
+    const status = failure || (saving || pendingValue !== undefined ? "Saving." : !loaded ? "Loading." : saved ? "Saved" : "")
     const message = footer.querySelector<HTMLElement>('[role="status"]')!
     if (message.textContent !== status) message.textContent = status
     message.hidden = !status

@@ -18,11 +18,12 @@ function duration(ms: number) {
 }
 
 export function BrowserSpotifyArtistProfile({
-  artist, active, busy, ready, playbackError, onBack, onClose, playArtist, playTrack, playRelease, playPlaylist, addToPlaylist,
+  artist, active, busy, trackButtonsBusy = busy, ready, playbackError, onBack, onClose, playArtist, playTrack, playRelease, playPlaylist, addToPlaylist,
 }: {
   artist: SpotifyArtist;
   active: boolean;
   busy: boolean;
+  trackButtonsBusy?: boolean;
   ready: boolean;
   playbackError: string;
   onBack: () => void;
@@ -98,7 +99,7 @@ export function BrowserSpotifyArtistProfile({
         <div className="browser-spotify-profile-tracks">
           {tracks.slice(0, expanded ? 10 : 5).map((track, index) => (
             <div className="browser-spotify-profile-track" key={track.uri}>
-              <button type="button" disabled={busy || !ready} onClick={() => playTrack(track, tracks.slice(index))} aria-label={`Play ${track.name} by ${track.artist}`}>
+              <button type="button" disabled={trackButtonsBusy || !ready} onClick={() => playTrack(track, tracks.slice(index))} aria-label={`Play ${track.name} by ${track.artist}`}>
                 <span className="browser-spotify-profile-rank">{index + 1}</span>
                 <Artwork imageUrl={track.imageUrl} />
                 <span className="browser-spotify-profile-track-copy"><strong>{track.name}</strong><small>{track.album}</small></span>

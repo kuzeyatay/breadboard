@@ -14,7 +14,7 @@ export async function listenForHeyBread(signal: AbortSignal, wake: () => void, s
   const stop = () => { stream?.getTracks().forEach(track => track.stop()); void voice?.close(); if (processor) processor.onaudioprocess = null; void context?.close().catch(() => {}); };
   signal.addEventListener('abort', stop, { once: true });
   try {
-    status('Preparing “Hey Bread”…');
+    status('Preparing “Hey Bread”.');
     await prepareLocalSpeech(signal); signal.throwIfAborted();
     const cloud = await subscriptionSelected(signal);
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });

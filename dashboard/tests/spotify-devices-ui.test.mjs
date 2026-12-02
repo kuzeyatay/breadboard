@@ -34,7 +34,9 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
   let failDevices = false;
   let failTransfer = false;
   let staleCloud = false;
+  let skipsUntilFresh = 0;
   const commands = [];
+  const songAccepted = Promise.withResolvers();
   const executablePath = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe","C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe","/usr/bin/chromium"].find(fs.existsSync);
   const browser = await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
   try {
@@ -55,6 +57,10 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
       }
       if(body){
         commands.push(body);
+        if(body.action==="next"){
+          skipsUntilFresh=1;
+          return route.fulfill({json:{ok:true,refreshPlayback:true}});
+        }
         if(body.action==="transfer"){
           if(failTransfer)return route.fulfill({status:409,json:{message:"That device is no longer available. Refresh the device list."}});
           const device = available.find(item=>item.id===body.deviceId);
@@ -64,16 +70,65 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
         if(body.action==="pause")playback={...playback,isPlaying:false};
         if(body.action==="resume")playback={...playback,isPlaying:true};
         if(body.action==="play-track"){
+          await songAccepted.promise;
           const device=available.find(item=>item.id===(body.deviceId??engine.deviceId));
           playback={track,deviceId:device.id,deviceName:device.name,...playback,isPlaying:true,positionMs:0};
         }
         return route.fulfill({json:{ok:true,engine,playback,refreshPlayback:true}});
       }
-      return route.fulfill({json:{connected:true,status:"connected",engine,playback:staleCloud?localPlayback:playback,savedTrack:false,history:[track]}});
+      const sample=staleCloud?localPlayback:playback;
+      if(skipsUntilFresh>0 && --skipsUntilFresh===0) {
+        playback={...playback,track:{...track,id:'remoteNext0123456789',uri:'spotify:track:remoteNext0123456789',name:'Next on TV'}};
+      }
+      return route.fulfill({json:{connected:true,status:"connected",engine,playback:sample,savedTrack:false,history:[track]}});
     });
     await page.goto("https://spotify.test");
     const dockLabel = page.locator(".browser-spotify-summary .browser-spotify-device");
     await expect(dockLabel).toHaveText("Playing on Breadboard");
+    const drawer = page.locator("#browser-spotify-player");
+    const trigger = page.getByRole("button",{name:"Open Spotify player",exact:true});
+    const drawerY = () => drawer.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42);
+    const duringTransition = () => drawer.evaluate(async el => {
+      getComputedStyle(el).transform;
+      const animation = el.getAnimations().find(a=>a.transitionProperty==="transform");
+      if (!animation) throw Error("Missing drawer slide");
+      animation.pause();
+      animation.currentTime = animation.effect.getComputedTiming().duration * 0.4;
+      return new DOMMatrix(getComputedStyle(el).transform).m42;
+    });
+    const travel = await drawerY();
+    assert.ok(travel > 200);
+    await trigger.evaluate(button=>button.click());
+    const opening = await duringTransition();
+    assert.ok(opening>0 && opening<travel,"opening slides up from the dock");
+    await trigger.evaluate(button=>button.click());
+    assert.ok(await drawer.evaluate(el=>el.inert),"exit immediately removes the controls from keyboard navigation");
+    const closing = await duringTransition();
+    assert.ok(closing>opening && closing<travel,"closing reverses from the current position");
+    await trigger.evaluate(button=>button.click());
+    await expect.poll(drawerY).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(drawer).toBeHidden();
+
+    const combinedCss = fs.readFileSync(path.join(root,"src/app/new-tab/combined-home.module.css"),"utf8");
+    const topRule = combinedCss.match(/\.accessories :global\(\.browser-spotify-drawer-viewport\)\s*\{[^}]+\}/)[0];
+    await page.addStyleTag({content:topRule.replace(":global(.browser-spotify-drawer-viewport)",".browser-spotify-drawer-viewport")});
+    await page.locator("#root").evaluate(el=>{el.classList.add("accessories");el.style.top="45px";el.style.bottom="auto";});
+    await expect.poll(drawerY).toBeLessThan(-200);
+    await trigger.evaluate(button=>button.click());
+    assert.ok(await duringTransition()<0,"new tab slides down from the top dock");
+    await drawer.evaluate(el=>el.getAnimations().forEach(a=>a.finish()));
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    assert.equal(await drawerY(),0);
+    await trigger.click();
+    await expect(drawer).toBeVisible();
+    assert.equal(await drawerY(),0);
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.locator("#root").evaluate(el=>{el.classList.remove("accessories");el.style.top="auto";el.style.bottom="45px";});
     assert.equal(deviceReads,0,"device discovery only happens when requested");
     await dockLabel.click();
     const picker = page.getByRole("dialog",{name:"Spotify devices",exact:true});
@@ -106,7 +161,24 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
     await player.getByRole("button",{name:"Play Spotify on Living room TV",exact:true}).click();
     await expect(dockLabel).toHaveText("Playing on Living room TV");
     assert.deepEqual(commands.find(item=>item.action==="resume"),{action:"resume",deviceId:"living-room-tv"});
-    await player.getByRole("button",{name:"Play Ocean Drive by Duke Dumont",exact:true}).click();
+    await player.getByRole("button",{name:"Next track",exact:true}).click();
+    await expect(player.locator(".browser-spotify-now-copy > strong")).toHaveText("Next on TV",{timeout:2000});
+    assert.equal(commands.filter(cmd=>cmd.action==="next").length,1,"only the read may repeat");
+    const songButton=player.getByRole("button",{name:"Play Ocean Drive by Duke Dumont",exact:true});
+    const nextFrame = await songButton.evaluate(button=>new Promise(resolve=>{
+      button.addEventListener("click",()=>{
+        const start=performance.now();
+        requestAnimationFrame(()=>resolve({
+          ms:Math.round(performance.now()-start),
+          song:document.querySelector(".browser-spotify-now-copy > strong").textContent,
+        }));
+      },{once:true});
+      button.click();
+    }));
+    assert.equal(nextFrame.song,"Ocean Drive","a selection renders by the next frame with Spotify's acknowledgement held");
+    console.log("Song selection visible at next animation frame:",nextFrame.ms,"ms");
+    songAccepted.resolve();
+    await expect.poll(()=>commands.at(-1)?.action).toBe("play-track");
     assert.equal(commands.at(-1).deviceId,"living-room-tv","choosing a song stays on the TV");
     await expect(player.getByRole("button",{name:"Pause Spotify",exact:true})).toBeEnabled();
 
@@ -159,5 +231,5 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
     await expect(dockLabel).toHaveText("Playing on My iPhone");
     assert.equal(commands.at(-1).deviceId,"phone-device","an idle device selection applies to the first song");
     assert.deepEqual(errors,[]);
-  } finally { await browser.close(); }
+  } finally { songAccepted.resolve(); await browser.close(); }
 });

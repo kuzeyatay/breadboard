@@ -128,6 +128,12 @@ test("Terminal worker accepts only the closed command request and fixed shell", 
     maxRuntimeMs: 30_000,
   };
   assert.equal(validateTerminalCommandRequest(valid), valid);
+  for (const headless of [true, false]) {
+    assert.equal(validateTerminalCommandRequest({ ...valid, headless }).headless, headless);
+  }
+  for (const headless of ["false", 0, null]) {
+    assert.throws(() => validateTerminalCommandRequest({ ...valid, headless }), /invalid/);
+  }
   assert.throws(
     () => validateTerminalCommandRequest({ ...valid, workspaceRoot: "relative" }),
     /canonical Terminal command request/,
@@ -214,7 +220,8 @@ test("each Terminal command uses a fresh one-job worker and fenced output", asyn
     [first, one, "runtime-terminal-first"],
     [second, two, "runtime-terminal-second"],
   ]) {
-    assert.deepEqual(run.events.map((event) => event.type), [
+    // A slow shell startup can emit a heartbeat before the command finishes.
+    assert.deepEqual(run.events.filter(event => event.type !== "heartbeat").map(event => event.type), [
       "ready",
       "checkpoint",
       "complete",

@@ -189,7 +189,7 @@ export default function SettingsTelegram({
   const allowedValue = allowedDraft ?? (status?.allowedUsers ?? []).join(", ");
 
   if (status === null) {
-    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking…</p>;
+    return <p className="py-8 text-center text-sm text-[var(--ink-muted)]">Checking.</p>;
   }
   if (!status.available) {
     return (
@@ -276,7 +276,7 @@ export default function SettingsTelegram({
               className="neu-button-accent inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
             >
               <PaperPlaneIcon className="h-4 w-4" />
-              {busy === "link" ? "Checking…" : "Link bot"}
+              {busy === "link" ? "Checking." : "Link bot"}
             </button>
           </div>
           <p className="text-[11px] text-[var(--ink-muted)]">
@@ -292,7 +292,7 @@ export default function SettingsTelegram({
               disabled={busy !== null}
               className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-60"
             >
-              {busy === "disconnect" ? "Stopping…" : "Disconnect"}
+              {busy === "disconnect" ? "Stopping." : "Disconnect"}
             </button>
           ) : (
             <button
@@ -301,7 +301,7 @@ export default function SettingsTelegram({
               disabled={busy !== null}
               className="neu-button-accent rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60"
             >
-              {busy === "connect" ? "Connecting…" : "Connect"}
+              {busy === "connect" ? "Connecting." : "Connect"}
             </button>
           )}
           {status.botUsername ? (
@@ -327,7 +327,7 @@ export default function SettingsTelegram({
               className="neu-button rounded-lg border border-[color-mix(in_srgb,var(--danger)_32%,var(--line))] px-3 py-2 text-sm text-[var(--danger)] disabled:opacity-60"
               title="Disconnect and delete the stored bot token"
             >
-              {busy === "unlink" ? "Removing…" : "Remove bot"}
+              {busy === "unlink" ? "Removing." : "Remove bot"}
             </button>
           )}
         </div>
@@ -354,7 +354,7 @@ export default function SettingsTelegram({
             disabled={busy !== null || allowedDraft === null}
             className="neu-button rounded-lg border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-60"
           >
-            {busy === "allowed" ? "Saving…" : "Save"}
+            {busy === "allowed" ? "Saving." : "Save"}
           </button>
         </div>
 
@@ -389,7 +389,7 @@ export default function SettingsTelegram({
                   disabled={busy !== null}
                   className="neu-button shrink-0 rounded-lg border border-[var(--line)] px-2.5 py-1 text-[11px] text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-60"
                 >
-                  {busy === `allow-${sender.senderId}` ? "Allowing…" : "Allow"}
+                  {busy === `allow-${sender.senderId}` ? "Allowing." : "Allow"}
                 </button>
               </div>
             ))}

@@ -98,7 +98,7 @@ export class SaveSession {
     if (snapshot.body !== this.base.body) patch.body = snapshot.body;
     if (snapshot.title !== this.base.title) patch.title = snapshot.title;
     if (JSON.stringify(snapshot.tags) !== JSON.stringify(this.base.tags)) patch.tags = snapshot.tags;
-    this.status("Saving…");
+    this.status("Saving.");
     this.running = (async () => {
       try {
         const result = await this.send(patch);

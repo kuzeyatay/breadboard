@@ -24,7 +24,7 @@ import { usePromptSuggestion } from "./use-prompt-suggestion";
 import { usePersonalize } from "./use-personalize";
 import PromptSuggestionOverlay from "./prompt-suggestion-overlay";
 import type { PromptSuggestionSelection } from "@/lib/chat-prompt-suggestion";
-import ActivityPanel from "./hermes/activity-panel";
+import ActivityPanel, { ClarificationCard } from "./hermes/activity-panel";
 import type { ClarificationPrompt, PermissionPrompt } from "./hermes/use-agent-session";
 import { IntermediateTurn } from "./hermes/inline-progress-notes";
 import MetalSendButton from "./effects/metal-send-button";
@@ -34,6 +34,7 @@ import ChatDraftFormatting from "./chat/chat-draft-formatting";
 import { UserMessageText } from "./hermes/command-text";
 import { Ellipsis, X } from "lucide-react";
 import AssistantMessageActions, { AssistantResponseBranchNavigation, MessageActionsSlot, type AssistantResponseBranch } from "./assistant-message-actions";
+import { MessageEditReview, TurnEditReviewsProvider } from "./hermes/turn-edit-review";
 import type { VerificationSummary } from "@/lib/hermes/evidence";
 import ChatMarkdown, {
   chatTextAnnotationsEqual,
@@ -489,7 +490,7 @@ export function ChatSelectionMenu({
             }}
             maxLength={MAX_CHAT_HIGHLIGHT_NOTE_LENGTH}
             rows={3}
-            placeholder="Write a note about this text…"
+            placeholder="Write a note about this text."
             aria-label="Note about selected text"
             className="w-full resize-none rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm leading-5 text-[var(--ink-heading)] outline-none focus:border-[var(--botanical)]"
           />
@@ -854,6 +855,13 @@ export function InlineSelectionAnswerPopover({
   const selectionId = selection?.id;
   const sourceMessageId = selection?.sourceMessageId;
   const wholeMessage = selection?.wholeMessage === true;
+  const isEmbedded = Boolean(embedded);
+
+  // Opening a web popup raises it above the card that received the click.
+  // Resizing or moving the native frame remeasures every card in the stack.
+  useLayoutEffect(() => {
+    if (isEmbedded && popoverRef.current) raiseInlineAnswer(popoverRef.current);
+  }, [isEmbedded]);
 
   useLayoutEffect(() => {
     const element = notificationAnswerRef.current;
@@ -1286,7 +1294,7 @@ export function InlineSelectionAnswerPopover({
                   }
                 }}
                 rows={2}
-                placeholder={promptSuggestion.text ? "" : "Ask a question…"}
+                placeholder={promptSuggestion.text ? "" : "Ask a question."}
                 className="block w-full resize-none rounded-sm bg-transparent py-1 text-sm leading-[22px] text-[var(--ink-heading)] placeholder:text-[var(--ink-muted)] outline-none"
                 aria-label="Edit question about highlighted text"
                 aria-describedby={promptSuggestion.text ? promptSuggestion.descriptionId : undefined}
@@ -1294,14 +1302,14 @@ export function InlineSelectionAnswerPopover({
               />
               {promptSuggestion.text && <>
                 <PromptSuggestionOverlay key={promptSuggestion.text} text={promptSuggestion.text}
-                  reason={promptSuggestion.reason} editorRef={editorRef} placeholder="Ask a question…" compact multiline />
+                  reason={promptSuggestion.reason} editorRef={editorRef} placeholder="Ask a question." compact multiline />
                 <span id={promptSuggestion.descriptionId} className="sr-only">
                   Suggested question: {promptSuggestion.text} Press Tab to use it, Escape to dismiss, or Alt+I for the reason.
                 </span>
               </>}
             </div>
             {uploadingImages > 0 || attachmentStatus ? <p role="status" className="mt-2 text-xs text-[var(--ink-muted)]">
-              {uploadingImages > 0 ? "Adding image…" : attachmentStatus}
+              {uploadingImages > 0 ? "Adding image." : attachmentStatus}
             </p> : null}
             <div className="mt-2 flex items-center justify-end gap-2">
               <button
@@ -1367,7 +1375,7 @@ export function InlineSelectionAnswerPopover({
             className="neu-button-accent flex h-9 w-9 items-center justify-center rounded-full border border-[var(--botanical-hover)] bg-[var(--botanical)] text-[var(--paper-raised)] transition-colors hover:bg-[var(--botanical-hover)] disabled:cursor-wait disabled:opacity-55"
             aria-label={stopRequested ? "Stopping this answer" : "Stop this answer"}
             aria-busy={stopRequested}
-            title={stopRequested ? "Stopping..." : "Stop"}
+            title={stopRequested ? "Stopping." : "Stop"}
           >
             <span className="block h-3 w-3 rounded-[3px] bg-current" aria-hidden />
           </button>
@@ -1390,7 +1398,6 @@ export function InlineSelectionAnswerPopover({
             pendingPermission={pending ? pendingPermission : null}
             onPermissionDecision={onPermissionDecision ?? (() => {})}
             pendingClarification={pending ? pendingClarification : null}
-            onClarificationAnswer={onClarificationAnswer}
             usage={usage}
             responseDurationMs={responseDurationMs}
             responseStartedAt={startedAt}
@@ -1424,6 +1431,12 @@ export function InlineSelectionAnswerPopover({
           </p>
         )}
         {!pending ? artifacts : null}
+        {!pending && answer ? <TurnEditReviewsProvider conversationId={conversationId} refreshKey={starMessageId}>
+          <MessageEditReview request={question ?? ""} message={{role:"assistant", content:answer, clientMessageId:starMessageId}} />
+        </TurnEditReviewsProvider> : null}
+        {pending && pendingClarification && onClarificationAnswer ? (
+          <ClarificationCard key={pendingClarification.requestId} prompt={pendingClarification} onAnswer={onClarificationAnswer} />
+        ) : null}
       </div>
       {!pending && answer?.trim() ? (
         <MessageActionsSlot

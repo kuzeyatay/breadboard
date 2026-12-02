@@ -79,7 +79,7 @@ Example:
   "age": <block.function.output.age>,
   "success": true
 }`,
-        placeholder: 'Describe the API response structure you need...',
+        placeholder: 'Describe the API response structure you need.',
         generationType: 'json-object',
       },
     },

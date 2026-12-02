@@ -1092,7 +1092,7 @@ export default function GardenAgentChat({
           }
           onRetryMessage={retryMessage}
           onExternalAgentTerminal={handleExternalAgentTerminal}
-          placeholder={`Ask about ${gardenName ?? "this garden"}…`}
+          placeholder={`Ask about ${gardenName ?? "this garden"}.`}
           model={selectedModel}
           models={models}
           onModelChange={changeModel}

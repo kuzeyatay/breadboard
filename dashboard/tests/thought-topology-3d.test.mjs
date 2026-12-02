@@ -365,8 +365,37 @@ test("3D is the only visible viewer and preserves orbit, text, navigation, filte
   assert.equal(await page.getByRole("button", { name: "Filters", exact: true }).count(), 1);
   assert.equal(await page.locator(".map-assistant").count(), 0);
 
+  const mapAction = action => page.locator('[data-assistant-map]').evaluate((host, action) => {
+    const detail = { action, reply: {} };
+    host.dispatchEvent(new CustomEvent('breadboard:map-assistant-request', { detail }));
+    return detail.reply;
+  }, action);
+  await mapAction({ kind: 'begin', turn: 'quiet', question: 'Find connections' });
+  await page.waitForFunction(() => window.__breadboardThoughtTopologyDebug.highlightedEdges.length > 0);
+  assert.equal((await debug()).answerPulseActive, false);
+  await mapAction({ kind: 'finish', turn: 'quiet' });
+
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(`http://127.0.0.1:${server.address().port}/?topologyTest=1`);
+  await ready("3d");
+  const lookup = await mapAction({ kind: 'begin', turn: 'graph', question: 'Find connections' });
+  assert.match(lookup.answer, /Gauss law/);
+  await page.waitForFunction(() => window.__breadboardThoughtTopologyDebug.answerPulseActive);
+  await mapAction({ kind: 'begin', turn: 'chat', question: 'Explain a useful mathematical principle.' });
+  await mapAction({ kind: 'answer', turn: 'chat', text: '', sources: ['a', 'b'] });
+  await page.waitForFunction(() => window.__breadboardThoughtTopologyDebug.highlightedEdges.includes('edge:a:b'));
+  assert.equal((await debug()).answerPulseActive, true);
+  await mapAction({ kind: 'answer', turn: 'chat', text: 'Gauss law connects to the Divergence theorem.', sources: [] });
+  await page.waitForFunction(() => window.__breadboardThoughtTopologyDebug.highlightedEdges.includes('edge:a:b'));
+  assert.deepEqual((await debug()).highlightedNodes.sort(), ['a','b']);
+  await mapAction({ kind: 'finish', turn: 'graph' }); // Late completion from a previous turn.
+  assert.equal((await debug()).answerPulseActive, true);
+  await mapAction({ kind: 'finish', turn: 'chat' });
+  await page.waitForFunction(() => !window.__breadboardThoughtTopologyDebug.answerPulseActive);
+  assert.deepEqual((await debug()).highlightedEdges, ['edge:a:b']);
+  await page.getByRole('button', { name: 'Clear highlights' }).click();
+  await page.waitForFunction(() => !window.__breadboardThoughtTopologyDebug.highlightedNodes.length);
+  await page.reload();
   await ready("3d");
   const springStart = (await debug()).nodes.b;
   const springHome = (await debug()).worldNodes.b;

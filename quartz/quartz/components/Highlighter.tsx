@@ -74,7 +74,7 @@ const Highlighter: QuartzComponent = () => (
         class="bb-highlight-note-input"
         rows={3}
         maxLength={4000}
-        placeholder="Write a note about this highlight…"
+        placeholder="Write a note about this highlight."
         aria-label="Note about highlighted text"
       ></textarea>
       <div class="bb-highlight-note-actions">

@@ -69,21 +69,21 @@ test("both permission clients auto-approve without opening a prompt", () => {
     );
     assert.match(
       client,
-      /if \(!yoloMode \|\| !pendingPermission\) return;[\s\S]*?respondToPermission\("once"\)/,
+      /respondToPermission\("once", true\)/,
     );
   }
 });
 
 test("the switch configures Hermes's real session-scoped YOLO mode", () => {
   assert.match(agentSession, /yoloMode: isYoloModeEnabled\(\)/);
-  assert.match(agentSession, /\/yolo`[\s\S]*?enabled: yoloMode/);
-  assert.match(messagesRoute, /yoloMode: body\.yoloMode === true/);
+  assert.match(yoloMode, /\/yolo`[\s\S]*?JSON\.stringify\(\{ enabled, runId \}\)/);
+  assert.match(messagesRoute, /yoloMode: typeof body\.yoloMode === "boolean" \? body\.yoloMode : undefined/);
   assert.match(yoloRoute, /authorizeRuntimeReference\(userId, sessionId\)/);
   assert.match(yoloRoute, /setApprovalBypass\(/);
-  assert.match(turnService, /yoloMode: input\.yoloMode === true/);
+  assert.match(turnService, /yoloMode: preflight\.commandBypass/);
   assert.match(
     hermesAdapter,
-    /key: "yolo",\s*value: input\.enabled \? "1" : "0"/,
+    /key: "yolo",\s*value: enabled \? "1" : "0"/,
   );
 });
 
@@ -121,7 +121,7 @@ test("automatic approval posts a one-turn decision instead of a lasting grant", 
     return new Response(null, { status: 200 });
   };
   try {
-    await submitPermissionDecision("permission/1", 42, "once");
+    await submitPermissionDecision("permission/1", 42, "once", true);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -134,5 +134,6 @@ test("automatic approval posts a one-turn decision instead of a lasting grant", 
   assert.deepEqual(JSON.parse(request.init.body), {
     sessionId: 42,
     decision: "once",
+    automatic: true,
   });
 });

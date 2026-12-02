@@ -61,7 +61,7 @@ export default function SettingsCommandRules() {
       </div>
       {error ? <p className="text-xs text-[var(--danger)]">{error}</p> : null}
       {rules === null ? (
-        <p className="text-xs text-[var(--ink-muted)]">Checking…</p>
+        <p className="text-xs text-[var(--ink-muted)]">Checking.</p>
       ) : rules.length === 0 ? (
         <p className="text-xs text-[var(--ink-muted)]">None yet.</p>
       ) : (
@@ -75,7 +75,7 @@ export default function SettingsCommandRules() {
                 disabled={removing !== null}
                 className="neu-button shrink-0 rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs disabled:opacity-60"
               >
-                {removing === rule.id ? "Removing…" : "Remove"}
+                {removing === rule.id ? "Removing." : "Remove"}
               </button>
             </li>
           ))}

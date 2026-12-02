@@ -42,6 +42,9 @@ export class BrowserPreferenceStore {
       }
     }
   }
+  get railHidden(): boolean { return this.value.railHidden === true; }
+  get organizationSidebarEnabled(): boolean { return this.value.organizationSidebarEnabled !== false; }
+  get translationLanguage(): string { return this.value.translationLanguage; }
   snapshot(): BrowserPreferences {
     return { ...this.value, sites: { ...this.value.sites }, translationSites: { ...this.value.translationSites },
       mediaSites: Object.fromEntries(Object.entries(this.value.mediaSites ?? {}).map(([origin, permissions]) => [origin, { ...permissions }])),
