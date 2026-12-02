@@ -7,7 +7,6 @@
 // BREADBOARD_DESKTOP_RELEASE_DIR).
 
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,22 +27,24 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const output = releaseDir();
   console.log(`[dist-win] building installer into ${output}`);
-  const builder = createRequire(import.meta.url).resolve("electron-builder/cli.js");
   const result = spawnSync(
-    process.execPath,
-    [builder, "--win", "--x64", `--config.directories.output=${output}`, ...process.argv.slice(2)],
+    process.platform === "win32" ? "npx.cmd" : "npx",
+    ["electron-builder", "--win", "--x64", `-c.directories.output=${output}`],
     {
       cwd: desktopRoot,
       stdio: "inherit",
+      shell: process.platform === "win32",
       env: {
         ...process.env,
-        // Level 5 uses a 16 MiB dictionary in the bundled 7-Zip. Avoid
-        // builder's -mx=9 default while compressing the full offline download.
+        // electron-builder treats "normal" and "maximum" identically for the
+        // NSIS 7z payload (-mx=9). The bundled runtime is large enough that
+        // this can exceed CI/tool timeouts and leave an invalid installer
+        // stub. Level 1 keeps the installer compressed while making the
+        // release build bounded and reproducible.
         ELECTRON_BUILDER_COMPRESSION_LEVEL:
-          process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL?.trim() || "5",
+          process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL?.trim() || "1",
       },
     },
   );
-  if (result.error) throw result.error;
   process.exit(result.status ?? 1);
 }

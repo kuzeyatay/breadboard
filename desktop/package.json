@@ -7,7 +7,6 @@
   "author": "Breadboard",
   "license": "MIT",
   "scripts": {
-    "postinstall": "node scripts/patch-build-tools.cjs",
     "predev": "node ../dashboard/scripts/build-api-anything.mjs && node ../dashboard/scripts/build-quartz-runtime.mjs && node scripts/sync-dev-runtime-manifests.mjs",
     "build": "tsc -p tsconfig.json && node scripts/copy-static.mjs",
     "dev": "npm run build && npm run prepare:native-runtime && node scripts/prepare-hot-dev-runtimes.mjs && npm run prepare:computer-use && npm run prepare:transcription && node scripts/sync-dev-runtime-manifests.mjs --stage-runtime-bins && node scripts/dev.mjs",
@@ -36,7 +35,6 @@
     "smoke:installed": "node scripts/installed-smoke-test.mjs"
   },
   "devDependencies": {
-    "7zip-bin": "5.2.0",
     "@electron/rebuild": "^3.7.1",
     "@ghostery/adblocker": "2.20.1",
     "@ghostery/adblocker-content": "2.20.1",
@@ -44,10 +42,9 @@
     "@types/node": "^22.10.2",
     "@types/ws": "^8.18.1",
     "electron": "43.8.10",
-    "electron-builder": "25.1.8",
+    "electron-builder": "^25.1.8",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
-    "patch-package": "8.0.1",
     "selfsigned": "5.5.0",
     "typescript": "^5.7.2",
     "web-push": "^3.6.7",

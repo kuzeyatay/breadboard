@@ -1,35 +1,5 @@
 ; Breadboard installer customisations (electron-builder includes this file).
 
-; app-builder-lib's embedded-package hook is provided by desktop/patches.
-; Its normal registration, shortcut and uninstaller steps follow this.
-!macro customInstallEmbeddedAppPackage
-  Var /GLOBAL packageArch
-  SetDetailsPrint textonly
-  DetailPrint "Preparing the ${PRODUCT_NAME} package..."
-  !ifdef COMPRESS
-    SetCompress off
-  !endif
-  !insertmacro identify_package
-  !insertmacro compute_files_for_current_arch
-  !ifdef COMPRESS
-    SetCompress "${COMPRESS}"
-  !endif
-  File "/oname=$PLUGINSDIR\7za.exe" "${PROJECT_DIR}\node_modules\7zip-bin\win\x64\7za.exe"
-  File "/oname=$PLUGINSDIR\install-payload.ps1" "${BUILD_RESOURCES_DIR}\install-payload.ps1"
-  DetailPrint "Unpacking ${PRODUCT_NAME}..."
-  breadboard_unpack_retry:
-    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-payload.ps1" -InstallDir "$INSTDIR" -Archive "$PLUGINSDIR\app-$packageArch.${COMPRESSION_METHOD}"`
-    Pop $R0
-    Pop $R1
-    StrCmp $R0 "0" breadboard_unpack_done
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Could not install ${PRODUCT_NAME}:$\r$\n$R1" /SD IDCANCEL IDRETRY breadboard_unpack_retry
-    SetErrorLevel 2
-    Quit
-  breadboard_unpack_done:
-  !insertmacro custom_files_post_decompression
-  SetDetailsPrint lastused
-!macroend
-
 ; Replace the stock "is the app running?" check. See close-breadboard.ps1.
 ; In setup it also removes the previous app files, because the old version's
 ; own uninstaller (run next by electron-builder) moves every file one by one

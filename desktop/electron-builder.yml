@@ -88,9 +88,6 @@ win:
   signAndEditExecutable: true
 
 nsis:
-  # Releases ship as full offline downloads. Let 7-Zip share its dictionary
-  # across the hundreds of thousands of small runtime and service files.
-  differentialPackage: false
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
