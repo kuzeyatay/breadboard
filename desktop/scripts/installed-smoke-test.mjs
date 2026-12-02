@@ -115,6 +115,20 @@ function runInstaller(targetDir) {
   });
 }
 
+/** Up to five files still in the install folder, for a failed removal. */
+function leftoverSample() {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (found.length >= 5) return;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full); else found.push(`${path.relative(installDir, full)} (${full.length} chars)`);
+    }
+  };
+  try { if (fs.existsSync(installDir)) walk(installDir); } catch (error) { found.push(String(error)); }
+  return found;
+}
+
 function installDirectoryIsCleared() {
   return !fs.existsSync(installDir) || fs.readdirSync(installDir).length === 0;
 }
@@ -225,7 +239,7 @@ try {
       record(
         "previous installation is removed before the clean install",
         removedPrevious.status === 0 && removedPrevious.removed,
-        `exit ${removedPrevious.status}; ${removedPrevious.stderr}`,
+        `exit ${removedPrevious.status}; ${removedPrevious.stderr}${removedPrevious.removed ? "" : `; left behind: ${leftoverSample().join(", ")}`}`,
       );
       if (!removedPrevious.removed) throw new Error("could not remove the previous installation");
     }
