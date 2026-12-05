@@ -97,6 +97,15 @@ nsis:
   createDesktopShortcut: always
   createStartMenuShortcut: true
   shortcutName: Breadboard
+  # Setup's own windows: the white shell icon on the .exe, and the black
+  # Breadboard mark on white inside the wizard (built by
+  # scripts/build-installer-artwork.mjs).
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  installerHeaderIcon: assets/installer-artwork/breadboard.ico
+  installerHeader: assets/installer-artwork/header.bmp
+  installerSidebar: assets/installer-artwork/sidebar.bmp
+  uninstallerSidebar: assets/installer-artwork/sidebar.bmp
   artifactName: "Breadboard-Setup-${version}-x64.${ext}"
   # User data lives under %APPDATA%/breadboard-desktop and is never removed by
   # the uninstaller.

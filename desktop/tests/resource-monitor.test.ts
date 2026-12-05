@@ -289,7 +289,11 @@ test("production memory accounting remains owned and bounded by Runtime V2", () 
     "utf8",
   );
 
-  assert.match(appLifecycleSource, /this\.runtime\s*=\s*new RuntimeProcess\s*\(/u);
+  assert.match(appLifecycleSource, /this\.runtime\s*=\s*this\.createRuntimeProcess\s*\(\s*\)/u);
+  assert.match(
+    appLifecycleSource,
+    /private createRuntimeProcess\(\): RuntimeProcess \{[\s\S]*?return new RuntimeProcess\s*\(/u,
+  );
   assert.doesNotMatch(appLifecycleSource, /\bServiceManager\b/u);
 
   assert.match(rustSupervisorSource, /GetProcessMemoryInfo\s*\(/u);
