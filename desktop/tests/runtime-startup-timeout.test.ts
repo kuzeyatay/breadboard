@@ -42,26 +42,37 @@ function service(input: {
   };
 }
 
-test("hot startup follows the longest required eager manifest deadline", (t) => {
+test("hot startup budgets each sequential required service and its shared eager dependencies once", (t) => {
   const runtimeRoot = fixture(t);
   writeServices(runtimeRoot, [
-    service({ id: "chatmock", startupTimeoutMs: 90_000 }),
-    service({ id: "dashboard", startupTimeoutMs: 180_000 }),
+    { ...service({ id: "chatmock", startupTimeoutMs: 90_000 }), dependencies: ["shared"] },
+    { ...service({ id: "dashboard", startupTimeoutMs: 180_000 }), dependencies: ["chatmock", "shared"] },
+    service({ id: "shared", requirement: "optional", startupTimeoutMs: 45_000 }),
     service({ id: "optional-eager", requirement: "optional", startupTimeoutMs: 500_000 }),
     service({ id: "required-on-demand", startupPolicy: "on-demand", startupTimeoutMs: 600_000 }),
   ]);
 
   assert.equal(
     runtimeInitialStartupTimeoutMs(runtimeRoot, "hot"),
-    180_000 + RUNTIME_STARTUP_GRACE_MS,
+    45_000 + 90_000 + 180_000 + RUNTIME_STARTUP_GRACE_MS,
   );
 });
 
 test("the checked-in hot manifest cannot outlive Electron's initial deadline", () => {
   assert.equal(
     runtimeInitialStartupTimeoutMs(path.join(DESKTOP_ROOT, "build-resources"), "hot"),
-    180_000 + RUNTIME_STARTUP_GRACE_MS,
+    90_000 + 180_000 + RUNTIME_STARTUP_GRACE_MS,
   );
+});
+
+test("desktop rejects oversize manifests at the native parser limit and keeps malformed content out of errors", t => {
+  const runtimeRoot = fixture(t);
+  const file = path.join(runtimeRoot, "runtime-v2", "manifests", "services.json");
+  fs.writeFileSync(file, "private-fixture-marker");
+  assert.throws(() => runtimeInitialStartupTimeoutMs(runtimeRoot, "lean"), error =>
+    error instanceof Error && error.message.includes("invalid JSON") && !error.message.includes("private-fixture-marker"));
+  fs.truncateSync(file, 256 * 1024 + 1);
+  assert.throws(() => runtimeInitialStartupTimeoutMs(runtimeRoot, "lean"), /exceeds its supported size/);
 });
 
 test("AppLifecycle uses the manifest-derived initial deadline", () => {

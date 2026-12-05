@@ -22,10 +22,11 @@ export function defaultSpacesGarden(userId: number): { slug: string; name: strin
 export interface SpacesTarget { gardenId: string; fileId?: string | null; title?: string; extension: string }
 
 /** Studio output into Spaces: a new version of the open file, or a new file in the Spaces folder. */
-export async function saveToSpaces(userId: number, target: SpacesTarget, bytes: ReadableStream<Uint8Array>): Promise<GardenFileEntry> {
+export async function saveToSpaces(userId: number, target: SpacesTarget, bytes: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<GardenFileEntry> {
   const { store, scope } = ownedGardenScope(userId, target.gardenId);
-  const stage = await store.stage(bytes);
+  const stage = await store.stage(bytes, signal);
   try {
+    signal?.throwIfAborted();
     if (target.fileId) {
       const current = store.get(scope, target.fileId);
       return store.save(scope, current.id, current.revision, stage);

@@ -24,6 +24,7 @@ import {
   scoreReview,
   summarizeReviewScores,
 } from "@/lib/humanizer/review.ts";
+import { humanizerDetect } from "@/lib/humanizer/service.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -106,6 +107,12 @@ export async function POST(request: Request) {
     // indistinguishable from one that names nothing.
     const conversation = getConversationForUser(parsed.value.conversationId, userId);
     const messageId = assistantMessageRowId(conversation.id, parsed.value.messageId);
+    // Score with the local AI-text detector; if it cannot answer, scoreReview
+    // falls back to the legacy pattern count and says so in `scorer`.
+    const detected = await humanizerDetect([
+      parsed.value.expectedContent,
+      parsed.value.rewrittenText,
+    ]).catch(() => null);
     const state = addAssistantContentVersion({
       conversationId: conversation.id,
       messageId,
@@ -114,7 +121,13 @@ export async function POST(request: Request) {
       origin: "humanizer",
       answerModel: parsed.value.answerModel,
       review: summarizeReviewScores(
-        scoreReview(parsed.value.expectedContent, parsed.value.rewrittenText),
+        scoreReview(
+          parsed.value.expectedContent,
+          parsed.value.rewrittenText,
+          detected
+            ? { original: detected.probabilities[0] ?? null, rewrite: detected.probabilities[1] ?? null }
+            : null,
+        ),
       ),
     });
 

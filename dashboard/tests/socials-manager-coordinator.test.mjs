@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import http from "node:http";
+import fs from "node:fs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,6 +29,7 @@ import {
   DEFAULT_IDLE_TIMEOUT_MS,
   hasStackOwnershipReceipt,
   pendingScheduledWork,
+  realCoordinatorDeps,
   recordStackOwnership,
   resolveIdleTimeoutMs,
 } from "../src/lib/socials-manager/coordinator-runtime.ts";
@@ -458,6 +460,156 @@ test("a closed coordinator refuses to start the stack again", async () => {
   const result = await coordinator.ensureReady({ reason: "run" });
   assert.equal(result.ready, false);
   assert.equal(calls.start, 0);
+});
+
+test("close during the initial probe prevents a late Compose start", async () => {
+  const probe = Promise.withResolvers();
+  const { coordinator, calls } = harness({ reachable: () => probe.promise });
+  const starting = coordinator.ensureReady({ hold: true });
+  const closing = coordinator.close();
+  probe.resolve(false);
+  const [result] = await Promise.all([starting, closing]);
+  assert.equal(calls.start, 0);
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, "coordinator_shutting_down");
+  assert.equal(coordinator.activeLeases(), 0);
+});
+
+test("close while reusing an external stack refuses both waiting and future leases", async () => {
+  const { coordinator, deps, state, calls } = harness();
+  state.reachable = true;
+  assert.equal((await coordinator.ensureReady()).ready, true);
+  const probe = Promise.withResolvers();
+  deps.reachable = () => probe.promise;
+  const reuse = coordinator.ensureReady({ hold: true });
+  await coordinator.close();
+  probe.resolve(true);
+  for (const result of [await reuse, await coordinator.ensureReady({ hold: true })]) {
+    assert.equal(result.ready, false);
+    assert.equal(result.reason, "coordinator_shutting_down");
+    assert.equal(result.leaseId, undefined);
+  }
+  assert.equal(coordinator.activeLeases(), 0);
+  assert.equal(calls.stop, 0);
+  assert.equal(coordinator.snapshot().ownership, "pre-existing");
+});
+
+test("two stops arriving during activation issue one Compose down", async () => {
+  const probe = Promise.withResolvers();
+  const { coordinator, calls } = harness({ reachable: () => probe.promise });
+  const starting = coordinator.ensureReady();
+  const stops = [coordinator.stop(), coordinator.stop()];
+  probe.resolve(false);
+  await starting;
+  assert.deepEqual(await Promise.all(stops), [true, true]);
+  assert.equal(calls.stop, 1);
+});
+
+test("a rejected Compose stop restores a retryable state", async () => {
+  const { coordinator, deps } = harness();
+  await coordinator.ensureReady();
+  const stop = deps.stopStack;
+  deps.stopStack = async () => { throw new Error("Docker disappeared"); };
+  assert.equal(await coordinator.stop(), false);
+  assert.equal(coordinator.snapshot().state, "ready");
+  deps.stopStack = stop;
+  assert.equal(await coordinator.stop(), true);
+});
+
+test("new work during an idle schedule check keeps its stack and lease", async () => {
+  const pending = Promise.withResolvers();
+  const { coordinator, calls, state } = harness({ pendingWork: () => pending.promise });
+  await coordinator.ensureReady();
+  state.now += 20_000;
+  const idle = coordinator.idleTick();
+  const active = await coordinator.ensureReady({ hold: true });
+  pending.resolve({ known: true, pending: false });
+  assert.equal(await idle, false);
+  assert.equal(calls.stop, 0);
+  assert.equal(coordinator.releaseLease(active.leaseId), true);
+});
+
+function runtimeAdmissionFixture(t, acquire) {
+  const control = {
+    BREADBOARD_SUPERVISOR_CONTROL_URL: "http://127.0.0.1:31001",
+    BREADBOARD_SUPERVISOR_CONTROL_TOKEN: "test-coordinator-capability-0000000000",
+  };
+  for (const [key, value] of Object.entries(control)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const releases = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/auth/can-register")) return new Response(null);
+    if (path === "/v1/services/postiz-coordinator/lease") {
+      return Response.json({ leaseId: await acquire(), serviceId: "postiz-coordinator" });
+    }
+    const release = /^\/v1\/leases\/([^/]+)\/release$/.exec(path);
+    assert.ok(release, path);
+    releases.push(release[1]);
+    return new Response(null);
+  });
+  const deps = realCoordinatorDeps({ config, log() {}, startupTimeoutMs: 2000, idleTimeoutMs: 0 });
+  return { deps, releases };
+}
+
+test("overlapping probes share one admission and release it when close arrives first", async (t) => {
+  const acquire = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let acquisitions = 0;
+  const { deps, releases } = runtimeAdmissionFixture(t, () => {
+    acquisitions++;
+    entered.resolve();
+    return acquire.promise;
+  });
+  const probes = Promise.allSettled([deps.reachable(), deps.reachable()]);
+  await entered.promise;
+  const closing = deps.releaseAdmission();
+  acquire.resolve("first");
+  await Promise.all([closing, probes]);
+  assert.equal(acquisitions, 1);
+  assert.deepEqual(releases, ["first"]);
+});
+
+test("admission renewed during close releases both generations", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const renewing = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  let acquisitions = 0;
+  const { deps, releases } = runtimeAdmissionFixture(t, () => {
+    if (++acquisitions === 1) return "original";
+    renewing.resolve();
+    return replacement.promise;
+  });
+  assert.equal(await deps.reachable(), true);
+  t.mock.timers.tick(5 * 60_000);
+  await renewing.promise;
+  const closed = deps.releaseAdmission();
+  replacement.resolve("renewed");
+  await closed;
+  assert.deepEqual(releases, ["original", "renewed"]);
+});
+
+test("a failed manual stop cannot grant ownership of someone else's stack", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bb-postiz-stop-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const local = { ...config, stateDir: dir };
+  const deps = realCoordinatorDeps({ config: local, log() {}, startupTimeoutMs: 2000, idleTimeoutMs: 0 });
+  const remove = fs.rmSync;
+  t.mock.method(fs, "rmSync", (target, options) => {
+    if (target === path.join(dir, "runtime-v2-stack-ownership.json")) throw new Error("file busy");
+    return remove(target, options);
+  });
+  assert.equal(await deps.stopStack(), false);
+  assert.equal(hasStackOwnershipReceipt(local), false);
+  recordStackOwnership(local);
+  assert.equal(await deps.stopStack(), false);
+  assert.equal(hasStackOwnershipReceipt(local), true);
 });
 
 // -------------------------------------------------- the compose contract

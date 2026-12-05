@@ -41,6 +41,48 @@ export interface ColpaliPageImage {
   imageBase64: string;
 }
 
+interface CachedPageImage {
+  pageNumber: number;
+  sizeBytes: number;
+  readBase64(): Promise<string>;
+}
+
+interface IndexUpload {
+  body: ReadableStream<Uint8Array>;
+  length: number;
+}
+
+// The Python service reads Content-Length. Build the same JSON envelope one
+// page at a time without retaining a second encoded copy of the document.
+function indexUpload(documentId: string, pages: readonly (ColpaliPageImage | CachedPageImage)[]): IndexUpload | null {
+  const prefix = `{"documentId":${JSON.stringify(documentId)},"pages":[`;
+  const suffix = "]}";
+  let length = Buffer.byteLength(prefix + suffix) + pages.length - 1;
+  for (const page of pages) {
+    length += Buffer.byteLength(JSON.stringify({ pageNumber: page.pageNumber, imageBase64: "" }));
+    length += "imageBase64" in page ? Buffer.byteLength(JSON.stringify(page.imageBase64)) - 2
+      : 4 * Math.ceil(page.sizeBytes / 3);
+    if (length > 512 * 1024 * 1024) return null;
+  }
+  let next = -1;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (next === -1) controller.enqueue(Buffer.from(prefix));
+      else if (next === pages.length) {
+        controller.enqueue(Buffer.from(suffix));
+        controller.close();
+      } else {
+        const page = pages[next]!;
+        const imageBase64 = "imageBase64" in page ? page.imageBase64 : await page.readBase64();
+        const json = JSON.stringify({ pageNumber: page.pageNumber, imageBase64 });
+        controller.enqueue(Buffer.from(next ? "," + json : json));
+      }
+      next++;
+    },
+  }, { highWaterMark: 0 });
+  return { body, length };
+}
+
 export interface ColpaliIndexResult {
   ok: boolean;
   pages: number;
@@ -66,7 +108,9 @@ export interface ColpaliSearchResult {
 /** Indexing a long document is minutes of GPU work; a query is milliseconds. */
 const INDEX_TIMEOUT_MS = 15 * 60 * 1000;
 const SEARCH_TIMEOUT_MS = 30 * 1000;
-const HEALTH_TIMEOUT_MS = 5 * 1000;
+// Detailed health imports Torch on first use. Native readiness remains a short probe.
+const HEALTH_TIMEOUT_MS = 150 * 1000;
+const DELETE_TIMEOUT_MS = 5 * 1000;
 
 function unreachable(detail: string): ColpaliHealth {
   return {
@@ -86,32 +130,40 @@ function unreachable(detail: string): ColpaliHealth {
 
 async function call(
   path: string,
-  init: { method: string; body?: unknown; timeoutMs: number; signal?: AbortSignal },
+  init: { method: string; body?: unknown; upload?: IndexUpload; timeoutMs: number; signal?: AbortSignal; readiness?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ status: number; body: Record<string, unknown> } | null> {
   const secret = colpaliServiceSecret(env);
   if (!secret) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), init.timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const onAbort = () => controller.abort(init.signal?.reason);
   if (init.signal?.aborted) onAbort();
   else init.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    controller.signal.throwIfAborted();
     const perform = async () => {
+      controller.signal.throwIfAborted();
+      timer = setTimeout(() => controller.abort(), init.timeoutMs);
       const response = await fetch(`${colpaliBaseUrl(env)}${path}`, {
         method: init.method,
         headers: {
           Authorization: `Bearer ${secret}`,
-          ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(init.readiness ? { "X-Breadboard-Readiness": "1" } : {}),
+          ...(init.body === undefined && !init.upload ? {} : { "Content-Type": "application/json" }),
+          ...(init.upload ? { "Content-Length": String(init.upload.length) } : {}),
         },
-        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        ...(init.upload ? { body: init.upload.body, duplex: "half" }
+          : init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        redirect: "error",
         signal: controller.signal,
       });
       const text = await response.text();
       let parsed: Record<string, unknown> = {};
       try {
-        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        const value: unknown = JSON.parse(text);
+        if (value && typeof value === "object" && !Array.isArray(value)) parsed = value as Record<string, unknown>;
       } catch {
         parsed = {};
       }
@@ -140,8 +192,11 @@ export async function colpaliHealth(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ColpaliHealth> {
   if (colpaliMode(env) === "disabled") return unreachable("ColPali is turned off.");
+  const listener = await call("/health", { method: "GET", readiness: true, timeoutMs: 5_000 }, env);
+  if (!listener) return unreachable("The ColPali service is not running.");
+  if (listener.status !== 200) return unreachable(`The ColPali service answered ${listener.status}.`);
   const result = await call("/health", { method: "GET", timeoutMs: HEALTH_TIMEOUT_MS }, env);
-  if (!result) return unreachable("The ColPali service is not running.");
+  if (!result) return unreachable("ColPali answered its readiness check but did not complete its diagnostic check.");
   if (result.status !== 200) {
     return unreachable(`The ColPali service answered ${result.status}.`);
   }
@@ -163,7 +218,7 @@ export async function colpaliHealth(
 
 export async function colpaliIndex(
   documentId: string,
-  pages: readonly ColpaliPageImage[],
+  pages: readonly (ColpaliPageImage | CachedPageImage)[],
   env: NodeJS.ProcessEnv = process.env,
   signal?: AbortSignal,
 ): Promise<ColpaliIndexResult> {
@@ -177,10 +232,12 @@ export async function colpaliIndex(
   });
   if (colpaliMode(env) === "disabled") return failed("ColPali is turned off.");
   if (pages.length === 0) return failed("The document produced no page images.");
+  const upload = indexUpload(documentId, pages);
+  if (!upload) return failed("The page images exceed the ColPali service's 512 MiB request limit.");
 
   const result = await call(
     "/index",
-    { method: "POST", body: { documentId, pages }, timeoutMs: INDEX_TIMEOUT_MS, signal },
+    { method: "POST", upload, timeoutMs: INDEX_TIMEOUT_MS, signal },
     env,
   );
   if (!result) return failed("The ColPali service is not running.");
@@ -238,7 +295,7 @@ export async function colpaliForget(
 ): Promise<boolean> {
   const result = await call(
     `/index/${encodeURIComponent(documentId)}`,
-    { method: "DELETE", timeoutMs: HEALTH_TIMEOUT_MS, signal },
+    { method: "DELETE", timeoutMs: DELETE_TIMEOUT_MS, signal },
     env,
   );
   return result?.status === 200 && result.body.deleted === true;

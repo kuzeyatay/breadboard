@@ -80,10 +80,10 @@ test("source gate requires a self-contained default settle window", () => {
 
 test("source gate rejects mandatory-service manifest drift", () => {
   const input = sources();
-  input.serviceManifest.services.find(({ id }) => id === "gbrain").requirement = "optional";
+  input.serviceManifest.services.find(({ id }) => id === "humanizer").requirement = "optional";
   const result = validateRuntimeV2BurnInSource(input);
   assert.equal(result.ok, false);
-  assert.match(result.errors.join("\n"), /mandatory-service contract drifted|omits GBrain/);
+  assert.match(result.errors.join("\n"), /mandatory-service contract drifted|omits Humanizer/);
 });
 
 test("source gate requires the fail-fast burn and all-service validators", () => {

@@ -744,7 +744,7 @@ impl Registry {
     }
 }
 
-fn worker_dependency_condition_matches_request(
+pub(crate) fn worker_dependency_condition_matches_request(
     condition: WorkerServiceDependencyCondition,
     request: &serde_json::Value,
 ) -> bool {

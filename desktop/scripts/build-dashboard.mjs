@@ -246,9 +246,20 @@ function verifyStandalonePathLengths(standaloneDashboard) {
 try {
   assertSafeDashboardTraces(repoRoot);
   refreshStandaloneDashboardAssets(repoRoot);
-  console.log(verifyLiveKitRuntime(dashboardBuildPaths(repoRoot).standaloneDashboard));
-  verifySharpNativeLibraries(dashboardBuildPaths(repoRoot).standaloneDashboard);
-  verifyStandalonePathLengths(dashboardBuildPaths(repoRoot).standaloneDashboard);
+  const { standaloneDashboard } = dashboardBuildPaths(repoRoot);
+  const bootstrap = spawnSync(process.execPath, [
+    "-e", 'require("./node_modules/next"); require("./node_modules/next/dist/server/lib/start-server");',
+  ], {
+    cwd: standaloneDashboard,
+    env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+    encoding: "utf8", windowsHide: true, timeout: 30_000,
+  });
+  if (bootstrap.error || bootstrap.status !== 0) {
+    throw new Error(`The standalone dashboard cannot load Next's server: ${bootstrap.error?.message || bootstrap.stderr}`);
+  }
+  console.log(verifyLiveKitRuntime(standaloneDashboard));
+  verifySharpNativeLibraries(standaloneDashboard);
+  verifyStandalonePathLengths(standaloneDashboard);
   writeDashboardBuildManifest(repoRoot);
   completeDashboardBuild(repoRoot);
 } catch (error) {

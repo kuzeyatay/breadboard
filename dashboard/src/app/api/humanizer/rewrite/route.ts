@@ -3,11 +3,8 @@ import { requireUserId, routeErrorResponse, RouteError } from "@/lib/server-auth
 import { HUMANIZER_MAX_TEXT_CHARS } from "@/lib/humanizer/config.ts";
 import { humanizeRequestSchema, parseRequest } from "@/lib/humanizer/schemas.ts";
 import { describeWarnings } from "@/lib/humanizer/review.ts";
-import {
-  chooseHumanizerCandidate,
-  evaluateHumanizerCandidate,
-  humanizerCandidateIsImprovement,
-} from "@/lib/humanizer/recovery.ts";
+import { evaluateHumanizerCandidate } from "@/lib/humanizer/recovery.ts";
+import { getHermesUserSettings } from "@/lib/hermes/runtime-store.ts";
 import {
   humanizerCancel,
   humanizerRewrite,
@@ -32,7 +29,6 @@ export const runtime = "nodejs";
  */
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const RECOVERY_CHUNK_TOKENS = 48;
 
 /** Reasons the caller can act on, and the status that says so. */
 const FAILURE_STATUS: Record<HumanizerFailureReason, number> = {
@@ -52,8 +48,9 @@ function noStore(body: unknown, status = 200): NextResponse {
 }
 
 async function handlePost(request: Request) {
+  let userId: number;
   try {
-    await requireUserId();
+    userId = await requireUserId();
   } catch (error) {
     if (error instanceof RouteError) {
       return noStore({ error: error.message }, error.status);
@@ -81,44 +78,16 @@ async function handlePost(request: Request) {
 
   const { text, requestId } = parsed.value;
 
-  let result = await humanizerRewrite({
-    requestId,
-    text,
-    // A browser that navigated away must not leave a beam search running. The
-    // fetch is torn down and the sidecar is told to stop between chunks.
-    signal: request.signal,
-  });
-
-  let recoveryAttempted = false;
-  let recoveryUsed = false;
-  if (
-    (!result.ok && result.reason === "preservation_failed") ||
-    (result.ok && !humanizerCandidateIsImprovement(evaluateHumanizerCandidate(result)))
-  ) {
-    recoveryAttempted = true;
-    const recovery = await humanizerRewrite({
-      requestId,
-      text,
-      maxChunkTokens: RECOVERY_CHUNK_TOKENS,
-      signal: request.signal,
-    });
-    if (recovery.ok) {
-      if (!result.ok) {
-        result = recovery;
-        recoveryUsed = true;
-      } else {
-        const primaryCandidate = evaluateHumanizerCandidate(result);
-        const chosen = chooseHumanizerCandidate(
-          primaryCandidate,
-          evaluateHumanizerCandidate(recovery),
-        );
-        recoveryUsed = chosen.result === recovery;
-        result = { ok: true, ...chosen.result };
-      }
-    } else if (recovery.reason === "cancelled" || recovery.reason === "timeout") {
-      result = recovery;
-    }
+  // The /humanize loop (see lib/humanizer/loop.ts), written by the user's own
+  // model. One loop per request: it already revises and re-checks internally,
+  // so the removed engine's second "recovery" pass is gone.
+  let model: string | null = null;
+  try {
+    model = getHermesUserSettings(userId).defaultModel;
+  } catch {
+    model = null;
   }
+  const result = await humanizerRewrite({ requestId, text, model, signal: request.signal });
 
   if (!result.ok) {
     if (result.reason === "cancelled" || result.reason === "timeout") {
@@ -149,11 +118,7 @@ async function handlePost(request: Request) {
       dtype: result.dtype,
     },
     timingMs: result.timingMs,
-    recovery: {
-      attempted: recoveryAttempted,
-      used: recoveryUsed,
-      chunkTokens: recoveryAttempted ? RECOVERY_CHUNK_TOKENS : null,
-    },
+    recovery: { attempted: false, used: false, chunkTokens: null },
   });
 }
 

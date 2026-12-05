@@ -22,6 +22,15 @@ export interface BotDefinition {
 export const BOT_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 export type BotEffort = (typeof BOT_EFFORTS)[number];
 export type BotInput = Pick<BotDefinition, "name" | "description" | "personality" | "avatar" | "effort">;
+export interface BotMentionContext {
+  messageId: number;
+  sourceId: string;
+  sourceTitle: string;
+  request: string;
+  reply: string;
+  preceding: string;
+  selection: string;
+}
 export const DEFAULT_BOT_AVATAR: BotAvatarConfig = { shape: "clover", color: "#48b9ef", face: "eyes" };
 
 export function botPersonalityPrompt(bot: BotDefinition | null): string {

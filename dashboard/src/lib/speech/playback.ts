@@ -52,7 +52,7 @@ function finishSpeechPlayback(error?: Error): void {
 }
 
 /** Start cloud audio directly from the remote track, without waiting for a blob. */
-export async function playSubscriptionText(text: string, onFinished: (error?: Error) => void, signal?: AbortSignal): Promise<boolean> {
+export async function playSubscriptionText(text: string, onFinished: (error?: Error) => void, signal?: AbortSignal, requireCompletion = false): Promise<boolean> {
   stopSpeechPlayback();
   const operation = new AbortController();
   const joined = signal ? AbortSignal.any([signal, operation.signal]) : operation.signal;
@@ -71,7 +71,7 @@ export async function playSubscriptionText(text: string, onFinished: (error?: Er
   const stop = () => {
     if (finished) return;
     try { voice?.stopSpeaking?.(); }
-    finally { operation.abort(); finish(); }
+    finally { operation.abort(); finish(requireCompletion ? new Error("Voice playback was interrupted.") : undefined); }
   };
   // Own cancellation before the first await. A superseded connection must
   // never become audible later or take ownership from its replacement.
@@ -112,14 +112,15 @@ export async function playSubscriptionText(text: string, onFinished: (error?: Er
   return true;
 }
 
-export async function playSpeechBlob(blob: Blob, onFinished: (error?: Error) => void, onProgress?: (progress: number) => void): Promise<void> {
+export async function playSpeechBlob(blob: Blob, onFinished: (error?: Error) => void, onProgress?: (progress: number) => void, requireCompletion = false): Promise<void> {
   stopSpeechPlayback();
   releaseClapPlayback = holdForegroundAudio();
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
   activeAudio = audio;
   activeUrl = url;
-  activeFinished = onFinished;
+  let ended = false;
+  activeFinished = error => onFinished(error ?? (requireCompletion && !ended ? new Error("Voice playback was interrupted.") : undefined));
   const finish = (error?: Error) => {
     if (activeAudio !== audio) return;
     finishSpeechPlayback(error);
@@ -132,6 +133,7 @@ export async function playSpeechBlob(blob: Blob, onFinished: (error?: Error) => 
   audio.addEventListener("timeupdate", reportProgress);
   audio.addEventListener("durationchange", reportProgress);
   audio.addEventListener("ended", () => {
+    ended = true;
     if (activeAudio === audio) onProgress?.(1);
     finish();
   }, { once: true });

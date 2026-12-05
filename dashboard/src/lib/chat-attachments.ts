@@ -1228,6 +1228,16 @@ interface DocumentUploadResponse {
  *
  * PDFs also return a saved reading, with automatic OCR for scanned pages.
  */
+/** The file's path on disk, when the desktop app can tell (a file chosen or dropped from Explorer). */
+function desktopFilePath(file: File): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window as Window & { breadboardDesktop?: { getPathForFile?: (file: File) => string } }).breadboardDesktop?.getPathForFile?.(file) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export async function attachDocumentFile(
   file: File,
   format: DocumentAttachmentFormat,
@@ -1241,6 +1251,7 @@ export async function attachDocumentFile(
       `Documents must be under ${Math.floor(MAX_DOCUMENT_ATTACHMENT_BYTES / (1024 * 1024))} MB`,
     );
   }
+  const localPath = desktopFilePath(file);
   const response = await fetch('/api/chat-attachments/documents', {
     method: 'POST',
     signal,
@@ -1249,6 +1260,8 @@ export async function attachDocumentFile(
       'X-Document-Handwriting': String(handwriting),
       ...(ocrPages ? { 'X-PDF-OCR-Pages': JSON.stringify(ocrPages) } : {}),
       ...(sourceUrl ? { 'X-PDF-Source-Url': sourceUrl } : {}),
+      // In the desktop app, where the file lives on disk, so edits made in Spaces can be saved back to it.
+      ...(localPath ? { 'X-Document-Local-Path': encodeURIComponent(localPath) } : {}),
       'Content-Type': 'application/octet-stream',
     },
     body: file,

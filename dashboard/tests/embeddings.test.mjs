@@ -90,3 +90,56 @@ test("the knowledge graph embeds through the same gateway as Garden search", () 
   assert.match(builder, /embedTexts\(texts, embeddingSettings\(\)/);
   assert.doesNotMatch(builder, /GBrain/);
 });
+
+test("embedding deadlines still apply when the caller can cancel", async t => {
+  const caller = new AbortController();
+  const fallback = setTimeout(() => caller.abort(new Error("request exceeded its deadline")), 1000);
+  t.after(() => clearTimeout(fallback));
+  t.mock.method(globalThis, "fetch", async (_url, { signal }) => {
+    signal.throwIfAborted();
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  });
+  const settings = embeddings.embeddingSettings({});
+  await assert.rejects(embeddings.embedTexts(["text"], settings, { signal: caller.signal, timeoutMs: 20 }), { name: "TimeoutError" });
+  const pending = embeddings.embedTexts(["text"], settings, { signal: caller.signal, timeoutMs: 2000 });
+  caller.abort(new Error("caller stopped indexing"));
+  await assert.rejects(pending, error => error === caller.signal.reason);
+});
+
+test("embedding errors read just an excerpt and cancel the remaining stream", async t => {
+  let pulls = 0;
+  let cancelled = false;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    pull(controller) {
+      if (++pulls > 6) return controller.close();
+      controller.enqueue(new TextEncoder().encode("é".repeat(150)));
+    },
+    cancel() { cancelled = true; },
+  }), { status: 503 }));
+  await assert.rejects(embeddings.embedTexts(["text"], embeddings.embeddingSettings({})), error =>
+    error.message === "The embedding endpoint answered 503. " + "é".repeat(300));
+  assert.ok(cancelled);
+  assert.ok(pulls <= 3);
+});
+
+test("embedding batches preserve input order and reject unusable vectors before indexing", async t => {
+  let data;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data, model: "test-model" }));
+  const embed = () => embeddings.embedTexts(["first", "second"], embeddings.embeddingSettings({}));
+  const expected = { vectors: [[1, 0], [0, 1]], model: "test-model" };
+  data = [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }];
+  assert.deepEqual(await embed(), expected);
+  data = [{ embedding: [1, 0] }, { embedding: [0, 1] }];
+  assert.deepEqual(await embed(), expected);
+  for (const invalid of [
+    [{ index: 0, embedding: [1] }, { index: 0, embedding: [2] }],
+    [{ index: 0, embedding: [1] }, { index: 2, embedding: [2] }],
+    [{ index: 1, embedding: [1] }, { embedding: [2] }],
+    [{ embedding: [] }, { embedding: [] }],
+    [{ embedding: [1] }, { embedding: [2, 3] }],
+    [{ embedding: [1] }, { embedding: ["2"] }],
+  ]) {
+    data = invalid;
+    await assert.rejects(embed(), /embedding endpoint/);
+  }
+});

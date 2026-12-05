@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createRequire } from "node:module";
 
 import {
   externalRuntimeAccess,
@@ -29,6 +30,21 @@ import { externalRuntimePath } from "../src/lib/external-runtime-path.ts";
 import { openRuntimeSqliteDatabase } from "../src/lib/runtime-sqlite-database.ts";
 
 const dashboardRoot = path.resolve(import.meta.dirname, "..");
+
+test("the Next server trace excludes project state and keeps framework directories with similar names", async () => {
+  const { default: config } = await import("../next.config.ts");
+  const match = createRequire(import.meta.url)("next/dist/compiled/picomatch")(
+    config.outputFileTracingExcludes["next-server"], { contains: true, dot: true },
+  );
+  for (const relative of ["output/preview.png", "runtime/state.json", "runtime-v2/jobs/run.json", "db/history.sqlite"]) {
+    assert.ok(match(relative), relative);
+    assert.ok(match(dashboardRoot.replaceAll("\\", "/") + "/" + relative), relative);
+  }
+  for (const file of [
+    "node_modules/next/dist/build/output/log.js",
+    "node_modules/next/dist/compiled/@edge-runtime/cookies/index.js",
+  ]) assert.equal(match(file), false, file);
+});
 
 const externalCloneModules = [
   "src/lib/resource2skill/runtime.ts",

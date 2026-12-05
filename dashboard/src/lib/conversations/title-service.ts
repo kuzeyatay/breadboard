@@ -4,6 +4,7 @@ import { DEFAULT_MODEL, NO_MODEL_SENTINEL, normalizeAssistantModelId } from "../
 import { selectedModelForUser } from "../selected-model.ts";
 import { localChatmockBaseUrl, normalizeChatmockBaseUrl } from "../chatmock-server.ts";
 import db from "../db.ts";
+import { PRIMARY_ORIGIN_LABEL } from "./origin-label.ts";
 import {
   conversationIsTemporary,
   getConversationById,
@@ -234,7 +235,7 @@ export function applyGeneratedConversationTitle(input: {
 
   const apply = database.transaction(() => {
     const current = getConversationById(input.conversationId, database);
-    if (!current || current.title !== input.expectedTitle) return null;
+    if (!current || current.origin_label === PRIMARY_ORIGIN_LABEL || current.title !== input.expectedTitle) return null;
     const result = database.prepare(`
       UPDATE conversations
       SET title = ?
@@ -262,7 +263,7 @@ export async function generateAndApplyConversationTitle(input: {
 }, database: Database.Database = db): Promise<ConversationRow | null> {
   // A temporary chat is never listed anywhere its title could be read, so
   // naming it would only send the transcript to one more model for nothing.
-  if (conversationIsTemporary(input.conversation)) return null;
+  if (conversationIsTemporary(input.conversation) || input.conversation.origin_label === PRIMARY_ORIGIN_LABEL) return null;
   // A title is a few words about the first prompt: side work, so it runs on
   // the background model the user chose on the profile page, like memory and
   // interactive answers do, instead of spending the chat's (often largest)

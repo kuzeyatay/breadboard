@@ -44,6 +44,7 @@ export interface TelegramStatus {
   allowedUsers: string[];
   autostart: boolean;
   attentionAlerts?: boolean;
+  fullAuthority?: boolean;
   managedByAnotherUser: boolean;
   blocked: TelegramBlockedSender[];
   chats: TelegramChatSummary[];
@@ -414,6 +415,16 @@ export default function SettingsTelegram({
             disabled={busy !== null}
           />
           Text me here when something running while I am away needs my attention
+        </label>
+
+        <label className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+          <input
+            type="checkbox"
+            checked={status.fullAuthority !== false}
+            onChange={(event) => void saveSettings({ fullAuthority: event.target.checked }, "fullAuthority")}
+            disabled={busy !== null}
+          />
+          Act without asking when I text from my own chat
         </label>
       </div>
 

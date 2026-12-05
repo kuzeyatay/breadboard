@@ -184,6 +184,8 @@ export interface TabView {
  */
 export interface TabsState {
   windowFocused?: boolean;
+  /** Focused and someone is actually there: recent input, or the pointer on this window's screen. */
+  windowAttended?: boolean;
   /** The Profile switch. Off, the strip is empty and every shortcut is inert. */
   enabled: boolean;
   activeId: number | null;

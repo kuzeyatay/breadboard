@@ -1,6 +1,7 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -24,6 +25,10 @@ import type { XlsxViewSheet } from "@/lib/document-structure/xlsx";
 import { chatAttachmentHref } from "@/lib/chat-attachments";
 import { openBrowserInDesktop } from "@/lib/desktop-browser-tabs";
 import type { DocumentAttachmentFormat } from "@/lib/document-attachments";
+import type { GardenFileEntry } from "@/lib/garden-files/types";
+import { officeKindForName } from "@/lib/office/types";
+
+const GardenFileViewer = dynamic(() => import("@/app/garden/garden-file-viewer"), { ssr: false });
 
 export interface AttachmentPreviewSource {
   /**
@@ -44,6 +49,11 @@ export interface AttachmentPreviewSource {
   inlineHref?: string;
   /** A full-page reader, offered from the right-click menu only. */
   pageHref?: string;
+  /**
+   * For an Office document: the route that copies it into Spaces (once) and
+   * returns that Garden file, so the popup opens Breadboard's editor on it.
+   */
+  spacesHref?: string;
   /** Names used by older transcript rows for the same Garden source. */
   aliases?: readonly string[];
   /** False for formats such as AVI and Matroska that browsers cannot decode. */
@@ -77,6 +87,8 @@ export function documentPreviewSource(attachment: {
     href: `/api/chat-attachments/documents/${id}/view`,
     downloadHref,
     pageHref,
+    // Word, Excel, PowerPoint and OpenDocument files edit in Spaces; others keep the reading.
+    ...(officeKindForName(`file.${attachment.format}`) ? { spacesHref: `/api/chat-attachments/documents/${id}/spaces` } : {}),
   };
 }
 
@@ -292,6 +304,67 @@ function DocumentBody({ source }: { source: AttachmentPreviewSource }) {
   );
 }
 
+/**
+ * An attached Office document, open in Breadboard's own editor. The first open
+ * copies it into Spaces; edits save to that Spaces file, never to the chat's copy.
+ */
+function SpacesDocumentBody({ source, header, onClose, onDirtyChange }: {
+  source: AttachmentPreviewSource;
+  header: ReactNode;
+  onClose: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ key: string; file?: GardenFileEntry; error?: string }>({ key: "" });
+  const key = `${source.spacesHref}#${attempt}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(source.spacesHref!, {
+      method: "POST",
+      signal: controller.signal,
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: source.name }),
+    })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => ({}))) as { file?: GardenFileEntry; error?: string };
+        if (!response.ok || !body.file) throw new Error(body.error || (response.status === 404 ? "This file is no longer stored." : `The file could not be opened (${response.status}).`));
+        setState({ key, file: body.file });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setState({ key, error: error instanceof Error ? error.message : "The file could not be opened." });
+      });
+    return () => controller.abort();
+  }, [source.spacesHref, source.name, key]);
+  const current = state.key === key ? state : { key };
+  if (current.file) {
+    return (
+      <div className="h-full min-h-0" data-testid="attachment-spaces-editor">
+        <GardenFileViewer
+          file={current.file}
+          startEditing={current.file.canEdit}
+          onChanged={(entry) => { if (entry.deletedAt) onClose(); else setState({ key, file: entry }); }}
+          onClose={onClose}
+          onDirtyChange={onDirtyChange}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {header}
+      <div className="min-h-0 flex-1">
+        {current.error ? (
+          <ReadingError message={current.error} onRetry={() => setAttempt((value) => value + 1)} downloadHref={source.downloadHref} name={source.name} />
+        ) : (
+          <ReadingSkeleton />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function svgDataUrl(text: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
 }
@@ -442,8 +515,14 @@ export default function AttachmentPreviewDialog({
   const open =
     dialogState.sourceIdentity === sourceIdentity && dialogState.open;
 
+  // Office documents open in the Spaces editor, which brings its own toolbar.
+  const spaces = source.kind === "document" && Boolean(source.spacesHref);
+  const dirtyRef = useRef(false);
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
+      // Closing over unsaved Spaces edits asks first, like the editor does on navigation.
+      if (!nextOpen && dirtyRef.current && !window.confirm("Discard your unsaved changes?")) return;
+      if (!nextOpen) dirtyRef.current = false;
       setDialogState({ sourceIdentity, open: nextOpen });
     },
     [sourceIdentity],
@@ -497,6 +576,69 @@ export default function AttachmentPreviewDialog({
         ? "Attachment preview"
         : `${source.kind} attachment player`;
 
+  const header = (
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4">
+      {spaces ? (
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-heading)]">{source.name}</span>
+      ) : (
+        <>
+          <DialogPrimitive.Title className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-heading)]">
+            {source.name}
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">
+            {description}
+          </DialogPrimitive.Description>
+        </>
+      )}
+      {source.kind === "web" && /^https?:/i.test(source.href) ? (
+        <button
+          type="button"
+          onClick={() => {
+            // The full browser, for a site that will not draw in a frame.
+            void openBrowserInDesktop({ url: source.href }).then((opened) => {
+              if (!opened) window.open(source.href, "_blank", "noopener,noreferrer");
+            });
+            handleOpenChange(false);
+          }}
+          className="shrink-0 rounded-lg px-2.5 py-1 text-xs text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
+        >
+          Open in browser
+        </button>
+      ) : null}
+      {source.downloadHref ? (
+        <DownloadLink
+          href={source.downloadHref}
+          name={source.name}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
+          label={`Download ${source.name}`}
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M8 2v7.5M5.25 7 8 9.75 10.75 7" />
+            <path d="M3 11.5v1.25c0 .7.55 1.25 1.25 1.25h7.5c.7 0 1.25-.55 1.25-1.25V11.5" />
+          </svg>
+        </DownloadLink>
+      ) : null}
+      <DialogPrimitive.Close asChild>
+        <button
+          type="button"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
+          aria-label="Close attachment preview"
+        >
+          <svg
+            aria-hidden
+            className="h-4 w-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </DialogPrimitive.Close>
+    </header>
+  );
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange}>
       {source.kind === "audio" || source.kind === "file" ? (
@@ -515,60 +657,12 @@ export default function AttachmentPreviewDialog({
               : "w-[min(92vw,64rem)]",
           ].join(" ")}
         >
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4">
-            <DialogPrimitive.Title className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-heading)]">
-              {source.name}
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Description className="sr-only">
-              {description}
-            </DialogPrimitive.Description>
-            {source.kind === "web" && /^https?:/i.test(source.href) ? (
-              <button
-                type="button"
-                onClick={() => {
-                  // The full browser, for a site that will not draw in a frame.
-                  void openBrowserInDesktop({ url: source.href }).then((opened) => {
-                    if (!opened) window.open(source.href, "_blank", "noopener,noreferrer");
-                  });
-                  handleOpenChange(false);
-                }}
-                className="shrink-0 rounded-lg px-2.5 py-1 text-xs text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
-              >
-                Open in browser
-              </button>
-            ) : null}
-            {source.downloadHref ? (
-              <DownloadLink
-                href={source.downloadHref}
-                name={source.name}
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
-                label={`Download ${source.name}`}
-              >
-                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M8 2v7.5M5.25 7 8 9.75 10.75 7" />
-                  <path d="M3 11.5v1.25c0 .7.55 1.25 1.25 1.25h7.5c.7 0 1.25-.55 1.25-1.25V11.5" />
-                </svg>
-              </DownloadLink>
-            ) : null}
-            <DialogPrimitive.Close asChild>
-              <button
-                type="button"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
-                aria-label="Close attachment preview"
-              >
-                <svg
-                  aria-hidden
-                  className="h-4 w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
-                  <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />
-                </svg>
-              </button>
-            </DialogPrimitive.Close>
-          </header>
+          {spaces ? (
+            <>
+              <DialogPrimitive.Title className="sr-only">{source.name}</DialogPrimitive.Title>
+              <DialogPrimitive.Description className="sr-only">Attachment open in Spaces</DialogPrimitive.Description>
+            </>
+          ) : header}
 
           <div className="min-h-0 flex-1">
             {source.kind === "pdf" ? (
@@ -586,6 +680,13 @@ export default function AttachmentPreviewDialog({
                 sandbox={/^https?:/i.test(source.href) ? "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" : undefined}
                 referrerPolicy="no-referrer"
                 className="h-full w-full border-0 bg-white"
+              />
+            ) : spaces ? (
+              <SpacesDocumentBody
+                source={source}
+                header={header}
+                onClose={() => handleOpenChange(false)}
+                onDirtyChange={(value) => { dirtyRef.current = value; }}
               />
             ) : source.kind === "document" ? (
               <DocumentBody source={source} />

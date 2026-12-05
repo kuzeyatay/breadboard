@@ -1,0 +1,301 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "lever",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "a simple machine with numbers to change; text is acceptable",
+   "question": "How does a lever make lifting easier? If I push 1 m from the pivot and the load is 0.25 m from it, how much force do I need for 200 N?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the push point and see how the force needed to lift the load changes.",
+    "figures": [
+     "lever force diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 20,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([distance, lever, result])\n$arm = 1\ndistance = Slider($arm, 0.25, 1.25, 0.05, \"Effort arm\", \" m\")\nforce = 200 * 0.25 / $arm\npivotX = 155\nloadX = pivotX + 100 * 0.25\nhandX = pivotX - 100 * $arm\narrowTop = 67 - 0.2 * force\nlever = Svg([Line(22, 72, 196, 72, \"ink\", 4), Polygon(\"155,74 145,94 165,94\", \"muted\"), SvgText(\"Pivot\", 155, 108, 10, \"muted\", \"middle\"), Line(handX, arrowTop, handX, 67, \"chart1\", 2), Polygon((handX - 4) + \",63 \" + (handX + 4) + \",63 \" + handX + \",69\", \"chart1\"), SvgText(\"Effort\", handX, arrowTop - 5, 10, \"chart1\", \"middle\"), Line(loadX, 27, loadX, 67, \"chart4\", 2), Polygon((loadX - 4) + \",63 \" + (loadX + 4) + \",63 \" + loadX + \",69\", \"chart4\"), SvgText(\"Load: 200 N\", loadX, 21, 10, \"chart4\", \"middle\"), Line(handX, 84, pivotX - 11, 84, \"chart1\", 1), SvgText(@Format($arm, \"number\", 2) + \" m\", (handX + pivotX - 11) / 2, 98, 9, \"chart1\", \"middle\"), SvgText(\"0.25 m\", 195, 91, 9, \"chart4\", \"middle\")], \"0 0 240 114\", \"Lever with downward effort and load arrows on opposite sides of the pivot\")\nresult = Text(\"At \" + @Format($arm, \"number\", 2) + \" m from the pivot, you need \" + @Format(force, \"number\", 1) + \" N to balance the 200 N load.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the slider shifts your hand along the lever and shows how the force needed to balance the same 200 N load changes."
+   }
+  },
+  {
+   "id": "sourdough",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows over days: a list is the right form",
+   "question": "How do I make a sourdough starter from scratch?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "steam-history",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a history of a machine is told, not stepped through; a photo of the named engine is acceptable",
+   "question": "Who invented the steam engine and how did it change over time?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "Newcomen steam engine",
+     "Watt separate condenser"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "Newcomen steam engine",
+    "Watt separate condenser"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "em-induction",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: a magnet moving through a coil",
+   "question": "How does moving a magnet through a coil create a current? What changes when I push it in versus pull it out?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the magnet in and out of the coil and watch the induced current reverse direction.",
+    "figures": [
+     "magnet and coil",
+     "electromagnetic induction"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 30,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([drawing, control, result])\n$stage = \"Push in\"\ncontrol = SegmentedControl($stage, [\"Push in\", \"Hold still\", \"Pull out\"], true)\npushing = $stage == \"Push in\"\nholding = $stage == \"Hold still\"\nmx = pushing ? 83 : holding ? 64 : 45\nmotion = pushing ? 1 : -1\nnearPole = pushing ? \"N\" : \"S\"\ncurrentSymbol = pushing ? \"↺\" : \"↻\"\ndrawing = Svg([Line(12, 72, 226, 72, \"faint\", 1), Rect(mx - 34, 58, 34, 28, \"chart1\", null, null, null, 2), Rect(mx, 58, 34, 28, \"chart4\", null, null, null, 2), SvgText(\"S\", mx - 17, 77, 12, \"#ffffff\", \"middle\", \"semibold\"), SvgText(\"N\", mx + 17, 77, 12, \"#ffffff\", \"middle\", \"semibold\"), SvgText(\"Magnet\", mx, 107, 11, \"ink\", \"middle\"), G([Line(mx - 17 * motion, 43, mx + 17 * motion, 43, \"ink\", 2), Polygon((mx + 17 * motion) + \",43 \" + (mx + 10 * motion) + \",39 \" + (mx + 10 * motion) + \",47\", \"ink\")], null, holding ? 0 : 1), Ellipse(203, 72, 12, 28, \"none\", \"muted\", 2), Ellipse(185, 72, 12, 28, \"none\", \"muted\", 2), Ellipse(167, 72, 12, 28, \"none\", \"muted\", 2), Line(149, 44, 203, 44, \"muted\", 2), Line(149, 100, 203, 100, \"muted\", 2), Ellipse(149, 72, 12, 28, \"surface\", holding ? \"muted\" : \"chart2\", 2), SvgText(holding ? \"\" : nearPole, 149, 77, 12, \"ink\", \"middle\", \"semibold\"), SvgText(\"Coil\", 186, 34, 11, \"ink\", \"middle\"), SvgText(holding ? \"No current\" : currentSymbol + \" Current viewed from the magnet\", 120, 130, 11, \"ink\", \"middle\")], \"0 0 240 140\", \"A north-first magnet moves toward or away from a coil, showing the induced current viewed from the magnet\")\nresult = Text(holding ? \"The flux is constant, so there is no current.\" : pushing ? \"The flux increases, so the coil's near end becomes a north pole and repels the magnet.\" : \"The flux decreases, so the current reverses and the coil's near end becomes a south pole that attracts the magnet.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between pushing, holding, and pulling lets the reader see which way the current circulates from the magnet's side and which pole the coil presents."
+   }
+  },
+  {
+   "id": "em-lorentz",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: force on a moving charge in a magnetic field",
+   "question": "What path does an electron take when it moves at right angles to a uniform magnetic field, and how does the radius depend on its speed and the field?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the electron's speed and magnetic field strength to see how its circular path changes.",
+    "figures": [
+     "electron circular path"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Electron's circular path\", \"md\"), controls, path, readout])\n$speed = 2.0\n$field = 1.0\ncontrols = Col([Slider($speed, 1, 3, 0.1, \"Speed (million m/s)\"), Slider($field, 0.5, 2, 0.1, \"Magnetic field strength B\", \"mT\")], 2)\nradius = (9.11e-31 * $speed * 1000000) / (1.60e-19 * $field / 1000) * 1000\npath = Plot([PlotCircle(radius, 0, radius, \"Circular path\", \"chart1\"), PlotSegment(0, 0, radius, 0, \"r\", \"muted\", true), PlotPoint(0, 0, \"Electron\", \"chart4\")], -8, 38, -20, 20, \"x (mm)\", \"y (mm)\", \"Electron's circular path in the plane perpendicular to the magnetic field\")\nreadout = Text(\"The electron moves in a circle with a radius of \" + @Format(radius, \"number\", 1) + \" mm.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can change the electron's speed and the magnetic field strength to see how the orbit and its calculated radius change."
+   }
+  },
+  {
+   "id": "em-field-wire",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: field around a current-carrying wire",
+   "question": "What does the magnetic field around a straight current-carrying wire look like and how strong is it at different distances?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move a probe toward or away from the wire to see how field strength changes along circular field lines.",
+    "figures": [
+     "magnetic field lines"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 15,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Move the probe\", \"md\"), drawing, distance, reading])\n$r = 1\nstrength = 100 / $r\narrowLength = 2 * strength / 100\ndrawing = Plot([PlotCircle(0, 0, $r, null, \"chart1\"), PlotPoint(0, 0, \"⊙ Wire\", \"ink\"), PlotPoint($r, 0, \"Probe\", \"chart4\"), PlotVector(0, arrowLength, \"B\", \"chart4\", $r, 0)], -12, 12, -12, 12, \"x (cm)\", \"y (cm)\", \"Cross-section of the wire with current coming toward you. The field circles counterclockwise, and the arrow at the probe shows its direction and relative strength.\")\ndistance = Slider($r, 1, 10, 0.1, \"Distance from the wire\", \"cm\", [{value: 1, label: \"1 cm\"}, {value: 2, label: \"2 cm\"}, {value: 10, label: \"10 cm\"}])\nreading = Text(\"At \" + @Round($r, 1) + \" cm from the wire, a current of 5 A produces a field of \" + @Round(strength, 1) + \" μT, tangent to the circle.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can see the circular field line and move the probe to watch the tangent arrow shrink as the field gets weaker farther from the wire."
+   }
+  },
+  {
+   "id": "em-rc",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: a capacitor charging through a resistor",
+   "question": "How does the voltage across a capacitor rise when it charges through a resistor? What does the time constant mean?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust resistance and capacitance to see how they stretch the charging curve and move the 63% point.",
+    "figures": [
+     "RC charging circuit",
+     "capacitor charging curve"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 28,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Stretch the charging curve\", \"md\"), controls, drawing, status])\n$resistance = 10\n$capacitance = 100\ncontrols = Col([Slider($resistance, 5, 15, 1, \"Resistance R\", \"kΩ\"), Slider($capacitance, 50, 150, 5, \"Capacitance C\", \"μF\")], 2)\ntau = $resistance * $capacitance / 1000\nsupply = 5\natTau = supply * (1 - @Exp(-1))\nendTime = 12\nmarkerX = 36 + 264 * tau / endTime\nmarkerY = 218 - 100 * atTau / supply\nsamples = @Each(@Range(0, 81), \"i\", (36 + 264 * i / 80) + \",\" + (218 - 100 * (1 - @Exp(-endTime * i / (80 * tau)))))\ndrawing = Svg([Path(\"M62 59 V33 H120 M184 33 H257 V49 M257 57 V79 H62 V68\", null, \"ink\", 2), Path(\"M120 33 l8 -6 l8 12 l8 -12 l8 12 l8 -12 l8 12 l8 -12 l8 6\", null, \"ink\", 2), Line(46, 59, 78, 59, \"ink\", 2), Line(53, 68, 71, 68, \"ink\", 2), Line(244, 49, 270, 49, \"ink\", 2), Line(244, 57, 270, 57, \"ink\", 2), SvgText(\"Supply V\", 45, 50, 11, \"ink\", \"end\"), SvgText(\"Resistor R\", 152, 20, 11, \"ink\", \"middle\"), SvgText(\"Capacitor C\", 277, 56, 11, \"ink\"), Line(36, 118, 300, 118, \"muted\", 1, 0.5), Path(\"M36 110 V218 H300\", null, \"ink\", 1), SvgText(\"v (V)\", 10, 104, 11, \"muted\"), SvgText(\"5\", 26, 122, 11, \"muted\", \"end\"), SvgText(\"0\", 26, 222, 11, \"muted\", \"end\"), SvgText(\"12 s\", 300, 234, 11, \"muted\", \"end\"), Polyline(@Join(samples, \" \"), null, \"chart1\", 2.5), Line(markerX, markerY, markerX, 218, \"chart4\", 1.5), Circle(markerX, markerY, 4, \"chart4\"), SvgText(\"63%\", markerX + 8, markerY + 13, 11, \"chart4\"), SvgText(\"τ\", markerX, 234, 12, \"chart4\", \"middle\")], \"0 0 360 242\", \"Supply, resistor and capacitor in series above the charging curve, with the time constant marked at 63 percent of supply voltage\")\nstatus = Text(\"After one time constant (\" + @Format(tau, \"number\", 3) + \" s), the capacitor reaches \" + @Format(atTau, \"number\", 2) + \" V, about 63% of the 5 V supply.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The sliders let the reader see how changing resistance or capacitance shifts the time it takes to reach 63% of the supply voltage."
+   }
+  },
+  {
+   "id": "optics-refraction",
+   "expect": [
+    "view"
+   ],
+   "note": "optics: a ray bending at a boundary",
+   "question": "Why does light bend when it goes from air into glass, and by how much for a 45 degree angle?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the incident angle and glass refractive index to see how the ray bends toward the normal.",
+    "figures": [
+     "refraction at a boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 17,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Air to glass\", \"md\"), controls, rays, result])\n$incident = 45\n$glass = 1.5\ncontrols = Col([Slider($incident, 0, 85, 1, \"Incident angle θ₁\", \"°\"), Slider($glass, 1, 2.5, 0.01, \"Glass refractive index n₂\")], 2)\na = @Rad($incident)\nb = @Asin(@Sin(a) / $glass)\nrays = Plot([PlotLine(0, 1, 0, \"Surface\", \"muted\"), PlotLine(1, 0, 0, \"Normal\", \"muted\", null, true), PlotVector(3 * @Sin(a), -3 * @Cos(a), \"Incident ray\", \"chart1\", -3 * @Sin(a), 3 * @Cos(a)), PlotVector(3 * @Sin(b), -3 * @Cos(b), \"Refracted ray\", \"chart4\", 0, 0), PlotPoint(3.2, 2.5, \"Air\", \"muted\"), PlotPoint(-3.2, -2.5, \"Glass\", \"muted\")], -4, 4, -3.6, 3.6, \"\", \"\", \"An incident ray in air and a refracted ray in glass, with angles measured from the normal\")\nangle = @Round(@Deg(b), 1)\nresult = Text(($incident == 0 ? \"At normal incidence, the ray goes straight through (θ₂ = 0°).\" : $glass == 1 ? \"With equal refractive indices, the ray does not bend (θ₂ = \" + angle + \"°).\" : \"The ray bends towards the normal: θ₂ ≈ \" + angle + \"°, a change of \" + @Round($incident - @Deg(b), 1) + \"°.\"), \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The sliders let the reader change the incident angle and the glass's refractive index, watch the rays move, and see the resulting bend, about 16.9° at the default settings."
+   }
+  },
+  {
+   "id": "waves-standing",
+   "expect": [
+    "view"
+   ],
+   "note": "waves: standing waves on a string",
+   "question": "What do the first few standing waves on a guitar string look like, and how are their frequencies related?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Switch harmonics and watch the string vibrate while its nodes stay fixed and the frequency changes.",
+    "figures": [
+     "guitar string harmonics",
+     "standing wave modes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Standing waves on a guitar string\", \"md\"), harmonic, wave, readout])\n$mode = \"1st\"\nharmonic = SegmentedControl($mode, [\"1st\", \"2nd\", \"3rd\"], true)\nn = $mode == \"1st\" ? 1 : $mode == \"2nd\" ? 2 : 3\nlength = 65\nspeed = 286\nfrequency = n * speed / (2 * @Convert(length, \"cm\", \"m\"))\nwavelength = 2 * length / n\namplitude = 1\nsamples = @Each(@Range(0, 61), \"i\", [length * i / 60, amplitude * @Sin(3.14159265 * n * i / 60)])\nopposite = @Each(samples, \"p\", [p[0], -p[1]])\nnodes = @Each(@Range(0, n + 1), \"j\", PlotPoint(length * j / n, 0, j == 0 ? \"Fixed end\" : j == n ? \"Fixed end\" : \"Node\", \"ink\"))\nwave = Plot(@Concat([PlotCurve(samples, null, \"chart1\"), PlotCurve(opposite, null, \"chart1\", true)], nodes), -5, 70, -1.5, 1.5, \"Position along string (cm)\", \"Displacement (relative)\", \"The string at opposite extremes of one vibration. Nodes lie on both curves and stay fixed.\", true)\nreadout = Caption(@Plural(n, \"loop\") + \" · \" + @Format(frequency, \"number\") + \" Hz · Wavelength \" + @Format(wavelength, \"number\", n == 3 ? 1 : 0) + \" cm. The two curves show opposite extremes; the nodes stay fixed.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can switch between the first three harmonics to see where the string stays fixed, how the loops move in opposite directions, and how the frequency changes."
+   }
+  },
+  {
+   "id": "mechanics-projectile",
+   "expect": [
+    "view"
+   ],
+   "note": "mechanics: a trajectory that depends on the launch angle",
+   "question": "How does the launch angle change how far a ball goes if I throw it at 20 m/s?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the launch angle at 20 m/s and see how the trajectory and landing distance change.",
+    "figures": [
+     "projectile trajectory"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 15,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Launch angle at 20 m/s\", \"md\"), Slider($angle, 0, 90, 1, \"Launch angle\", \"°\"), flight, Caption(\"At \" + $angle + \"°, the ball lands \" + @Format(distance, \"number\", 1) + \" m from the launch point.\")])\n$angle = 45\ntheta = @Rad($angle)\ng = 9.8\nvx = $angle == 90 ? 0 : 20 * @Cos(theta)\nvy = 20 * @Sin(theta)\nduration = 2 * vy / g\ndistance = vx * duration\npoints = @Each(@Range(0, 61), \"i\", [distance * i / 60, vy * duration * (i / 60) * (1 - i / 60)])\nflight = Plot([PlotLine(0, 1, 0, \"Level ground\", \"muted\"), PlotCurve(points, \"Trajectory\", \"chart1\"), PlotPoint(0, 0, \"Launch\", \"ink\"), PlotPoint(distance, 0, distance == 0 ? \"Landing at launch\" : \"Landing\", \"chart4\")], -5, 47, -3, 24, \"Horizontal distance (m)\", \"Height (m)\", \"Ball trajectory from launch to landing on level ground\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader try any launch angle from 0° to 90° at 20 m/s and see how both the ball's path and landing distance change."
+   }
+  },
+  {
+   "id": "em-definition",
+   "expect": [
+    "none"
+   ],
+   "note": "electromagnetism, but a definition in words: no shape to step through",
+   "question": "What is the difference between electric potential and electric potential energy?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "physics-derivation",
+   "expect": [
+    "none"
+   ],
+   "note": "physics, but a derivation: text and formulas read best",
+   "question": "Derive the formula for the period of a simple pendulum for small angles.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  }
+ ]
+}

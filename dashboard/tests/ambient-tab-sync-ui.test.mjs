@@ -156,6 +156,9 @@ test('Terminal lighting shares random and album palettes, blend phase, and playb
     const joinedPaused = await open();
     await expect(joinedPaused.locator('output')).toHaveText('two');
     await assertSynced([first, second, joined, joinedPaused], 'spotify');
+    await otherAccount.reload();
+    await expect(otherAccount.locator('output')).toHaveText('idle');
+    await expect(bg(otherAccount)).toHaveAttribute('data-color-source', 'random');
     assert.equal(requests.filter(url => url.startsWith('/cover/')).length, 2, 'a new tab reuses the paused track palette');
     await first.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});

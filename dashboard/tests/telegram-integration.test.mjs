@@ -14,6 +14,7 @@ import {
   LATE_REPLY_FAILURE_TEXT,
 } from "../src/lib/conversations/late-reply.ts";
 import {
+  conversationContinues,
   conversationIsSameDay,
   messageText,
   HELP_TEXT,
@@ -114,7 +115,7 @@ test("Telegram reminders are scheduled before the agent and retain Telegram prov
   assert.match(inbound, /parseExplicitScheduleRequest\(text, now\)/);
   assert.match(inbound, /deliveryChannel: "telegram"/);
   assert.match(inbound, /deliveryMode: "reminder"/);
-  assert.match(inbound, /`Telegram:\$\{initialSummary\}`/);
+  assert.match(inbound, /title: TELEGRAM_CONVERSATION_TITLE/);
   assert.ok(
     inbound.indexOf("if (scheduledReminder)") < inbound.indexOf("resolveConversationRuntime({"),
     "a recognized reminder must not enter the agent runtime",
@@ -389,16 +390,41 @@ test("a failed Telegram synthesis falls back to the complete worker result", asy
   assert.equal(telegramDelegatedWorkers(messages, 3).length, 0);
 });
 
-test("chats continue throughout the local day and start fresh after midnight", () => {
+test("Telegram is one conversation that never restarts; WhatsApp still turns over at midnight", () => {
   const now = new Date(2026, 6, 30, 23, 59);
   const morning = new Date(2026, 6, 30, 0, 1);
   const yesterday = new Date(2026, 6, 29, 23, 59);
+  const lastYear = new Date(2025, 0, 1, 12, 0);
   assert.equal(conversationIsSameDay(morning.toISOString(), now), true);
   assert.equal(conversationIsSameDay(yesterday.toISOString(), now), false);
   assert.equal(conversationIsSameDay("not a date", now), false);
-  assert.match(inbound, /conversationIsSameDay\(existing\.created_at, now\)/);
+  for (const created of [morning, yesterday, lastYear]) {
+    assert.equal(conversationContinues("telegram", created.toISOString(), now), true);
+  }
+  assert.equal(conversationContinues("whatsapp", morning.toISOString(), now), true);
+  assert.equal(conversationContinues("whatsapp", yesterday.toISOString(), now), false);
+  assert.match(inbound, /conversationContinues\("telegram", existing\.created_at, now\)/);
   assert.match(inbound, /originLabel: "Telegram"/);
-  assert.match(inbound, /!forceNew && chat\.conversation_id !== null/);
+  // /new marks a change of subject inside the same conversation: it no longer
+  // unbinds the chat or creates another one.
+  assert.doesNotMatch(inbound, /!forceNew && chat\.conversation_id !== null/);
+  assert.match(inbound, /telegramNewSubject: true/);
+  assert.match(inbound, /reply: NEW_SUBJECT_REPLY/);
+});
+
+test("a never-ending chat is read from its newest rows, not its first 500", () => {
+  // A page read from the start stops reaching new replies once a chat passes
+  // the page cap, which a permanent Telegram thread always will.
+  assert.doesNotMatch(inbound, /listConversationMessages\([^)]*\{ limit: 500 \}\)/);
+  assert.match(inbound, /getConversationMessageByClientId\(conversationId, clientMessageId, "assistant"\)/);
+  assert.match(inbound, /afterOrder: followUp\.afterOrder/);
+});
+
+test("the owner's own chat acts without asking; other allowed senders do not inherit it", () => {
+  assert.match(inbound, /settings\.fullAuthority &&\s+!message\.isGroup &&/);
+  assert.match(inbound, /\(deps\.isOwnerChat \?\? isOwnerPrivateChat\)\(ownerUserId, message\.chatId\)/);
+  assert.match(inbound, /\.\.\.\(fullAuthority \? \{ yoloMode: true \} : \{\}\)/);
+  assert.match(inbound, /telegramOwnerTarget\(ownerUserId\)/);
 });
 
 test("captions are retained and attachments travel separately", () => {

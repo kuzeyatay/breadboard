@@ -417,18 +417,60 @@ export default function DashboardClient({
   // state: this fires on every frame of a dock drag, and a state update here
   // re-rendered the entire dashboard — every garden card — once per frame. A
   // variable moves the padding without React hearing about it at all.
+  //
+  // The property lives on the root, so it is inherited by every element and a
+  // new value restyles the whole document: 47-80ms a write on the Terminal
+  // home (about 16,000 elements, measured 2026-12-03), which on every frame of
+  // a drag held the dock to 12-15 frames a second and stalled the ambient
+  // background with it. The padding only matters once the dock has stopped, so
+  // the root is written when the gesture ends. The few fixed controls that
+  // ride the dock's edge follow it live through a property of their own
+  // (`data-dock-height-follower`), which restyles only them.
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      document.documentElement.style.setProperty(
-        "--bb-dock-height",
-        `${Math.round(entry.contentRect.height)}px`,
-      );
-    });
     const dock = document.querySelector("[data-terminal-dock]");
-    if (dock) observer.observe(dock);
+    if (!(dock instanceof HTMLElement)) return;
+    const root = document.documentElement;
+    let written: number | null = null;
+    let followers: HTMLElement[] = [];
+    let settleFrame = 0;
+    const dragging = () => dock.dataset.terminalResizing === "true";
+    // A click-driven glide holds the box at its open size and moves it by
+    // offset, so its size says nothing about where the edge is until it lands.
+    const moving = () => dragging() || dock.style.transform !== "";
+    const settle = (height: number) => {
+      for (const follower of followers) follower.style.removeProperty("--bb-dock-live-height");
+      followers = [];
+      if (height === written) return;
+      written = height;
+      root.style.setProperty("--bb-dock-height", `${height}px`);
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      const height = Math.round(entry.contentRect.height);
+      if (!moving()) return settle(height);
+      if (!dragging()) return;
+      if (followers.length === 0) {
+        followers = Array.from(document.querySelectorAll<HTMLElement>("[data-dock-height-follower]"));
+      }
+      for (const follower of followers) follower.style.setProperty("--bb-dock-live-height", `${height}px`);
+    });
+    observer.observe(dock);
+    // The end of a gesture does not always resize the box (a drag released
+    // where it stood), so it is watched for directly. The frame's own layout
+    // is about to run anyway; reading the height there costs nothing extra.
+    const gesture = new MutationObserver(() => {
+      if (moving() || settleFrame) return;
+      settleFrame = window.requestAnimationFrame(() => {
+        settleFrame = 0;
+        if (!moving()) settle(dock.clientHeight);
+      });
+    });
+    gesture.observe(dock, { attributes: true, attributeFilter: ["data-terminal-resizing", "style"] });
     return () => {
       observer.disconnect();
-      document.documentElement.style.removeProperty("--bb-dock-height");
+      gesture.disconnect();
+      if (settleFrame) window.cancelAnimationFrame(settleFrame);
+      for (const follower of followers) follower.style.removeProperty("--bb-dock-live-height");
+      root.style.removeProperty("--bb-dock-height");
     };
   }, []);
 

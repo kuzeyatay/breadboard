@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { MANDATORY_RUNTIME_SERVICE_IDS } from "../runtime-v2/mandatory-runtime-services.mjs";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -16,14 +17,14 @@ const serviceManifest = readJson(fileURLToPath(new URL(
 )));
 const mandatoryServiceIds = manifestMandatoryServiceIds(serviceManifest);
 const eagerRequiredServiceIds = manifestEagerRequiredServiceIds(serviceManifest);
-const observedServiceIds = Object.freeze(["chatmock", "dashboard", "gbrain", "quartz"].sort());
+const observedServiceIds = Object.freeze(["chatmock", "dashboard", "humanizer", "quartz"].sort());
 for (const serviceId of observedServiceIds) {
   if (!mandatoryServiceIds.includes(serviceId)) {
     throw new Error(`Runtime V2 burn-in observed service ${serviceId} is not mandatory.`);
   }
 }
-if (!mandatoryServiceIds.includes("gbrain")) {
-  throw new Error("Runtime V2 mandatory service manifest omits GBrain.");
+if (!sameStringList(mandatoryServiceIds, [...MANDATORY_RUNTIME_SERVICE_IDS].sort())) {
+  throw new Error("Runtime V2 burn-in requires the exact mandatory service manifest.");
 }
 
 export const RUNTIME_V2_BURN_IN = Object.freeze({
@@ -389,9 +390,9 @@ function validateServiceEvidenceBinding(value, burnStartedAt, errors) {
   }
   if (
     value.serviceCount !== RUNTIME_V2_BURN_IN.mandatoryServiceIds.length ||
-    value.gbrainIncluded !== true
+    !sameStringList(value.mandatoryServiceIds, RUNTIME_V2_BURN_IN.mandatoryServiceIds)
   ) {
-    errors.push(`${label} does not bind all 34 mandatory services including GBrain.`);
+    errors.push(`${label} does not bind the exact mandatory service set.`);
   }
   if (
     !record(value.executable) ||
@@ -440,7 +441,7 @@ function validateServiceCoverage(value, errors) {
   }
   const observed = validateStringList(value.observedServiceIds, `${label}.observedServiceIds`, errors);
   if (!sameStringList(observed, RUNTIME_V2_BURN_IN.observedServiceIds)) {
-    errors.push(`${label}.observedServiceIds must include the burn-in core, real GBrain, and Quartz.`);
+    errors.push(`${label}.observedServiceIds must include the burn-in core, real Humanizer, and Quartz.`);
   }
   if (value.manifestWideEvidenceAuthority !== RUNTIME_V2_BURN_IN.manifestWideEvidenceAuthority) {
     errors.push(`${label}.manifestWideEvidenceAuthority must name the all-service packaged receipt.`);
@@ -451,7 +452,7 @@ function validateServiceCoverage(value, errors) {
     errors,
   );
   if (missing.length !== 0) errors.push(`${label} is missing burn-in observed services.`);
-  if (value.gbrainBackend !== "gbrain") errors.push(`${label} lacks real GBrain backend evidence.`);
+  if (value.humanizerBackend !== "humanizer") errors.push(`${label} lacks real Humanizer backend evidence.`);
   if (!Array.isArray(value.services) || value.services.length !== observed.length) {
     errors.push(`${label}.services must identify every burn-in observed service process.`);
     return;
@@ -1522,9 +1523,6 @@ export function validateRuntimeV2BurnInSource({
   if (!sameStringList(sourceEagerRequiredServiceIds, RUNTIME_V2_BURN_IN.eagerRequiredServiceIds)) {
     errors.push("Burn-in eager-service contract drifted from services.json.");
   }
-  if (!sourceMandatoryServiceIds.includes("gbrain")) {
-    errors.push("Burn-in mandatory-service contract omits GBrain.");
-  }
   for (const required of [
     'name: "runtime-v2-burn-in"',
     "runtime-v2-burn-in\\/.*\\.spec\\.ts",
@@ -1566,21 +1564,20 @@ export function validateRuntimeV2BurnInSource({
   }
   for (const required of [
     "rendererProcessPid()",
-    'GBRAIN_MODE: "required"',
+    'GBRAIN_MODE: "disabled"',
     'allowCredentialEnv: runtimeV2BurnIn',
     "BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN",
     "BREADBOARD_RUNTIME_V2_BURN_IN_DURATION_MS",
-    'gbrainMode: runtimeV2BurnIn ? "required" : "disabled"',
+    'gbrainMode: "disabled"',
     "BREADBOARD_RUNTIME_V2_SERVICE_EVIDENCE_BINDING",
   ]) {
     if (!fixtureSource.includes(required)) errors.push(`Electron fixture omits ${required}.`);
   }
   if (
-    !environmentSource.includes('gbrainMode?: "disabled" | "required"') ||
-    !environmentSource.includes('options.gbrainMode ?? "disabled"') ||
-    !environmentSource.includes("gbrainMode,")
+    !environmentSource.includes('gbrainMode: "disabled"') ||
+    !environmentSource.includes('GBRAIN_MODE: "disabled"')
   ) {
-    errors.push("QA environment does not seed the required real GBrain desktop mode for burn-in.");
+    errors.push("The QA production profile must keep the retired GBrain service disabled.");
   }
   for (const required of [
     'process.platform !== "win32"',
@@ -1700,8 +1697,8 @@ export function validateRuntimeV2BurnInSource({
     "window.setTimeout(() => controller.abort(), 180_000)",
     "await recorder.measureCancellation(",
     "await recorder.measureAdmissionDenial(",
-    'await recorder.measureIdleStop("gbrain"',
-    'fetch("/api/gbrain/sync"',
+    'await recorder.measureIdleStop("humanizer"',
+    'fetch("/api/humanizer/rewrite"',
     'method: "POST"',
     "await recorder.measureQuit(",
     "await recorder.measureEndurance()",
@@ -1711,7 +1708,7 @@ export function validateRuntimeV2BurnInSource({
     "Rebuild garden",
     "verifyGardenRetrieval(",
     "verifyQuartzBuild(",
-    'return { backend: "gbrain" }',
+    'return { backend: "humanizer" }',
   ]) {
     if (!workloadSource.includes(required)) errors.push(`Actual-Electron workload omits ${required}.`);
   }
@@ -1762,7 +1759,7 @@ export function validateRuntimeV2BurnInSource({
     schema.$defs?.serviceEvidence?.properties?.outcome?.const !== "PASS" ||
     schema.$defs?.serviceEvidence?.properties?.maximumAgeMs?.const !== SERVICE_EVIDENCE_MAX_AGE_MS ||
     schema.$defs?.serviceEvidence?.properties?.serviceCount?.const !== mandatoryServiceIds.length ||
-    schema.$defs?.serviceEvidence?.properties?.gbrainIncluded?.const !== true ||
+    schema.$defs?.serviceEvidence?.properties?.mandatoryServiceIds?.$ref !== "#/$defs/serviceCoverage/properties/mandatoryServiceIds" ||
     schema.$defs?.serviceEvidence?.properties?.executable?.$ref !== "#/$defs/serviceEvidenceArtifact" ||
     schema.$defs?.serviceEvidence?.properties?.sourceIdentity?.$ref !== "#/$defs/serviceEvidenceSourceIdentity" ||
     schema.$defs?.serviceEvidenceSourceIdentity?.additionalProperties !== false ||

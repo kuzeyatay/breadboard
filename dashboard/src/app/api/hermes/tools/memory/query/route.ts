@@ -22,6 +22,8 @@ import db from "@/lib/db";
 import { getActiveRuntimeRun, parseRuntimeRunDispatch } from "@/lib/hermes/run-store.ts";
 import { resolvePersonalContext } from "@/lib/personal-context/resolve.ts";
 import { secondaryContext } from "@/lib/personal-context/secondary.ts";
+import { runMemoryTool } from "@/lib/conversations/memory-tools.ts";
+import { backgroundExpansion } from "@/lib/conversations/history-recall-expansion.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -91,9 +93,34 @@ export async function POST(request: Request) {
     if (turn?.allowed === 0 || getHermesUserSettings(session.user_id).composerSwitches.personalize === false) {
       return NextResponse.json({ok:true,data:{mode:requestedMode,hits:[],context:[],note:"Personalization is off for this turn."}});
     }
+    // Cross-chat history (memory-tools.ts): passages from earlier chats,
+    // dated notes, long-term screen-activity notes; one earlier chat in full;
+    // and short-term screen memory. Same scope rules as the recall block.
+    const historyInput = {
+      userId: session.user_id,
+      conversationId: session.conversation_id,
+      surface: session.surface,
+      gardenId: session.cluster_id ?? null,
+      personalize: true,
+      query: typeof args.query === "string" ? args.query : "",
+    };
+    if (requestedMode === "chat" || requestedMode === "screen") {
+      const text = await runMemoryTool(requestedMode === "chat" ? "read_chat" : "recent_screen", args, historyInput);
+      recordAuditEvent({
+        eventType: "memory.tool.memory_query",
+        runtimeSessionId: session.id,
+        userId: session.user_id,
+        gardenId: session.garden_id,
+        payload: { mode: requestedMode, chars: text.length },
+      });
+      return NextResponse.json({ ok: true, data: { mode: requestedMode, history: text } });
+    }
     const mode: MemoryQueryMode = MODES.has(requestedMode as MemoryQueryMode)
       ? (requestedMode as MemoryQueryMode)
       : "search";
+    const history = mode === "search" && typeof args.query === "string" && args.query.trim()
+      ? await runMemoryTool("search_memory", args, historyInput, { expand: backgroundExpansion(session.user_id, 4_000) })
+      : undefined;
 
     const result = await memoryQuery({
       userId: session.user_id,
@@ -117,7 +144,7 @@ export async function POST(request: Request) {
     const context = turn?.allowed === 1 && mode === "search" && typeof args.query === "string"
       ? await resolvePersonalContext({query:args.query,userId:session.user_id,conversationId:session.conversation_id,gardenId:session.cluster_id,surface:session.surface},
         {followup:true,expand:secondaryContext}) : [];
-    return NextResponse.json({ ok: true, data: { ...result, context } });
+    return NextResponse.json({ ok: true, data: { ...result, context, ...(history ? { history } : {}) } });
   } catch (error) {
     return apiErrorResponse(error);
   }

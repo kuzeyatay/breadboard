@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { MANDATORY_RUNTIME_SERVICE_IDS } from "../runtime-v2/mandatory-runtime-services.mjs";
+
+const requiredServiceIds = Object.freeze([...MANDATORY_RUNTIME_SERVICE_IDS].sort());
 
 export const SERVICE_EVIDENCE_LATEST_SUCCESS_SCHEMA_VERSION = 1;
 export const SERVICE_EVIDENCE_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -13,14 +16,26 @@ const LATEST_SUCCESS_KIND = "breadboard-runtime-v2-service-evidence-latest-succe
 export const SERVICE_EVIDENCE_IMPLEMENTATION_PATHS = Object.freeze([
   "dashboard/src/app/api/internal/runtime-service-evidence/route.ts",
   "dashboard/src/lib/recall/runtime-service.ts",
+  "dashboard/src/lib/runtime-control-transport.ts",
+  "dashboard/src/lib/runtime-response-json.ts",
   "dashboard/src/lib/runtime-v2/packaged-service-evidence-auth.ts",
   "dashboard/src/lib/runtime-v2/packaged-service-evidence.ts",
   "dashboard/src/lib/supervisor-control.ts",
   "desktop/src/main/runtime-process.ts",
   "native/runtime-core/src/process_owner.rs",
   "native/runtime-core/src/service_environment.rs",
+  "native/runtime-core/src/service_process.rs",
+  "native/runtime-core/src/service_store.rs",
   "native/runtime-supervisor/src/main.rs",
+  "qa/electron/base-environment-keys.json",
+  "qa/memory/run-command-observer.mjs",
+  "qa/memory/service-evidence-environment.mjs",
+  "qa/memory/service-evidence-process.mjs",
+  "qa/memory/service-evidence-setup.mjs",
+  "qa/memory/service-evidence-status.mjs",
+  "qa/memory/windows-command-observer-sampler.ps1",
   "qa/memory/windows-sampler.ps1",
+  "qa/runtime-v2/mandatory-runtime-services.mjs",
 ]);
 
 export function sha256File(file) {
@@ -225,6 +240,8 @@ export function validateServiceEvidenceSource({
   nativeEnvironmentSource,
   electronRuntimeSource,
   runnerSource,
+  processMeasurementSource,
+  samplerClientSource,
   windowsSamplerSource,
   packageManifest,
   supervisorControlSource,
@@ -235,8 +252,8 @@ export function validateServiceEvidenceSource({
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     errors.push("Packaged service evidence definitions drifted from services.json.");
   }
-  if (!actual.some((definition) => definition.id === "gbrain" && definition.policy === "lease")) {
-    errors.push("GBrain is not an explicit lease-controlled packaged evidence service.");
+  if (!sameJson(manifestMandatoryServiceIds(serviceManifest), requiredServiceIds)) {
+    errors.push("Packaged service evidence requires the exact mandatory Runtime service set.");
   }
   for (const gate of SERVICE_EVIDENCE_GATES) {
     if (!routeSource.includes("PACKAGED_SERVICE_EVIDENCE_DEFINITIONS") && gate === "cold-start") {
@@ -298,12 +315,12 @@ export function validateServiceEvidenceSource({
     errors.push("Packaged evidence status polling does not use one bounded Runtime status read.");
   }
   if (
-    !/if \(lease\) \{\s*await releaseSupervisorLeaseStrict\(lease\);\s*state\(\)\.leases\.delete\(serviceId\);/u.test(
+    !/if \(!lease\) return false;\s*await releaseSupervisorLeaseStrict\(lease\);\s*held\.leases\.delete\(definition\.id\);/u.test(
       evidenceSource,
     ) ||
-    !/leaseState\.leases\.set\(serviceId, lease\);\s*if \(signal\?\.aborted\)/u.test(
+    !/leaseState\.leases\.set\(serviceId, lease\);\s*\}\s*try \{\s*if \(signal\?\.aborted\)/u.test(
       evidenceSource,
-    )
+    ) || !/catch \(error\) \{\s*await releaseEvidenceActivation\(definition\);\s*throw error;/u.test(evidenceSource)
   ) {
     errors.push("Packaged evidence lease authority can be discarded before acknowledged release.");
   }
@@ -312,7 +329,6 @@ export function validateServiceEvidenceSource({
     "SERVICE_EVIDENCE_GATES",
     "inventoryEvidenceDefinitions(executionInventory, manifest)",
     "mandatoryServiceIds: manifestMandatoryServiceIds(manifest)",
-    "EXTERNAL_PROCESS_NOT_RUNTIME_OWNED",
     "publishLatestSuccessfulServiceEvidence({",
     "sha256: sha256File(executable)",
     "serviceEvidenceSourceIdentity(repoRoot)",
@@ -329,7 +345,9 @@ export function validateServiceEvidenceSource({
     !windowsSamplerSource.includes("Get-NetTCPConnection -State Listen") ||
     !windowsSamplerSource.includes("ownerPid") ||
     !windowsSamplerSource.includes("sample-with-listeners") ||
-    !runnerSource.includes('this.child.stdin.write("sample-with-listeners\\n")')
+    !runnerSource.includes("sampler.sampleWithListeners()") ||
+    !samplerClientSource.includes('this.#request("sample-with-listeners")') ||
+    !processMeasurementSource.includes("EXTERNAL_PROCESS_NOT_RUNTIME_OWNED")
   ) {
     errors.push("Windows sampler omits listener-to-process ownership evidence.");
   }
@@ -485,8 +503,8 @@ export function validateServiceEvidenceReceipt(
   if (JSON.stringify(receipt.mandatoryServiceIds) !== JSON.stringify(mandatoryServiceIds)) {
     errors.push("Service evidence receipt does not declare the exact sorted mandatory service set.");
   }
-  if (!mandatoryServiceIds.includes("gbrain")) {
-    errors.push("GBrain is absent from the mandatory service manifest.");
+  if (!sameJson(mandatoryServiceIds, requiredServiceIds)) {
+    errors.push("The service manifest does not declare the exact mandatory Runtime service set.");
   }
   if (JSON.stringify(actualIds) !== JSON.stringify(expectedIds)) {
     errors.push("Service evidence receipt does not cover every manifest service in order.");
@@ -565,16 +583,13 @@ function validatedReceiptBinding({
   }
   const requiredIds = manifestMandatoryServiceIds(serviceManifest);
   if (
-    requiredIds.length !== 34 ||
-    !requiredIds.includes("gbrain") ||
     receipt.services.length !== requiredIds.length ||
-    !receipt.services.some(({ serviceId }) => serviceId === "gbrain") ||
     receipt.services.some(({ gates }) =>
       !Array.isArray(gates) ||
       gates.length !== SERVICE_EVIDENCE_GATES.length ||
       gates.some(({ status }) => status !== "pass"))
   ) {
-    throw new Error("Packaged service evidence prerequisite lacks complete all-34-service/GBrain PASS coverage.");
+    throw new Error("Packaged service evidence prerequisite lacks complete mandatory service PASS coverage.");
   }
   const canonicalReceiptPath = expectedReceiptPath(repoRoot, receipt.runId);
   if (!samePath(resolvedReceiptPath, canonicalReceiptPath)) {
@@ -611,7 +626,7 @@ function validatedReceiptBinding({
     validatedAt: new Date(nowMs).toISOString(),
     maximumAgeMs: SERVICE_EVIDENCE_MAX_AGE_MS,
     serviceCount: receipt.services.length,
-    gbrainIncluded: true,
+    mandatoryServiceIds: requiredIds,
     executable: Object.freeze({ ...receipt.executable, path: executablePath }),
     sourceIdentity: Object.freeze({ ...receipt.sourceIdentity }),
   });

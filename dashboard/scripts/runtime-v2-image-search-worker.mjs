@@ -1,4 +1,5 @@
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
+import { managedPayloadRoot, packagedGoogleImagesRoot } from "./runtime-v2-bulk-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,6 @@ import {
 const CONNECT_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 30_000;
 const MAX_TEXT_BYTES = 512 * 1024;
-const EXPECTED_ENTRY = ["runtime-v2", "toolchains", "google-images", "src", "index.js"];
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,13 +42,13 @@ export function validateImageSearchRequest(value) {
   return value;
 }
 
-function googleEntry() {
-  const configuredRoot = process.env.BREADBOARD_DATA_DIR?.trim();
+export function googleEntry(env = process.env, appRoot = path.resolve(import.meta.dirname, "../..")) {
+  const configuredRoot = env.BREADBOARD_DATA_DIR?.trim();
   if (!configuredRoot || !path.isAbsolute(configuredRoot)) {
     throw new Error("The trusted Google image-search data root is unavailable.");
   }
-  const root = path.resolve(configuredRoot);
-  const expected = path.join(root, ...EXPECTED_ENTRY);
+  const root = packagedGoogleImagesRoot(appRoot) ?? managedPayloadRoot(configuredRoot, "runtime-v2/toolchains/google-images", env);
+  const expected = path.join(root, "src", "index.js");
   const metadata = fs.lstatSync(expected);
   if (!metadata.isFile() || metadata.isSymbolicLink()) {
     throw new Error("The trusted Google image-search entrypoint is unavailable.");

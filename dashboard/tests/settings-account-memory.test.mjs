@@ -6,6 +6,7 @@ import test, { after, beforeEach } from "node:test";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-settings-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
+process.env.BREADBOARD_HISTORY_NOTES = "off";
 
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");
@@ -439,7 +440,9 @@ test("chats stay visible before compaction and after their summary is cleared", 
   assert.equal(state.conversationId, conversation.id);
   assert.equal(state.title, "Long thread");
   assert.equal(state.hasSavedMemory, true);
-  assert.equal(inspection.readChatMemoryPreview(1, conversation.public_id), "Current goal: finish the report");
+  // The hover card shows the chat's generated summary (history-notes.ts),
+  // never the rolling-summary bookkeeping; before one exists, what it began with.
+  assert.equal(inspection.readChatMemoryPreview(1, conversation.public_id), "You asked: Help finish the report");
   assert.equal(inspection.readChatMemoryPreview(2, conversation.public_id), null);
   assert.ok(state.memoryUpdatedAt);
   assert.equal(state.messageCount, 1, "the pending reply is not counted");
@@ -478,7 +481,7 @@ test("the sidebar reads structured-only memory and excludes temporary chats", ()
   memory.loadConversationMemoryState(chat.id);
   db.prepare("UPDATE conversation_memory_state SET working_state = ? WHERE conversation_id = ?")
     .run(JSON.stringify({ knownFacts: ["The garden uses drip irrigation."] }), chat.id);
-  assert.equal(inspection.readChatMemoryPreview(1, chat.public_id), "The garden uses drip irrigation.");
+  assert.equal(inspection.readChatMemoryPreview(1, chat.public_id), "", "legacy keyword state is not shown");
   db.prepare("UPDATE conversations SET temporary = 1 WHERE id = ?").run(chat.id);
   assert.equal(inspection.readChatMemoryPreview(1, chat.public_id), null);
 });

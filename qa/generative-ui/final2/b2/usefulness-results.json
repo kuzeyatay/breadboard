@@ -1,0 +1,199 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "real-29333782",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they do not get how a line separates classes",
+   "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Move the boundary line and watch points switch predicted classes as the line crosses them.",
+    "figures": [
+     "perceptron decision boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 14,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, slider, plane, legend, hint])\n$cutoff = 5\ntitle = Title(\"Move the decision boundary\", \"md\")\nslider = Slider($cutoff, 3, 7, 0.1, \"Cutoff for x + y\")\npoints = @Each([2, 3, 4], \"y\", PlotPoint(2, y, \"(2, \" + y + \")\", 2 + y >= $cutoff ? \"chart1\" : \"chart4\"))\nplane = Plot(@Prepend(points, PlotLine(1, 1, -$cutoff, \"x + y = \" + $cutoff, \"muted\")), -1, 8, -1, 8, \"x\", \"y\", \"Three fixed points change predicted class as the boundary moves\")\nlegend = Row([Text([Icon(\"circle\", \"sm\", \"chart1\"), \" Class A: sum ≥ \" + $cutoff], \"sm\"), Text([Icon(\"circle\", \"sm\", \"chart4\"), \" Class B: sum < \" + $cutoff], \"sm\")], 3, null, null, true)\nhint = Caption(\"Raise the cutoff just past 5. The point (2, 3) stays put but switches from Class A to Class B.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the cutoff shifts the line and recolors the answer's three fixed points, so the reader can see exactly when each prediction changes."
+   }
+  },
+  {
+   "id": "real-29333784",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "how a rate changes a step; a slider is defensible",
+   "question": "How does the learning rate change how a perceptron's weights move each step?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333831",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "says they do not understand; spatial topic",
+   "question": "dont understand this bit, and the covers theorem",
+   "decision": {
+    "kind": "none",
+    "reason": "short_followup"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the dimension count and see how quickly the fraction of points in a fixed-size neighborhood shrinks."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 27,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How fast does one box shrink?\", \"lg\"), Text(\"Keep the neighborhood one bin wide on every feature. If points are spread uniformly, the fraction inside is the same as the fraction of boxes it occupies.\"), Slider($dims, 1, 10, 1, \"Number of features\"), readout, plot, Caption(\"Each extra feature divides the fraction by 10. On this scale, one step down means one tenth as large.\")])\n$dims = 3\nboxes = @Pow(10, $dims)\nshare = 1 / boxes\nreadout = Text(\"One box out of \" + @Format(boxes, \"number\") + \" holds \" + @Format(share * 100, \"percent\", @Max([0, $dims - 2])) + \" of uniformly spread points.\", \"md\", null, \"semibold\")\npoints = @Each(@Range(1, 11), \"d\", [d, -d])\nplot = Plot([PlotCurve(points, null, \"chart1\"), PlotPoint($dims, -$dims, \"1 in \" + @Format(boxes, \"number\"), \"chart4\")], 0, 11, -11, 0, \"Number of features\", \"Log₁₀ of fraction inside\", \"The fraction inside one box drops tenfold with each feature. The highlighted point shows the selected feature count.\", true)"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets you add features and see on the graph how each one cuts the share of uniformly spread points in a single box by a factor of ten."
+   }
+  },
+  {
+   "id": "real-29333851",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question words answer",
+   "question": "why do we do that",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333861",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'",
+   "question": "so am i right",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate the separating plane and drag a point to see how its perpendicular distance changes.",
+    "figures": [
+     "SVM margin planes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, intro, picture, distances, controls, reset])\n$angle = -45\n$x1 = 2\n$x3 = 1\ntitle = Title(\"Move the point. Rotate the plane.\", \"lg\")\nintro = Text(\"This is the x₂ = 0 slice of 3D space. The purple line is where the plane crosses this slice. Drag the point's coordinate sliders or rotate the plane to see the dashed step change.\")\nu1 = @Cos(@Rad($angle))\nu3 = @Sin(@Rad($angle))\nscore = u1 * $x1 + u3 * $x3\nfoot1 = $x1 - score * u1\nfoot3 = $x3 - score * u3\nblue1 = -u3 * $x3 / u1\npicture = Plot([PlotLine(u1, u3, 0, \"Plane\", \"purple\"), PlotLine(0, 1, -$x3, \"Fixed x₃\", \"muted\", null, true), PlotSegment($x1, $x3, blue1, $x3, null, \"info\"), PlotSegment($x1, $x3, foot1, foot3, null, \"chart4\", true), PlotPoint(blue1, $x3, \"B\", \"info\", true), PlotPoint(foot1, foot3, \"P\", \"chart4\", true), PlotPoint($x1, $x3, \"a\", \"ink\")], -4, 4, -4, 4, \"x₁\", \"x₃\", \"The dashed step from a to P meets the plane at a right angle. The blue step from a to B keeps x₃ fixed.\")\ndistances = Col([Text(\"Dashed to P: |u · a| = \" + @Round(@Abs(score), 3) + \" units\", \"md\"), Text(\"Blue to B: \" + @Round(@Abs($x1 - blue1), 3) + \" units\", \"md\", \"info\"), Caption($x3 == 1 ? \"The blue step stays in the original input slice x₃ = 1.\" : \"The blue step stays at the selected x₃. Set x₃ back to 1 to return to the original input slice.\"), Caption(\"The dashed step is this point's distance to the plane. The margin is the smallest such distance across all training points.\")], 2)\ncontrols = Col([Slider($angle, -60, 60, 1, \"Direction of the plane's normal u\", \"°\"), Slider($x1, -2, 3, 0.1, \"Point a: x₁\"), Slider($x3, 0, 2, 0.1, \"Point a: x₃\")], 2)\nreset = Button(\"Reset to a = (2, 0, 1)\", @Reset($angle, $x1, $x3), \"outline\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the point or rotating the plane lets the reader see how |u · a| tracks the dashed perpendicular distance and how that distance differs from the blue step that keeps x₃ fixed."
+   }
+  },
+  {
+   "id": "real-29333887",
+   "expect": [
+    "none"
+   ],
+   "note": "one computed number",
+   "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "3D decision plane",
+     "perpendicular margin"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "3D decision plane",
+    "perpendicular margin"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333889",
+   "expect": [
+    "none"
+   ],
+   "note": "one-word follow-up; the real view was a slider over a made-up score",
+   "question": "how",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333891",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a number means",
+   "question": "so what does that number tell us",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  }
+ ]
+}

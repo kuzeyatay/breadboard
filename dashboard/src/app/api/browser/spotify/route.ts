@@ -21,11 +21,13 @@ import {
   recentSpotifySeekPlayback,
   spotifyDeletePlaylist,
   spotifyLibraryContains,
+  spotifySavedTrackFlags,
   spotifyListeningHistory,
   spotifyPlaylistTracks,
   spotifyRemoveTrackFromPlaylist,
   spotifyRenamePlaylist,
   spotifySetTrackSaved,
+  spotifySongRadio,
   spotifyUserPlaylists,
 } from "@/lib/spotify/service.ts";
 
@@ -56,6 +58,7 @@ const SPOTIFY_PLAYLIST_URI = /^spotify:playlist:[A-Za-z0-9]{10,64}$/;
 const SPOTIFY_ARTIST_URI = /^spotify:artist:[A-Za-z0-9]{10,64}$/;
 const SPOTIFY_ALBUM_URI = /^spotify:album:[A-Za-z0-9]{10,64}$/;
 const TRANSPORT_ACTIONS = new Set(["pause", "resume", "next", "previous", "seek"]);
+const pendingRadio = new Map<number, AbortController>();
 
 export async function GET(request: Request) {
   try {
@@ -63,6 +66,10 @@ export async function GET(request: Request) {
     const userId = await requireUserId();
     const url = new URL(request.url);
     const view = url.searchParams.get("view");
+    if (view === "saved-tracks") {
+      const ids = (url.searchParams.get("ids") ?? "").split(",");
+      return NextResponse.json({ saved: await spotifySavedTrackFlags(userId, ids) }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (view === "devices") {
       const devices = spotifyConnectDevices(await spotifyApiRequest({
         userId, method: "GET", endpoint: "/v1/me/player/devices",
@@ -74,8 +81,7 @@ export async function GET(request: Request) {
       if (!/^[A-Za-z0-9]{10,64}$/u.test(trackId)) {
         throw new ApiError(400, "invalid_spotify_track", "The Spotify track is invalid.");
       }
-      // Older open tabs may still prefetch. Never build a replacement for
-      // Spotify's queue or personalized Autoplay from catalog search results.
+      // Older open tabs may still prefetch. Only resolve radio on selection.
       return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     }
     if (view === "search") {
@@ -128,7 +134,7 @@ export async function GET(request: Request) {
       }),
     ]);
     const savedTrack = playback
-      ? await spotifyLibraryContains(userId, playback.track.id).catch(() => false)
+      ? await spotifyLibraryContains(userId, playback.track.id).catch(() => null)
       : false;
     return NextResponse.json(
       { ...connection, engine, playback, savedTrack, history: spotifyListeningHistory.read(userId), ...(playbackError ? { playbackError, playbackErrorCode } : {}) },
@@ -283,6 +289,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, message: "Playlist removed from your Spotify library." });
     }
 
+    // A newer playback gesture wins even if catalog discovery for a previous
+    // click is still in flight in another dock.
+    pendingRadio.get(userId)?.abort();
     const activeDeviceTransport = action === "pause" || action === "next" || action === "previous";
     const controlActiveDevice = async () => {
       try {
@@ -383,23 +392,32 @@ export async function POST(request: Request) {
     };
 
     if (action === "play-track") {
-      // Only queue songs explicitly selected from a displayed list. The legacy
-      // autoplay flag remains accepted for open tabs, but never seeds a queue.
+      // Older clients sent their search results alongside autoplay=true.
+      // Those results are unrelated to the user's choice of a single song.
       const submittedQueue = body.autoplay !== true && Array.isArray(body.queueUris) ? body.queueUris : [];
       const queueUris = [trackUri, ...submittedQueue]
         .filter((uri): uri is string => typeof uri === "string" && SPOTIFY_TRACK_URI.test(uri))
         .filter((uri, index, values) => values.indexOf(uri) === index)
         .slice(0, 50);
+      let selection: { uris: string[] } | { context_uri: string; offset: { uri: string } } = { uris: queueUris };
+      if (!submittedQueue.length && body.autoplay !== false) {
+        const controller = new AbortController();
+        pendingRadio.set(userId, controller);
+        try {
+          selection = await spotifySongRadio(userId, trackUri, AbortSignal.any([controller.signal, request.signal, AbortSignal.timeout(2500)]));
+          if (controller.signal.aborted || request.signal.aborted) {
+            return NextResponse.json({ ok: true, refreshPlayback: true });
+          }
+        } finally {
+          if (pendingRadio.get(userId) === controller) pendingRadio.delete(userId);
+        }
+      }
       await localCommand((deviceId) => spotifyApiRequest({
         userId,
         method: "PUT",
         endpoint: "/v1/me/player/play",
         query: { device_id: deviceId },
-        // Retain Spotify's context so its own queue/Autoplay can continue.
-        // Explicit lists (Liked Songs/top songs) still keep their chosen order.
-        body: albumUri && submittedQueue.length === 0
-          ? { context_uri: albumUri, offset: { uri: trackUri } }
-          : { uris: queueUris },
+        body: selection,
       }));
       return NextResponse.json({
         ok: true,

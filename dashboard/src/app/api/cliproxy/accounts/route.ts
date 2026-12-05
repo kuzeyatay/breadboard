@@ -69,7 +69,7 @@ export async function PATCH(request: Request) {
     if (!file) throw new RouteError(400, "A credential file is required.");
 
     if (claudeProfileId(file)) await activateAccount(file, userId, request.signal);
-    else await withCliproxyLease("subscription-switch", () => activateAccount(file));
+    else await withCliproxyLease("subscription-switch", () => activateAccount(file, userId, request.signal));
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return failure(error);

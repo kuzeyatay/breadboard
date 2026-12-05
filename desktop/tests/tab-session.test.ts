@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { readTabSession, rebaseDashboardUrl, restoredTabUrl, saveTab, TAB_SESSION_FILE, writeTabSession } from "../src/main/tab-session";
+import { readAccountTabSession, readTabSession, rebaseDashboardUrl, restoredTabUrl, saveTab, TAB_SESSION_FILE, writeTabSession } from "../src/main/tab-session";
 import { isTabsCommand } from "../src/shared/ipc-contract";
 
 test("live dashboard rebinding retains chat selection and ignores other origins", () => {
@@ -62,4 +62,62 @@ test("the anchor command requires a valid tab id", () => {
   for (const id of [undefined, "1", -1, 1.5, NaN]) {
     assert.equal(isTabsCommand({ type: "anchor", id }), false);
   }
+});
+
+test("one damaged saved group leaves valid tabs and other windows restorable", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-partial-session-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tab = { kind: "dashboard", url: "/garden", title: "Garden", anchored: true };
+  const group = { id: "research", name: "Research", color: "blue", collapsed: false };
+  const saved = { ...group, tabs: [{ ...tab, groupId: "research" }] };
+  const first = { tabs: [tab], activeIndex: 0 };
+  const second = { tabs: [], activeIndex: 0 };
+  fs.writeFileSync(path.join(dir, TAB_SESSION_FILE), JSON.stringify({ version: 1, windows: [
+    first, { ...second, savedGroups: [null, { id: "research", name: 7 }, saved] },
+  ] }));
+  const restored = readTabSession(dir).windows;
+  assert.equal(restored.length, 2);
+  assert.deepEqual(restored[0], first);
+  assert.deepEqual(restored[1]?.savedGroups?.[0]?.tabs, saved.tabs);
+});
+
+test("migration of Windows-formatted tabs keeps the signed-in owner's workspace", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-account-session-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tab = { kind: "browser", url: "https://example.test/work", title: "Work", anchored: true };
+  const expected = { version: 1, windows: [{ tabs: [tab], activeIndex: 0 }] };
+  fs.writeFileSync(path.join(dir, TAB_SESSION_FILE), Buffer.from("\ufeff" + JSON.stringify(expected), "utf16le"));
+  assert.deepEqual(readAccountTabSession(dir, "7"), expected);
+  assert.deepEqual(readAccountTabSession(dir, "8").windows, []);
+  assert.deepEqual(readAccountTabSession(dir, "7"), expected);
+});
+
+test("a failed account copy restores the claimed workspace and retries the copy after repair", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-tab-claim-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tab = { kind: "browser" as const, url: "https://example.test/work", title: "Work", anchored: true };
+  const expected = { version: 1 as const, windows: [{ tabs: [tab], activeIndex: 0 }] };
+  writeTabSession(dir, expected);
+  const unavailable = path.join(dir, "tab-sessions");
+  fs.writeFileSync(unavailable, "unavailable");
+  assert.deepEqual(readAccountTabSession(dir, "7"), expected);
+  assert.deepEqual(readAccountTabSession(dir, "8").windows, []);
+  fs.unlinkSync(unavailable);
+  assert.deepEqual(readAccountTabSession(dir, "7"), expected);
+  assert.deepEqual(readTabSession(path.join(unavailable, "7")), expected);
+});
+
+test("the first save after an unreadable session preserves its exact bytes for recovery", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-tab-recovery-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, TAB_SESSION_FILE);
+  const damaged = '{"version":1,"windows":[';
+  fs.writeFileSync(file, damaged);
+  const fresh = readTabSession(dir);
+  writeTabSession(dir, fresh);
+  writeTabSession(dir, fresh);
+  const copies = fs.readdirSync(dir).filter(name => name.startsWith("tab-session.recovery-"));
+  assert.equal(copies.length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, copies[0]!), "utf8"), damaged);
+  assert.deepEqual(readTabSession(dir), fresh);
 });

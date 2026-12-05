@@ -56,7 +56,7 @@ const bundle = await esbuild.build({
       "@/lib/document-skills/turn.ts": "export const { prepareDocumentContext } = globalThis.__steeringTest;",
       "@/lib/hermes/run-store.ts": `export const {
         acceptSteerRequest, failSteerRequest, getActiveRuntimeRun,
-        getRuntimeRun, getSteerRequest, parseRuntimeRunDispatch, reserveSteerRequest
+        getRuntimeRun, getSteerRequest, parseRuntimeRunDispatch, reopenSteerRequest, reserveSteerRequest
       } = globalThis.__steeringTest.runs;`,
       "@/lib/conversations/store.ts": `export const {
         appendConversationSteerMessage, ConversationStoreError
@@ -299,4 +299,123 @@ test("an invalid quote is rejected before any correction is delivered", async ()
   assert.equal(response.status, 400);
   assert.equal((await response.json()).code, "invalid_text_selection");
   assert.equal(state.calls.length, 0);
+});
+
+test("a steer the runtime cannot take this instant is held until it can, for as long as the run lives", { timeout: 20_000 }, async () => {
+  const { HermesRpcErrorResponse } = await import("../src/lib/agent-runtime/hermes-wire.ts");
+  const adapter = new HermesRuntimeAdapter({ baseUrl: "http://127.0.0.1:9119", sessionToken: "test", requestTimeoutMs: 5_000 });
+  const redirects = [];
+  let answer = () => ({ status: "rejected" });
+  adapter.client = {
+    request: async (method, params) => {
+      if (method === "session.create") return { session_id: "live", stored_session_id: "stored" };
+      if (method === "prompt.submit") return { status: "redirected", active_turn_id: "absorbing-turn" };
+      redirects.push(params);
+      return answer(redirects.length);
+    }, clearSession() {},
+  };
+  const session = await adapter.createSession({ surface: "dashboard_terminal", sessionKey: "steering-test" });
+  const input = { ...session, text: "Use SQLite", messageId: "held-turn", clientRequestId: "held-01" };
+
+  // Far more rejections than the brief retry allows: the prompt is still being
+  // prepared, the agent is being built, a tool batch just returned.
+  answer = attempt => ({ status: attempt < 12 ? "rejected" : "redirected" });
+  assert.equal(await adapter.steerRun({ ...input, isCurrent: () => true }), true);
+  assert.equal(redirects.length, 12, "asked again until Hermes took it");
+  assert.ok(redirects.every(params => params.queue_if_unavailable === false && params.text === "Use SQLite"));
+
+  // The run ends while the steer is held: handed back for the follow-up queue.
+  redirects.length = 0;
+  answer = () => ({ status: "rejected" });
+  let alive = true;
+  setTimeout(() => { alive = false; }, 700);
+  assert.equal(await adapter.steerRun({ ...input, isCurrent: () => alive }), false);
+  assert.ok(redirects.length >= 3, "held across the whole window, not the old 1.4 s budget alone");
+  const afterEnd = redirects.length;
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(redirects.length, afterEnd, "nothing is sent to Hermes after the run ended");
+
+  // A run that is already over is never offered to Hermes at all.
+  redirects.length = 0;
+  assert.equal(await adapter.steerRun({ ...input, isCurrent: () => false }), false);
+  assert.equal(redirects.length, 0);
+
+  // The turn id Hermes runs under becomes known only once prompt.submit is
+  // acknowledged; a steer held from before that names it on the next ask.
+  redirects.length = 0;
+  answer = attempt => ({ status: attempt < 4 ? "rejected" : "redirected" });
+  const held = adapter.steerRun({ ...input, isCurrent: () => true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await adapter.startRun({ ...session, text: "Original", messageId: "held-turn" });
+  assert.equal(await held, true);
+  assert.equal(redirects[0].expected_turn_id, "held-turn");
+  assert.equal(redirects.at(-1).expected_turn_id, "absorbing-turn");
+
+  // "No agent that can take a steer" is what a session answers before its
+  // first agent exists; it is held like any refusal, never shown as an error.
+  redirects.length = 0;
+  answer = attempt => {
+    if (attempt < 4) throw new HermesRpcErrorResponse(4010, "agent does not support active-turn redirect");
+    return { status: "redirected" };
+  };
+  assert.equal(await adapter.steerRun({ ...input, isCurrent: () => true }), true);
+  assert.equal(redirects.length, 4);
+  // An agent that truly cannot be steered hands the message back when the run ends.
+  answer = () => { throw new HermesRpcErrorResponse(4010, "agent does not support active-turn redirect"); };
+  let supported = true;
+  setTimeout(() => { supported = false; }, 500);
+  assert.equal(await adapter.steerRun({ ...input, isCurrent: () => supported }), false);
+  assert.equal(await adapter.steerRun(input), false, "without a liveness check it is handed back at once");
+  answer = () => { throw new HermesRpcErrorResponse(5000, "redirect failed"); };
+  await assert.rejects(adapter.steerRun({ ...input, isCurrent: () => true }), /redirect failed/);
+});
+
+test("the steer route holds a correction only while its run is the session's active one", async () => {
+  let liveness = [];
+  state.deliver = async input => {
+    liveness.push(input.isCurrent());
+    runs.finishRuntimeRun(state.run.id, "completed");
+    liveness.push(input.isCurrent());
+    return false;
+  };
+  const response = await request("held-route-01");
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, "steer_unavailable");
+  assert.deepEqual(liveness, [true, false]);
+});
+
+test("a steer that was being held when the page reloaded is offered again under the same request id, once", async () => {
+  // The first request is given back: the page went away while it was held.
+  state.deliver = async () => false;
+  assert.equal((await (await request("reload-01", "Use SQLite")).json()).code, "steer_unavailable");
+  // The reloaded page asks again with the same id while the run still works.
+  state.deliver = async () => true;
+  const again = await request("reload-01", "Use SQLite");
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).accepted, true);
+  assert.equal(state.calls.length, 2);
+  // Once applied it is never applied a second time.
+  const third = await request("reload-01", "Use SQLite");
+  assert.equal((await third.json()).deduplicated, true);
+  assert.equal(state.calls.length, 2);
+  assert.equal(state.audit.filter(event => event.eventType === "run.steered" && event.payload.clientRequestId === "reload-01").length, 1);
+
+  // A different message under a used id is still refused, and a request whose
+  // delivery threw (outcome unknown) is not sent again.
+  assert.equal((await (await request("reload-01", "Something else")).json()).code, "client_request_conflict");
+  state.deliver = async () => { throw new Error("socket closed"); };
+  assert.equal((await request("reload-02", "Unknown outcome")).status, 500);
+  state.deliver = async () => true;
+  const before = state.calls.length;
+  assert.equal((await request("reload-02", "Unknown outcome")).status, 409);
+  assert.equal(state.calls.length, before);
+
+  // After the run has ended a re-offer is not delivered either.
+  state.deliver = async () => false;
+  await request("reload-03", "Too late");
+  runs.finishRuntimeRun(state.run.id, "completed");
+  state.deliver = async () => true;
+  const late = state.calls.length;
+  assert.equal((await request("reload-03", "Too late")).status, 409);
+  assert.equal(state.calls.length, late);
 });

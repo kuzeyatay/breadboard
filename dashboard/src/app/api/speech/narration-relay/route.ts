@@ -1,5 +1,6 @@
 import { requireUserId, routeErrorResponse, RouteError } from "@/lib/server-auth";
 import { requireVoiceOrigin } from "@/lib/speech/subscription-server";
+import { readSpeechUpload } from "@/lib/speech/upload-body";
 import {
   claimNarrationJob,
   completeNarrationJob,
@@ -39,14 +40,16 @@ export async function POST(request: Request) {
     if (!JOB_ID.test(id)) throw new RouteError(400, "A narration job id is required.");
     let result: { audio: Uint8Array } | { error: string };
     if (request.headers.get("content-type")?.split(";")[0] === "audio/wav") {
-      const declared = Number(request.headers.get("content-length") ?? "0");
-      if (declared > NARRATION_RELAY_MAX_AUDIO_BYTES) throw new RouteError(413, "The narration audio is too large.");
-      const audio = new Uint8Array(await request.arrayBuffer());
-      if (audio.byteLength > NARRATION_RELAY_MAX_AUDIO_BYTES) throw new RouteError(413, "The narration audio is too large.");
+      const bytes = await readSpeechUpload(request, NARRATION_RELAY_MAX_AUDIO_BYTES,
+        "The narration audio is too large.", body => body.arrayBuffer());
+      const audio = new Uint8Array(bytes);
       if (!audio.byteLength) throw new RouteError(400, "No audio was supplied.");
       result = { audio };
     } else {
-      const body = (await request.json().catch(() => null)) as { error?: unknown } | null;
+      const text = await readSpeechUpload(request, 64 * 1024,
+        "The narration error message is too large.", body => body.text());
+      let body: { error?: unknown } | null = null;
+      try { body = JSON.parse(text); } catch { /* An empty failure response uses the default message. */ }
       const message = typeof body?.error === "string" ? body.error.trim().slice(0, 500) : "";
       result = { error: message || "The ChatGPT voice could not read the narration." };
     }

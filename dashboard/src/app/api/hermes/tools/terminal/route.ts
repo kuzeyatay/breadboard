@@ -168,6 +168,9 @@ export async function POST(request: Request) {
       beginEdits: track ? () => beginCommandEdits(command, authorization.workspaceRoot,
         directoryForWorkspaceKey(readHermesConfig(), session.workspace_key), terminalScope.authorizedRoots, record) : undefined,
       runtimeSessionId: session.id,
+      // Audit header from the Hermes plugin naming a delegate_task child; it only
+      // separates command slots and never widens authority (still the root session's).
+      agentKey: request.headers.get("x-agent-subagent-id"),
       runtimeAuthority,
       headless: getHermesUserSettings(session.user_id).composerSwitches.headlessTerminals !== false,
       signal: request.signal,

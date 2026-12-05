@@ -13,7 +13,7 @@ import {
   type DevInstanceRecord,
 } from "../src/main/dev-instance-lock";
 
-const DESKTOP_ROOT = path.resolve(__dirname, "..", "..");
+import { AppLifecycle } from "../src/main/app-lifecycle";
 
 function tempRepo(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "bb-devlock-"));
@@ -70,56 +70,39 @@ test("the exclusive Hot guard applies to ordinary and QA dev, but not lean or pa
   );
 });
 
-test("AppLifecycle reports a Hot claim failure before constructing or starting Runtime V2", () => {
-  const source = fs.readFileSync(
-    path.join(DESKTOP_ROOT, "src", "main", "app-lifecycle.ts"),
-    "utf8",
-  );
-  const launchMode = source.indexOf(
-    "const launchMode = runtimeLaunchMode(this.paths.mode);",
-  );
-  const guard = source.indexOf("requiresExclusiveHotCheckout({", launchMode);
-  const claim = source.indexOf("claimDevInstance({ repoRoot", guard);
-  const successfulOwnership = source.indexOf(
-    "this.devInstanceLockRepoRoot = repoRoot;",
-    claim,
-  );
-  const constructionGate = source.indexOf(
-    "if (hotCheckoutFailure === null",
-    claim,
-  );
-  const runtimeConstruction = source.indexOf("new RuntimeProcess({", constructionGate);
-  const startupScreen = source.indexOf(
-    "await this.windows.showStartupScreen();",
-    runtimeConstruction,
-  );
-  const failureGate = source.indexOf(
-    "if (hotCheckoutFailure !== null)",
-    startupScreen,
-  );
-  const dataPreparation = source.indexOf("await this.prepareDataLayer();", failureGate);
-  const runtimeStart = source.indexOf("await this.startRuntime();", dataPreparation);
-
-  assert.ok(
-    [
-      launchMode,
-      guard,
-      claim,
-      successfulOwnership,
-      constructionGate,
-      runtimeConstruction,
-      startupScreen,
-      failureGate,
-      dataPreparation,
-      runtimeStart,
-    ].every((position) => position >= 0),
-    "the complete Hot guard and existing startup-failure flow must remain present",
-  );
-  assert.ok(launchMode < guard && guard < claim);
-  assert.ok(claim < successfulOwnership && successfulOwnership < constructionGate);
-  assert.ok(constructionGate < runtimeConstruction && runtimeConstruction < startupScreen);
-  assert.ok(startupScreen < failureGate && failureGate < dataPreparation);
-  assert.ok(dataPreparation < runtimeStart);
+test("a conflicting Hot claim blocks preparation and runtime creation until Retry acquires the checkout", async t => {
+  const repoRoot = tempRepo();
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  const env = process.env;
+  const previous = env.BREADBOARD_DESKTOP_DASHBOARD_MODE;
+  const attached = env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL;
+  delete env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL;
+  env.BREADBOARD_DESKTOP_DASHBOARD_MODE = "hot";
+  t.after(() => {
+    if (previous === undefined) delete env.BREADBOARD_DESKTOP_DASHBOARD_MODE;
+    else env.BREADBOARD_DESKTOP_DASHBOARD_MODE = previous;
+    if (attached !== undefined) env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL = attached;
+  });
+  const result = claimDevInstance({ repoRoot, owner: "stack", pid: process.ppid });
+  assert.equal(result.conflict, false);
+  const calls: string[] = [];
+  const life = Object.assign(Object.create(AppLifecycle.prototype), {
+    moduleDir: path.join(repoRoot, "desktop", "dist", "main"), paths: { mode: "dev", qaMode: true },
+    logs: { forService: () => ({ write() {}, readTail: () => [] }) },
+    windows: { sendToRenderer() {} },
+    async prepareDataLayer() { calls.push("prepare"); },
+    async startManagedRuntime() { calls.push("start"); return true; },
+  });
+  assert.equal(await life.startDesktop(), false);
+  assert.equal(life.startupState.phase, "failed");
+  assert.deepEqual(calls, []);
+  assert.equal(await life.retryRuntimeRoot(), false);
+  assert.equal(life.runtimeRootRetryTimer, undefined);
+  assert.equal(readDevInstanceRecord(devInstanceLockPath(repoRoot))?.pid, process.ppid);
+  fs.unlinkSync(devInstanceLockPath(repoRoot));
+  assert.equal(await life.startDesktop(), true);
+  assert.equal(readDevInstanceRecord(devInstanceLockPath(repoRoot))?.pid, process.pid);
+  assert.deepEqual(calls, ["prepare", "start"]);
 });
 
 test("an interleaved first claim cannot overwrite the exclusive winner", () => {

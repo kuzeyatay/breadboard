@@ -27,6 +27,7 @@ const fixture = `
   export function getEngine() { engineReads.push(true); return engine; }
   export function delayStatus(promise) { holdStatus = promise; }
   export const requests = [];
+  export const catalog = new Map();
   export let statusFailure = false;
   export const reconnects = [];
   export let playFailures = [];
@@ -46,6 +47,7 @@ const fixture = `
     holdStatus = null; engineReads.length = 0;
     reconnects.length = 0; playFailures = [];
     db.exec('DELETE FROM spotify_listening_history');
+    catalog.clear();
   }
   export function failSeek() { seekFailure = true; }
   export function setLocalResult(result) { localResult = result; }
@@ -56,6 +58,9 @@ const fixture = `
   }
   export function providerRequest({request}) {
     requests.push(request);
+    if (catalog.has(request.endpoint)) return catalog.get(request.endpoint)(request);
+    if (request.endpoint.startsWith('/v1/tracks/')) return playback?.item ?? null;
+    if (request.endpoint === '/v1/recommendations') return {tracks:[]};
     if (request.endpoint === '/v1/me/player/devices') return {devices:[
       {id:'phone-123',name:'My iPhone',type:'Smartphone',is_active:true,is_restricted:false},
       {id:'living-room-tv',name:'Living room TV',type:'TV',is_active:false,is_restricted:false},
@@ -124,7 +129,7 @@ const stubs = {
 };
 const bundle = await build({
   stdin: {
-    contents: 'export {GET,POST} from "./src/app/api/browser/spotify/route.ts"; export {spotifyCurrentPlaybackState} from "./src/lib/spotify/service.ts"; export {reset,requests,failSeek,failStatus,setLocalResult,localCommands,delayStatus,engineReads,failPlay,reconnects,engine} from "test-fixture";',
+    contents: 'export {GET,POST} from "./src/app/api/browser/spotify/route.ts"; export {spotifyCurrentPlaybackState,spotifyListeningHistory} from "./src/lib/spotify/service.ts"; export {ApiError} from "../hermes/route-core.ts"; export {reset,requests,catalog,failSeek,failStatus,setLocalResult,localCommands,delayStatus,engineReads,failPlay,reconnects,engine} from "test-fixture";',
     resolveDir: fileURLToPath(new URL("../", import.meta.url)),
     loader: "ts",
   },
@@ -245,9 +250,10 @@ test("resume and new music stay on the selected remote device while the local pl
     dock.reset(phonePlayback());
     const response = await control({...action,deviceId:"phone-123"});
     assert.equal(response.status, 200);
-    assert.equal(dock.requests.length, 1);
-    assert.equal(dock.requests[0].endpoint, "/v1/me/player/play");
-    assert.equal(dock.requests[0].query.device_id, "phone-123");
+    const writes = dock.requests.filter(request => request.method !== "GET");
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].endpoint, "/v1/me/player/play");
+    assert.equal(writes[0].query.device_id, "phone-123");
     assert.equal(dock.reconnects.length, 0);
     assert.equal(dock.engineReads.length, 0, "starting music on a remote device bypasses local runtime health checks");
   }
@@ -508,7 +514,7 @@ for (const action of ["pause", "next", "previous", "resume", "play-track"]) {
       ]);
       assert.equal(response.status, 200);
       assert.equal(dock.requests.filter(request => request.method !== "GET").length, 1);
-      assert.equal(dock.requests.filter(request => request.method === "GET").length, 1, "the control adds no status preflight");
+      assert.equal(dock.requests.filter(request => request.method === "GET" && request.endpoint === "/v1/me/player").length, 1, "the control adds no status preflight");
     } finally {
       clearTimeout(deadline);
       finishStatus();
@@ -546,7 +552,7 @@ test("an unconfirmed local skip is never sent twice through a cloud fallback", a
   assert.equal(dock.requests.length, 0);
 });
 
-test("cold song and playlist starts return after the play command, without recommendations or status polling", async () => {
+test("missing catalog data still plays the requested song, and explicit playlists skip discovery", async () => {
   for (const body of [
     {action:"play-track",trackUri:phonePlayback().item.uri,autoplay:true},
     {action:"play-playlist",playlistUri:"spotify:playlist:0123456789abcdefghijAB"},
@@ -555,26 +561,49 @@ test("cold song and playlist starts return after the play command, without recom
     const response = await post(body);
     assert.equal(response.status, 200);
     assert.equal((await response.json()).refreshPlayback, true);
-    assert.deepEqual(dock.requests.map(request => request.endpoint), ["/v1/me/player/play"]);
+    assert.deepEqual(dock.requests.map(request => request.endpoint), [
+      ...(body.action === "play-track" ? [`/v1/tracks/${phonePlayback().item.id}`] : []),
+      "/v1/me/player/play",
+    ]);
   }
 });
 
-test("a search result starts at its position in Spotify's album without a catalog lookup", async () => {
-  dock.reset(null, readyEngine);
+test("a standalone song plays first, followed by Spotify's recommendations from other albums", async () => {
+  const playback = phonePlayback();
+  dock.reset(playback, readyEngine);
   const trackUri = phonePlayback().item.uri;
   const albumUri = "spotify:album:album0123456789abcde";
+  playback.item.album = {name:"Seed album",uri:albumUri,total_tracks:12};
+  playback.item.artists.push({name:"Guest"});
+  const candidate = (suffix, artist, album) => {
+    const id = "recommendation" + suffix;
+    return {...playback.item,id,uri:`spotify:track:${id}`,name:"Song " + suffix,artists:[{name:artist}],album:{name:album}};
+  };
+  const neighbor = candidate("01", "Duke Dumont", "Seed album");
+  const sameArtist = candidate("02", "Duke Dumont", "Earlier release");
+  const related = candidate("03", "Related artist", "Another album");
+  const recent = candidate("04", "Recently played artist", "Their album");
+  const secondOnAlbum = candidate("05", "Related artist", "Another album");
+  const alternateSeed = {...candidate("06", "Duke Dumont", "Compilation"),name:playback.item.name};
+  dock.spotifyListeningHistory.record(7, {id:recent.id,uri:recent.uri,artist:recent.artists[0].name,name:recent.name,album:recent.album.name,imageUrl:null,durationMs:recent.duration_ms});
+  dock.catalog.set("/v1/recommendations", request => {
+    assert.equal(request.query.seed_tracks,playback.item.id);
+    return {tracks:[playback.item,neighbor,alternateSeed,sameArtist,recent,{...related,is_playable:false},related,related,secondOnAlbum]};
+  });
   assert.equal((await post({action:"play-track",trackUri,albumUri,queueUris:[]})).status,200);
-  assert.deepEqual(dock.requests,[{method:"PUT",endpoint:"/v1/me/player/play",query:{device_id:readyEngine.deviceId},body:{context_uri:albumUri,offset:{uri:trackUri}}}]);
+  assert.deepEqual(dock.requests.at(-1),{method:"PUT",endpoint:"/v1/me/player/play",query:{device_id:readyEngine.deviceId},body:{uris:[trackUri,related.uri,recent.uri,sameArtist.uri]}});
+  dock.requests.length = 0;
   for(const albumUri of [null, "", "spotify:track:0123456789abcdefghijAB", 3]) {
     assert.equal((await post({action:"play-track",trackUri,albumUri})).status,400);
   }
-  assert.equal(dock.requests.length,1);
+  assert.equal(dock.requests.length,0);
   const queued="spotify:track:next0123456789abcdefgh";
   assert.equal((await post({action:"play-track",trackUri,albumUri,queueUris:[queued]})).status,200);
-  assert.deepEqual(dock.requests[1].body,{uris:[trackUri,queued]},"explicitly selected lists retain their order");
+  assert.equal(dock.requests.length,1);
+  assert.deepEqual(dock.requests[0].body,{uris:[trackUri,queued]},"explicitly selected lists retain their order");
 });
 
-test("legacy recommendation prefetch and autoplay flags cannot build a substitute queue", async () => {
+test("legacy recommendation prefetch is inert and autoplay ignores a stale search-results queue", async () => {
   dock.reset(null, readyEngine);
   const track = phonePlayback().item;
   const preparation = await dock.GET(new Request(`http://localhost/api/browser/spotify?view=prepare-track&id=${track.id}`));
@@ -582,7 +611,58 @@ test("legacy recommendation prefetch and autoplay flags cannot build a substitut
   assert.deepEqual(dock.requests, [], "hovering never requests catalog recommendations");
   const response = await post({action:"play-track",trackUri:track.uri,autoplay:true,queueUris:["spotify:track:next0123456789abcdefgh"]});
   assert.equal(response.status, 200);
-  assert.deepEqual(dock.requests, [{method:"PUT",endpoint:"/v1/me/player/play",query:{device_id:readyEngine.deviceId},body:{uris:[track.uri]}}]);
+  assert.deepEqual(dock.requests.at(-1), {method:"PUT",endpoint:"/v1/me/player/play",query:{device_id:readyEngine.deviceId},body:{uris:[track.uri]}});
+});
+
+test("a one-song release gives Spotify its native autoplay context", async () => {
+  const playback = phonePlayback();
+  playback.item.album = {name:"Single",uri:"spotify:album:single0123456789",total_tracks:1};
+  dock.reset(playback, readyEngine);
+  assert.equal((await post({action:"play-track",trackUri:playback.item.uri})).status,200);
+  assert.deepEqual(dock.requests.map(r => r.endpoint), [`/v1/tracks/${playback.item.id}`, "/v1/me/player/play"]);
+  assert.deepEqual(dock.requests.at(-1).body, {context_uri:playback.item.album.uri,offset:{uri:playback.item.uri}});
+});
+
+test("a recommendation outage still starts the selected track exactly once", async () => {
+  const playback = phonePlayback();
+  dock.reset(playback, readyEngine);
+  dock.catalog.set("/v1/recommendations", () => { throw new dock.ApiError(429,"spotify_rate_limited","Too many requests"); });
+  assert.equal((await post({action:"play-track",trackUri:playback.item.uri})).status,200);
+  assert.deepEqual(dock.requests.map(r => r.endpoint), [`/v1/tracks/${playback.item.id}`, "/v1/recommendations", "/v1/me/player/play"]);
+  assert.deepEqual(dock.requests.at(-1).body, {uris:[playback.item.uri]});
+});
+
+test("a newer playlist selection supersedes pending song discovery", async () => {
+  const playback = phonePlayback();
+  dock.reset(playback, readyEngine);
+  const ready = Promise.withResolvers(), catalog = Promise.withResolvers();
+  dock.catalog.set(`/v1/tracks/${playback.item.id}`, () => { ready.resolve(); return catalog.promise; });
+  const pending = post({action:"play-track",trackUri:playback.item.uri});
+  await ready.promise;
+  const playlistUri = "spotify:playlist:playlist0123456789";
+  assert.equal((await post({action:"play-playlist",playlistUri})).status,200);
+  catalog.resolve(playback.item);
+  assert.equal((await pending).status,200);
+  assert.deepEqual(dock.requests.filter(r => r.method !== "GET").map(r => r.body), [{context_uri:playlistUri}]);
+});
+
+test("accounts without Recommendations get tracks by genre, including on remote devices", async () => {
+  const playback = phonePlayback();
+  const artistId = "artist0123456789abcde";
+  playback.item.artists[0].id = artistId;
+  dock.reset(playback);
+  dock.catalog.set("/v1/recommendations", () => { throw new dock.ApiError(403,"provider_request_forbidden","Forbidden"); });
+  dock.catalog.set(`/v1/artists/${artistId}`, () => ({genres:["deep house"]}));
+  const next = {...playback.item,id:"genre0123456789",uri:"spotify:track:genre0123456789",album:{name:"Other album"},artists:[{name:"Other artist"}]};
+  dock.catalog.set("/v1/search", request => {
+    assert.deepEqual(request.query, {q:'genre:"deep house"',type:"track",limit:10});
+    return {tracks:{items:[playback.item,next]}};
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await post({action:"play-track",trackUri:playback.item.uri,deviceId:"phone-123"})).status,200);
+    assert.deepEqual(dock.requests.at(-1), {method:"PUT",endpoint:"/v1/me/player/play",query:{device_id:"phone-123"},body:{uris:[playback.item.uri,next.uri]}});
+  }
+  assert.equal(dock.requests.filter(r => r.endpoint === "/v1/recommendations").length,1);
 });
 
 for (const kind of ["playlist", "album"]) {

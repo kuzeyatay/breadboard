@@ -17,7 +17,6 @@
 import { getHermesUserSettings } from "../hermes/runtime-store.ts";
 import { HUMANIZER_MAX_TEXT_CHARS, humanizerMode } from "./config.ts";
 import {
-  chooseHumanizerCandidate,
   evaluateHumanizerCandidate,
   humanizerCandidateIsImprovement,
 } from "./recovery.ts";
@@ -32,7 +31,6 @@ const MIN_AUTO_CHARS = 240;
  * the machine waited behind it, to rewrite something nobody is reading yet.
  */
 const MAX_AUTO_CHARS = 20_000;
-const RECOVERY_CHUNK_TOKENS = 48;
 
 export type AutoHumanizeReason = "artifact" | "garden_note" | "learn_page";
 
@@ -62,9 +60,19 @@ function unchangedResult(text: string): AutoHumanizeResult {
   return { text, humanized: false };
 }
 
+/** The user's chosen model writes the rewrite, as it would in /humanize. */
+function userModel(userId: number): string | null {
+  try {
+    return getHermesUserSettings(userId).defaultModel;
+  } catch {
+    return null;
+  }
+}
+
 async function humanizeEligibleStoredText(
   text: string,
   reason: AutoHumanizeReason,
+  model: string | null,
 ): Promise<AutoHumanizeResult> {
   const unchanged = unchangedResult(text);
   const maximumChars =
@@ -74,39 +82,9 @@ async function humanizeEligibleStoredText(
   }
 
   try {
-    const id = requestId();
-    let result = await humanizerRewrite({ requestId: id, text });
-    if (
-      (!result.ok && result.reason === "preservation_failed") ||
-      (result.ok &&
-        !humanizerCandidateIsImprovement(
-          evaluateHumanizerCandidate(result),
-        ))
-    ) {
-      const recovery = await humanizerRewrite({
-        // This is a distinct semantic request, not a replay of the accepted
-        // primary request. Its separate identity makes the two outbound POSTs
-        // auditable while the local preservation/non-improvement evidence above
-        // remains the only thing that can authorize it.
-        requestId: `${id}r1`,
-        text,
-        maxChunkTokens: RECOVERY_CHUNK_TOKENS,
-      });
-      if (recovery.ok) {
-        if (!result.ok) {
-          result = recovery;
-        } else {
-          result = {
-            ok: true,
-            ...chooseHumanizerCandidate(
-              evaluateHumanizerCandidate(result),
-              evaluateHumanizerCandidate(recovery),
-            ).result,
-          };
-        }
-      }
-    }
-
+    // The /humanize loop (lib/humanizer/loop.ts): it revises and re-checks
+    // internally, so there is no second recovery pass.
+    const result = await humanizerRewrite({ requestId: requestId(), text, model });
     if (!result.ok) return unchanged;
     if (!humanizerCandidateIsImprovement(evaluateHumanizerCandidate(result))) {
       return unchanged;
@@ -134,7 +112,7 @@ export function storedTextHumanizerForUser(
   userId: number,
 ): ((text: string, reason: AutoHumanizeReason) => Promise<AutoHumanizeResult>) | null {
   if (!humanizerAutoEnabled(userId)) return null;
-  return availableTextHumanizer();
+  return availableTextHumanizer(userModel(userId));
 }
 
 /** Capture Learn's separate opt-in once at the validated post-build boundary. */
@@ -148,7 +126,7 @@ export function storedLearnTextHumanizerForUser(
   } catch {
     return null;
   }
-  return availableTextHumanizer();
+  return availableTextHumanizer(userModel(userId));
 }
 
 /**
@@ -159,14 +137,14 @@ export function storedLearnTextHumanizerForUser(
  * in their request. They still respect machine-level provisioning: disabled or
  * unavailable humanizer installations remain a safe no-op.
  */
-export function availableTextHumanizer():
+export function availableTextHumanizer(model: string | null = null):
   | ((
       text: string,
       reason: AutoHumanizeReason,
     ) => Promise<AutoHumanizeResult>)
   | null {
   if (humanizerMode() === "disabled") return null;
-  return humanizeEligibleStoredText;
+  return (text, reason) => humanizeEligibleStoredText(text, reason, model);
 }
 
 /**

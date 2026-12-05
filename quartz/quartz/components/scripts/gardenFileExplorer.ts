@@ -3,6 +3,7 @@ import type { FileTrieNode } from "../../util/fileTrie"
 import { slugifyFilePath, type FilePath, type FullSlug } from "../../util/path"
 import type { GardenFileEntry } from "../../../../dashboard/src/lib/garden-files/types"
 import { droppedGardenFiles } from "../../../../dashboard/src/lib/garden-files/drop"
+import { quartzSourceNote } from "../../../../dashboard/src/lib/quartz-source-note"
 
 // Only authenticated host snapshots enter this map. Never persist them in Quartz
 // indexes or browser storage: a shared Garden can also contain private files.
@@ -29,7 +30,7 @@ function bounds() {
   const reader = document.documentElement.getAttribute("reader-mode") === "on" && innerWidth > 800
   const revealed = document.querySelector(".sidebar.left")?.matches(":hover, :has(:focus-visible)") ?? false
   const left = reader && !revealed ? 16 : tree && tree.width > 0 && innerWidth > 800 ? tree.right : Math.max(0, rect.left)
-  post({ type: "second-brain:file-bounds", open, left, top, width: innerWidth - left - 12, height: Math.max(200, innerHeight - top) })
+  post({ type: "second-brain:file-bounds", slug: document.body.dataset.slug, open, left, top, width: innerWidth - left - 12, height: Math.max(200, innerHeight - top) })
 }
 
 export function installGardenFiles(refresh: () => void) {
@@ -49,6 +50,7 @@ export function installGardenFiles(refresh: () => void) {
       refreshTree?.()
     }
     if (data.type === "second-brain:file-view" && event.origin === parentOrigin) {
+      if (data.slug && data.slug !== document.body.dataset.slug) return
       open = data.open === true
       selectedId = typeof data.fileId === "string" ? data.fileId : ""
       document.documentElement.classList.toggle("garden-file-open", open)
@@ -89,8 +91,10 @@ export function installGardenFiles(refresh: () => void) {
     const slug = document.body.dataset.slug ?? ""
     if (slug === navSlug) { bounds(); return }
     navSlug = slug
-    open = false
-    document.documentElement.classList.remove("garden-file-open")
+    // Keep the tree and pane in place between originals. The host releases the pane if
+    // the destination turns out to be a text-only source.
+    open = open && Boolean(quartzSourceNote(slug))
+    document.documentElement.classList.toggle("garden-file-open", open)
     showRaw(false)
     openMirroredFile()
   })

@@ -134,8 +134,9 @@ test('the status route probes without starting a download', () => {
 test('the option explains the local reader and reports when it is unavailable', () => {
   assert.match(option, /Uses a local OCR model to read each page/);
   assert.match(option, /preserving headings, tables, formulas, and figures/);
-  assert.match(option, /VLM_OCR_ENABLED=true/);
-  assert.match(option, /No OCR model server at/);
+  assert.match(option, /Local OCR is turned off in this Breadboard's settings/);
+  assert.match(option, /Local OCR is not available right now/);
+  assert.match(option, /Install local OCR/);
   assert.doesNotMatch(option, /Reads every page with HunyuanOCR/);
   assert.doesNotMatch(option, /downloads the weights once/);
 });

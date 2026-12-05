@@ -1,0 +1,243 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333008",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a line in an existing picture is",
+   "question": "what is that dotted line?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "decision boundary",
+     "weighted-sum plane"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "names": [
+    "decision boundary",
+    "weighted-sum plane"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333203",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no definition question",
+   "question": "is that a hyperplane?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333499",
+   "expect": [
+    "none"
+   ],
+   "note": "definition check; the real view was a click counter",
+   "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333521",
+   "expect": [
+    "none"
+   ],
+   "note": "asks for a deeper explanation in words",
+   "question": "explain this connection more deeply",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "least squares projection"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "names": [
+    "least squares projection"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333535",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a concept is about",
+   "question": "whats the deal with coorelation stuff?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333549",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question",
+   "question": "why squared werror instead of normal error? or norm of the error",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333719",
+   "expect": [
+    "none"
+   ],
+   "note": "asks how to write notes",
+   "question": "how do i take a note of this? what do i write in my notebook?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333776",
+   "expect": [
+    "view"
+   ],
+   "note": "says they cannot picture a distance changing",
+   "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Slide the feature count to see how nearest and farthest distances change, both absolutely and relative to each other."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([heading, control, picture, readout, note])\n$features = 1000\nheading = Title(\"Nearest and farthest distances\", \"lg\")\ncontrol = Slider($features, 1, 1000, 1, \"Number of features\")\nspread = 30 * @Sqrt($features / 1000)\nnearCount = @Clamp(@Round($features / 2 - spread), 0, $features)\nfarCount = @Clamp(@Round($features / 2 + spread), 0, $features)\nnear = @Sqrt(nearCount)\nfar = @Sqrt(farCount)\ngap = far - near\npicture = Svg([Line(20, 52, 220, 52, \"muted\", 1), Circle(20, 52, 3, \"ink\"), Line(20 + 8 * near, 52, 20 + 8 * far, 52, \"chart3\", 4), Circle(20 + 8 * near, 52, 4, \"chart1\"), Circle(20 + 8 * far, 52, 4, \"chart4\"), Line(20 + 8 * near, 46, 20 + 8 * near, 29, \"chart1\", 1), Line(20 + 8 * far, 58, 20 + 8 * far, 75, \"chart4\", 1), SvgText(\"Nearest\", @Clamp(20 + 8 * near, 28, 212), 23, 10, \"chart1\", \"middle\"), SvgText(\"Farthest\", @Clamp(20 + 8 * far, 28, 212), 87, 10, \"chart4\", \"middle\"), SvgText(\"0\", 20, 65, 9, \"muted\", \"middle\"), SvgText(\"25\", 220, 65, 9, \"muted\", \"middle\")], \"0 0 240 96\", \"Nearest and farthest on a fixed straight-line distance scale from 0 to 25\")\nreadout = Row([Badge(\"Nearest: \" + @Format(near, \"number\", 1), \"info\"), Badge(\"Farthest: \" + @Format(far, \"number\", 1), \"purple\"), Badge(\"Gap: \" + @Format(gap, \"number\", 1)), Badge(near > 0 ? @Format(@Percent(gap, near), \"percent\", 1) + \" farther\" : \"Percent gap undefined at zero\")], 2, null, null, true)\nnote = Caption(\"These are illustrative neighbours, not predicted extremes. At 1,000 features they differ in 470 and 530 positions. As you move the slider, their mismatch counts spread from the halfway mark in proportion to the square root of the feature count, before rounding to whole counts.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader see both illustrative neighbours move farther from zero on a fixed scale while their gap generally shrinks as a percentage of the nearer distance."
+   }
+  },
+  {
+   "id": "real-29333778",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "three computed widths; inputs to change are defensible",
+   "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Slide the dimension count to see how wide each side must be to enclose 1% of the volume."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 22,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How wide is each side?\", \"lg\"), controls, readout, ruler, note])\n$d = 100\nwidth = @Pow(0.01, 1 / $d)\nedge = (1 - width) / 2\ncontrols = Col([Slider($d, 1, 100, 1, \"Dimensions\"), Row([Button(\"1D\", @Set($d, 1), $d == 1 ? \"solid\" : \"outline\"), Button(\"10D\", @Set($d, 10), $d == 10 ? \"solid\" : \"outline\"), Button(\"100D\", @Set($d, 100), $d == 100 ? \"solid\" : \"outline\")], 2)], 2)\nreadout = Text(@Format(width * 100, \"percent\", $d == 1 ? 0 : 1) + \" of each ruler is inside the box. \" + @Format(edge * 100, \"percent\", 2) + \" is left out at each end.\")\nruler = Svg([Rect(20, 12, 200, 16, \"faint\"), Rect(20 + 200 * edge, 12, 200 * width, 16, \"chart1\"), SvgText(\"0\", 20, 44, 10, \"muted\", \"middle\"), SvgText(\"1\", 220, 44, 10, \"muted\", \"middle\")], \"0 0 240 50\", \"One representative ruler with its middle \" + @Format(width * 100, \"percent\", 1) + \" shaded\", \"100%\")\nnote = Caption(\"A point must land in the shaded part on every ruler. Together, the shaded ranges enclose \" + @Format(@Pow(width, $d) * 100, \"percent\") + \" of the total volume.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The adjustable ruler lets the reader see how the shaded width grows as dimensions increase, even though the box still contains only 1% of the total volume."
+   }
+  },
+  {
+   "id": "real-29333780",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to picture how a share shrinks with dimensions",
+   "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Set a distance, then step through dimensions to see how the fraction of points within that distance changes."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 27,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How much space is within reach?\", \"lg\"), controls, results, picture, note])\n$radius = 0.5\n$dimensions = 1\ncontrols = Col([Slider($radius, 0.05, 0.5, 0.01, \"Distance from the centre\"), Row([Button(\"Previous\", @Set($dimensions, @Max([1, $dimensions - 1])), \"outline\", null, \"sm\", \"minus\", $dimensions == 1), Button(\"Next dimension\", @Set($dimensions, @Min([100, $dimensions + 1])), \"solid\", null, \"sm\", \"plus\", $dimensions == 100)], 2, null, null, true), Slider($dimensions, 1, 100, 1, \"Dimensions\")], 3)\nrows = @Each(@Range(1, @Max([11, $dimensions + 1])), \"d\", {dimension: d, share: @Exp((d % 2 == 0 ? 0 : @Ln(2 * $radius)) + @Sum(@Each(@Range(1, @Floor(d / 2) + 1), \"k\", @Ln(2 * 3.14159265 * $radius * $radius / (2 * k + d % 2)))))})\nshare = rows[$dimensions - 1].share\npct = 100 * share\nexponent = @Floor(@Ln(pct) / @Ln(10))\npercentLabel = pct >= 0.01 ? @Format(pct, \"percent\", 2) : @Format(pct / @Pow(10, exponent), \"number\", 2) + \" × 10^(\" + exponent + \")%\"\nresults = Col([Title(percentLabel + \" within reach\", \"xl\"), Text(\"In \" + @Plural($dimensions, \"dimension\") + \", that's \" + (share * 1000 < 0.01 ? \"less than 0.01\" : @Format(share * 1000, \"number\", 2)) + \" points out of 1,000 on average.\", \"sm\")], 1)\npicture = Plot([PlotCurve(@Each(rows, \"r\", [r.dimension, 100 * r.share]), \"Share\", \"chart1\"), PlotPoint($dimensions, pct, \"Selected\", \"chart4\")], 1, @Max([10, $dimensions]), 0, 100, \"Dimensions\", \"Share within reach (%)\", \"Expected share within the chosen distance by dimension, with the selected dimension marked\", true)\nnote = Caption(\"The vertical scale stays fixed at 0% to 100%. A point that looks like zero can still have a tiny nonzero share.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The graph shows how the expected share shrinks as you add dimensions, and you can move the marker from 1 to 100 dimensions while keeping the distance fixed at 0.5."
+   }
+  },
+  {
+   "id": "real-29333782",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they do not get how a line separates classes",
+   "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Move the line and watch points switch predicted classes as the boundary crosses them.",
+    "figures": [
+     "perceptron decision boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 15,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, control, plane, results])\n$cutoff = 5\ntitle = Title(\"Move the decision boundary\", \"md\")\ncontrol = Slider($cutoff, 3, 7, 0.5, \"Cutoff for x + y\")\npoints = @Each([2, 3, 4], \"y\", {y: y, sum: 2 + y, isA: 2 + y >= $cutoff})\ndots = @Each(points, \"p\", PlotPoint(2, p.y, \"(2, \" + p.y + \")\", p.isA ? \"chart1\" : \"chart4\"))\nplane = Plot(@Concat([PlotLine(1, 1, -$cutoff, \"x + y = \" + $cutoff, \"ink\", \"positive\")], dots), 0, 6, 0, 6, \"x\", \"y\", \"Move the cutoff to see which points change predicted class\")\nresults = Row(@Each(points, \"p\", Badge(\"(2, \" + p.y + \"): Class \" + (p.isA ? \"A\" : \"B\") + (p.sum == $cutoff ? \" (on the line)\" : \"\"), p.isA ? \"info\" : \"pink\")), 2, null, null, true)"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader move the boundary and watch the answer's three points change predicted class as the line passes them."
+   }
+  },
+  {
+   "id": "real-29333784",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "how a rate changes a step; a slider is defensible",
+   "question": "How does the learning rate change how a perceptron's weights move each step?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  }
+ ]
+}

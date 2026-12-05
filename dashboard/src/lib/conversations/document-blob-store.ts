@@ -16,6 +16,7 @@
 // markdown can point at them by name.
 
 import crypto from "node:crypto";
+import os from "node:os";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -307,6 +308,68 @@ export function linkDocumentBlob(input: {
     fs.copyFileSync(input.source.path, target, fs.constants.COPYFILE_EXCL);
   }
   return { blobId, format: input.source.format, byteSize: input.source.byteSize, path: target };
+}
+
+/**
+ * Make a desktop upload a second name for the user's own file instead of a
+ * second copy of its bytes. Documents attached from Downloads were otherwise
+ * stored twice on the same disk (2.1 GB on one machine).
+ *
+ * A hard link is not a pointer to a path: it is the same file under another
+ * name, so it keeps working when the user moves, renames or deletes their copy
+ * (on the same drive), and removing the upload removes only Breadboard's name.
+ * Breadboard never writes into a stored upload; its writers create a new file
+ * and rename it over a name, which separates the two names rather than
+ * changing the other. The one trade-off: an app that edits the user's file in
+ * place changes what this upload holds too.
+ *
+ * Linked only after the user's file is shown to hold exactly the uploaded
+ * bytes (same length, same SHA-256, unchanged while hashing). Another drive,
+ * a removable or network volume, a file inside Breadboard's own data, a link,
+ * or any doubt keeps the ordinary copy. Returns the bytes no longer duplicated.
+ */
+export async function shareUploadWithLocalOriginal(input: {
+  stored: StoredDocumentBlob;
+  sha256: string;
+  localPath: string;
+  root?: string;
+  /** Only files under this folder are linked; defaults to the OS user's home. */
+  homeRoot?: string;
+}): Promise<number> {
+  const local = input.localPath;
+  if (!local || !path.isAbsolute(local) || !/^[a-f0-9]{64}$/u.test(input.sha256)) return 0;
+  const within = (parent: string, child: string) => {
+    const relative = path.relative(path.resolve(parent), path.resolve(child));
+    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  // The person's own files only (Downloads, Documents, Desktop...), never
+  // Breadboard's data: a link to a file anyone else edits in place would let
+  // this upload observe those edits.
+  if (within(input.root ?? dashboardDataDir(), local) || !within(input.homeRoot ?? os.homedir(), local)) return 0;
+  try {
+    const before = await fsp.lstat(local, { bigint: true });
+    const stored = await fsp.lstat(input.stored.path, { bigint: true });
+    if (!before.isFile() || before.isSymbolicLink() || before.size !== stored.size || before.dev !== stored.dev
+      || stored.nlink !== BigInt(1) || before.ino === stored.ino) return 0;
+    const digest = crypto.createHash("sha256");
+    for await (const chunk of fs.createReadStream(local, { highWaterMark: 1024 * 1024 })) digest.update(chunk as Buffer);
+    const after = await fsp.lstat(local, { bigint: true });
+    if (digest.digest("hex") !== input.sha256 || after.ino !== before.ino || after.size !== before.size
+      || after.mtimeNs !== before.mtimeNs) return 0;
+    const link = `${input.stored.path}.${crypto.randomUUID()}.link`;
+    try {
+      await fsp.link(local, link);
+      const linked = await fsp.lstat(link, { bigint: true });
+      const current = await fsp.lstat(input.stored.path, { bigint: true });
+      if (linked.ino !== before.ino || linked.mtimeNs !== before.mtimeNs || current.ino !== stored.ino) return 0;
+      await fsp.rename(link, input.stored.path);
+      return Number(stored.size);
+    } finally {
+      await fsp.unlink(link).catch(() => undefined);
+    }
+  } catch {
+    return 0;
+  }
 }
 
 export function removeDocumentBlob(input: {

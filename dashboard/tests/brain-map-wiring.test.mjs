@@ -40,7 +40,7 @@ const publicProfile = read("src/app/profile/[username]/page.tsx");
 
 test("Knowledge has its own page and Terminal shortcut; Settings has no switcher", () => {
   assert.match(knowledgePage, /<BrainMapPanel initialScope=\{initialScope\} userId=\{userId\} \/>/);
-  assert.match(knowledgePage, />Knowledge<\/h1>/);
+  assert.match(knowledgePage, /<NavBar\b[^>]*\bheading\b/);
   assert.match(knowledgePage, /callbackUrl=\/knowledge/);
   assert.match(profilePage, /rawTab === "knowledge" \|\| rawTab === "brain"/);
   assert.match(profilePage, /redirect\(query\.size \? `\/knowledge\?\$\{query\}` : "\/knowledge"\)/);

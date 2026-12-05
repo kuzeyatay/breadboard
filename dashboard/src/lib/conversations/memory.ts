@@ -831,12 +831,14 @@ export function compactConversationMemoryIfNeeded(
   database: Database.Database = db,
 ): boolean {
   const snapshot = loadConversationMemoryState(conversationId, database);
-  const messages = database.prepare(`
+  // Only the rows not yet folded into the summary. Reading the whole transcript
+  // on every completed turn is fine for a day's chat and wasteful for one that
+  // never ends (Telegram).
+  const unsummarized = database.prepare(`
     SELECT * FROM conversation_message_reads
-    WHERE conversation_id = ? AND status <> 'pending'
+    WHERE conversation_id = ? AND status <> 'pending' AND order_index > ?
     ORDER BY order_index
-  `).all(conversationId) as ConversationMessageRow[];
-  const unsummarized = messages.filter((message) => message.order_index > snapshot.summarizedThroughOrder);
+  `).all(conversationId, snapshot.summarizedThroughOrder) as ConversationMessageRow[];
   if (unsummarized.length <= COMPACT_AFTER_MESSAGES) return false;
   const compactable = unsummarized.slice(0, Math.max(0, unsummarized.length - KEEP_RECENT_EXACT));
   if (!compactable.length) return false;

@@ -25,7 +25,10 @@ interface NotificationRow {
   client_message_id: string | null;
   content: string;
   status: "complete" | "failed";
-  metadata: string | null;
+  document_entry_id: string | null;
+  inline_request_id: string | null;
+  popup_id: string | null;
+  external_agent_failed: number | null;
   updated_at: string;
   conversation_public_id: string;
   conversation_title: string;
@@ -45,10 +48,26 @@ interface BaselineRow {
 interface DismissalCandidateRow {
   message_id: number;
   conversation_id: number;
-  metadata: string | null;
+  inline_request_id: string | null;
 }
 
 const MESSAGE_METADATA_SQL = `(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END)`;
+// The storage projection retains these fields even for compressed messages.
+// Extract only the strings the inbox uses, before the row crosses into Node.
+function metadataText(path: string): string {
+  return `CASE WHEN json_type(m.metadata, '${path}') = 'text' THEN json_extract(m.metadata, '${path}') END`;
+}
+const INLINE_REQUEST_ID = `CASE WHEN json_valid(m.metadata) THEN
+  CASE WHEN COALESCE(json_type(m.metadata, '$.inlineSelection'), 'null') = 'null'
+    THEN ${metadataText("$.toolCalls.inlineSelection.requestId")}
+    ELSE ${metadataText("$.inlineSelection.requestId")} END END`;
+const DOCUMENT_ENTRY_ID = `CASE WHEN json_valid(m.metadata) THEN ${metadataText("$.documentAssistant.entryId")} END`;
+const NOTIFICATION_KEYS_SQL = `${INLINE_REQUEST_ID} AS inline_request_id,
+  ${DOCUMENT_ENTRY_ID} AS document_entry_id,
+  CASE WHEN json_valid(m.metadata) THEN CASE WHEN json_extract(m.metadata, '$.textSelection.mode') = 'inline'
+    THEN ${metadataText("$.textSelection.id")} END END AS popup_id`;
+const NOTIFICATION_FIELDS_SQL = `${NOTIFICATION_KEYS_SQL},
+  json_extract(${MESSAGE_METADATA_SQL}, '$.externalAgentOutcome') = 'failed' AS external_agent_failed`;
 // Reconciled Garden messages can retain their verification under toolCalls.
 const EXTERNAL_AGENTS_SQL = `(CASE
   WHEN json_type(${MESSAGE_METADATA_SQL}, '$.verification.externalAgents') = 'array'
@@ -83,6 +102,8 @@ const READABLE_MESSAGES_SQL = `
     AND c.temporary = 0
     AND c.buzz_room_id IS NULL
     AND m.role = 'assistant'
+    AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.primaryAcknowledgment'), 0) = 0
+    AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.initiativeCallDelivered'), 0) = 0
     AND m.status IN ('complete', 'failed')
     AND NOT COALESCE((
       json_extract(${MESSAGE_METADATA_SQL}, '$.delegatedAgentRun') = 1
@@ -142,7 +163,8 @@ const FOLLOW_UP_SQL = `
           AND earlier.status = 'complete' AND earlier.id < m.id AND trim(earlier.content) <> ''
           AND earlier.id > COALESCE((SELECT max(asked.id) FROM conversation_messages asked
             WHERE asked.conversation_id = m.conversation_id AND asked.role = 'user' AND asked.id < m.id
-              AND COALESCE(json_extract(asked.metadata, '$.internalAgentContinuation'), 0) <> 1), 0)
+              AND COALESCE(CASE WHEN json_valid(asked.metadata)
+                THEN json_extract(asked.metadata, '$.internalAgentContinuation') END, 0) <> 1), 0)
       )) AS follow_up`;
 
 /**
@@ -198,16 +220,6 @@ export function chatNotificationMessageId(id: string): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function externalAgentFailed(metadata: string | null): boolean {
-  if (!metadata) return false;
-  try {
-    const parsed = JSON.parse(metadata) as Record<string, unknown>;
-    return parsed.externalAgentOutcome === "failed";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Garden selected-text turns can temporarily exist twice while their legacy
  * transcript row is reconciled into the canonical conversation. Both copies
@@ -215,31 +227,8 @@ function externalAgentFailed(metadata: string | null): boolean {
  * `toolCalls`. Treat that id as the identity of the answer rather than either
  * database row id.
  */
-function inlineSelectionRequestId(metadata: string | null): string | null {
-  if (!metadata) return null;
-  try {
-    const parsed = JSON.parse(metadata) as Record<string, unknown>;
-    const direct = parsed.inlineSelection;
-    const toolCalls = parsed.toolCalls;
-    const nested =
-      toolCalls && typeof toolCalls === "object" && !Array.isArray(toolCalls)
-        ? (toolCalls as Record<string, unknown>).inlineSelection
-        : null;
-    const selection = direct ?? nested;
-    if (!selection || typeof selection !== "object" || Array.isArray(selection)) {
-      return null;
-    }
-    const requestId = (selection as Record<string, unknown>).requestId;
-    return typeof requestId === "string" && requestId.trim()
-      ? requestId.trim()
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function notificationIdentity(row: Pick<NotificationRow, "metadata" | "conversation_public_id" | "message_id">): string {
-  const requestId = inlineSelectionRequestId(row.metadata);
+function notificationIdentity(row: Pick<NotificationRow, "inline_request_id" | "conversation_public_id" | "message_id">): string {
+  const requestId = row.inline_request_id?.trim();
   return requestId
     ? `${row.conversation_public_id}:inline-selection:${requestId}`
     : `message:${row.message_id}`;
@@ -250,10 +239,10 @@ export function chatNotificationDeliveryId(database: Database.Database, userId: 
   const messageId = chatNotificationMessageId(id);
   if (messageId === null) return id;
   const row = database.prepare(`
-    SELECT m.id AS message_id, m.metadata, c.public_id AS conversation_public_id
-    FROM conversation_message_reads m JOIN conversations c ON c.id = m.conversation_id
+    SELECT m.id AS message_id, ${INLINE_REQUEST_ID} AS inline_request_id, c.public_id AS conversation_public_id
+    FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id
     WHERE m.id = ? AND c.user_id = ?
-  `).get(messageId, userId) as Pick<NotificationRow, "metadata" | "conversation_public_id" | "message_id"> | undefined;
+  `).get(messageId, userId) as Pick<NotificationRow, "inline_request_id" | "conversation_public_id" | "message_id"> | undefined;
   return row ? notificationIdentity(row) : id;
 }
 
@@ -262,15 +251,8 @@ export function chatNotificationDeliveryId(database: Database.Database, userId: 
  * `textSelection` (mode "inline"); its id is the popup's notification id.
  * Deliberately not used for the dismissal grouping: one popup holds many turns.
  */
-function viewingSelectionId(metadata: string | null): string | null {
-  const direct = inlineSelectionRequestId(metadata);
-  if (direct || !metadata) return direct;
-  try {
-    const selection = (JSON.parse(metadata) as Record<string, unknown>).textSelection as Record<string, unknown> | undefined;
-    return selection?.mode === "inline" && typeof selection.id === "string" && selection.id.trim() ? selection.id.trim() : null;
-  } catch {
-    return null;
-  }
+function viewingSelectionId(row: Pick<NotificationRow, "inline_request_id" | "popup_id">): string | undefined {
+  return row.inline_request_id?.trim() || row.popup_id?.trim() || undefined;
 }
 
 function inlineSelectionRequestIdSql(alias: string): string {
@@ -290,11 +272,9 @@ const UNDISMISSED_EQUIVALENT_SQL = `AND (${inlineSelectionRequestIdSql("m")} IS 
           AND ${inlineSelectionRequestIdSql("seen")} = ${inlineSelectionRequestIdSql("m")}
       ))`;
 
-function messageKeys(row: Pick<NotificationRow, 'message_id' | 'client_message_id' | 'metadata'>): string[] {
-  let entryId: string | undefined;
-  try { entryId = JSON.parse(row.metadata ?? '{}').documentAssistant?.entryId; } catch { /* legacy metadata */ }
+function messageKeys(row: Pick<NotificationRow, 'message_id' | 'client_message_id' | 'document_entry_id'>): string[] {
   return notificationMessageKeys({ id: row.message_id, clientMessageId: row.client_message_id,
-    entryId: typeof entryId === 'string' ? entryId : undefined });
+    entryId: row.document_entry_id });
 }
 
 /** Messaging chats say which channel; Breadboard chats show the prompt that was answered. */
@@ -318,9 +298,9 @@ function notificationFromRow(row: NotificationRow): ChatNotificationRecord | nul
       };
   if (!target) return null;
 
-  const failed = row.status === "failed" || externalAgentFailed(row.metadata);
+  const failed = row.status === "failed" || row.external_agent_failed === 1;
   const response = row.content.trim() || "The response could not be completed.";
-  const inlineSelectionId = viewingSelectionId(row.metadata);
+  const inlineSelectionId = viewingSelectionId(row);
   return {
     id: `msg_${row.message_id}`,
     messageKeys: messageKeys(row),
@@ -329,6 +309,8 @@ function notificationFromRow(row: NotificationRow): ChatNotificationRecord | nul
     type: failed ? "error" : "success",
     response,
     chatTitle: noticeHeading(row),
+    sourceChatTitle: row.conversation_title,
+    taskPrompt: row.prompt ?? undefined,
     target,
     updatedAt: row.updated_at,
   };
@@ -338,7 +320,7 @@ function notificationFromRow(row: NotificationRow): ChatNotificationRecord | nul
  * already read. Restrict candidates before loading potentially large metadata. */
 export function listRecentChatNotifications(database: Database.Database, userId: number): ChatNotificationRecord[] {
   const rows = database.prepare(`
-    SELECT m.id AS message_id,m.client_message_id,m.content,m.status,m.metadata,m.updated_at,
+    SELECT m.id AS message_id,m.client_message_id,m.content,m.status,${NOTIFICATION_FIELDS_SQL},m.updated_at,
       c.public_id AS conversation_public_id,c.title AS conversation_title,c.origin_label,
       (SELECT substr(u.content, 1, 400) FROM conversation_messages u
         WHERE u.conversation_id = m.conversation_id AND u.role = 'user' AND u.id < m.id
@@ -400,7 +382,7 @@ export function listPendingChatNotifications(
 ): ChatNotificationRecord[] {
   const baseline = ensureChatNotificationBaseline(database, userId);
   const rows = database.prepare(`
-    SELECT m.id AS message_id, m.client_message_id, m.content, m.status, m.metadata, m.updated_at,
+    SELECT m.id AS message_id, m.client_message_id, m.content, m.status, ${NOTIFICATION_FIELDS_SQL}, m.updated_at,
            c.public_id AS conversation_public_id,
            c.title AS conversation_title,
            c.origin_label,
@@ -415,27 +397,26 @@ export function listPendingChatNotifications(
       ${UNDISMISSED_EQUIVALENT_SQL}
     ORDER BY m.updated_at DESC, m.id DESC
     LIMIT @candidateLimit
-  `).all({
+  `).iterate({
     userId,
     afterAt: baseline.updated_at,
     afterId: baseline.message_id,
     // Reconciliation normally creates at most two copies. Leave extra room so
     // duplicates never crowd real notifications out of the bounded inbox.
     candidateLimit: MAX_PENDING_CHAT_NOTIFICATIONS * 4,
-  }) as NotificationRow[];
+  }) as IterableIterator<NotificationRow>;
 
   const seen = new Set<string>();
-  const uniqueRows = rows.filter((row) => {
+  const notifications: ChatNotificationRecord[] = [];
+  for (const row of rows) {
     const identity = notificationIdentity(row);
-    if (seen.has(identity)) return false;
+    if (seen.has(identity)) continue;
     seen.add(identity);
-    return true;
-  }).slice(0, MAX_PENDING_CHAT_NOTIFICATIONS);
-
-  return uniqueRows
-    .map(notificationFromRow)
-    .filter((record): record is ChatNotificationRecord => record !== null)
-    .reverse();
+    const record = notificationFromRow(row);
+    if (record) notifications.push(record);
+    if (notifications.length === MAX_PENDING_CHAT_NOTIFICATIONS) break;
+  }
+  return notifications.reverse();
 }
 
 /** Dismiss specific notices. Ids that do not belong to the account are ignored. */
@@ -446,16 +427,16 @@ export function dismissChatNotifications(
 ): number {
   if (messageIds.length === 0) return 0;
   const selectRequested = database.prepare(`
-    SELECT m.id AS message_id, m.conversation_id, m.metadata
+    SELECT m.id AS message_id, m.conversation_id, ${INLINE_REQUEST_ID} AS inline_request_id
     ${NOTIFIABLE_MESSAGES_SQL}
       AND m.id = @messageId
   `);
   const selectConversationAnswers = database.prepare(`
-    SELECT id AS message_id, conversation_id, metadata
-    FROM conversation_message_reads
-    WHERE conversation_id = ?
-      AND role = 'assistant'
-      AND status IN ('complete', 'failed')
+    SELECT m.id AS message_id, ${INLINE_REQUEST_ID} AS inline_request_id
+    FROM conversation_messages m
+    WHERE m.conversation_id = ?
+      AND m.role = 'assistant'
+      AND m.status IN ('complete', 'failed')
   `);
   const insert = database.prepare(`
     INSERT OR IGNORE INTO chat_notification_dismissals (user_id, message_id)
@@ -471,10 +452,10 @@ export function dismissChatNotifications(
         | undefined;
       if (!requested) continue;
 
-      const requestId = inlineSelectionRequestId(requested.metadata);
+      const requestId = requested.inline_request_id?.trim();
       const equivalentIds = requestId
-        ? (selectConversationAnswers.all(requested.conversation_id) as DismissalCandidateRow[])
-            .filter((candidate) => inlineSelectionRequestId(candidate.metadata) === requestId)
+        ? (selectConversationAnswers.all(requested.conversation_id) as Pick<DismissalCandidateRow, "message_id" | "inline_request_id">[])
+            .filter((candidate) => candidate.inline_request_id?.trim() === requestId)
             .map((candidate) => candidate.message_id)
         : [requested.message_id];
       for (const equivalentId of equivalentIds) {
@@ -538,7 +519,7 @@ export function listUnreadChatMessages(database: Database.Database, userId: numb
       .run(userId, baseline.updated_at, baseline.message_id);
   }
   const rows = database.prepare(`
-    SELECT m.id AS message_id, m.client_message_id, m.metadata, c.public_id, c.legacy_chat_session_id, g.slug AS garden_slug
+    SELECT m.id AS message_id, m.client_message_id, ${NOTIFICATION_KEYS_SQL}, c.public_id, c.legacy_chat_session_id, g.slug AS garden_slug
     ${READABLE_MESSAGES_SQL}${UNDISMISSED_ANSWER_SQL}
       AND (
         m.updated_at > @afterAt OR (m.updated_at = @afterAt AND m.id > @afterId)
@@ -547,17 +528,21 @@ export function listUnreadChatMessages(database: Database.Database, userId: numb
       )
       ${UNDISMISSED_EQUIVALENT_SQL}
   `).all({ userId, afterAt: baseline.updated_at, afterId: baseline.message_id,
-    notificationAfterAt: notificationBaseline.updated_at, notificationAfterId: notificationBaseline.message_id }) as Array<{
-    message_id: number; client_message_id: string | null; metadata: string | null; public_id: string; legacy_chat_session_id: number | null; garden_slug: string | null;
+    notificationAfterAt: notificationBaseline.updated_at, notificationAfterId: notificationBaseline.message_id }) as Array<
+    Pick<NotificationRow, "message_id" | "client_message_id" | "inline_request_id" | "popup_id" | "document_entry_id"> & {
+    public_id: string; legacy_chat_session_id: number | null; garden_slug: string | null;
   }>;
-  return rows.map(row => ({
-    id: `msg_${row.message_id}`,
-    messageKeys: messageKeys(row),
-    ...(viewingSelectionId(row.metadata) ? { inlineSelectionId: viewingSelectionId(row.metadata)! } : {}),
-    target: row.legacy_chat_session_id !== null && row.garden_slug
-      ? { surface: "garden_chat", chatId: String(row.legacy_chat_session_id), gardenSlug: row.garden_slug, conversationId: row.public_id }
-      : { surface: "dashboard_terminal", chatId: row.public_id },
-  }));
+  return rows.map(row => {
+    const inlineSelectionId = viewingSelectionId(row);
+    return {
+      id: `msg_${row.message_id}`,
+      messageKeys: messageKeys(row),
+      ...(inlineSelectionId ? { inlineSelectionId } : {}),
+      target: row.legacy_chat_session_id !== null && row.garden_slug
+        ? { surface: "garden_chat", chatId: String(row.legacy_chat_session_id), gardenSlug: row.garden_slug, conversationId: row.public_id }
+        : { surface: "dashboard_terminal", chatId: row.public_id },
+    };
+  });
 }
 
 /** Reading state also covers chat surfaces that deliberately do not send toasts. */
@@ -565,7 +550,7 @@ export function resolveViewedChatMessages(database: Database.Database, userId: n
   target: ChatNotificationTarget, keys: readonly string[]): { ids: number[]; acknowledged: string[] } {
   if (target.surface === 'garden_learn' || !keys.length) return { ids: [], acknowledged: [] };
   const rows = database.prepare(`
-    SELECT m.id AS message_id, m.client_message_id, m.metadata
+    SELECT m.id AS message_id, m.client_message_id, ${DOCUMENT_ENTRY_ID} AS document_entry_id
     ${READABLE_MESSAGES_SQL}
       AND m.conversation_id IN (
         SELECT tc.id FROM conversations tc LEFT JOIN clusters tg ON tg.id = tc.default_garden_id
@@ -574,14 +559,14 @@ export function resolveViewedChatMessages(database: Database.Database, userId: n
       )
       AND (m.id IN (SELECT value FROM json_each(@messageIds))
         OR m.client_message_id IN (SELECT value FROM json_each(@clientIds))
-        OR CASE WHEN json_valid(m.metadata) THEN json_extract(m.metadata, '$.documentAssistant.entryId') END
+        OR ${DOCUMENT_ENTRY_ID}
           IN (SELECT value FROM json_each(@entryIds)))
   `).all({ userId, publicId: target.surface === 'dashboard_terminal' ? target.chatId : null,
     legacyId: target.surface === 'garden_chat' ? Number(target.chatId) : null, gardenSlug: target.gardenSlug ?? null,
     messageIds: JSON.stringify(keys.filter(key => /^message:\d+$/.test(key)).map(key => Number(key.slice(8)))),
     clientIds: JSON.stringify(keys.filter(key => key.startsWith('client:')).map(key => key.slice(7))),
     entryIds: JSON.stringify(keys.filter(key => key.startsWith('entry:')).map(key => key.slice(6))),
-  }) as Pick<NotificationRow, 'message_id' | 'client_message_id' | 'metadata'>[];
+  }) as Pick<NotificationRow, 'message_id' | 'client_message_id' | 'document_entry_id'>[];
   return { ids: rows.map(row => row.message_id),
     acknowledged: [...new Set(rows.flatMap(messageKeys))].filter(key => keys.includes(key)) };
 }

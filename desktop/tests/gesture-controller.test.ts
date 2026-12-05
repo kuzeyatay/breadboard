@@ -32,24 +32,37 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }) {
   const commands: string[] = [];
   const state = { phase: "running", paused: true, status: "PAUSED", detail: "", display: "DISPLAY2", image: null,
     settings: { ...DEFAULT_GESTURE_SETTINGS }, settingsRevision: "" };
-  const behavior = { rejectReload: false };
+  const behavior = { rejectReload: false, delayPauseReply: false, stallStop: false };
   const server = http.createServer((request, response) => {
     assert.equal(request.headers.authorization, `Bearer ${token}`);
     response.setHeader("Content-Type", "application/json");
-    if (request.url === "/snapshot") { response.end(JSON.stringify(state)); return; }
+    if (request.url === "/snapshot") {
+      if (behavior.stallStop && commands.includes("stop")) response.statusCode = 503;
+      response.end(JSON.stringify(state));
+      return;
+    }
     let body = "";
     request.on("data", chunk => { body += chunk; });
     request.on("end", async () => {
       const { action } = JSON.parse(body);
       commands.push(action);
-      if (action === "pause") state.paused = true;
+      if (action === "pause") {
+        state.paused = true;
+        if (behavior.delayPauseReply) {
+          response.write(" ");
+          const heartbeat = setInterval(() => response.write(" "), 100);
+          const finish = setTimeout(() => response.end('{"ok":true}'), 3_000);
+          response.on("close", () => { clearInterval(heartbeat); clearTimeout(finish); });
+          return;
+        }
+      }
       if (action === "reload-settings") {
         if (behavior.rejectReload) { response.statusCode = 400; response.end('{}'); return; }
         const saved = JSON.parse(await readFile(settingsFile, "utf8"));
         state.settings = Object.fromEntries(Object.keys(DEFAULT_GESTURE_SETTINGS).map(key => [key, saved[key] ?? DEFAULT_GESTURE_SETTINGS[key as keyof typeof DEFAULT_GESTURE_SETTINGS]])) as typeof state.settings;
         state.settingsRevision = saved.settings_revision ?? "";
       }
-      if (action === "stop") {
+      if (action === "stop" && !behavior.stallStop) {
         void unlink(descriptor).then(() => response.end('{"ok":true}'));
       } else response.end('{"ok":true}');
     });
@@ -106,6 +119,32 @@ test("explicit stop also closes an adopted camera", async t => {
   const controller = new GestureController({ appRoot: f.root, platform: "win32" });
   assert.equal((await controller.request("stop")).phase, "stopped");
   assert.deepEqual(f.commands, ["stop"]);
+});
+
+test("a partial pause reply times out and releases the next stop command", async t => {
+  const f = await fixture(t);
+  f.behavior.delayPauseReply = true;
+  await f.publish();
+  const controller = new GestureController({ appRoot: f.root, platform: "win32" });
+  const [pause, stop] = await Promise.all([controller.request("pause"), controller.request("stop")]);
+  assert.match(pause.error ?? "", /did not respond/);
+  assert.equal(stop.phase, "stopped");
+  assert.equal(stop.error, undefined);
+  assert.deepEqual(f.commands, ["pause", "stop"]);
+});
+
+test("a failed preview cannot confirm that a still-registered camera stopped", async t => {
+  const f = await fixture(t);
+  f.behavior.stallStop = true;
+  await f.publish();
+  const controller = new GestureController({ appRoot: f.root, platform: "win32" });
+  const result = await controller.request("stop");
+  assert.match(result.error ?? "", /Could not stop/);
+  assert.equal(result.phase, "error");
+  assert.equal(result.status, "Camera unavailable");
+  f.behavior.stallStop = false;
+  assert.equal((await controller.request("stop")).error, undefined);
+  assert.deepEqual(f.commands, ["stop", "stop"]);
 });
 
 test("untrusted descriptor cannot select a URL, port or unauthenticated service", async t => {

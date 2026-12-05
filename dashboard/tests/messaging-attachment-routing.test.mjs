@@ -13,11 +13,19 @@ const stateKey = "__messagingAttachmentRouteTest";
 const state = () => globalThis[stateKey];
 const prefix = `const state = () => globalThis.${stateKey};\n`;
 const stubs = {
+  "lib/db.ts": "export default { transaction: fn => ({ immediate: fn }) };",
+  "messaging/primary-target.ts": "export const primaryPhoneTarget = () => null;",
+  "conversations/primary.ts": "export function ensurePrimaryConversation() { throw new Error('Unexpected primary chat'); }",
+  "messaging-notifications/instance.ts": "export function getMessagingNotificationStore() { return { telegramOwnerTarget: () => ({ ok: false }) }; }",
   "agent-runtime/wake.ts": `export async function wakeAgentRuntime() { return true; }`,
   "conversations/store.ts": `${prefix}
     export function createConversation(input) { state().created++; return { ...input, user_id: input.userId, public_id: 'conversation-1', id: 1 }; }
     export function deleteConversation() {}
     export function getConversationById() { return null; }
+    export function getConversationMessageByClientId(_id, clientMessageId, role) { return state().messages.find(row => row.clientMessageId === clientMessageId && row.role === role); }
+    export function failAssistantMessage() { throw new Error('Unexpected failure'); }
+    export function appendConversationAssistantMessage() { throw new Error('Unexpected subject change'); }
+    export function appendConversationSteerMessage() { throw new Error('Unexpected steer'); }
     export function listConversationMessages() { return state().messages; }
     export function presentConversationMessage(row) { return row; }
     export function reserveConversationTurn() { throw new Error('Attachment consumed by reminder'); }
@@ -26,9 +34,9 @@ const stubs = {
     export async function startConversationTurn(input) { state().turns.push(input); state().messages.push({ role: 'assistant', clientMessageId: input.clientMessageId, status: 'complete', content: 'I read the attachment.', orderIndex: 2 }); return { accepted: true }; }`,
   "conversations/title-service.ts": `export function fallbackConversationTitle(text) { return text.slice(0, 60); }`,
   "hermes/event-stream.ts": `export function startSessionEventPump() {}`,
-  "hermes/route-core.ts": `export function requireEnabled() {}`,
+  "hermes/route-core.ts": `export function requireEnabled() {} export class ApiError extends Error {}`,
   "hermes/runtime-store.ts": `export function getHermesUserSettings() { return { fallbackModel: 'fixture', reasoningEffort: 'low' }; }`,
-  "hermes/session-service.ts": `export async function resolveConversationRuntime() { return {}; }`,
+  "hermes/session-service.ts": `export async function resolveConversationRuntime() { return {row:{id:1}}; } export function authorizeRuntimeReference() { throw new Error('Unexpected steer'); }`,
   "schedules/instance.ts": `export function getScheduledChatJobStore() { throw new Error('Attachment must enter a turn'); }`,
   "review/delivery.ts": `${prefix}export async function handleInboundReview() { state().reviews++; return null; }`,
   "messaging-attachments/transcription.ts": `${prefix}export async function transcribeMessagingVoice(userId, channel, attachment) { state().speech.push({ userId, channel, attachment }); return 'What is two plus two?'; }`,
@@ -41,11 +49,16 @@ async function bundled(t, relative) {
   const root = fs.mkdtempSync(path.join(dashboard, ".tmp-messaging-route-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const outfile = path.join(root, "entry.mjs");
-  await build({ entryPoints: [path.join(dashboard, "src", relative)], outfile, bundle: true, platform: "node", format: "esm", packages: "external", logLevel: "silent", plugins: [{ name: "test-engines", setup(builder) {
+  const entry = path.join(dashboard, "src", relative);
+  const transport = relative === "lib/telegram/inbound.ts" ? "./gateway.ts" : "./bridge.ts";
+  const input = relative.endsWith("/inbound.ts")
+    ? { stdin: { contents: `export * from "./inbound.ts"; export { normalizeInbound } from "${transport}";`, resolveDir: path.dirname(entry) } }
+    : { entryPoints: [entry] };
+  await build({ ...input, outfile, bundle: true, platform: "node", format: "esm", packages: "external", logLevel: "silent", plugins: [{ name: "test-engines", setup(builder) {
     builder.onResolve({ filter: /./ }, (args) => {
       const normalized = (args.path.startsWith("@/") ? path.join(dashboard, "src", args.path.slice(2))
         : args.path.startsWith(".") ? path.resolve(args.resolveDir, args.path) : args.path).replaceAll("\\", "/");
-      const entry = Object.keys(stubs).find((key) => normalized.endsWith(`/${key}`));
+      const entry = Object.keys(stubs).find((key) => normalized.endsWith(`/${key}`) || (normalized + ".ts").endsWith(`/${key}`));
       return entry ? { path: entry, namespace: "test-engine" } : undefined;
     });
     builder.onLoad({ filter: /./, namespace: "test-engine" }, (args) => ({ contents: stubs[args.path], loader: "js" }));
@@ -61,7 +74,7 @@ function env(t, values) {
 function reset() { globalThis[stateKey] = { created: 0, messages: [], turns: [], reviews: 0, speech: [] }; }
 function store(channel, allowed = true) {
   return { settings: () => ({ ownerUserId: 7, allowedUsers: allowed ? ["123"] : [], allowedNumbers: allowed ? ["31612345678"] : ["999"], mode: "bot" }),
-    upsertChat: () => ({ conversation_id: null }), bindConversation() {} };
+    upsertChat() {}, getChat: () => ({ conversation_id: null, is_group: 0 }), bindConversation() {} };
 }
 
 test("real WhatsApp router passes images and transcribed voice into the saved-owner turn", async (t) => {
@@ -70,7 +83,7 @@ test("real WhatsApp router passes images and transcribed voice into the saved-ow
   env(t, { BREADBOARD_DATA_DIR: path.join(root, "data"), HERMES_IMAGE_CACHE_DIR: cache, HERMES_AUDIO_CACHE_DIR: cache, BREADBOARD_CHAT_AUDIO_DIR: path.join(root, "audio") });
   const imagePath = path.join(cache, "photo.png");
   fs.writeFileSync(imagePath, await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).png().toBuffer());
-  const { normalizeInbound } = await import("../src/lib/whatsapp/bridge.ts");
+  const { normalizeInbound } = module;
   const message = normalizeInbound({ messageId: "image-1", chatId: "31612345678@s.whatsapp.net", senderId: "31612345678@s.whatsapp.net", hasMedia: true, body: "/new", mediaType: "image", mime: "image/png", mediaUrls: [imagePath] });
   reset();
   const result = await module.routeWhatsAppMessage(message, { store: store("whatsapp") });
@@ -100,7 +113,7 @@ test("real WhatsApp router passes images and transcribed voice into the saved-ow
 test("real Telegram router keeps structured attachments and never treats media captions as scheduling", async (t) => {
   const { root, module } = await bundled(t, "lib/telegram/inbound.ts");
   env(t, { BREADBOARD_DATA_DIR: path.join(root, "data") });
-  const { normalizeInbound } = await import("../src/lib/telegram/gateway.ts");
+  const { normalizeInbound } = module;
   const message = normalizeInbound({ message: { message_id: 1, chat: { id: 123 }, from: { id: 123 }, caption: "remind me in 5 minutes", location: { latitude: 52.1, longitude: 4.3 } } });
   reset();
   const result = await module.routeTelegramMessage(message, { store: store("telegram") });

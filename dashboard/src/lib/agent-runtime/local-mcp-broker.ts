@@ -4,6 +4,7 @@ if (typeof window !== "undefined") {
 
 import type { RuntimeMcpStatus } from "./contracts.ts";
 import type { RuntimeMcpConfig } from "../hermes/mcp-connections.ts";
+import { readRuntimeResponseJson, RuntimeResponseFormatError } from "../runtime-response-json.ts";
 import {
   SupervisorResourceExhaustedError,
   acquireServiceLease,
@@ -84,21 +85,14 @@ function endpoint(env: NodeJS.ProcessEnv): Endpoint {
 }
 
 async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)) {
-    throw new LocalMcpBrokerError("invalid_response");
+  let value: unknown;
+  try { value = await readRuntimeResponseJson(response, MAX_RESPONSE_BYTES, "Local MCP broker"); }
+  catch (error) {
+    if (error instanceof RuntimeResponseFormatError) throw new LocalMcpBrokerError("invalid_response");
+    throw error;
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength < 1 || bytes.byteLength > MAX_RESPONSE_BYTES) {
-    throw new LocalMcpBrokerError("invalid_response");
-  }
-  try {
-    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-    return parsed as Record<string, unknown>;
-  } catch {
-    throw new LocalMcpBrokerError("invalid_response");
-  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new LocalMcpBrokerError("invalid_response");
+  return value as Record<string, unknown>;
 }
 
 async function request(
@@ -138,7 +132,7 @@ async function request(
     return envelope.result;
   } catch (error) {
     if (error instanceof LocalMcpBrokerError) throw error;
-    if (error instanceof Error && error.name === "AbortError") {
+    if (controller.signal.aborted) {
       throw new LocalMcpBrokerError(signal?.aborted ? "cancelled" : "timeout");
     }
     throw new LocalMcpBrokerError("unavailable");
@@ -156,10 +150,12 @@ async function leasedRequest(
   signal: AbortSignal | undefined,
   env: NodeJS.ProcessEnv,
 ): Promise<unknown> {
+  if (signal?.aborted) throw new LocalMcpBrokerError("cancelled");
   let lease;
   try {
     lease = await acquireServiceLease("local-mcp-broker", reason, env);
   } catch (error) {
+    if (signal?.aborted) throw new LocalMcpBrokerError("cancelled");
     if (error instanceof SupervisorResourceExhaustedError) {
       throw new LocalMcpBrokerError(
         "BREADBOARD_RESOURCE_EXHAUSTED",

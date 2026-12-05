@@ -513,6 +513,192 @@ class _DraftWatch:
                 self.matched = True
 
 
+class _CliProcess:
+    """One running CLI.
+
+    Usually it lives for a single model call. In a live session (see
+    ``_LiveSession``) the same process is paused after a reply that calls
+    Breadboard functions and picked up again with their results, so it spans
+    every tool step of one Hermes turn. Each step resets what is collected
+    about the step (kept frames, usage, the reply watch, the text callback).
+    """
+
+    def __init__(
+        self,
+        command: List[str],
+        *,
+        input: str,
+        cwd: str,
+        env: Dict[str, str],
+        native_functions: "frozenset[str]" = frozenset(),
+        accept_draft: bool = False,
+        on_text: Any = None,
+        hand_over: bool = False,
+    ) -> None:
+        self.native_functions = native_functions
+        self.accept_draft = accept_draft
+        self.hand_over = hand_over
+        self.lock = threading.Lock()
+        self.kept: List[str] = []
+        self.errors: List[str] = []
+        self.requests_usage: List[Dict[str, Any]] = []
+        self.draft = _DraftWatch()
+        self.last_output = time.monotonic()
+        self.native_call = threading.Event()
+        # Signals when the model has finished a reply that calls Breadboard
+        # functions through the MCP tools: Hermes runs those.
+        self.reply = _ReplyWatch()
+        self.on_text = on_text
+        self.process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=cwd,
+            env=env,
+        )
+        self._input = input
+        self.workers = [
+            threading.Thread(target=target, daemon=True, name=f"claude-code-{target.__name__}")
+            for target in (self._feed, self._pump_stdout, self._pump_stderr)
+        ]
+        for worker in self.workers:
+            worker.start()
+
+    def _feed(self) -> None:
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.write(self._input)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                self.process.stdin.close()  # type: ignore[union-attr]
+            except (OSError, ValueError):
+                pass
+
+    def _pump_stdout(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            with self.lock:
+                self._note_line(line)
+
+    def _note_line(self, line: str) -> None:
+        self.last_output = time.monotonic()
+        if "stream_event" in line[:64]:
+            try:
+                frame = json.loads(line)
+                if frame.get("type") == "stream_event":
+                    event = frame.get("event")
+                    _note_request_usage(self.requests_usage, event)
+                    if self.hand_over:
+                        self.reply.note_event(event)
+                    if self.on_text is not None:
+                        piece = _text_delta(event)
+                        if piece:
+                            self.on_text(piece)
+                    if self.accept_draft:
+                        self.draft.note_event(event)
+                    return
+            except (ValueError, AttributeError):
+                pass
+        self.kept.append(line)
+        if self.accept_draft and '"assistant"' in line[:64]:
+            try:
+                self.draft.note_assistant(json.loads(line))
+            except (ValueError, AttributeError):
+                pass
+        if self.native_functions and _NO_SUCH_TOOL in line:
+            refused = _refused_native_tools(line)
+            if refused and refused <= self.native_functions:
+                self.native_call.set()
+
+    def _pump_stderr(self) -> None:
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            self.last_output = time.monotonic()
+            self.errors.append(line)
+
+    def alive(self) -> bool:
+        return self.process.poll() is None
+
+    def kill(self) -> None:
+        _kill_tree(self.process)
+
+    def next_step(self, on_text: Any = None) -> None:
+        """Forget the step just handed over; the next one starts clean."""
+        with self.lock:
+            self.kept = []
+            self.errors = []
+            self.requests_usage = []
+            self.reply = _ReplyWatch()
+            self.on_text = on_text
+            self.last_output = time.monotonic()
+
+    def wait(
+        self,
+        *,
+        ceiling: float,
+        idle_limit: float = _IDLE_TIMEOUT_SECONDS,
+        cancel: "threading.Event | None" = None,
+        park: bool = False,
+    ) -> SimpleNamespace:
+        """Run until the step ends; with ``park`` a reply that calls functions leaves the CLI running."""
+        started = time.monotonic()
+        try:
+            while True:
+                try:
+                    returncode = self.process.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                now = time.monotonic()
+                if park and self.reply.handed_over.is_set():
+                    return self._outcome(None, parked=True)
+                if self.native_call.is_set() or self.draft.matched or self.reply.handed_over.is_set():
+                    _kill_tree(self.process)
+                    returncode = 0
+                    break
+                if cancel is not None and cancel.is_set():
+                    raise _CliStopped("cancelled", now - started)
+                if now - self.last_output >= idle_limit:
+                    raise _CliStopped("idle", idle_limit)
+                if now - started >= ceiling:
+                    raise _CliStopped("ceiling", ceiling)
+        except BaseException:
+            _kill_tree(self.process)
+            raise
+        finally:
+            if self.process.poll() is not None:
+                for worker in self.workers:
+                    worker.join(timeout=5)
+        return self._outcome(returncode)
+
+    def _outcome(self, returncode: Any, parked: bool = False) -> SimpleNamespace:
+        with self.lock:
+            drafted = self.draft.text.strip() if self.draft.matched else None
+            requests_usage = list(self.requests_usage)
+            if drafted and requests_usage:
+                # Stopped before the request's own final count arrived, so the text
+                # that was generated is counted at about four characters a token.
+                written = len(self.draft.text) // 4
+                requests_usage[-1]["output_tokens"] = max(
+                    int(requests_usage[-1].get("output_tokens") or 0), written
+                )
+            return SimpleNamespace(
+                returncode=0 if parked else returncode,
+                stdout="".join(self.kept),
+                stderr="".join(self.errors),
+                requests=requests_usage,
+                drafted=drafted,
+                reply=self.reply if self.reply.handed_over.is_set() else None,
+                live=self if parked else None,
+            )
+
+
 def _launch(
     command: List[str],
     *,
@@ -526,6 +712,7 @@ def _launch(
     accept_draft: bool = False,
     on_text: Any = None,
     hand_over: bool = False,
+    park: bool = False,
 ) -> SimpleNamespace:
     """Run the CLI, stopping it only when it goes silent, hits the ceiling, or is cancelled.
 
@@ -536,128 +723,352 @@ def _launch(
     the first request already says everything, so the CLI is stopped there and
     ``_parse_cli_result`` reads the call from the frames it kept.
 
+    With ``park`` a reply that calls Breadboard functions does not stop the
+    CLI: the result's ``live`` is the still-running process, waiting in the
+    tool server for the results (see ``_LiveSession``).
+
     The CLI runs with ``--include-partial-messages``, so every thinking and text
     delta is a stdout line: output is the liveness signal. Delta lines are not
     kept — only the frames the result parser reads.
     """
-    process = subprocess.Popen(
+    process = _CliProcess(
         command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        input=input,
         cwd=cwd,
         env=env,
+        native_functions=native_functions,
+        accept_draft=accept_draft,
+        on_text=on_text,
+        hand_over=hand_over,
     )
-    kept: List[str] = []
-    errors: List[str] = []
-    requests_usage: List[Dict[str, Any]] = []
-    draft = _DraftWatch()
-    last_output = [time.monotonic()]
-    native_call = threading.Event()
-    # Signals when the model has finished a reply that calls Breadboard
-    # functions through the MCP tools: Hermes runs those, so the CLI is done.
-    reply = _ReplyWatch()
+    return process.wait(ceiling=ceiling, idle_limit=idle_limit, cancel=cancel, park=park)
 
-    def feed() -> None:
-        try:
-            assert process.stdin is not None
-            process.stdin.write(input)
-        except (OSError, ValueError):
-            pass
-        finally:
-            try:
-                process.stdin.close()  # type: ignore[union-attr]
-            except (OSError, ValueError):
-                pass
 
-    def pump_stdout() -> None:
-        assert process.stdout is not None
-        for line in process.stdout:
-            last_output[0] = time.monotonic()
-            if "stream_event" in line[:64]:
-                try:
-                    frame = json.loads(line)
-                    if frame.get("type") == "stream_event":
-                        event = frame.get("event")
-                        _note_request_usage(requests_usage, event)
-                        if hand_over:
-                            reply.note_event(event)
-                        if on_text is not None:
-                            piece = _text_delta(event)
-                            if piece:
-                                on_text(piece)
-                        if accept_draft:
-                            draft.note_event(event)
-                        continue
-                except (ValueError, AttributeError):
-                    pass
-            kept.append(line)
-            if accept_draft and '"assistant"' in line[:64]:
-                try:
-                    draft.note_assistant(json.loads(line))
-                except (ValueError, AttributeError):
-                    pass
-            if native_functions and _NO_SUCH_TOOL in line:
-                refused = _refused_native_tools(line)
-                if refused and refused <= native_functions:
-                    native_call.set()
+# Live sessions: Hermes runs the tool loop and asks for one model step at a
+# time. Each step used to be a fresh CLI that read the whole conversation as
+# text: the model's thinking from the earlier steps of the turn was gone, so at
+# high effort it worked the problem out again on every step (seen 2026-12-05:
+# a highlight question took 206 s, 260 s and 412 s+ for three steps, ~25k
+# thinking tokens each, while the tools in between took ~6 s). Now the CLI that
+# called the functions is kept paused in the tool server; when Hermes comes
+# back with their results, they are handed to that same CLI, which continues
+# the turn exactly as Claude Code does on its own: interleaved thinking, the
+# prompt cache, no new process. Anything that does not line up — another
+# model, other functions, a message besides the results, a CLI that has gone —
+# falls back to a fresh call, as before.
+_DEFAULT_LIVE_TTL_SECONDS = 1200
+_MAX_LIVE_SESSIONS = 8
+# One tool step is one CLI turn; a live session spans the whole Hermes turn.
+_LIVE_MAX_TURNS = 200
+_LIVE_MARKER = "live.json"
 
-    def pump_stderr() -> None:
-        assert process.stderr is not None
-        for line in process.stderr:
-            last_output[0] = time.monotonic()
-            errors.append(line)
 
-    workers = [
-        threading.Thread(target=target, daemon=True, name=f"claude-code-{target.__name__}")
-        for target in (feed, pump_stdout, pump_stderr)
+def _live_sessions_enabled() -> bool:
+    """CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS=0 starts a fresh CLI on every step again."""
+    return os.environ.get("CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS", "").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _live_ttl_seconds() -> int:
+    """How long a paused CLI waits for Hermes to come back with results."""
+    return _clamped_env_seconds("CHATMOCK_CLAUDE_CODE_LIVE_TTL_SECONDS", _DEFAULT_LIVE_TTL_SECONDS, 60, 7200)
+
+
+def live_call_key(name: Any, arguments: Any) -> str:
+    """Must agree with ``claude_tools_mcp.call_key``."""
+    return json.dumps(
+        {"name": name, "arguments": arguments if isinstance(arguments, dict) else {}},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+
+def _tools_key(model: str, offered: List[Dict[str, Any]]) -> str:
+    digest = hashlib.sha256(model.encode("utf-8"))
+    digest.update(json.dumps(offered, sort_keys=True, ensure_ascii=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+class _CallDirectory:
+    """The CLI's working directory for one call, or for a live session once detached."""
+
+    def __init__(self) -> None:
+        self.path = tempfile.mkdtemp(prefix="breadboard-claude-")
+        self.lease = SessionLease(self.path)
+        self.detached = False
+
+    def __enter__(self) -> "_CallDirectory":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        if not self.detached:
+            self.close()
+
+    def close(self) -> None:
+        self.lease.close()
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+class _LiveSession:
+    """A CLI paused in the tool server until Hermes returns the results of its calls."""
+
+    def __init__(
+        self,
+        process: "_CliProcess",
+        directory: "_CallDirectory",
+        tools_key: str,
+        native_functions: "frozenset[str]",
+        account: str = "default",
+    ) -> None:
+        self.process = process
+        # The Claude account the paused CLI is signed in as; it cannot change mid-session.
+        self.account = account
+        self.directory = directory
+        directory.detached = True
+        self.tools_key = tools_key
+        self.native_functions = native_functions
+        self.calls: Dict[str, Dict[str, Any]] = {}
+        self.step = 1
+        self.expires = 0.0
+
+    def close(self) -> None:
+        self.process.kill()
+        self.directory.close()
+
+    def hand_results(self, results: List[Dict[str, Any]]) -> None:
+        path = Path(self.directory.path) / f"results-{self.step}.json"
+        staging = path.with_suffix(".tmp")
+        staging.write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
+        os.replace(staging, path)
+        self.step += 1
+
+
+_live_sessions: Dict["frozenset[str]", _LiveSession] = {}
+_live_lock = threading.Lock()
+
+
+def _park(session: _LiveSession, calls: List[Dict[str, Any]]) -> None:
+    """Give each call an id and keep the session until Hermes answers them."""
+    session.calls = {}
+    for call in calls:
+        call["id"] = f"call_{uuid.uuid4().hex}"
+        session.calls[call["id"]] = {"name": call.get("name"), "arguments": call.get("arguments")}
+    session.expires = time.monotonic() + _live_ttl_seconds()
+    closing: List[_LiveSession] = []
+    with _live_lock:
+        now = time.monotonic()
+        for key, other in list(_live_sessions.items()):
+            if other.expires <= now or not other.process.alive():
+                closing.append(_live_sessions.pop(key))
+        while len(_live_sessions) >= _MAX_LIVE_SESSIONS:
+            oldest = min(_live_sessions, key=lambda key: _live_sessions[key].expires)
+            closing.append(_live_sessions.pop(oldest))
+        _live_sessions[frozenset(session.calls)] = session
+    for other in closing:
+        other.close()
+    timer = threading.Timer(_live_ttl_seconds() + 5, _expire_live)
+    timer.daemon = True
+    timer.start()
+
+
+def _expire_live() -> None:
+    closing: List[_LiveSession] = []
+    with _live_lock:
+        now = time.monotonic()
+        for key, session in list(_live_sessions.items()):
+            if session.expires <= now:
+                closing.append(_live_sessions.pop(key))
+    for session in closing:
+        session.close()
+
+
+def _tool_result_text(content: Any) -> str | None:
+    """A tool message's content as text, or None when it carries more than text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if (
+                isinstance(part, dict)
+                and part.get("type") in {"text", "input_text", "output_text"}
+                and isinstance(part.get("text"), str)
+            ):
+                parts.append(part["text"])
+            else:
+                return None
+        return "\n".join(parts)
+    return None
+
+
+def _claim_live(messages: List[Any], tools_key: str) -> tuple[_LiveSession, List[Dict[str, Any]]] | None:
+    """The paused CLI this request continues, with the results to hand it.
+
+    The request must end with the assistant message whose tool calls that CLI
+    made, followed by exactly one tool message for each of them. A session
+    that is found but cannot continue is closed here.
+    """
+    index = len(messages) - 1
+    while index >= 0:
+        message = messages[index]
+        if isinstance(message, dict) and message.get("role") == "assistant" and message.get("tool_calls"):
+            break
+        index -= 1
+    if index < 0:
+        return None
+    calls = messages[index].get("tool_calls")
+    ids = [call.get("id") for call in calls if isinstance(call, dict)] if isinstance(calls, list) else []
+    if not ids or not all(isinstance(value, str) for value in ids):
+        return None
+    with _live_lock:
+        session = _live_sessions.pop(frozenset(ids), None)
+    if session is None:
+        return None
+    texts: Dict[str, str] = {}
+    usable = session.tools_key == tools_key and session.process.alive() and len(ids) == len(session.calls)
+    for message in messages[index + 1:]:
+        if not usable:
+            break
+        if not isinstance(message, dict) or message.get("role") != "tool":
+            usable = False
+            break
+        call_id = message.get("tool_call_id")
+        text = _tool_result_text(message.get("content"))
+        if call_id not in session.calls or call_id in texts or text is None:
+            usable = False
+            break
+        texts[call_id] = text
+    if not usable or set(texts) != set(session.calls):
+        session.close()
+        return None
+    results = [
+        {
+            "key": live_call_key(session.calls[call_id]["name"], session.calls[call_id]["arguments"]),
+            "name": session.calls[call_id]["name"],
+            "content": texts[call_id],
+        }
+        for call_id in ids
     ]
-    for worker in workers:
-        worker.start()
-    started = time.monotonic()
-    try:
-        while True:
-            try:
-                returncode = process.wait(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            now = time.monotonic()
-            if native_call.is_set() or draft.matched or reply.handed_over.is_set():
-                _kill_tree(process)
-                returncode = 0
-                break
-            if cancel is not None and cancel.is_set():
-                raise _CliStopped("cancelled", now - started)
-            if now - last_output[0] >= idle_limit:
-                raise _CliStopped("idle", idle_limit)
-            if now - started >= ceiling:
-                raise _CliStopped("ceiling", ceiling)
-    except BaseException:
-        _kill_tree(process)
-        raise
-    finally:
-        for worker in workers:
-            worker.join(timeout=5)
-    drafted = draft.text.strip() if draft.matched else None
-    if drafted and requests_usage:
-        # Stopped before the request's own final count arrived, so the text
-        # that was generated is counted at about four characters a token.
-        written = len(draft.text) // 4
-        requests_usage[-1]["output_tokens"] = max(
-            int(requests_usage[-1].get("output_tokens") or 0), written
-        )
-    return SimpleNamespace(
-        returncode=returncode,
-        stdout="".join(kept),
-        stderr="".join(errors),
-        requests=requests_usage,
-        drafted=drafted,
-        reply=reply if reply.handed_over.is_set() else None,
+    return session, results
+
+
+def _parkable(completed: Any, body: Dict[str, Any], native_functions: "frozenset[str]") -> bool:
+    """Every Breadboard call in the reply made it into the body, so each one will get a result."""
+    reply = getattr(completed, "reply", None)
+    if reply is None:
+        return False
+    named = [call["name"] for call in reply._calls if call["name"].startswith(_MCP_PREFIX)]
+    handed = body.get("structured_output", {}).get("tool_calls") or []
+    return (
+        bool(handed)
+        and len(named) == len(handed)
+        and all(name[len(_MCP_PREFIX):] in native_functions for name in named)
     )
+
+
+def _body_from(
+    completed: Any,
+    native_functions: "frozenset[str]",
+    native: bool,
+) -> Dict[str, Any]:
+    drafted = getattr(completed, "drafted", None)
+    if drafted:
+        body: Dict[str, Any] = {
+            "type": "result",
+            "is_error": False,
+            "structured_output": {"content": drafted, "tool_calls": []},
+            "usage": {},
+        }
+    else:
+        handed = getattr(completed, "reply", None)
+        body = handed.body(native_functions) if handed is not None else None
+        if body is None:
+            body = _parse_cli_result(
+                completed.stdout, completed.stderr, completed.returncode, native_functions,
+                native=native,
+            )
+    requests_usage = getattr(completed, "requests", None)
+    if requests_usage:
+        body["request_usage"] = requests_usage
+    return body
+
+
+def _stopped_error(exc: "_CliStopped", budget: int, budget_variable: str) -> ProviderError:
+    if exc.kind == "cancelled":
+        return ProviderError("The request was cancelled before Claude Code finished.")
+    if exc.kind == "idle":
+        return ProviderError(
+            f"Claude Code stopped producing output for {exc.seconds} seconds and "
+            "was stopped. Try again; if it keeps happening, check that Claude "
+            "Code can reach Anthropic from this machine."
+        )
+    return ProviderError(
+        f"Claude Code was still working after {budget} seconds and had to be "
+        "stopped. Ask for a smaller piece of work, or allow more time with "
+        f"{budget_variable}."
+    )
+
+
+def _settle(
+    completed: Any,
+    session: _LiveSession | None,
+    native_functions: "frozenset[str]",
+    native: bool,
+) -> Dict[str, Any]:
+    """The step's body; a CLI left paused on function calls is kept for the next step."""
+    live = getattr(completed, "live", None)
+    try:
+        body = _body_from(completed, native_functions, native)
+    except BaseException:
+        if session is not None:
+            session.close()
+        elif live is not None:
+            live.kill()
+        raise
+    if live is not None and session is not None and _parkable(completed, body, native_functions):
+        _park(session, body["structured_output"]["tool_calls"])
+    elif session is not None:
+        session.close()
+    elif live is not None:
+        live.kill()
+    return body
+
+
+def _continue_live(
+    session: _LiveSession,
+    results: List[Dict[str, Any]],
+    *,
+    ceiling: int | None,
+    cancel: "threading.Event | None",
+    on_text: Any,
+) -> Dict[str, Any]:
+    streaming = ceiling is not None
+    budget = ceiling if streaming else _request_timeout_seconds()
+    budget_variable = (
+        "CHATMOCK_CLAUDE_CODE_STREAM_TIMEOUT_SECONDS" if streaming else "CHATMOCK_CLAUDE_CODE_TIMEOUT_SECONDS"
+    )
+    session.process.next_step(on_text)
+    try:
+        session.hand_results(results)
+        completed = session.process.wait(ceiling=budget, cancel=cancel, park=True)
+    except _CliStopped as exc:
+        session.close()
+        raise _stopped_error(exc, budget, budget_variable) from exc
+    except BaseException:
+        session.close()
+        raise
+    try:
+        return _settle(completed, session, session.native_functions, native=True)
+    except ProviderError as exc:
+        if exc.status_code == 429:
+            # The account reached its limit partway through the turn. Record it
+            # so the fresh call the caller makes next starts on another account.
+            claude_profiles.mark_limited(claude_profiles.root(), session.account, getattr(exc, "reset_at", None))
+        raise
 
 
 def is_claude_model(model: object) -> bool:
@@ -1169,7 +1580,9 @@ def _run_cli(
     if not isinstance(messages, list):
         messages = []
 
-    with tempfile.TemporaryDirectory(prefix="breadboard-claude-") as temp_dir, SessionLease(temp_dir):
+    original_messages = messages
+    with _CallDirectory() as call_directory:
+        temp_dir = call_directory.path
         image_dir = _image_dir()
         messages, image_count = _extract_image_files(messages, image_dir)
         conversation_system, turns = _split_conversation(messages)
@@ -1184,6 +1597,19 @@ def _run_cli(
             and _can_serve_natively(sorted(native_functions))
         )
         offered = [tool for tool in tools if tool["name"] in native_functions] if native else []
+        live = bool(offered) and _live_sessions_enabled()
+        tools_key = _tools_key(model, offered)
+        if live:
+            claimed = _claim_live(original_messages, tools_key)
+            if claimed is not None:
+                try:
+                    return _continue_live(*claimed, ceiling=ceiling, cancel=cancel, on_text=on_text)
+                except ProviderError as exc:
+                    if exc.status_code != 429:
+                        raise
+                    # Limited mid-turn: answer this step with a fresh call on
+                    # the next account (it reads the whole conversation, as
+                    # every step did before live sessions) instead of failing it.
         prompt_path = Path(temp_dir) / "system-prompt.txt"
         prompt_path.write_text(
             _native_system_prompt(bool(offered), image_count, conversation_system)
@@ -1195,6 +1621,12 @@ def _run_cli(
         if offered:
             tools_path = Path(temp_dir) / "functions.json"
             tools_path.write_text(json.dumps(offered, ensure_ascii=False), encoding="utf-8")
+            if live:
+                # Tells the tool server to hold calls for the results instead
+                # of answering them (see ``claude_tools_mcp.LiveResults``).
+                (Path(temp_dir) / _LIVE_MARKER).write_text(
+                    json.dumps({"hold_seconds": _live_ttl_seconds()}), encoding="utf-8"
+                )
             config_path = Path(temp_dir) / "mcp.json"
             config_path.write_text(
                 json.dumps({"mcpServers": {_MCP_SERVER: {
@@ -1234,7 +1666,7 @@ def _run_cli(
             # it room to validate/retry without enabling an autonomous tool
             # loop; each attached image costs one more Read round-trip.
             "--max-turns",
-            "8" if image_count else "5",
+            str(_LIVE_MAX_TURNS) if live else "8" if image_count else "5",
             # Read is the one tool the CLI may use, and only when images were
             # extracted above: it is how the model gets pixels instead of
             # base64 prompt text. cwd is the throwaway temp_dir.
@@ -1265,6 +1697,10 @@ def _run_cli(
         # The CLI would otherwise hide a large tool list behind its own tool
         # search, and the model would have to look each function up first.
         env["ENABLE_TOOL_SEARCH"] = "false"
+        if live:
+            # A paused call is answered when Hermes returns, which can take
+            # as long as the session is kept; the CLI must not give up first.
+            env["MCP_TOOL_TIMEOUT"] = str((_live_ttl_seconds() + 60) * 1000)
         if pxpipe.is_efficient_model(model):
             # The whole of the efficient route: the CLI sends its request to a
             # loopback proxy that images the bulky parts before forwarding them
@@ -1308,48 +1744,25 @@ def _run_cli(
                     accept_draft=not native and not _required and _accept_draft_enabled(),
                     on_text=on_text,
                     hand_over=bool(offered),
+                    park=live,
                 )
-                drafted = getattr(completed, "drafted", None)
-                if drafted:
-                    body = {
-                        "type": "result",
-                        "is_error": False,
-                        "structured_output": {"content": drafted, "tool_calls": []},
-                        "usage": {},
-                    }
-                else:
-                    handed = getattr(completed, "reply", None)
-                    body = handed.body(native_functions) if handed is not None else None
-                    if body is None:
-                        body = _parse_cli_result(
-                            completed.stdout, completed.stderr, completed.returncode, native_functions,
-                            native=native,
-                        )
-                requests_usage = getattr(completed, "requests", None)
-                if requests_usage:
-                    body["request_usage"] = requests_usage
-                return body
+                paused = getattr(completed, "live", None)
+                session = (
+                    _LiveSession(paused, call_directory, tools_key, native_functions, account)
+                    if paused is not None
+                    else None
+                )
+                return _settle(completed, session, native_functions, native)
             except ProviderError as exc:
                 if exc.status_code != 429:
                     raise
                 claude_profiles.mark_limited(directory, account, getattr(exc, "reset_at", None))
                 last_limit = exc
             except _CliStopped as exc:
-                if exc.kind == "cancelled":
-                    raise ProviderError("The request was cancelled before Claude Code finished.") from exc
-                if exc.kind == "idle":
-                    raise ProviderError(
-                        f"Claude Code stopped producing output for {exc.seconds} seconds and "
-                        "was stopped. Try again; if it keeps happening, check that Claude "
-                        "Code can reach Anthropic from this machine."
-                    ) from exc
-                message = (
-                    f"Claude Code was still working after {budget} seconds and had to be "
-                    "stopped. Ask for a smaller piece of work, or allow more time with "
-                    f"{budget_variable}."
-                )
-                _remember_ceiling_stop(request_key, message)
-                raise ProviderError(message) from exc
+                error = _stopped_error(exc, budget, budget_variable)
+                if exc.kind == "ceiling":
+                    _remember_ceiling_stop(request_key, str(error))
+                raise error from exc
             except OSError as exc:
                 raise ProviderError(f"Claude Code could not be started: {exc}") from exc
         if last_limit:
@@ -1427,9 +1840,11 @@ def _completion(body: Dict[str, Any], public_model: str) -> Dict[str, Any]:
             arguments = raw.get("arguments")
             if not isinstance(name, str) or not isinstance(arguments, dict):
                 continue
+            call_id = raw.get("id")
             tool_calls.append(
                 {
-                    "id": f"call_{uuid.uuid4().hex}",
+                    # A paused live session is found again by these ids.
+                    "id": call_id if isinstance(call_id, str) and call_id else f"call_{uuid.uuid4().hex}",
                     "type": "function",
                     "function": {
                         "name": name,

@@ -181,8 +181,21 @@ test("a failed retry costs one crash and re-escalates at once", () => {
     "alternate");
 });
 
-test("a recorded crash is persisted and read back with its backend", () => {
+test("a recorded crash is persisted and read back with its backend", (t) => {
   const dir = tempUserData();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  if (process.platform === "win32") {
+    const native = require("node:fs") as typeof fs;
+    const rename = native.renameSync;
+    let locked = true;
+    t.mock.method(native, "renameSync", (from: string, to: string) => {
+      if (locked && to === path.join(dir, "gpu-state.json")) {
+        locked = false;
+        throw Object.assign(new Error("GPU history is being read"), { code: "EBUSY" });
+      }
+      return rename(from, to);
+    });
+  }
 
   writeGpuState(dir, withGpuCrash(readGpuState(dir), NOW));
   writeGpuState(dir, withGpuCrash(readGpuState(dir), NOW + 1_000));

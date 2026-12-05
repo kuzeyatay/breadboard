@@ -17,7 +17,7 @@ const MAX_CONTAINER_PROBE_ATTEMPTS = 8;
 const POSTIZ_ACTION_TIMEOUT_MS = 180_000;
 const POSTIZ_READY_POLL_TIMEOUT_MS = 10 * 60_000;
 const MAX_EXTERNAL_OUTPUT_BYTES = 64 * 1024;
-const BURN_OBSERVED_SERVICE_IDS = ["chatmock", "dashboard", "gbrain", "quartz"] as const;
+const BURN_OBSERVED_SERVICE_IDS = ["chatmock", "dashboard", "humanizer", "quartz"] as const;
 const SERVICE_EVIDENCE_AUTHORITY = "runtime-v2-services-receipt";
 const SERVICE_EVIDENCE_MAX_AGE_MS = 6 * 60 * 60_000;
 const SERVICE_EVIDENCE_BINDING_LAUNCH_WINDOW_MS = 2 * 60 * 60_000;
@@ -163,7 +163,7 @@ interface ServiceEvidenceBinding {
   readonly validatedAt: string;
   readonly maximumAgeMs: number;
   readonly serviceCount: number;
-  readonly gbrainIncluded: true;
+  readonly mandatoryServiceIds: readonly string[];
   readonly executable: ServiceEvidenceArtifactIdentity;
   readonly sourceIdentity: ServiceEvidenceSourceIdentity;
 }
@@ -527,8 +527,8 @@ function requiredServiceEvidenceBinding(): ServiceEvidenceBinding {
     typeof value["finishedAt"] !== "string" ||
     typeof value["validatedAt"] !== "string" ||
     value["maximumAgeMs"] !== SERVICE_EVIDENCE_MAX_AGE_MS ||
-    value["serviceCount"] !== 32 ||
-    value["gbrainIncluded"] !== true ||
+    !Array.isArray(value["mandatoryServiceIds"]) ||
+    value["serviceCount"] !== value["mandatoryServiceIds"].length ||
     !serviceEvidenceArtifactIdentity(value["executable"]) ||
     !serviceEvidenceSourceIdentity(value["sourceIdentity"])
   ) {
@@ -818,7 +818,7 @@ export class RuntimeV2BurnInRecorder {
   private peakMonitoredCommitTotalMb = 0;
   private initialSample: WindowsSample | null = null;
   private stackEvidence: Record<string, unknown> | null = null;
-  private gbrainBackend: "gbrain" | null = null;
+  private humanizerBackend: "humanizer" | null = null;
   private admissionDenial: Record<string, unknown> | null = null;
   private cancellation: Record<string, unknown> | null = null;
   private restart: Record<string, unknown> | null = null;
@@ -849,8 +849,8 @@ export class RuntimeV2BurnInRecorder {
         throw new Error(`Burn-in observed service ${serviceId} is not mandatory.`);
       }
     }
-    if (!this.mandatoryServiceIds.includes("gbrain")) {
-      throw new Error("Runtime V2 mandatory service manifest omits GBrain.");
+    if (!this.mandatoryServiceIds.includes("humanizer")) {
+      throw new Error("Runtime V2 mandatory service manifest omits Humanizer.");
     }
     this.assertServiceEvidenceBindingFiles(true);
     this.sampler = new WindowsSampler(
@@ -953,7 +953,7 @@ export class RuntimeV2BurnInRecorder {
       services.length !== this.mandatoryServiceIds.length ||
       new Set(serviceIds).size !== this.mandatoryServiceIds.length ||
       this.mandatoryServiceIds.some((serviceId) => !serviceIds.includes(serviceId)) ||
-      !serviceIds.includes("gbrain") ||
+      JSON.stringify(binding.mandatoryServiceIds) !== JSON.stringify(this.mandatoryServiceIds) ||
       services.some((service) => {
         const gates = Array.isArray(service["gates"])
           ? service["gates"].filter(recordValue)
@@ -965,7 +965,7 @@ export class RuntimeV2BurnInRecorder {
         );
       })
     ) {
-      throw new Error("Runtime V2 burn-in packaged service receipt lost all-32-service/GBrain PASS coverage.");
+      throw new Error("Runtime V2 burn-in packaged service receipt lost mandatory service PASS coverage.");
     }
     if (requireFreshness) {
       const finishedAt = Date.parse(binding.finishedAt);
@@ -1804,11 +1804,11 @@ export class RuntimeV2BurnInRecorder {
       collecting = false;
       await collection;
     }
-    if (serviceId === "gbrain") {
-      if (acquisition!.backend !== "gbrain") {
-        throw new Error("GBrain acquisition did not prove the real GBrain backend.");
+    if (serviceId === "humanizer") {
+      if (acquisition!.backend !== "humanizer") {
+        throw new Error("Humanizer acquisition did not prove the real Humanizer backend.");
       }
-      this.gbrainBackend = "gbrain";
+      this.humanizerBackend = "humanizer";
     }
     const ready = this.store.service(serviceId);
     if (ready.lifecycle_state !== "ready" || !ready.idle_ttl_ms || !ready.idle_due_at) {
@@ -2386,7 +2386,7 @@ export class RuntimeV2BurnInRecorder {
     if (missingObservedServiceIds.length !== 0) {
       throw new Error(`Burn-in did not observe required scenario services: ${missingObservedServiceIds.join(", ")}.`);
     }
-    if (this.gbrainBackend !== "gbrain") throw new Error("Burn-in lacks real GBrain backend evidence.");
+    if (this.humanizerBackend !== "humanizer") throw new Error("Burn-in lacks real Humanizer backend evidence.");
     return {
       classification: "PASS",
       mandatoryServiceIds: [...this.mandatoryServiceIds],
@@ -2395,7 +2395,7 @@ export class RuntimeV2BurnInRecorder {
       manifestWideEvidenceAuthority: "runtime-v2-services-receipt",
       services,
       missingObservedServiceIds,
-      gbrainBackend: this.gbrainBackend,
+      humanizerBackend: this.humanizerBackend,
     };
   }
 
@@ -2510,7 +2510,7 @@ export class RuntimeV2BurnInRecorder {
         defaultSettleWindowMs: DEFAULT_SETTLE_WINDOW_MS,
         measurementCadenceMs: this.sampleIntervalMs,
         settleWindowMs: this.settleWindowMs,
-        serviceIdleTtlMs: this.serviceManifestIdleTtl("gbrain"),
+        serviceIdleTtlMs: this.serviceManifestIdleTtl("humanizer"),
       },
       stackEvidence: this.stackEvidence,
       serviceCoverage,

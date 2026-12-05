@@ -39,6 +39,7 @@ export async function PATCH(request: Request) {
       allowedUsers: body.allowedUsers,
       autostart: body.autostart,
       attentionAlerts: body.attentionAlerts,
+      fullAuthority: body.fullAuthority,
     });
     return NextResponse.json({ status: await currentStatus(userId) });
   } catch (error) {

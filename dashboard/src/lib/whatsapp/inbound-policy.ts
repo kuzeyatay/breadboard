@@ -15,10 +15,10 @@ export const MAX_REPLY_CHARS = 4_000;
 export const HELP_TEXT = [
   "You are talking to Breadboard.",
   "",
-  "Messages from this thread share one daily chat in the Breadboard app.",
+  "Your linked private chat continues in Bread under Primary in the Breadboard app.",
   "Send photos, voice messages, videos, stickers, files, contacts, locations or polls with an optional caption.",
   "",
-  "*/new* — start a fresh chat",
+  "*/new* — start a fresh subject",
   "*/help* — show this",
 ].join("\n");
 

@@ -81,6 +81,8 @@ export interface DesktopTabsState {
   groups?: DesktopTabGroup[];
   savedGroups?: Array<DesktopTabGroup & { tabCount: number }>;
   windowFocused?: boolean;
+  /** Focused and someone is actually there (recent input, or pointer on this window's screen). */
+  windowAttended?: boolean;
   /** The Profile switch. Off, the strip is empty and every shortcut is inert. */
   enabled: boolean;
   activeId: number | null;
@@ -735,7 +737,7 @@ export function browserShortcutsControl(ownerKey: string): BrowserBookmarksContr
 export type DesktopTabKind =
   | "plan"
   | "organization"
-  | "profile"
+  | "settings"
   | "code"
   | "gestures"
   | "office"
@@ -762,8 +764,8 @@ const ROUTE_LABELS: Record<string, { label: string; kind: DesktopTabKind }> = {
   "ai-tabs": { label: "AI tabs", kind: "page" },
   plan: { label: "Plan", kind: "plan" },
   buzz: { label: "Organization", kind: "organization" },
-  settings: { label: "Settings", kind: "profile" },
-  profile: { label: "Settings", kind: "profile" },
+  settings: { label: "Settings", kind: "settings" },
+  profile: { label: "Settings", kind: "settings" },
   code: { label: "Code", kind: "code" },
   gestures: { label: "Gestures", kind: "gestures" },
   office: { label: "Spaces", kind: "office" },
@@ -815,6 +817,7 @@ export function describeTabUrl(url: string): { label: string; kind: DesktopTabKi
     return { label: "Terminal", kind: "new" };
   }
   const [first = "", second, third, fourth] = segments;
+  if (first === "browser" && second === "settings") return { label: "Browser settings", kind: "settings" };
   if (second && third === "pdf" && (first === "artifacts" || first === "attachments")) {
     return { label: "PDF", kind: "pdf" };
   }
@@ -845,6 +848,6 @@ export function tabLabel(title: string, url: string): string {
   const place = describeTabUrl(url);
   if (!cleaned || /^breadboard$/i.test(cleaned)) return place.label;
   if (place.kind === "new" && /^new tab$/i.test(cleaned)) return place.label;
-  if (place.kind === "profile" && /^profile$/i.test(cleaned)) return place.label;
+  if (place.kind === "settings" && /^profile$/i.test(cleaned)) return place.label;
   return cleaned;
 }

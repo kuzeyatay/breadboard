@@ -96,7 +96,13 @@ export function eventsConflict(a: RecommendationEvidence, b: RecommendationEvide
 }
 
 export function* calendarConflicts(items: readonly RecommendationEvidence[]) {
-  const scheduled = items.filter(scheduledCommitment).sort((a, b) => a.calendar.start.localeCompare(b.calendar.start));
+  const seen = new Set<string>();
+  const scheduled = items.filter(scheduledCommitment).filter(item => {
+    const key = occurrenceKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort((a, b) => a.calendar.start.localeCompare(b.calendar.start));
   for (let i = 0; i < scheduled.length; i++) {
     const first = scheduled[i];
     for (let j = i + 1; j < scheduled.length && scheduled[j].calendar.start < first.calendar.end; j++) {

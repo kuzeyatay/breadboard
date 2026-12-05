@@ -415,7 +415,7 @@ export default function LibraryGardenClient({ src, title, userId, view, quartzVi
       <Toaster toasts={toasts} onDismiss={dismissToast} />
       <GardenDocumentEditorBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
       <GardenMarkdownArtifacts iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
-      <GardenFilesBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} onSelectCluster={setActiveCluster} onSelectDocument={setActiveMarkdown} />
+      <GardenFilesBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} onSelectCluster={setActiveCluster} onSelectDocument={setActiveMarkdown} onAsk={setAssistantSelection} />
     </div>
   );
 }

@@ -42,6 +42,8 @@ import {
   viteEntry,
 } from "../src/lib/gods-eye/runtime.ts";
 import { serviceEnvironment } from "../src/lib/gods-eye/service.ts";
+import { isDelegationPrompt } from "../src/lib/hermes/delegated-response.ts";
+import { supersededDelegationAssistantIndices } from "../src/lib/hermes/super-agent-activity.ts";
 import {
   EXTERNAL_AGENT_RUN_FIELD_BY_KIND,
   EXTERNAL_AGENT_RUN_KINDS,
@@ -364,6 +366,15 @@ test("a God's Eye completion reports and restores its model token usage", () => 
 });
 
 test("a delegated God's Eye stays visible as a quiet frame on both surfaces", () => {
+  const handback = { role:"user", content:"", internalAgentContinuation:true };
+  assert.equal(isDelegationPrompt(handback), true);
+  assert.equal(isDelegationPrompt({ ...handback, goalContinuation:true }), false);
+  const superseded = supersededDelegationAssistantIndices([
+    { role:"user", content:"Show the globe." },
+    { role:"assistant", content:"Globe", delegatedAgentRun:true, godsEyeRun:{runId:"fixture"} },
+    handback, {role:"assistant", content:"Result"},
+  ]);
+  assert.equal(superseded.has(1), false);
   const panel = source("src/app/components/hermes/agent-runtime-panel.tsx");
   const workspace = source("src/app/gardens/[clusterSlug]/workspace-client.tsx");
   for (const [name, contents] of [["panel", panel], ["workspace", workspace]]) {
@@ -375,7 +386,7 @@ test("a delegated God's Eye stays visible as a quiet frame on both surfaces", ()
     );
     assert.match(
       contents,
-      /storedMessage\.delegatedAgentRun === true &&\s*!storedMessage\.godsEyeRun &&\s*messages\[index \+ 1\]\?\.internalAgentContinuation === true/,
+      /storedMessage\.delegatedAgentRun === true &&\s*!storedMessage\.godsEyeRun &&\s*isDelegationPrompt\(messages\[index \+ 1\]\)/,
       `${name} drops the God's Eye row when the synthesis turn arrives`,
     );
   }

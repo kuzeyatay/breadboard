@@ -41,9 +41,11 @@ export default async function SpacesEditPage({ searchParams }: { searchParams: S
     try { file = store.get(scope, fileId); } catch { redirect("/spaces"); }
     const studio = spacesStudio(file.path);
     const gardenFile = { gardenId: garden.slug, fileId: file.id, name: file.name };
-    body = studio === "design" ? <DesignClient showFlowers={showFlowers} garden={garden} artifact={null} gardenFile={gardenFile} initialDesign={null} />
-      : studio === "video" ? <VideoStudioClient showFlowers={showFlowers} garden={garden} source={null} gardenFile={gardenFile} />
-      : <SpacesEditor showFlowers={showFlowers} garden={garden} file={file} ask={one(params.ask)} />;
+    body = <SpacesEditor key={file.id} showFlowers={showFlowers} garden={garden} file={file} ask={one(params.ask)}>
+      {studio === "design" ? <DesignClient showFlowers={showFlowers} garden={garden} artifact={null} gardenFile={gardenFile} initialDesign={null} />
+        : studio === "video" ? <VideoStudioClient showFlowers={showFlowers} garden={garden} source={null} gardenFile={gardenFile} />
+        : null}
+    </SpacesEditor>;
   } else if (app === "design") {
     body = <DesignClient showFlowers={showFlowers} garden={garden}
       artifact={artifact && conversation ? { id: artifact, conversationId: conversation, title: title ?? "Image" } : null} initialDesign={one(params.design)} />;

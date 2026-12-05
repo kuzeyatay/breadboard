@@ -118,6 +118,11 @@ export function intersectNotificationRects(a: Rectangle, b: Rectangle): Rectangl
 
 function pulse(): void { for (const watch of watches) if (!watch.window.isDestroyed()) watch.changed(); }
 function configure(): void { helper?.stdin.write([...watches].map(w => w.handle).join(',') + '\n'); }
+function stopRegionHelper(child?: ChildProcessWithoutNullStreams): void {
+  if (!child) return;
+  child.stdin.end();
+  try { child.kill(); } catch { /* The native input loop also exits on EOF. */ }
+}
 function ensureHelper(): void {
   if (helper || !watches.size || Date.now() < retryAt) return;
   const executable = path.join(__dirname, '../native/windows-visible-region.exe')
@@ -132,12 +137,15 @@ function ensureHelper(): void {
   const failed = () => {
     if (helper !== child) return;
     helper = undefined; snapshot = {}; receivedAt = 0; retryAt = Date.now() + 5_000;
-    child.kill(); pulse();
+    stopRegionHelper(child); pulse();
   };
   child.on('error', failed); child.on('exit', failed); child.stdin.on('error', failed);
+  child.stdout.on('error', failed);
+  child.stderr.on('error', () => { /* Only the geometry stream drives visibility. */ });
   child.stderr.resume();
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => {
+    if (helper !== child) return;
     buffer += chunk;
     if (buffer.length > 1_048_576) { failed(); return; }
     let end: number;
@@ -171,7 +179,7 @@ export function watchNotificationVisibility(window: BrowserWindow, changed: () =
   watches.add(watch); ensureHelper(); configure();
   timer ??= setInterval(() => {
     if (helper && Date.now() - (receivedAt || startedAt) > 1_000) {
-      snapshot = {}; receivedAt = 0; const old = helper; helper = undefined; old?.kill(); pulse();
+      snapshot = {}; receivedAt = 0; const old = helper; helper = undefined; stopRegionHelper(old); pulse();
     }
     ensureHelper();
   }, 500);
@@ -181,7 +189,7 @@ export function watchNotificationVisibility(window: BrowserWindow, changed: () =
     if (watches.size) configure();
     else {
       clearInterval(timer); timer = undefined;
-      const old = helper; helper = undefined; old?.stdin.end(); old?.kill();
+      const old = helper; helper = undefined; stopRegionHelper(old);
       snapshot = {}; receivedAt = 0;
     }
   };

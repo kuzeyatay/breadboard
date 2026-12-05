@@ -48,34 +48,33 @@ export async function POST(request: Request) {
       throw new RouteError(413, "That recording is larger than 2 GB.");
     }
 
-    const workspace = await storeUploadedRecording(request.body, filename);
+    const workspace = await storeUploadedRecording(request.body, filename, request.signal);
     directory = workspace.directory;
 
     const encoder = new TextEncoder();
+    const readerGone = new AbortController();
+    const signal = AbortSignal.any([request.signal, readerGone.signal]);
+    let finished: Promise<void>;
     const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
+      start(controller) {
         const send = (event: Parameters<typeof encodeRecordingEvent>[0]) => {
-          try {
+          if (!readerGone.signal.aborted) {
             controller.enqueue(encoder.encode(encodeRecordingEvent(event)));
-          } catch {
-            // The reader went away mid-transcription; request.signal ends the work.
           }
         };
         send({ stage: "preparing" });
-        try {
-          const text = await transcribeStoredRecording({
-            speechProvider: settings.speechProvider,
-            runtimeScope: { userId, gardenId: null, conversationId: null },
-            workspace,
-            filename,
-            model: settings.transcriptionModel,
-            language: settings.transcriptionLanguage || null,
-            signal: request.signal,
-            onEvent: send,
-          });
-          send({ stage: "done", text });
-        } catch (error) {
-          send({
+        finished = transcribeStoredRecording({
+          speechProvider: settings.speechProvider,
+          runtimeScope: { userId, gardenId: null, conversationId: null },
+          workspace,
+          filename,
+          model: settings.transcriptionModel,
+          language: settings.transcriptionLanguage || null,
+          signal,
+          onEvent: send,
+        }).then(
+          text => send({ stage: "done", text }),
+          error => send({
             stage: "error",
             error:
               error instanceof RouteError
@@ -83,11 +82,16 @@ export async function POST(request: Request) {
                 : error instanceof Error
                   ? error.message
                   : "That recording could not be transcribed.",
-          });
-        } finally {
+          }),
+        ).finally(async () => {
           await discardRecording(workspace.directory);
-          controller.close();
-        }
+          if (!readerGone.signal.aborted) controller.close();
+        });
+        return finished;
+      },
+      cancel(reason) {
+        readerGone.abort(reason);
+        return finished;
       },
     });
 

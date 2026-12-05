@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import db from './db.ts';
 import { dashboardReadWorker } from './dashboard-read-worker.ts';
@@ -19,7 +18,7 @@ import {
   type ClaimRecord,
   type ConceptRegistry,
 } from './semantic-core.ts';
-import { RETRIEVAL_PAGE_TYPES, readGardenSemanticArtifacts } from './garden-semantics.ts';
+import { RETRIEVAL_PAGE_TYPES, readGardenClaimStore, readGardenConceptRegistry, readGardenSemanticArtifacts } from './garden-semantics.ts';
 
 const DEFAULT_MAX_CHUNKS = 8;
 const indexWriter = dashboardReadWorker<GardenIndexJob, number>(
@@ -59,7 +58,7 @@ export interface RetrievalGarden {
    * Telecom 1's 4,387 pages took 10-15 s on every chat turn (2026-11-17).
    */
   fingerprint?: string;
-  loadNodes?: () => Promise<KnowledgeNode[]>;
+  loadNodes?: (signal?: AbortSignal) => Promise<KnowledgeNode[]>;
 }
 
 /** The fingerprint a Garden was last indexed at. Stored, so a restart does not re-read every Garden. */
@@ -362,7 +361,10 @@ function markdownBlocks(value: string): string[] {
 }
 
 function wordCount(value: string): number {
-  return value.split(/\s+/).filter(Boolean).length;
+  const words = /\S+/g;
+  let count = 0;
+  while (words.test(value)) count++;
+  return count;
 }
 
 function splitOversizedBlock(block: string, maxWords: number): string[] {
@@ -470,6 +472,8 @@ function retrievalChunksForNode(input: {
   const pageClaims = input.claims.filter(
     (claim) => claim.pageRelPath === node.relPath || node.claimIds.includes(claim.id),
   );
+  const claimIds = pageClaims.map((claim) => claim.id);
+  const claimTexts = pageClaims.map((claim) => claim.text);
   const evidenceAnchors = [...new Set([
     ...node.sourceAnchors,
     ...pageClaims.flatMap((claim) => claim.evidenceAnchors),
@@ -487,7 +491,7 @@ function retrievalChunksForNode(input: {
     pageSlug,
     title: node.title,
     concepts: conceptTerms,
-    claims: pageClaims.map((claim) => claim.text),
+    claims: claimTexts,
     anchors: evidenceAnchors,
   });
   const pageHash = sha256(pageContext + pageContent);
@@ -515,8 +519,8 @@ function retrievalChunksForNode(input: {
       content: chunk.content,
       primaryConcepts: node.primaryConcepts,
       supportingConcepts: node.supportingConcepts,
-      claimIds: pageClaims.map((claim) => claim.id),
-      claimTexts: pageClaims.map((claim) => claim.text),
+      claimIds,
+      claimTexts,
       evidenceAnchors,
       sourceType: node.sourceType,
       sourceFile: node.sourceFile || node.fileName,
@@ -545,8 +549,7 @@ export function embeddingProviderFromEnv(timeoutMs = EMBED_TIMEOUT_MS, signal?: 
     model: settings.model,
     async embed(texts: string[]) {
       if (texts.length === 0) return [];
-      const { vectors } = await embedTexts(texts, settings, signal
-        ? { signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) } : { timeoutMs });
+      const { vectors } = await embedTexts(texts, settings, { signal, timeoutMs });
       return vectors;
     },
   };
@@ -564,26 +567,15 @@ export function embeddingProviderFromEnv(timeoutMs = EMBED_TIMEOUT_MS, signal?: 
  */
 async function cacheMissingEmbeddings(
   database: SqliteDatabase,
-  chunks: RetrievalChunk[],
+  garden: string,
   provider: EmbeddingProvider,
   signal?: AbortSignal,
 ): Promise<void> {
-  const existing = database.prepare(
-    'SELECT 1 FROM semantic_embedding_cache WHERE content_hash = ? AND model = ?',
-  );
-  const missing: RetrievalChunk[] = [];
   const deadline = Date.now() + EMBED_BUDGET_MS;
-  let nextYield = performance.now() + 16;
-  for (const chunk of chunks) {
-    if (!existing.get(chunk.contentHash, provider.model)) missing.push(chunk);
-    if (missing.length === EMBED_CHUNKS_PER_PASS) break;
-    if (performance.now() >= nextYield) {
-      await yieldToRequests();
-      signal?.throwIfAborted();
-      if (Date.now() >= deadline) break;
-      nextYield = performance.now() + 16;
-    }
-  }
+  const query = { garden, model: provider.model, limit: EMBED_CHUNKS_PER_PASS };
+  const { rows: missing } = database.memory || database.inTransaction
+    ? readMissingVectors(database, query)
+    : await fillReader({ file: database.name, missing: query }, signal);
   const insert = insertVectorStatement(database);
   for (let index = 0; index < missing.length; index += 32) {
     if (Date.now() > deadline) break;
@@ -595,7 +587,7 @@ async function cacheMissingEmbeddings(
         const vector = vectors[vectorIndex];
         if (!Array.isArray(vector) || vector.length === 0 || !vector.every(Number.isFinite)) continue;
         insert.run(
-          batch[vectorIndex].contentHash,
+          batch[vectorIndex].content_hash,
           provider.model,
           encodeVector(vector),
           vector.length,
@@ -711,53 +703,62 @@ export async function indexRetrievalGarden(input: {
   const database = input.database ?? db;
   ensureSemanticRetrievalSchema(database);
   const { fingerprint } = input.garden;
-  if (fingerprint && !input.embeddingProvider && indexedFingerprint(database, input.garden.slug) === fingerprint) {
-    const { n } = database.prepare('SELECT count(*) AS n FROM semantic_chunks WHERE garden_slug = ?')
-      .get(input.garden.slug) as { n: number };
-    return { indexedChunks: n, changedPages: 0 };
+  function currentCount(): number | undefined {
+    // A cross-Garden lookup may carry yesterday's fingerprint while a refresh
+    // commits. Only a caller supplying pages can replace the current index.
+    const hasPages = input.garden.knowledge !== undefined || input.garden.loadNodes !== undefined;
+    if (hasPages && (!fingerprint || indexedFingerprint(database, input.garden.slug) !== fingerprint)) return undefined;
+    return database.prepare('SELECT count(*) FROM semantic_chunks WHERE garden_slug = ?')
+      .pluck().get(input.garden.slug) as number;
   }
-  const nodes = input.garden.knowledge?.nodes ?? await input.garden.loadNodes?.() ?? [];
-  input.signal?.throwIfAborted();
-  const { registry, claims } = readGardenSemanticArtifacts(input.garden.rootPath, input.garden.slug);
-  const eligibleNodes = nodes.filter(
-    (node) =>
-      node.internal !== 'true' &&
-      node.draft !== 'true' &&
-      (RETRIEVAL_PAGE_TYPES.has(node.type) || node.breadboardType === 'learning_page'),
-  );
-  const chunks: IndexChunk[] = [];
-  let nextYield = performance.now() + 16;
-  for (const node of eligibleNodes) {
-    for (const chunk of retrievalChunksForNode({ garden: input.garden, node, registry, claims: claims.claims })) chunks.push(chunk);
-    if (performance.now() >= nextYield) {
-      await yieldToRequests();
-      input.signal?.throwIfAborted();
-      nextYield = performance.now() + 16;
+  const cached = currentCount();
+  let indexedChunks = cached ?? 0;
+  async function prepareBatches(signal?: AbortSignal) {
+    const nodes = input.garden.knowledge?.nodes ?? await input.garden.loadNodes?.(signal) ?? [];
+    signal?.throwIfAborted();
+    const { registry, claims } = readGardenSemanticArtifacts(input.garden.rootPath, input.garden.slug);
+    function* passages() {
+      for (const node of nodes) {
+        signal?.throwIfAborted();
+        if (node.internal === 'true' || node.draft === 'true' ||
+            !(RETRIEVAL_PAGE_TYPES.has(node.type) || node.breadboardType === 'learning_page')) continue;
+        const page = retrievalChunksForNode({ garden: input.garden, node, registry, claims: claims.claims });
+        indexedChunks += page.length;
+        yield* page;
+      }
     }
+    return indexChunkBatches(passages());
   }
-  const batches = indexChunkBatches(chunks);
-  let changedPages: number;
-  if (database.memory || database.inTransaction || database.readonly || database.pragma('query_only', { simple: true })) {
-    const stage = stageGardenIndex(database, input.garden.slug, fingerprint);
-    try {
-      for (const batch of batches) stage.append(batch);
-      changedPages = stage.commit();
-    } finally { stage.close(); }
-  } else {
-    const timeout = database.pragma('busy_timeout', { simple: true }) as number;
-    changedPages = await indexWriter({ file: database.name, garden: input.garden.slug, fingerprint, timeout }, input.signal, batches);
+  let changedPages = 0;
+  if (cached === undefined) {
+    if (database.memory || database.inTransaction || database.readonly || database.pragma('query_only', { simple: true })) {
+      const batches = await prepareBatches(input.signal);
+      const stage = stageGardenIndex(database, input.garden.slug, fingerprint);
+      try {
+        for (const batch of batches) stage.append(batch);
+        changedPages = stage.commit();
+      } finally { stage.close(); }
+    } else {
+      const timeout = database.pragma('busy_timeout', { simple: true }) as number;
+      changedPages = await indexWriter({ file: database.name, garden: input.garden.slug, fingerprint, timeout }, input.signal, async signal => {
+        const committed = currentCount();
+        if (committed === undefined) return prepareBatches(signal);
+        indexedChunks = committed;
+        return { cached: 0 };
+      });
+    }
   }
 
   let embeddingWarning: string | undefined;
   if (input.embeddingProvider) {
     try {
-      await cacheMissingEmbeddings(database, chunks, input.embeddingProvider, input.signal);
+      await cacheMissingEmbeddings(database, input.garden.slug, input.embeddingProvider, input.signal);
     } catch (error) {
       input.signal?.throwIfAborted();
       embeddingWarning = error instanceof Error ? error.message : 'Embedding indexing failed';
     }
   }
-  return { indexedChunks: chunks.length, changedPages, ...(embeddingWarning ? { embeddingWarning } : {}) };
+  return { indexedChunks, changedPages, ...(embeddingWarning ? { embeddingWarning } : {}) };
 }
 
 // How a question is asked, not what it is about. Notes rarely say "what", so
@@ -889,17 +890,16 @@ export async function retrieveGraphRag(input: {
 
   const gardenSlugs = input.gardens.map((garden) => garden.slug);
   const registries = new Map<string, ConceptRegistry>();
-  const claimsByGarden = new Map<string, ClaimRecord[]>();
   const resolvedConceptIds = new Set<string>();
   const resolvedSlugs = new Set<string>();
   const expansionTerms: string[] = [];
+  const normalizedQuery = normalizeLookupText(input.query);
   for (const garden of input.gardens) {
-    const artifacts = readGardenSemanticArtifacts(garden.rootPath, garden.slug);
-    registries.set(garden.slug, artifacts.registry);
-    claimsByGarden.set(garden.slug, artifacts.claims.claims);
-    for (const concept of artifacts.registry.concepts) {
+    input.signal?.throwIfAborted();
+    const registry = readGardenConceptRegistry(garden.rootPath, garden.slug);
+    registries.set(garden.slug, registry);
+    for (const concept of registry.concepts) {
       const terms = [concept.slug, concept.preferredLabel, ...concept.aliases];
-      const normalizedQuery = normalizeLookupText(input.query);
       if (!terms.some((term) => {
         const normalized = normalizeLookupText(term);
         return normalized && (normalizedQuery === normalized || normalizedQuery.includes(normalized));
@@ -973,7 +973,9 @@ export async function retrieveGraphRag(input: {
         if (concept) directIds.add(concept.id);
       }
     }
-    const neighbors = relationNeighbors(directIds, registry, claimsByGarden.get(garden.slug) ?? []);
+    if (!directIds.size) continue;
+    input.signal?.throwIfAborted();
+    const neighbors = relationNeighbors(directIds, registry, readGardenClaimStore(garden.rootPath, garden.slug).claims);
     if (!neighbors.size) continue;
     const graph = { garden: garden.slug, slugs: [...neighbors.keys()] };
     const passages = database.memory || database.inTransaction

@@ -52,6 +52,7 @@ function runHelper(args: string[], input?: string): Promise<void> {
       else resolve();
     };
     child.stderr.setEncoding("utf8");
+    child.stderr.on("error", () => { /* Input is attempted once; exit reports its outcome. */ });
     child.stderr.on("data", (chunk: string) => {
       if (errorText.length < 1_000) errorText += chunk.slice(0, 1_000 - errorText.length);
     });

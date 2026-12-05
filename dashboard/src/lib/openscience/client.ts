@@ -99,6 +99,9 @@ async function call<T>(
       response.ok ? MAX_RESPONSE_BYTES : MAX_ERROR_BYTES,
     );
     if (!response.ok) {
+      if (process.platform === "win32" && text.includes("ENAMETOOLONG")) {
+        throw new Error(`OpenScience could not open a file under this Windows profile (${response.status}, ENAMETOOLONG). Use a shorter Breadboard data directory.`);
+      }
       throw new Error(
         `OpenScience refused ${path} (${response.status}): ${text.slice(0, 300)}`,
       );
@@ -114,21 +117,22 @@ async function call<T>(
   }
 }
 
-export async function health(connection: Connection): Promise<boolean> {
-  return await call<unknown>(connection, "/config")
+export async function health(connection: Connection, signal?: AbortSignal): Promise<boolean> {
+  return await call<unknown>(connection, "/config", { signal })
     .then(() => true)
     .catch(() => false);
 }
 
-export async function currentProject(connection: Connection): Promise<ProjectInfo> {
-  return call<ProjectInfo>(connection, "/project/current");
+export async function currentProject(connection: Connection, signal?: AbortSignal): Promise<ProjectInfo> {
+  return call<ProjectInfo>(connection, "/project/current", { signal });
 }
 
 export async function trustStatus(
   connection: Connection,
   projectId: string,
+  signal?: AbortSignal,
 ): Promise<TrustStatus> {
-  return call<TrustStatus>(connection, `/project/${encodeURIComponent(projectId)}/trust`);
+  return call<TrustStatus>(connection, `/project/${encodeURIComponent(projectId)}/trust`, { signal });
 }
 
 /**
@@ -149,9 +153,11 @@ export async function grantTrust(
   connection: Connection,
   projectId: string,
   root: string,
+  signal?: AbortSignal,
 ): Promise<TrustStatus> {
   return call<TrustStatus>(connection, `/project/${encodeURIComponent(projectId)}/trust`, {
     method: "PUT",
+    signal,
     body: JSON.stringify({ trusted: true, root }),
   });
 }

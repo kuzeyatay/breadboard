@@ -1,24 +1,25 @@
 ---
 name: humanize
-description: Rewrite a passage of the user's own prose with Breadboard's local model so it reads less uniformly machine-written, preserving every fact, number, date, version, URL, citation, quotation and Markdown structure, and report both AI-style pattern scores plus anything the preservation gates refused. Use for "humanize this", "make this sound more human", "make it read less like AI", "de-AI this paragraph", "rewrite this so it doesn't sound like ChatGPT", "this reads like a robot wrote it — fix it".
+description: Rewrite a passage of the user's own prose so it reads like a person wrote it, in a loop against Breadboard's local checker (an AI-text detector plus fact and meaning checks), preserving every fact, number, date, name, URL, citation, quotation and Markdown structure, and deliver the result in the form it came in — a passage as text, a Word or Markdown file as a humanized copy of that file. Use for "humanize this", "make this sound more human", "make it read less like AI", "de-AI this paragraph", "rewrite this so it doesn't sound like ChatGPT", "this reads like a robot wrote it — fix it".
 license: MIT
 allowed-tools:
-  - humanize_text
+  - humanize_check
   - humanize_status
 ---
 
 # Humanize
 
-Two tools over Breadboard's local humanizer service. `humanize_text` rewrites a
-passage and tells you what survived; `humanize_status` prepares the local service
-and checks whether it can run. Rewriting happens on this machine; the passage
-is never sent to a hosted model.
+You write the rewrite. `humanize_check` judges it: for every paragraph it gives
+the local AI-text detector's AI likelihood (0-100) and flags anything that
+moved — a number, name, date, quotation, rating, hedge or negation — or any
+machine-writing tell you added. You loop until the check is done. Everything
+runs on this machine; the passage is never sent anywhere by the tools.
 
 breadboard:
   category: featured
   surfaces: [dashboard_terminal, garden_chat]
   requiredTools:
-    - humanize_text
+    - humanize_check
     - humanize_status
   requiredArtifactKinds: []
   requiredRuntimes: []
@@ -28,144 +29,146 @@ breadboard:
 ## What this is for
 
 Prose the user owns and wants to read better: their own draft, their own email,
-a paragraph Breadboard just wrote for them that came out flat. A small
-sequence-to-sequence model rewrites the sentences; a deterministic gate then
-checks that nothing which could mislead a reader moved.
+a report, a paragraph Breadboard just wrote that came out flat.
 
-Two things it is not.
+It is **not** a detector-beating tool in the sense of a promise. The detector in
+the loop is one local model; its number is a useful signal for prose that reads
+machine-made, not evidence about authorship, and other detectors can disagree.
+No rewrite makes text "undetectable". Never say or imply otherwise.
 
-It is **not** a detector-beating tool. The score it reports is a pattern-density
-heuristic, not evidence about authorship, and no rewrite makes text
-"undetectable". Never say or imply otherwise — not in a summary, not in a
-caveat, not as encouragement.
+It is **not** the marks cleaner either. Invisible Unicode, C2PA manifests and
+EXIF are `remove-ai-marks`, a different skill with different tools.
 
-It is **not** the marks cleaner. Invisible Unicode, C2PA manifests and EXIF are
-`remove-ai-marks`, a different skill with different tools. If someone asks for
-both, do both, and keep the two straight when you explain them.
+## The job: one turn, one finished result
 
-## What you get, and what you must do with it
+Finish in the turn they asked, in the form they gave you:
 
-`humanize_text` takes one argument, `text`, and returns:
+- **A passage in chat** — answer with the rewritten passage.
+- **A file** (a Word document, a Markdown note, an attachment) — deliver a
+  humanized **copy** of that file next to the original, with the same headings,
+  bold labels, lists, tables, citations, reference list, headers and footers.
+  Only the body prose changes. Never overwrite the original. Read the file with
+  the document or workspace tools first.
+
+Do not end a turn with an offer to try again later.
+
+## The loop
+
+1. **Get the exact original.** Take it verbatim from the paste, the transcript
+   or the file; never retype it from memory. If the person says "this document"
+   and none is attached or in the workspace, ask for it. Long documents go a
+   section at a time (each call takes up to 60,000 characters per side).
+
+2. **Write the whole rewrite.** One rewritten paragraph per original
+   paragraph, in the same order. Headings, code, tables and formulas stay
+   exactly as they are. What reads as human:
+   - lead with the point; cut signposting ("It is important to note that",
+     "In today's fast-paced world", "plays a crucial role") and summary closers;
+   - vary sentence length hard: a short sentence next to a long one;
+   - change the structure, not just the words: reorder within the paragraph,
+     merge two sentences, split one, turn a list of three into two or four;
+   - plain, concrete words; contractions where the register allows;
+   - no stacked "However," / "Furthermore," / "Moreover," openers, no
+     "not only … but also", no hype the author did not write, no em dashes;
+   - keep the author's register and spelling: a report stays a report, British
+     stays British.
+
+3. **Check it:** `humanize_check` with `original` and `rewrite` (the whole
+   section, both sides).
+
+4. **Revise only what the check lists.** **You are the judge** of every flag:
+   - `revise` paragraphs: fix every `fact` and `style` flag — restore the exact
+     value from the original (a full name stays a full name: "World Health
+     Organization" must not become "WHO"), remove the em dash or hype. Where
+     AI likelihood is above the target, rewrite that paragraph more deeply,
+     changing its structure, not its claims.
+   - `review` paragraphs: read the `meaning` flags. They are lexical hints, not
+     vetoes: "that isn't a reason to stop watching costs" adds a "not" and
+     keeps the meaning. Fix it only when the claim really moved. Never let a
+     changed claim through: a finding that flips ("fits well" →
+     "too small"), a hedge that hardens ("could" → "would", "may" → "will"), a
+     rating that moves (Low / Mid / High), a dropped "not".
+   - Leave paragraphs the check did not list alone.
+
+5. **Check again** with the full updated rewrite. Stop when `done` is true, or
+   after three checks. If a paragraph still scores high after the third, keep
+   your best version of it as long as it has no fact flags. Never deliver an
+   unresolved fact flag: put the original wording back for that sentence.
+
+6. **Deliver** as above.
+
+Paragraphs under about 25 words get no score; judge those by reading.
+
+## What to say
+
+Keep it short. Name the file you produced (or show the passage) and say in one
+sentence what changed.
+
+Do **not** quote the scores unless the person asks. If they ask, give the
+`overall` before and after and say it is one local detector's opinion, not
+evidence of authorship.
+
+## What the tools return
+
+`humanize_check` takes `original` and `rewrite` and returns:
 
 | Field | What it is |
 | --- | --- |
-| `rewrittenText` | The rewrite. This is the thing to show. |
-| `originalText` | What went in, so you can quote the difference. |
-| `unchanged` | True when the model changed nothing it was allowed to change. |
-| `chunks` | `{ total, rewritten, reverted }` |
-| `scores` | `{ original, rewrite, delta, tied, worsened, note }` — Breadboard's style-pattern score before and after |
-| `preservation` | `{ passed, revertedSections, headline, details }` |
-| `model` | Which checkpoint and device answered |
+| `done` | True when no paragraph needs revision. |
+| `next` | One sentence: what to do next. |
+| `revise` | Paragraph indexes to rewrite again (fact or style flags, or AI likelihood above `target`). |
+| `review` | Paragraph indexes with meaning flags to read. |
+| `paragraphs` | Per paragraph: `index`, `opening` (first words), `aiLikelihood { original, rewrite }`, `flags`. |
+| `flags[]` | `{ severity: fact / style / meaning / review / structure, code, message, values }` — `values` names what moved, e.g. `World Health Organization`. |
+| `documentFlags` | Whole-text flags, e.g. the paragraph count changed. |
+| `overall` | AI likelihood of the whole original and the whole rewrite. |
+| `detector` | Which detector answered, or why it could not. |
 
-**Show the rewrite. State both scores. Report reverted sections.** All three,
-every time. A rewrite presented without its score is a claim; a rewrite
-presented without its reverted count hides the fact that part of the passage was
-left alone on purpose.
+`humanize_status` prepares the local service and says whether the checks can
+run. It is optional.
 
-```
-Breadboard style-pattern score
-Original: 44
-Rewrite:  23
-```
+## When the check cannot run
 
-When the two scores are equal, relay `scores.note`. Do not imply that the
-rewrite is identical: an equal integer means only that this deterministic rule
-set measured no difference. It is not comparable to a detector probability,
-and a classifier-based service may disagree sharply.
+| State | What it means |
+| --- | --- |
+| detector downloading | The first check on a machine starts a one-time download (about 1.7 GB). Breadboard waits for it inside the `humanize_check` call (up to 10 minutes), so you get real scores; keep going, do not end the turn to say it is downloading. |
+| detector failed | e.g. not enough disk space. Scores are null, `done` stays false, `next` starts with NO AI-LIKELIHOOD SCORES and `tell_the_user` says why. Fix the fact and style flags, then tell the person in one sentence that the detector did not run and why. Never present such a pass as checked. |
+| `unavailable` | The local service could not be started. Retry once. |
+| `disabled` | The checks are switched off in this installation's settings. |
 
-When `scores.worsened` is true, say so plainly — "by this measure it now reads
-*more* machine-written, not less" — and let the person choose. Do not quietly
-bury it, and do not re-run hoping for a better number: generation is
-deterministic, so the same input gives the same output.
+In every case, do the whole rewrite
+yourself and deliver it in this turn: compare facts sentence by sentence
+yourself instead, and mention in a few words that the check was not available.
 
-When `preservation.revertedSections` is above zero, relay `preservation.headline`
-and offer the `details`. That sentence is the honest one: a section was left
-unchanged because a protected fact or format marker did not survive the rewrite.
+## Nothing is saved by the tools
 
-When `unchanged` is true, say that the model had nothing to add rather than
-presenting the input back as though it were a result.
-
-## Nothing is saved
-
-These tools change nothing. No message is edited, no note is written, no version
-is created. What you return in your answer is the whole of the result.
+`humanize_check` and `humanize_status` change nothing: no message is edited, no
+note is written, no version is created. Nothing is saved; a humanized file
+exists only because you saved a copy with the document tools.
 
 If the user wants another answer to the same prompt, use **Rewrite naturally**
-from the response's ⋯ menu. It follows the ordinary retry path, keeps the old
-answer as a selectable branch, and runs the new answer through the standing
-local rewrite preference. A tied, worse, or structurally damaged candidate is
-not adopted. Do not claim this tool edited an existing transcript row: the text
-you return in your answer is still the whole result of this skill.
+from the response's ⋯ menu. It follows the ordinary retry path and keeps the old
+answer as a selectable branch. Do not claim this tool edited an existing
+transcript row.
 
-## Getting the passage right
+## Disclosure
 
-The text you pass is the text that gets rewritten, so resolve the reference
-before you call:
+Rewriting someone's text is a normal request; do it. Only if the person says
+the result must be declared as their own unaided work (graded coursework, a
+required AI disclosure) mention once, briefly, that a rewrite does not change
+that obligation, then carry on.
 
-- **The user pasted it** — pass exactly that, nothing added.
-- **"Humanize the answer above" / "the last paragraph"** — take it from the
-  transcript verbatim. Do not retype it from memory; a paraphrase silently
-  becomes the thing being rewritten.
-- **"Humanize this document"** and no text is present — ask for it, or read it
-  first with the workspace tools if it is a file in this conversation's
-  workspace. Do not invent a passage.
-- **Something you are about to write** — write it first, then rewrite it. The
-  tool works on prose that exists.
-
-Pass whole paragraphs. Markdown is understood and its structure is preserved, so
-send the section as it stands rather than stripping its formatting. Long
-documents are refused above the service's ceiling; rewrite them a section at a
-time and say that is what you are doing.
-
-## Starting the rewrite
-
-When the user calls `/humanize` with a passage, call `humanize_text` directly.
-It starts the local service on demand and downloads the checkpoint on first
-use. Wait for the tool result and then return the rewrite, scores, and
-preservation report. No setup command or application restart is needed for an
-idle service or a checkpoint that has not been downloaded yet.
-
-`humanize_status` is an optional diagnostic that also starts an idle service.
-When it returns `ready`, continue with `humanize_text`; do not stop at the
-status report. The first rewrite can take several minutes.
-
-## When it cannot run
-
-`humanize_text` returns a structured error rather than a bad rewrite. Read
-`humanize_status` and relay its `summary`; do not paraphrase it into something
-vaguer, and never fall back to rewriting the passage yourself and calling the
-result humanized.
-
-| State | What to say |
-| --- | --- |
-| `not_installed` | The model could not be installed. Report the actual tool error and retry once. |
-| `unavailable` | The local service could not be started. Report the actual tool error and retry once. |
-| `disabled` | Local rewriting is switched off in this installation's settings. |
-| `busy` | One rewrite runs at a time. Wait a moment and try once more. |
-| `error` | Installed but not usable; the status summary says why. |
-
-If you *can* still help — by suggesting concrete edits yourself — offer that as
-a clearly different thing: your own editing, not the local rewriter's output,
-and without any preservation guarantee attached to it.
-
-## Framing you should not accept
-
-Someone may want this to pass AI work off as their own where that matters:
-graded coursework, a disclosure they are required to make, a byline that claims
-authorship. Rewrite the passage if they ask — it is their text — but say plainly
-that this does not make the writing theirs and does not defeat a disclosure
-obligation, and do not help construct the framing that it does. The same applies
-to anything mentioning a named detector: you can rewrite prose, and you cannot
-promise a score anywhere else.
-
-## A worked call
+## A worked loop
 
 ```
-humanize_text  text: "The system represents a groundbreaking and
-                      transformative step forward in the rapidly evolving
-                      landscape of local knowledge software."
+humanize_check  original: "<the exact paragraphs>"
+                rewrite:  "<your rewrite, same paragraph count>"
+→ { done: false, revise: [1], review: [0],
+    next: "Revise paragraphs 1: fix every fact and style flag, and rewrite
+           more deeply wherever AI likelihood is above 50. Read the meaning
+           flags on paragraphs 0." }
 ```
 
-Then answer with the rewrite, both scores, and — if anything was reverted — the
-headline explaining why. Keep your own commentary short: the person asked for
-better prose, not an essay about prose.
+Rewrite paragraph 1, read paragraph 0's flag, call `humanize_check` again with
+the full updated rewrite, and deliver once `done` is true or after the third
+check.

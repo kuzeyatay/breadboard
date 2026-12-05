@@ -10,6 +10,8 @@ import { readConnectedAppTokens } from "../connected-apps/vault.ts";
 import { findNangoIntegration } from "../nango/catalog.ts";
 import { ApiError } from "../hermes/route-core.ts";
 import { createSpotifyHistoryStore } from "./history-store.ts";
+import { likedSongsCollection, SPOTIFY_LIKED_SONGS_ID } from "./liked-songs.ts";
+export { SPOTIFY_LIKED_SONGS_ID, SPOTIFY_LIKED_SONGS_URI } from "./liked-songs.ts";
 import {
   selectSpotifyPhoneDevice,
   type SpotifyConnectDevice,
@@ -25,8 +27,6 @@ export const SPOTIFY_SEARCH_RESULT_LIMIT = 10;
 // Artist albums also cap each provider request at 10 results.
 const SPOTIFY_ARTIST_ALBUM_PAGE_SIZE = 10;
 const SPOTIFY_ARTIST_RELEASE_LIMIT = 30;
-export const SPOTIFY_LIKED_SONGS_ID = "liked-songs";
-export const SPOTIFY_LIKED_SONGS_URI = "spotify:collection:tracks";
 export const SPOTIFY_PLAYLIST_WRITE_SCOPE = "playlist-modify-private";
 export const SPOTIFY_PUBLIC_PLAYLIST_WRITE_SCOPE = "playlist-modify-public";
 export const SPOTIFY_REQUIRED_SCOPES = [
@@ -120,7 +120,7 @@ export interface SpotifyLibraryPlaylist {
   name: string;
   description: string;
   imageUrl: string | null;
-  trackCount: number;
+  trackCount: number | null;
   owner: string;
   ownerId: string;
   collaborative: boolean;
@@ -240,6 +240,7 @@ export async function spotifyApiRequest(input: {
   endpoint: string;
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  signal?: AbortSignal;
 }): Promise<unknown> {
   if (!spotifyConnectionStatus(input.userId).connected) {
     throw new ApiError(
@@ -262,7 +263,7 @@ export async function spotifyApiRequest(input: {
   }
   const retryAt = spotifyRequestPolicy.cooldowns.get(cooldownKey);
   if (retryAt && retryAt > now) throw spotifyCooldownError(retryAt - now);
-  const readKey = input.method === "GET" ? `${input.userId}:${input.endpoint}:${JSON.stringify(input.query ?? {})}` : null;
+  const readKey = input.method === "GET" && !input.signal ? `${input.userId}:${input.endpoint}:${JSON.stringify(input.query ?? {})}` : null;
   const pending = readKey ? spotifyRequestPolicy.reads.get(readKey) : null;
   if (pending) return pending;
   const seekWrite = input.method === "PUT" && input.endpoint === "/v1/me/player/seek";
@@ -275,6 +276,7 @@ export async function spotifyApiRequest(input: {
   const send = () => embeddedProviderRequest({
     userId: input.userId,
     integration,
+    signal: input.signal,
     request: {
       method: input.method,
       endpoint: input.endpoint,
@@ -328,20 +330,27 @@ export async function spotifyApiRequest(input: {
   return request;
 }
 
-export async function spotifyLibraryContains(
+export async function spotifySavedTrackFlags(
   userId: number,
-  trackId: string,
-): Promise<boolean> {
-  if (!/^[A-Za-z0-9]{10,64}$/.test(trackId)) {
+  trackIds: string[],
+): Promise<Record<string, boolean>> {
+  if (!trackIds.length || trackIds.length > 40 || trackIds.some(id => !/^[A-Za-z0-9]{10,64}$/.test(id))) {
     throw new ApiError(400, "invalid_spotify_track", "The Spotify track is invalid.");
   }
   const payload = await spotifyApiRequest({
     userId,
     method: "GET",
     endpoint: "/v1/me/library/contains",
-    query: { uris: `spotify:track:${trackId}` },
+    query: { uris: trackIds.map(id => `spotify:track:${id}`).join(",") },
   });
-  return Array.isArray(payload) && payload[0] === true;
+  if (!Array.isArray(payload) || payload.length !== trackIds.length || payload.some(item => typeof item !== "boolean")) {
+    throw new ApiError(502, "spotify_library_invalid_response", "Spotify could not confirm your saved songs.");
+  }
+  return Object.fromEntries(trackIds.map((id, index) => [id, payload[index]]));
+}
+
+export async function spotifyLibraryContains(userId: number, trackId: string): Promise<boolean> {
+  return (await spotifySavedTrackFlags(userId, [trackId]))[trackId];
 }
 
 function safeImageUrl(value: unknown): string | null {
@@ -415,25 +424,113 @@ function spotifyTrack(value: unknown): SpotifyTrack | null {
   };
 }
 
+// Spotify restricts Recommendations for some app registrations. Avoid probing
+// a known denial on every click, while allowing a reconnected account to retry.
+const recommendationsUnavailable = new Map<string, number>();
+
+function radioTracks(values: unknown, seed: SpotifyTrack, seedArtist: string, recent: SpotifyTrack[]): string[] {
+  if (!Array.isArray(values)) return [];
+  const seenUris = new Set([seed.uri]);
+  const seenSongs = new Set([seedArtist + "\n" + seed.name.toLowerCase()]);
+  const recentUris = new Set(recent.map(track => track.uri));
+  const candidates: { track: SpotifyTrack; artist: string }[] = [];
+  for (const value of values) {
+    const raw = objectRecord(value);
+    if (raw?.is_playable === false || raw?.is_local || objectRecord(raw?.restrictions)?.reason) continue;
+    const track = spotifyTrack(raw);
+    if (!track || seenUris.has(track.uri)) continue;
+    const sameAlbum = seed.albumUri && track.albumUri
+      ? track.albumUri === seed.albumUri
+      : seed.album && track.album.toLowerCase() === seed.album.toLowerCase();
+    if (sameAlbum) continue;
+    const artists = Array.isArray(raw?.artists) ? raw.artists : [];
+    const primaryName = objectRecord(artists[0])?.name;
+    const artist = (typeof primaryName === "string" ? primaryName : track.artist).trim().toLowerCase();
+    const song = artist + "\n" + track.name.toLowerCase();
+    if (seenSongs.has(song)) continue;
+    seenUris.add(track.uri);
+    seenSongs.add(song);
+    candidates.push({ track, artist });
+  }
+  // Keep the provider's ranking within each group. Give unheard songs and
+  // different artists the first slots even when search groups an artist's hits.
+  candidates.sort((a, b) => Number(recentUris.has(a.track.uri)) - Number(recentUris.has(b.track.uri)));
+  const seenArtists = new Set([seedArtist]);
+  const seenAlbums = new Set<string>();
+  const first: string[] = [];
+  const rest: string[] = [];
+  for (const { track, artist } of candidates) {
+    const album = track.albumUri ?? (track.album && artist + "\n" + track.album.toLowerCase());
+    if (album && seenAlbums.has(album)) continue;
+    if (album) seenAlbums.add(album);
+    (seenArtists.has(artist) ? rest : first).push(track.uri);
+    seenArtists.add(artist);
+  }
+  return [...first, ...rest];
+}
+
+/** Build a single playback command so a late lookup cannot append songs to a new session. */
+export async function spotifySongRadio(userId: number, trackUri: string, signal: AbortSignal) {
+  const solo = { uris: [trackUri] };
+  const trackId = trackUri.slice("spotify:track:".length);
+  const get = async (endpoint: string, query?: Record<string, string | number>) => {
+    signal.throwIfAborted();
+    return objectRecord(await spotifyApiRequest({ userId, method: "GET", endpoint, query, signal }));
+  };
+  try {
+    const raw = await get(`/v1/tracks/${trackId}`);
+    const seed = spotifyTrack(raw);
+    if (!seed || (seed.uri !== trackUri && objectRecord(raw?.linked_from)?.uri !== trackUri)) return solo;
+    // A one-track release ends at the seed, which lets Spotify itself supply
+    // personalized Autoplay on devices that support it.
+    if (seed.albumUri && objectRecord(raw?.album)?.total_tracks === 1) {
+      return { context_uri: seed.albumUri, offset: { uri: trackUri } };
+    }
+
+    const artists = Array.isArray(raw?.artists) ? raw.artists.map(objectRecord) : [];
+    const lead = artists[0];
+    const seedArtist = (typeof lead?.name === "string" ? lead.name : seed.artist).trim().toLowerCase();
+    const recent = spotifyListeningHistory.read(userId);
+    const key = `${userId}:${spotifyAccountKey(userId)}`;
+    if ((recommendationsUnavailable.get(key) ?? 0) <= Date.now()) {
+      try {
+        const result = await get("/v1/recommendations", { seed_tracks: trackId, limit: 30 });
+        const next = radioTracks(result?.tracks, seed, seedArtist, recent);
+        if (next.length) return { uris: [trackUri, ...next] };
+      } catch (error) {
+        if (!(error instanceof ApiError) || (error.status !== 403 && !/HTTP (?:404|410)\b/u.test(error.message))) throw error;
+        recommendationsUnavailable.set(key, Date.now() + 60 * 60_000);
+        if (recommendationsUnavailable.size > 128) {
+          recommendationsUnavailable.delete(recommendationsUnavailable.keys().next().value!);
+        }
+      }
+    }
+
+    const artist = typeof lead?.id === "string" && /^[A-Za-z0-9]{10,64}$/u.test(lead.id)
+      ? await get(`/v1/artists/${lead.id}`) : null;
+    const genre = Array.isArray(artist?.genres) ? artist.genres.find(g => typeof g === "string" && g.trim()) : null;
+    const search = async (field: "genre" | "artist", term: string) => {
+      const q = `${field}:"${term.replace(/["\\]/gu, " ").slice(0, 170)}"`;
+      const result = await get("/v1/search", { q, type: "track", limit: SPOTIFY_SEARCH_RESULT_LIMIT });
+      return radioTracks(objectRecord(result?.tracks)?.items, seed, seedArtist, recent);
+    };
+    if (genre) {
+      const next = await search("genre", genre);
+      if (next.length) return { uris: [trackUri, ...next] };
+    }
+    const artistName = artists[1]?.name ?? lead?.name;
+    return typeof artistName === "string" ? { uris: [trackUri, ...await search("artist", artistName)] } : solo;
+  } catch {
+    // Optional discovery must never prevent the requested song from playing.
+    return solo;
+  }
+}
+
 function spotifyLikedSongsCollection(value: unknown): SpotifyLibraryPlaylist {
-  const page = objectRecord(value);
-  const total = Number(page?.total);
+  const total = objectRecord(value)?.total;
   return {
-    id: SPOTIFY_LIKED_SONGS_ID,
-    uri: SPOTIFY_LIKED_SONGS_URI,
-    kind: "liked-songs",
-    name: "Liked Songs",
-    description: "Songs saved to your Spotify library.",
-    imageUrl: null,
-    trackCount: Number.isFinite(total) ? Math.max(0, Math.round(total)) : 0,
-    owner: "You",
-    ownerId: "",
-    collaborative: false,
-    isPublic: null,
-    canAddTracks: true,
-    canRemoveTracks: true,
-    canEditDetails: false,
-    canDelete: false,
+    ...likedSongsCollection,
+    trackCount: typeof total === "number" && Number.isFinite(total) ? Math.max(0, Math.round(total)) : null,
   };
 }
 
@@ -759,13 +856,18 @@ export async function spotifyUserPlaylists(
   userId: number,
   limit = 20,
 ): Promise<SpotifyLibraryPlaylist[]> {
-  const likedSongsRequest = spotifyLibraryMetadata(userId, "/v1/me/tracks");
+  // Saved tracks are a built-in collection. The optional count can fail
+  // independently of both the playlist index and the full saved-tracks read.
+  const likedSongsRequest = spotifyLibraryMetadata(userId, "/v1/me/tracks").catch((error: unknown) => {
+    if (error instanceof ApiError && (error.status >= 500 || error.code === "provider_request_forbidden")) return null;
+    return optionalSpotifyLibraryMetadata(error);
+  });
   if (!spotifyConnectionStatus(userId).playlistAccess) {
     return [spotifyLikedSongsCollection(await likedSongsRequest)];
   }
   try {
     const [likedSongsPayload, playlistPayload, profilePayload] = await Promise.all([
-      likedSongsRequest.catch(optionalSpotifyLibraryMetadata),
+      likedSongsRequest,
       spotifyApiRequest({
         userId,
         method: "GET",
@@ -777,7 +879,6 @@ export async function spotifyUserPlaylists(
     const payload = objectRecord(playlistPayload);
     const profile = objectRecord(profilePayload);
     const currentUserId = typeof profile?.id === "string" ? profile.id : "";
-    const likedSongs = likedSongsPayload ? [spotifyLikedSongsCollection(likedSongsPayload)] : [];
     const playlists = (Array.isArray(payload?.items) ? payload.items : [])
       .map(spotifyLibraryPlaylist)
       .filter((playlist): playlist is SpotifyLibraryPlaylist => Boolean(playlist))
@@ -785,7 +886,7 @@ export async function spotifyUserPlaylists(
       .filter(
         (playlist) => !currentUserId || playlist.ownerId === currentUserId || playlist.collaborative,
       );
-    return [...likedSongs, ...playlists];
+    return [spotifyLikedSongsCollection(likedSongsPayload), ...playlists];
   } catch (error) {
     if (error instanceof ApiError && error.code === "provider_request_forbidden") {
       return [spotifyLikedSongsCollection(await likedSongsRequest)];
@@ -908,6 +1009,7 @@ export async function spotifySetTrackSaved(
     endpoint: "/v1/me/library",
     query: { uris: trackUri },
   });
+  spotifyLibraryMetadataCache.delete(`${userId}:${spotifyAccountKey(userId)}:/v1/me/tracks`);
 }
 
 export async function spotifyAddTrackToPlaylist(input: {

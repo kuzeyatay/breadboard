@@ -38,14 +38,48 @@ app.whenReady().then(async () => {
   const read = () => browser.cookies.get({});
   const decoded = () => JSON.parse(safeStorage.decryptString(Buffer.from(fs.readFileSync(file, 'utf8'), 'base64')));
   const base = { url: 'https://login.example.test', value: 'fixture-secret-session', path: '/', secure: true, httpOnly: true, sameSite: 'lax' };
-  if (phase === 'save') {
-    assert.equal(startupFlushes, 0, 'an empty browser starts without a synchronous storage flush');
+  if (phase === 'checkpoint-recovery') {
     // A partition can already contain session cookies even before its first checkpoint.
     const populated = session.fromPartition('persist:already-populated-test');
     await populated.cookies.set({ ...base, name: 'already-populated' });
-    await restoreBrowserSession(populated);
+    const nativeCookies = populated.cookies;
+    const get = nativeCookies.get.bind(nativeCookies);
+    let resume;
+    const reading = new Promise(resolve => { resume = resolve; });
+    nativeCookies.get = async filter => { await reading; return get(filter); };
+    const first = restoreBrowserSession(populated);
+    let restored = false;
+    const second = restoreBrowserSession(populated).then(() => { restored = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restored, false, 'all consumers must wait for the same restore');
+    resume();
+    await Promise.all([first, second]);
+    nativeCookies.get = get;
     const firstCheckpoint = fs.readFileSync(path.join(populated.storagePath, BROWSER_SESSION_COOKIES_FILE), 'utf8');
     assert.equal(JSON.parse(safeStorage.decryptString(Buffer.from(firstCheckpoint, 'base64'))).cookies[0].name, 'already-populated');
+    const unavailable = session.fromPartition('persist:unavailable-cookie-jar-test');
+    fs.mkdirSync(unavailable.storagePath, { recursive: true });
+    const preserved = path.join(unavailable.storagePath, BROWSER_SESSION_COOKIES_FILE);
+    fs.writeFileSync(preserved, firstCheckpoint);
+    const jar = unavailable.cookies;
+    const nativeGet = jar.get.bind(jar);
+    jar.get = async () => { throw new Error('Temporary native jar failure'); };
+    await restoreBrowserSession(unavailable);
+    assert.equal(fs.readFileSync(preserved, 'utf8'), firstCheckpoint);
+    jar.get = nativeGet;
+    await jar.set({ ...base, name: 'after-recovery' });
+    await until(() => JSON.parse(safeStorage.decryptString(Buffer.from(fs.readFileSync(preserved, 'utf8'), 'base64')))
+      .cookies.some(cookie => cookie.name === 'after-recovery'));
+    const oversized = session.fromPartition('persist:oversize-cookie-test');
+    fs.mkdirSync(oversized.storagePath, { recursive: true });
+    const largeFile = path.join(oversized.storagePath, BROWSER_SESSION_COOKIES_FILE);
+    fs.writeFileSync(largeFile, '');
+    fs.truncateSync(largeFile, 32 * 1024 * 1024 + 1);
+    await restoreBrowserSession(oversized, message => logs.push(message));
+    assert.equal(fs.existsSync(largeFile), false);
+    assert.ok(logs.some(message => message.includes('could not be read')));
+  } else if (phase === 'save') {
+    assert.equal(startupFlushes, 0, 'an empty browser starts without a synchronous storage flush');
     assert.equal(safeStorage.isEncryptionAvailable(), true);
     await browser.cookies.set({ ...base, name: '__Host-login' });
     await browser.cookies.set({ ...base, name: 'shared', domain: '.example.test', path: '/account', sameSite: 'strict' });

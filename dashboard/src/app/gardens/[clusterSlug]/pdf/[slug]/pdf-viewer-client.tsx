@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Check, Pencil, X } from "lucide-react";
 import { gardenDocumentHref } from "@/lib/garden-document-route";
 import { pdfCitationPage } from "@/lib/garden-source-navigation";
 import { isPrimaryShortcut } from "@/lib/keyboard-shortcuts";
@@ -9,6 +10,8 @@ import { useRouter } from "next/navigation";
 import { releaseCanvasPixels } from "@/app/components/canvas-resource";
 import BreadboardLoader from "@/app/components/breadboard-loader";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
+import NavbarPath from "@/app/components/navbar-path";
+import { GARDENS } from "@/lib/navbar-path";
 import { startNavigationProgress } from "@/app/components/navigation-progress";
 import { usePageLoading } from "@/app/components/use-page-loading";
 import { beginInteraction } from "@/lib/performance/client";
@@ -128,6 +131,7 @@ const PDFJS_IMAGE_RESOURCES_PATH = "/api/pdfjs/images/";
 interface Props {
   fileRevision?: number;
   clusterSlug?: string;
+  clusterName?: string;
   assistantGardenSlug?: string;
   documentSlug?: string;
   title: string;
@@ -356,6 +360,7 @@ function OutlineItem({
 export default function PdfViewerClient({
   fileRevision,
   clusterSlug = "",
+  clusterName,
   assistantGardenSlug,
   documentSlug = "",
   title,
@@ -1145,13 +1150,6 @@ export default function PdfViewerClient({
     writeSavedPage,
   ]);
 
-  const goBack = useCallback(() => {
-    if (!readOnly) void saveEditedPdfToServer();
-    startNavigationProgress();
-    if (readOnly || artifactEditor) router.back();
-    else router.push(`/gardens/${clusterSlug}`);
-  }, [artifactEditor, clusterSlug, readOnly, router, saveEditedPdfToServer]);
-
   const askAiToEditArtifact = useCallback(async () => {
     if (!aiEditArtifact) return;
     if (saveState === "saving") {
@@ -1384,153 +1382,72 @@ export default function PdfViewerClient({
     }
   }, [clusterSlug, documentSlug, documentTitle, fastReadLoading, title]);
 
-  return (
-    <main className="flex min-h-0 flex-1 flex-col" data-browser-pdf={embeddedInBrowser || undefined} aria-busy={opening}>
-      <link rel="modulepreload" href={PDFJS_MODULE_URL} />
-      <link rel="modulepreload" href={PDFJS_VIEWER_MODULE_URL} />
-      <link rel="stylesheet" href={PDFJS_VIEWER_CSS_URL} />
-      <style>{`
-        :is(.annotationEditorLayer :is(.freeTextEditor,.inkEditor,.stampEditor,.highlightEditor,.signatureEditor),.textLayer) .editToolbar,
-        .annotationEditorLayer .freeTextEditor,
-        .annotationEditorLayer .inkEditor {
-          --editor-toolbar-delete-image: url(/api/pdfjs/images/editor-toolbar-delete.svg);
-          --editor-toolbar-highlight-image: url(/api/pdfjs/images/toolbarButton-editorHighlight.svg);
-          --editor-toolbar-colorpicker-arrow-image: url(/api/pdfjs/images/toolbarButton-menuArrow.svg);
-        }
-        .annotationEditorLayer {
-          --editorInk-editing-cursor: url(/api/pdfjs/images/cursor-editorInk.svg) 0 16, pointer;
-          --editorFreeText-editing-cursor: url(/api/pdfjs/images/cursor-editorFreeText.svg) 0 16, text;
-          --editorHighlight-editing-cursor: url(/api/pdfjs/images/cursor-editorTextHighlight.svg) 24 24, text;
-          --editorFreeHighlight-editing-cursor: url(/api/pdfjs/images/cursor-editorFreeHighlight.svg) 1 18, pointer;
-        }
-      `}</style>
+  function renderPdfTitle(label: ReactNode) {
+    if (!canEditTitle) return label;
+    if (!editingTitle) {
+      return <>
+        {label}
+        <button
+          type="button"
+          onClick={startRenameTitle}
+          className="pointer-events-auto shrink-0 rounded p-1 text-gray-600 transition-colors hover:bg-gray-900 hover:text-white"
+          title="Rename PDF"
+          aria-label="Rename PDF"
+        >
+          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </>;
+    }
 
-      {!framed && <header className="breadboard-flower-navbar relative flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
-        <NavbarFlowerWind showFlowers={showNavbarFlowers} />
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
-          {!embeddedInBrowser && <button
-            type="button"
-            onClick={goBack}
-            aria-label="Back"
-            title="Back"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:text-white"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-            </svg>
-          </button>}
-          <div className="min-w-0">
-            {canEditTitle && editingTitle ? (
-              <form
-                className="flex min-w-0 items-center gap-1.5"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void saveDocumentTitle();
-                }}
-              >
-                <input
-                  value={draftTitle}
-                  onChange={(event) => setDraftTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      cancelRenameTitle();
-                    }
-                  }}
-                  autoFocus
-                  disabled={savingTitle}
-                  className="h-8 min-w-0 max-w-sm rounded-md border border-gray-700 bg-gray-900 px-2 text-sm font-semibold text-white outline-none transition-colors focus:border-gray-500 disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={savingTitle}
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-800 text-gray-400 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                  title="Save PDF name"
-                  aria-label="Save PDF name"
-                >
-                  {savingTitle ? (
-                    <Spinner className="h-3.5 w-3.5" />
-                  ) : (
-                    <svg
-                      className="h-3.5 w-3.5"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="m4.5 12.75 6 6 9-13.5"
-                      />
-                    </svg>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={cancelRenameTitle}
-                  disabled={savingTitle}
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-800 text-gray-500 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                  title="Cancel rename"
-                  aria-label="Cancel rename"
-                >
-                  <svg
-                    className="h-3.5 w-3.5"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M6 18 18 6M6 6l12 12"
-                    />
-                  </svg>
-                </button>
-              </form>
-            ) : (
-              <div className="flex min-w-0 items-center gap-1.5">
-                <h1 className="truncate text-sm font-semibold text-white">
-                  {documentTitle}
-                </h1>
-                {canEditTitle ? (
-                  <button
-                    type="button"
-                    onClick={startRenameTitle}
-                    className="shrink-0 rounded p-1 text-gray-600 transition-colors hover:bg-gray-900 hover:text-white"
-                    title="Rename PDF"
-                    aria-label="Rename PDF"
-                  >
-                    <svg
-                      className="h-3.5 w-3.5"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={1.8}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.862 4.487Z"
-                      />
-                    </svg>
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="relative z-10 flex flex-wrap items-center gap-2">
+    return (
+      <form
+        className="pointer-events-auto flex min-w-0 items-center gap-1"
+        onSubmit={event => {
+          event.preventDefault();
+          void saveDocumentTitle();
+        }}
+      >
+        <input
+          aria-label="PDF name"
+          value={draftTitle}
+          onChange={event => setDraftTitle(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelRenameTitle();
+            }
+          }}
+          autoFocus
+          disabled={savingTitle}
+          className="h-8 w-56 min-w-0 max-w-[42vw] rounded-md border border-gray-700 bg-gray-900 px-2 text-sm font-semibold text-white focus:border-gray-500 disabled:opacity-50"
+        />
+        <button
+          type="submit"
+          disabled={savingTitle}
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-800 text-gray-400 hover:border-gray-600 hover:text-white disabled:opacity-40"
+          title="Save PDF name"
+          aria-label="Save PDF name"
+        >
+          {savingTitle ? <Spinner className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          onClick={cancelRenameTitle}
+          disabled={savingTitle}
+          className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-800 text-gray-500 hover:border-gray-600 hover:text-white disabled:opacity-40"
+          title="Cancel rename"
+          aria-label="Cancel rename"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </form>
+    );
+  }
+
+  // Inside a browser tab the tab strip already names the file, so the title
+  // bar is dropped and its actions (Print, Save...) join the page toolbar.
+  const headerActions = (
+    <>
           {!readOnly && (saveState === "error" || saveState === "dirty") ? (
             <span
               aria-live="polite"
@@ -1608,6 +1525,56 @@ export default function PdfViewerClient({
           >
             {exporting ? "Preparing" : "Print"}
           </button>
+    </>
+  );
+
+  return (
+    <main className="flex min-h-0 flex-1 flex-col" data-browser-pdf={embeddedInBrowser || undefined} aria-busy={opening}>
+      <link rel="modulepreload" href={PDFJS_MODULE_URL} />
+      <link rel="modulepreload" href={PDFJS_VIEWER_MODULE_URL} />
+      <link rel="stylesheet" href={PDFJS_VIEWER_CSS_URL} />
+      <style>{`
+        :is(.annotationEditorLayer :is(.freeTextEditor,.inkEditor,.stampEditor,.highlightEditor,.signatureEditor),.textLayer) .editToolbar,
+        .annotationEditorLayer .freeTextEditor,
+        .annotationEditorLayer .inkEditor {
+          --editor-toolbar-delete-image: url(/api/pdfjs/images/editor-toolbar-delete.svg);
+          --editor-toolbar-highlight-image: url(/api/pdfjs/images/toolbarButton-editorHighlight.svg);
+          --editor-toolbar-colorpicker-arrow-image: url(/api/pdfjs/images/toolbarButton-menuArrow.svg);
+        }
+        .annotationEditorLayer {
+          --editorInk-editing-cursor: url(/api/pdfjs/images/cursor-editorInk.svg) 0 16, pointer;
+          --editorFreeText-editing-cursor: url(/api/pdfjs/images/cursor-editorFreeText.svg) 0 16, text;
+          --editorHighlight-editing-cursor: url(/api/pdfjs/images/cursor-editorTextHighlight.svg) 24 24, text;
+          --editorFreeHighlight-editing-cursor: url(/api/pdfjs/images/cursor-editorFreeHighlight.svg) 1 18, pointer;
+        }
+      `}</style>
+
+      {!framed && !embeddedInBrowser && <header className="breadboard-flower-navbar relative flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
+        <NavbarFlowerWind showFlowers={showNavbarFlowers} />
+        {embeddedInBrowser ? (
+          <div className="relative z-10 flex min-w-0 items-center gap-1">
+            {renderPdfTitle(<h1 className="truncate text-sm font-semibold text-white">{documentTitle}</h1>)}
+          </div>
+        ) : (
+          <NavbarPath
+            heading
+            renderCurrentItem={renderPdfTitle}
+            beforeLeave={readOnly ? undefined : saveEditedPdfToServer}
+            onBack={hasHistory => {
+              // A client transition keeps the background PDF save and retry queue alive.
+              if (!readOnly) void saveEditedPdfToServer();
+              startNavigationProgress();
+              if (hasHistory) router.back();
+              else router.push(clusterSlug ? `/gardens/${encodeURIComponent(clusterSlug)}` : "/new-tab");
+            }}
+            items={[
+              ...(clusterSlug ? [GARDENS, { label: clusterName || clusterSlug, href: `/gardens/${encodeURIComponent(clusterSlug)}` }] : []),
+              { label: canEditTitle ? documentTitle : browserTitle || documentTitle, href: "" },
+            ]}
+          />
+        )}
+        <div className="relative z-10 flex flex-wrap items-center gap-2">
+          {headerActions}
         </div>
       </header>}
 
@@ -1798,6 +1765,7 @@ export default function PdfViewerClient({
 
         <div className="flex flex-wrap items-center gap-2">
           {toolbarActions}
+          {embeddedInBrowser && headerActions}
           <button
             type="button"
             onClick={downloadEdited}

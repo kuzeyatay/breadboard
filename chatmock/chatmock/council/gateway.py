@@ -552,6 +552,11 @@ def _failed_route_message(run: CouncilRun) -> Optional[str]:
 
 
 def _empty_final_answer_status(run: CouncilRun) -> int:
+    attempts = run.model_attempts_snapshot()
+    if attempts and all(row.get("outcome") == "failed" for row in attempts):
+        status = attempts[0].get("statusCode")
+        if status in (401, 403) and all(row.get("statusCode") == status for row in attempts):
+            return status
     return 429 if _exhausted_route_message(run) is not None else 502
 
 
@@ -611,6 +616,13 @@ def _empty_final_answer_message(run: CouncilRun) -> str:
             "account cannot serve these models. Switch to an account with Codex "
             "access in Settings, or choose a model from another provider."
         )
+    attempts = run.model_attempts_snapshot()
+    if attempts and all(row.get("statusCode") == 403 and row.get("failurePhase") == "connect"
+                        and row.get("provider") == "chatgpt" and row.get("outcome") == "failed"
+                        for row in attempts):
+        if all(row.get("errorCode") == "handshake_challenge" for row in attempts):
+            return "The ChatGPT service required a verification challenge before accepting the model connection (HTTP 403)."
+        return "The ChatGPT service refused the model connection before receiving the prompt (HTTP 403)."
     failed_route = _failed_route_message(run)
     if failed_route is not None:
         return failed_route

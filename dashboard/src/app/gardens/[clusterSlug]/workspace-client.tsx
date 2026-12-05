@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeft } from "lucide-react";
 import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
 import AssistantResponseEditor from "@/app/components/chat/assistant-response-editor";
@@ -79,6 +80,7 @@ import { useSmoothStreamText } from "@/app/components/chat/use-smooth-stream-tex
 import { ReplyText, useLoadingTextReveal } from "@/app/components/loading-text-reveal";
 import ChatDisclaimer from "@/app/components/chat/chat-disclaimer";
 import CollapsibleUserMessage from "@/app/components/chat/collapsible-user-message";
+import { markMessageSent, sentBubbleRef } from "@/lib/sent-message-entrance";
 import ChatGreetingEmptyState from "@/app/components/hermes/chat-greeting-empty-state";
 import { SuggestionEmptyStatePresence } from "@/app/components/hermes/suggestion-presence";
 import type { ChatGreeting } from "@/lib/hermes/chat-greeting";
@@ -172,8 +174,10 @@ import {
   delegatedTurnCarriedDurationMs,
   delegatedTurnTotalUsage,
   supersededDelegationAssistantIndices,
+  continuedAssistantIndices,
 } from "@/lib/hermes/super-agent-activity";
 import { isClarificationAnswerMessage, type CourseCorrectionBoundary } from "@/lib/steered-response";
+import { useSteerOnSend } from "@/app/components/hermes/use-steer-on-send";
 import { interactiveVisualizerCommandForArtifact } from "@/lib/hermes/interactive-visualizer-skills";
 import ChatJumpToBottom from "@/app/components/chat-jump-to-bottom";
 import ChatMessageRail, {
@@ -364,6 +368,8 @@ import { useConfirmDialog } from "@/app/components/confirm-dialog";
 import ViewportPopover from "@/app/components/viewport-popover";
 import KnowledgeGraph from "@/app/components/knowledge-graph";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
+import NavbarPath from "@/app/components/navbar-path";
+import { GARDENS } from "@/lib/navbar-path";
 import { useToast, Toaster } from "@/app/components/toast";
 import { normalizeDocumentSearch } from "@/lib/document-discovery";
 import { startNavigationProgress } from "@/app/components/navigation-progress";
@@ -555,6 +561,8 @@ import {
   taskFromSocialsManagerCommand,
 } from "@/lib/socials-manager/identity.ts";
 import { findCapabilityConflict } from "@/lib/hermes/capability-combinations.ts";
+import { routesToPlanChat, selectedPlanMode } from "@/lib/composer-mode";
+import { IMPLEMENT_PLAN_COMMAND } from "@/lib/proposed-plan";
 import {
   MAX_AGENT_LAUNCH_HOPS,
   agentLaunchContinuationMessage,
@@ -642,6 +650,7 @@ interface Message {
   clientMessageId?: string;
   branchGroupId?: string;
   role: "user" | "assistant";
+  planMode?: boolean;
   content: string;
   /** Model-to-model hand-back; retained in context but hidden from the user. */
   internalAgentContinuation?: boolean;
@@ -651,6 +660,8 @@ interface Message {
   clarificationAnswer?: boolean;
   /** A steer sent while a turn ran; drawn inside that turn, not as its own row. */
   courseCorrection?: boolean;
+  /** A steer drawn at once that the runtime has not taken yet. */
+  courseCorrectionPending?: boolean;
   /** Progress notes the turn had written when this steer was sent. */
   courseCorrectionNoteIndex?: number;
   /**
@@ -2038,6 +2049,7 @@ function hasRunningExternalAgent(message: Message): boolean {
 }
 
 interface ChatTranscriptProps {
+  onImplementPlan?: () => void;
   onReply: (sourceMessageId: string, content: string) => void;
   /** Set in an organization's workspace: messages read like a room, named and left-aligned. */
   sharedAuthor: string | null;
@@ -2155,9 +2167,11 @@ function turnCorrections(messages: readonly Message[], index: number): CourseCor
   for (let at = index - 1; at >= 0 && isSteerMessage(messages[at]); at -= 1) found.unshift({ message: messages[at], at });
   for (let at = index + 1; at < messages.length && isSteerMessage(messages[at]); at += 1) found.push({ message: messages[at], at });
   return found.map(({ message, at }) => ({
+    bubbleRef: sentBubbleRef(message),
     id: message.clientMessageId ?? message.id ?? `steer-${at}`,
     content: message.content,
     offset: 0,
+    ...(message.courseCorrectionPending ? { pending: true } : {}),
     ...(typeof message.courseCorrectionNoteIndex === "number" ? { noteIndex: message.courseCorrectionNoteIndex } : {}),
     ...(message.textSelection ? { textSelection: message.textSelection } : {}),
   }));
@@ -2218,6 +2232,7 @@ const ChatTranscript = memo(function ChatTranscript({
   onSelectSuggestion,
   onGenerativeUiAction,
   onGenerativeUiFollowUp,
+  onImplementPlan,
   activeProductComparison,
   chatSessionId,
   isStreaming: turnStreaming,
@@ -2341,6 +2356,8 @@ const ChatTranscript = memo(function ChatTranscript({
   // visible assistant message — resolved there so a row's measured height and
   // its drawn height come from the same text.
   const transcriptRows = buildTranscriptRows(messages);
+  // Answers a task-recovery turn carries on: one reply, one action row at its end.
+  const continuedAssistants = continuedAssistantIndices(messages);
   const maxResearchProgress = useMaxResearchProgress(messages);
 
   useEffect(
@@ -2651,7 +2668,7 @@ const ChatTranscript = memo(function ChatTranscript({
                     className={`${msg.role === "user" ? "group " : ""}flex flex-col gap-2 ${msg.role === "user" && !sharedAuthor ? "items-end" : "items-start"}`}
                   >
                     {msg.role === "user" ? (
-                      <div className={`flex min-w-0 flex-col ${sharedAuthor ? "items-start" : "items-end"} gap-1 ${editingMessageId === messageInteractionId ? "w-full" : "max-w-[80%]"}`}>
+                      <div ref={sentBubbleRef(msg)} className={`flex min-w-0 flex-col ${sharedAuthor ? "items-start" : "items-end"} gap-1 ${editingMessageId === messageInteractionId ? "w-full" : "max-w-[80%]"}`}>
                         <ChatMessageAttachments
                           attachments={msg.attachments?.filter((attachment) => stillAttached(attachment.name))}
                           sourceAttachments={focusedSourceAttachments.filter((source) => stillAttached(source.name))}
@@ -3878,9 +3895,10 @@ const ChatTranscript = memo(function ChatTranscript({
                                 activeProductComparison={activeProductComparison}
                               />
                             ) : null}
-                            <ReplyText className="w-full text-sm leading-relaxed text-gray-200">
+                            <ReplyText className={`w-full text-sm leading-relaxed text-gray-200${continuedAssistants.has(i) ? " bb-continued-answer" : ""}`}>
                               {visibleAssistantContent ? <SelectableAssistantMarkdown
                                 content={visibleAssistantContent}
+                                onImplementPlan={i === lastAssistantIndex && !isStreaming ? onImplementPlan : undefined}
                                 sourceMessageId={messageSelectionSourceId(
                                   msg,
                                   i,
@@ -3935,6 +3953,7 @@ const ChatTranscript = memo(function ChatTranscript({
                             busy={delegatedAgentActive || responseStreaming || hasRunningExternalAgent(msg)} /> : null}
                           {!externalRun &&
                           !delegatedAgentActive &&
+                          !continuedAssistants.has(i) &&
                           Boolean(visibleAssistantContent.trim() || branchForAssistant(msg, i)) &&
                           !responseStreaming &&
                           !(companionBuilding && i === lastAssistantIndex) ? (
@@ -7131,11 +7150,15 @@ export default function WorkspaceClient({
       release();
     }
   }
+  const steerOnSend = useSteerOnSend();
   const { queueFollowUp, headerContent: queuedFollowUpsHeader } =
     useQueuedFollowUps({
       conversationKey: activeChatId === null ? null : String(activeChatId),
       runInFlight: isStreaming || externalRunHoldsQueue || stoppingGardenChat,
       steerableRunActive: steerableTurnActive,
+      // While this view streams the turn, a steer is drawn in the transcript
+      // the moment it goes out, so its queued row steps aside.
+      steerHolds: activeChatId !== null && streamingChatIds.has(activeChatId),
       stopping: stoppingGardenChat,
       externalRunActive: externalRunHoldsQueue,
       onSteer: steerActiveResponse,
@@ -9398,6 +9421,8 @@ export default function WorkspaceClient({
     text: string,
     attachments: readonly ChatAttachment[],
     textSelection?: ChatTextSelectionReference,
+    // The queue's identity for this steer; a retry after a reload reuses it.
+    requestId?: string,
   ): Promise<boolean> {
     const correction = text.trim() || attachmentOnlyMessageText(attachments);
     const sessionId = activeChatId;
@@ -9407,59 +9432,91 @@ export default function WorkspaceClient({
       return agentActivity.respondToClarification(correction);
     }
 
-    let accepted = false;
     // The server saves the steer as `steer:<id>`; the copy drawn here (and
     // saved with this turn) uses the same id, so the two are one message.
-    const steerRequestId = crypto.randomUUID();
+    const steerRequestId = requestId?.trim() || crypto.randomUUID();
+    const steerClientMessageId = `steer:${steerRequestId}`;
+    // When this view owns the turn's stream the steer is drawn at once, like
+    // the Terminal, and reads as waiting until the runtime takes it. The
+    // runtime may hold it for a moment (a tool batch just returned); a steer
+    // that is not applied is withdrawn and sent as the next turn instead.
+    if (context) {
+      const correctionMessage: Message = {
+        role: "user",
+        content: correction,
+        clientMessageId: steerClientMessageId,
+        courseCorrection: true,
+        courseCorrectionPending: true,
+        ...(textSelection ? { textSelection } : {}),
+        createdAt: new Date().toISOString(),
+        ...(attachments.length > 0
+          ? {
+              attachmentNames: attachments.map((attachment) => attachment.name),
+              attachments: chatMessageAttachments(attachments),
+            }
+          : {}),
+      };
+      // One object for the transcript and for the stream, which republishes
+      // this turn's list with every delta, however often the update runs.
+      let placed: Message | null = null;
+      updateChatMessages(context.sessionId, (current) => {
+        let pendingAssistantIndex = current.length - 1;
+        while (
+          pendingAssistantIndex >= 0 &&
+          current[pendingAssistantIndex]?.role !== "assistant"
+        ) {
+          pendingAssistantIndex -= 1;
+        }
+        if (!placed) {
+          // Where the steer falls among the notes, so it is drawn between them.
+          const noteIndex = pendingAssistantIndex < 0 ? 0
+            : (current[pendingAssistantIndex]?.progressNotes ?? []).filter((note) => note.trim()).length;
+          placed = { ...correctionMessage, courseCorrectionNoteIndex: noteIndex };
+          markMessageSent(placed);
+          context.messages.push(placed);
+        }
+        if (current.some((message) => message.clientMessageId === steerClientMessageId)) return current;
+        if (pendingAssistantIndex < 0) return [...current, placed];
+        return [
+          ...current.slice(0, pendingAssistantIndex),
+          placed,
+          ...current.slice(pendingAssistantIndex),
+        ];
+      });
+    }
+    const settleSteerMessage = (accepted: boolean) => {
+      if (!context) return;
+      const index = context.messages.findIndex((message) => message.clientMessageId === steerClientMessageId);
+      if (index >= 0) {
+        if (accepted) {
+          const taken = { ...context.messages[index] };
+          delete taken.courseCorrectionPending;
+          context.messages[index] = taken;
+        } else {
+          context.messages.splice(index, 1);
+        }
+      }
+      updateChatMessages(context.sessionId, (current) =>
+        accepted
+          ? current.map((message) => {
+              if (message.clientMessageId !== steerClientMessageId) return message;
+              const taken = { ...message };
+              delete taken.courseCorrectionPending;
+              return taken;
+            })
+          : current.filter((message) => message.clientMessageId !== steerClientMessageId));
+    };
+
+    let accepted = false;
     try {
       accepted = await agentActivity.steer(correction, attachments, textSelection, steerRequestId);
-    } catch (error) {
-      addToast(
-        error instanceof Error
-          ? error.message
-          : "Could not steer the active response.",
-      );
-      return false;
+    } catch {
+      // Not an error for the person: the message stays queued and is sent as
+      // the next turn.
     }
+    settleSteerMessage(accepted);
     if (!accepted) return false;
-    if (!context) {
-      if (sessionId !== null) await refreshChatSession(sessionId);
-      return true;
-    }
-    if (activeSteerContextRef.current !== context) return true;
-
-    const correctionMessage: Message = {
-      role: "user",
-      content: correction,
-      clientMessageId: `steer:${steerRequestId}`,
-      courseCorrection: true,
-      ...(textSelection ? { textSelection } : {}),
-      createdAt: new Date().toISOString(),
-      ...(attachments.length > 0
-        ? {
-            attachmentNames: attachments.map((attachment) => attachment.name),
-            attachments: chatMessageAttachments(attachments),
-          }
-        : {}),
-    };
-    context.messages.push(correctionMessage);
-    updateChatMessages(context.sessionId, (current) => {
-      let pendingAssistantIndex = current.length - 1;
-      while (
-        pendingAssistantIndex >= 0 &&
-        current[pendingAssistantIndex]?.role !== "assistant"
-      ) {
-        pendingAssistantIndex -= 1;
-      }
-      if (pendingAssistantIndex < 0) return [...current, correctionMessage];
-      // Where the steer falls among the notes, so it is drawn between them.
-      const noteIndex = (current[pendingAssistantIndex]?.progressNotes ?? []).filter((note) => note.trim()).length;
-      return [
-        ...current.slice(0, pendingAssistantIndex),
-        { ...correctionMessage, courseCorrectionNoteIndex: noteIndex },
-        ...current.slice(pendingAssistantIndex),
-      ];
-    });
+    if (!context && sessionId !== null) await refreshChatSession(sessionId);
     return true;
   }
 
@@ -10333,19 +10390,13 @@ async function selectCareerOps(): Promise<ExternalAgentSelection | null> {
     // panel draws Thinking — so a send never reads as one that went nowhere.
     // Delegated launches never reach here, so the `/agents:*` bubble they exist
     // to avoid is still never drawn.
-    const pendingTurn = (): Message[] => {
-      const createdAt = new Date().toISOString();
-      return [
-        { role: "user", content: userContent, createdAt, ...userMessageFields },
-        {
-          role: "assistant",
-          content: "",
-          createdAt,
-          sources: [],
-          thinking: "",
-        },
-      ];
-    };
+    const createdAt = new Date().toISOString();
+    const pendingUser: Message = { role: "user", content: userContent, createdAt, ...userMessageFields };
+    const pendingTurn: Message[] = [
+      pendingUser,
+      { role: "assistant", content: "", createdAt, sources: [], thinking: "" },
+    ];
+    if (!retryBranchRef.current) markMessageSent(pendingUser);
     // Thinking belongs to the turn rather than to the run that answers it, so
     // it is raised with the turn and not when the request goes out — the launch
     // itself is what is being waited on, and creating the chat is already part
@@ -10356,7 +10407,7 @@ async function selectCareerOps(): Promise<ExternalAgentSelection | null> {
     const launchSignal = externalTurnSignalRef.current;
     // A blank chat has no session to write to yet, so the stand-in carries the
     // turn until one exists.
-    if (!writableActiveChat) setDraftMessages(pendingTurn());
+    if (!writableActiveChat) setDraftMessages(pendingTurn);
     const session = writableActiveChat ?? (await createChatSession());
     if (!session || launchSignal.aborted) {
       setDraftMessages(null);
@@ -10369,7 +10420,7 @@ async function selectCareerOps(): Promise<ExternalAgentSelection | null> {
     agentActivity.bindSession(session.conversationId ?? null);
     updateChatMessages(session.id, [
       ...transcriptForRetriedTurn(session),
-      ...pendingTurn(),
+      ...pendingTurn,
     ]);
     // The real transcript now holds this turn; the stand-in has done its job.
     setDraftMessages(null);
@@ -14158,11 +14209,14 @@ async function launchCareerOps(task: string) {
     // Only a retry sets the branch it is replacing, and only a retry passes a
     // history. Anything else that reaches a launcher appends as usual.
     if (historyOverride === undefined) retryBranchRef.current = null;
-    let text: string;
-    let workflowPlanning: boolean;
+    let text = (textOverride ?? input).trim();
+    const planChat = !internalAgentContinuation && !textSelection && routesToPlanChat(text, historyOverride ?? messages);
+    let workflowPlanning = false;
     try {
-      text = normalizeUnifiedWorkflowDispatch((textOverride ?? input).trim());
-      workflowPlanning = Boolean(parseUnifiedWorkflowCommand(text));
+      if (!planChat) {
+        text = normalizeUnifiedWorkflowDispatch(text);
+        workflowPlanning = Boolean(parseUnifiedWorkflowCommand(text));
+      }
     } catch (error) {
       setExternalAgentStatus(error instanceof Error ? error.message : "This workflow could not be selected.");
       return;
@@ -14178,7 +14232,7 @@ async function launchCareerOps(task: string) {
         : [];
     // The one Video capability picks the engine that fits and sends the brief
     // as that engine's own command, so its launcher below runs unchanged.
-    const videoRoute = videoCapabilityRoute(text);
+    const videoRoute = !planChat && videoCapabilityRoute(text);
     if (videoRoute) {
       setInput("");
       void handleSubmit(videoRoute, historyOverride, attachmentOverride, internalAgentContinuation, onTurnStarted, { ...turnOptions, fromComposer: composerSend });
@@ -14219,7 +14273,7 @@ async function launchCareerOps(task: string) {
     // starting the Super Agent synthesis, leaving the delegating row terminal.
     // A selected-text question is likewise bound to its excerpt: it is always
     // answered here, never routed into a launcher or an external agent.
-    if (!internalAgentContinuation && !textSelection && !workflowPlanning) {
+    if (!internalAgentContinuation && !textSelection && !workflowPlanning && !planChat) {
     // Refuse an impossible combination before anything is dispatched. The
     // branches below are a priority cascade, so without this a second runtime
     // agent or a stacked skill would be silently swallowed into the winner's
@@ -14866,6 +14920,7 @@ if (careerOpsAgent) {
       ...(branchGroupId ? { branchGroupId } : {}),
       role: "user",
       content: displayText,
+      planMode: internalAgentContinuation || textSelection ? undefined : selectedPlanMode(displayText),
       createdAt: turnCreatedAt,
       ...(internalAgentContinuation ? { internalAgentContinuation: true } : {}),
       ...(textSelection ? { textSelection } : {}),
@@ -14882,6 +14937,9 @@ if (careerOpsAgent) {
     // reads as instant; both are undone if the turn never starts.
     const writableActiveChat = activeChat?.isOwn === false ? null : activeChat;
     const showedDraft = !writableActiveChat && !internalAgentContinuation;
+    if (!internalAgentContinuation && (!historyOverride || messages[historyOverride.length]?.content !== displayText)) {
+      markMessageSent(userMsg);
+    }
     if (composerSend) {
       setInput("");
       setChatAttachments([]);
@@ -15729,7 +15787,6 @@ if (careerOpsAgent) {
   const selectedChatDocuments = sourceDocuments.filter((doc) =>
     selectedDocumentSlugs.includes(doc.slug),
   );
-  const primarySourceDocument = sourceDocuments[0];
   const learnAvailableSourceDocuments = documents.filter(isLearnSelectableSource);
   const availableLearnSourceSlugSet = new Set(
     learnAvailableSourceDocuments.map((doc) => doc.slug),
@@ -18907,7 +18964,7 @@ if (careerOpsAgent) {
         />
       </div>
 
-      {isOwner ? <GardenSpacesSection clusterSlug={clusterSlug} selection={{
+      {isOwner ? <GardenSpacesSection clusterSlug={clusterSlug} clusterName={clusterName} selection={{
         // A Spaces file's mirror note names its path; a Word upload's editable copy in sources/ belongs to its upload.
         slugFor: (path) => documents.find((document) => document.type === "source-document" &&
           (document.sourceFile === path || (path.startsWith("sources/") && document.sourceFile === path.slice("sources/".length))))?.slug,
@@ -18966,68 +19023,23 @@ if (careerOpsAgent) {
       {/* Header */}
       <header className="bb-neu-toolbar breadboard-flower-navbar neu-surface-subtle relative flex items-center justify-between px-6 py-3.5 border-b border-gray-800 shrink-0">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
-        <div className="relative z-10 flex items-center gap-3">
-          {/* Garden chat is the top of its own surface: always leave to the
-              dashboard. Routing it through the nav trail made it and the Quartz
-              garden each other's back target, which is a loop with no exit. */}
-          {/* This is deliberately a native anchor instead of Next's Link. The
-              workspace owns many long-lived streams and observers; handing its
-              teardown to a client transition can leave the first click waiting
-              on that tree. A document navigation leaves on the first click and
-              still gives modified clicks normal browser behavior. */}
+        <NavbarPath items={[GARDENS, { label: clusterName, href: `/gardens/${encodeURIComponent(clusterSlug)}` }]} backFallback={
           <LinkContextMenu href="/new-tab" label="Home">
           <Link
             href="/new-tab"
             prefetch={false}
+            aria-label="Back to home"
+            title="Back to home"
             onNavigate={(event) => {
               event.preventDefault();
               window.location.assign("/new-tab");
             }}
             className="text-gray-500 hover:text-white transition-colors text-sm flex items-center gap-1.5"
           >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.5}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"
-              />
-            </svg>
-            Back to home
+            <ArrowLeft aria-hidden="true" />
           </Link>
           </LinkContextMenu>
-          <span className="text-gray-700">/</span>
-          <LinkContextMenu
-            href={
-              primarySourceDocument
-                ? gardenDocumentHref(clusterSlug, primarySourceDocument)
-                : `/garden/${clusterSlug}`
-            }
-            label={`Garden ${clusterName}`}
-          >
-          <Link
-            href={
-              primarySourceDocument
-                ? gardenDocumentHref(clusterSlug, primarySourceDocument)
-                : `/garden/${clusterSlug}`
-            }
-            className="text-sm font-semibold text-white truncate max-w-xs hover:text-cyan-100 transition-colors"
-            title={
-              primarySourceDocument
-                ? `Open full source note: ${primarySourceDocument.title}`
-                : "Open garden"
-            }
-          >
-            {clusterName}
-          </Link>
-          </LinkContextMenu>
-        </div>
-
+        } />
         <div className="relative z-10 flex items-center gap-2">
           {canForkCluster && (
             <button
@@ -19626,6 +19638,7 @@ if (careerOpsAgent) {
                 onSelectSuggestion={fillComposerWithPrompt}
                 onGenerativeUiAction={handleGenerativeUiAction}
                 onGenerativeUiFollowUp={handleGenerativeUiFollowUp}
+                onImplementPlan={activeChat?.isOwn !== false && !turnBusy ? () => { void handleSubmit(IMPLEMENT_PLAN_COMMAND); } : undefined}
                 activeProductComparison={productPanel?.compareProductIds.length
                   ? {
                       resourceId: productPanel.resource.id,
@@ -19915,7 +19928,7 @@ if (careerOpsAgent) {
                       : "running"
               }
               onQueueSteer={(text, attachments) => {
-                queueFollowUp(text, attachments, composerSelection ?? undefined);
+                queueFollowUp(text, attachments, composerSelection ?? undefined, { steer: steerOnSend });
                 setComposerSelection(null);
               }}
               onStop={

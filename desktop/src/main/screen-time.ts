@@ -1,14 +1,28 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFile, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { observedScreenTime, sameScreenTimeActivity, screenTimeActivity, screenTimePreferences,
   type ScreenTimeContext, type ScreenTimeSample, type ScreenTimeSlice, type ScreenTimePreferences } from "./screen-time-policy";
+
+async function retryFileContention<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt === 5 || (code !== "EBUSY" && code !== "EACCES" && code !== "EPERM")) throw error;
+      await delay(25 * 2 ** attempt);
+    }
+  }
+}
 
 /** A single desktop-owned sampler survives tab navigation. Files are isolated by signed-in account. */
 export class ScreenTimeTracker {
   private helper: ChildProcess | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private polling: Promise<void> | null = null;
   private closing = false;
   private userId: string | null = null;
   private preferences: ScreenTimePreferences = { enabled: true, excluded: [] };
@@ -17,7 +31,7 @@ export class ScreenTimeTracker {
   private queue: Promise<void> = Promise.resolve();
   private lastSample = 0;
   private state = "waiting";
-  private storageError = false;
+  private readonly writeErrors = new Set<"activity" | "status">();
   private retryAt = 0;
   private prunedUser: string | null = null;
   private readonly root: string;
@@ -26,7 +40,10 @@ export class ScreenTimeTracker {
     this.root = path.join(options.dataRoot, "screen-time");
   }
 
-  start(): void { if (!this.timer && !this.closing) void this.tick(); }
+  start(): void {
+    if (this.polling || this.timer || this.closing) return;
+    this.polling = this.tick().finally(() => { this.polling = null; });
+  }
 
   private async tick(): Promise<void> {
     if (this.closing) return;
@@ -38,6 +55,10 @@ export class ScreenTimeTracker {
         this.flush();
         await this.queue;
         this.userId = nextUser;
+        this.writeErrors.clear();
+        this.lastSample = 0;
+        this.retryAt = 0;
+        this.state = "waiting";
         this.prunedUser = null;
       }
       if (this.closing) return;
@@ -56,12 +77,21 @@ export class ScreenTimeTracker {
         else if (!this.helper && Date.now() >= this.retryAt) this.launch();
         else if (this.helper && this.lastSample && Date.now() - this.lastSample > 15000) { this.stopHelper(); this.state = "error"; this.retryAt = Date.now() + 15000; }
         this.flush();
-        const status = { version: 1, updatedAt: Date.now(), state: this.storageError ? "error" : this.state, lastSampleAt: this.lastSample || null, enabled: this.preferences.enabled };
-        this.enqueue(async () => {
+        this.enqueue("status", async () => {
+          const status = { version: 1, updatedAt: Date.now(), state: this.writeErrors.has("activity") ? "error" : this.state, lastSampleAt: this.lastSample || null, enabled: this.preferences.enabled };
           const target = path.join(dir, "status.json");
-          await writeFile(`${target}.tmp`, JSON.stringify(status));
-          await rename(`${target}.tmp`, target);
+          const temporary = `${target}.${randomUUID()}.tmp`;
+          const file = await open(temporary, "wx", 0o600);
+          try {
+            try { await file.writeFile(JSON.stringify(status)); }
+            finally { await file.close(); }
+            await retryFileContention(() => rename(temporary, target));
+          } catch (error) {
+            await unlink(temporary).catch(() => {});
+            throw error;
+          }
         });
+        await this.queue;
         const retentionDay = `${this.userId}:${new Date().toISOString().slice(0, 10)}`;
         if (this.prunedUser !== retentionDay) {
           this.prunedUser = retentionDay;
@@ -70,7 +100,7 @@ export class ScreenTimeTracker {
         }
       } else this.stopHelper();
     } catch { this.state = "error"; this.options.log?.("[screen-time] Activity storage is unavailable."); }
-    finally { if (!this.closing) this.timer = setTimeout(() => { this.timer = null; void this.tick(); }, 5000); }
+    finally { if (!this.closing) this.timer = setTimeout(() => { this.timer = null; this.start(); }, 5000); }
   }
 
   private launch(): void {
@@ -95,6 +125,14 @@ export class ScreenTimeTracker {
     };
     child.on("error", failed);
     child.on("exit", failed);
+    const brokenPipe = () => {
+      if (this.helper !== child) return;
+      failed();
+      // The native sampler also exits when its output closes or the parent exits.
+      this.terminateHelper(child);
+    };
+    lines.on("error", brokenPipe);
+    child.stdout!.on("error", brokenPipe);
   }
 
   private consume(sample: ScreenTimeSample): void {
@@ -112,8 +150,20 @@ export class ScreenTimeTracker {
     this.state = sample.idleSeconds >= 300 ? "idle" : activity ? "tracking" : "excluded";
   }
 
-  private enqueue(operation: () => Promise<void>): void {
-    this.queue = this.queue.then(operation).catch(() => { this.storageError = true; this.state = "error"; this.options.log?.("[screen-time] Could not save activity."); });
+  private enqueue(kind: "activity" | "status", operation: () => Promise<void>): void {
+    this.queue = this.queue.then(async () => {
+      try {
+        await operation();
+        this.writeErrors.delete(kind);
+      } catch (error) {
+        // Only record the OS code. Paths and captured activity stay private.
+        if (!this.writeErrors.has(kind)) {
+          const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+          this.options.log?.(`[screen-time] Could not save ${kind} (${code}).`);
+        }
+        this.writeErrors.add(kind);
+      }
+    });
   }
 
   private flush(): void {
@@ -122,7 +172,12 @@ export class ScreenTimeTracker {
     if (!slice || !userId) return;
     // A slice spanning UTC midnight is stored in its start-day file; reads include the preceding day.
     const file = path.join(this.root, userId, `${new Date(slice.start).toISOString().slice(0, 10)}.jsonl`);
-    this.enqueue(async () => { await appendFile(file, JSON.stringify(slice) + "\n", "utf8"); this.storageError = false; });
+    this.enqueue("activity", async () => {
+      // Retry acquiring the file. Replaying a write already in progress could duplicate a slice.
+      const handle = await retryFileContention(() => open(file, "a", 0o600));
+      try { await handle.writeFile(JSON.stringify(slice) + "\n", "utf8"); }
+      finally { await handle.close(); }
+    });
   }
 
   private stopHelper(): void {
@@ -130,13 +185,22 @@ export class ScreenTimeTracker {
     this.helper = null;
     this.previous = null;
     this.flush();
-    child?.kill();
+    if (child) this.terminateHelper(child);
+  }
+
+  private terminateHelper(child: ChildProcess): void {
+    child.stdout?.destroy();
+    try { child.kill(); }
+    catch (error) {
+      this.options.log?.(`[screen-time] Could not signal the sampler (${(error as NodeJS.ErrnoException).code ?? "unknown"}).`);
+    }
   }
 
   async close(): Promise<void> {
     this.closing = true;
     if (this.timer) clearTimeout(this.timer);
     this.stopHelper();
+    await this.polling;
     await this.queue;
   }
 }

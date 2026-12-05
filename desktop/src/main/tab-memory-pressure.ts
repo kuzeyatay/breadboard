@@ -1,7 +1,29 @@
 import { app } from "electron";
 import { MemoryGovernor } from "./memory-governor";
-import { fallbackMemoryPolicy } from "./memory-policy";
+import { fallbackMemoryPolicy, type MemoryPolicy } from "./memory-policy";
 import type { TabMemoryPressure } from "./tab-surface-cache";
+
+/** The full policy can refuse small machines (it throws below ~4 GB of RAM,
+ * or on a malformed memory env override). This observer only needs its own
+ * fixed surface thresholds, so it must never stop the window from opening. */
+function surfacePolicy(): MemoryPolicy {
+  let base: MemoryPolicy | null = null;
+  try {
+    base = fallbackMemoryPolicy();
+  } catch {
+    base = null;
+  }
+  return {
+    dashboardDevHeapMb: base?.dashboardDevHeapMb ?? 1024,
+    dashboardTreeSoftLimitMb: base?.dashboardTreeSoftLimitMb ?? 2048,
+    dashboardTreeHardLimitMb: base?.dashboardTreeHardLimitMb ?? 2560,
+    sampleIntervalMs: base?.sampleIntervalMs ?? 15_000,
+    minFreeCommitMb: 2048,
+    criticalFreeCommitMb: 1024,
+    emergencyFreeCommitMb: 512,
+    recoveryHysteresisMb: 256,
+  };
+}
 
 /** Reuse the governor's thresholds, hysteresis and sampling cadence for surfaces.
  * Physical headroom is a conservative fallback: swap is never surface-cache
@@ -15,8 +37,7 @@ export function observeTabMemoryPressure(changed: (state: TabMemoryPressure) => 
     // service launches. Holding them against a 128 MB surface cache and one
     // spare new-tab page kept both off whenever this machine sat at its usual
     // ~3.5 GB free: every new Terminal loaded cold and every switch repainted.
-    policy: { ...fallbackMemoryPolicy(), minFreeCommitMb: 2048, criticalFreeCommitMb: 1024,
-      emergencyFreeCommitMb: 512, recoveryHysteresisMb: 256 },
+    policy: surfacePolicy(),
     metrics: { async sample() {
       const memory = process.getSystemMemoryInfo();
       return { sampledAt: Date.now(), physicalTotalMb: memory.total / 1024,

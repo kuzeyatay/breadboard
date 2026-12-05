@@ -77,6 +77,10 @@ const DEDICATED_RUNTIME_FIRST_PARTY_SKILLS = new Set([
   "film",
   "watch",
   "send-to-my-phone",
+  // Passing a message to Codex or Claude Code is an errand, not repository
+  // work by this turn, even though the message itself is usually about code.
+  "codex",
+  "claude-code",
   "generate-gadget",
   // Office documents are authored through the pinned OfficeCLI binary, not by
   // writing repository code; its guidance is full of command syntax by nature.
@@ -114,6 +118,7 @@ const DEDICATED_RUNTIME_FIRST_PARTY_SKILLS = new Set([
   // until the tests pass" to scoped implementation mode — leaving the one
   // sentence that most needs a goal unable to start one.
   "goal",
+  "plan",
   // Desktop operation runs through Hermes Agent's pinned cua-driver backend;
   // the skill describes how to use that product runtime, not how to write code.
   "computer-use",
@@ -716,6 +721,7 @@ export function listApprovedSkills(
     : [approvedRoot()];
   for (const root of roots) {
     for (const skill of listApprovedSkillsAtRoot(root, surface, connectedMcpServers)) {
+      if (skill.slug === "plan" && bySlug.has("plan")) continue;
       if (
         !["eligible_general", "eligible_coding_conditional"].includes(skill.classification) ||
         skill.availability !== "ready"

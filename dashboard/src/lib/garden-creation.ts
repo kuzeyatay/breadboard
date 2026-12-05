@@ -9,10 +9,23 @@ import { publishQuartzAfterMutation } from "@/lib/quartz-publish";
 import { acquireGardenMutationLease } from "@/lib/garden-mutation-lease";
 import { uniqueGardenSlug } from "@/lib/garden-slug";
 import { ensureFolderPath, normalizeFolderPath } from "@/lib/cluster-folders";
+import { SPACES_ROOT_DESCRIPTION, SPACES_ROOT_NAME } from "./spaces/root-garden.ts";
 import type { ClusterRow } from "@/app/actions/clusters";
 
 /** Both the dashboard action and Bread's signed tool supply the authenticated owner. */
 export function createOwnedGarden(userId: number, name: string, description: string, folder?: string | null) {
+  if (name === SPACES_ROOT_NAME && description === SPACES_ROOT_DESCRIPTION && !folder) {
+    // Two tabs may both have listed the owner's Gardens before either saved its first file.
+    return db.transaction(() => {
+      const existing = db.prepare("SELECT * FROM clusters WHERE user_id = ? AND name = ? ORDER BY id LIMIT 1")
+        .get(userId, SPACES_ROOT_NAME) as ClusterRow | undefined;
+      return existing ?? insertOwnedGarden(userId, name, description);
+    }).immediate();
+  }
+  return insertOwnedGarden(userId, name, description, folder);
+}
+
+function insertOwnedGarden(userId: number, name: string, description: string, folder?: string | null): ClusterRow {
   const slug = uniqueGardenSlug(db, name);
   const cleanFolder = normalizeFolderPath(folder);
   if (cleanFolder) ensureFolderPath(db, userId, cleanFolder);

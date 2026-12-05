@@ -7,6 +7,7 @@ export function waitForOpenworkListener(
   port: number,
   timeoutMs: number,
   label: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const origin = `http://127.0.0.1:${port}`;
   const banner = new RegExp(`${service} server listening on http://(?:127\\.0\\.0\\.1|localhost):${port}(?=$|[\\s/"'])`, "i");
@@ -17,10 +18,13 @@ export function waitForOpenworkListener(
       fail(new Error(`${label} did not start within ${Math.round(timeoutMs / 1000)}s. ${output.trim().slice(-300)}`));
     }, timeoutMs);
 
+    const onAbort = () => fail(signal?.reason ?? new Error("OpenWork startup was stopped."));
+
     function fail(error: Error) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       if (child.pid && child.exitCode === null && child.signalCode === null) {
         try {
           child.kill("SIGKILL");
@@ -36,6 +40,7 @@ export function waitForOpenworkListener(
       if (settled || !banner.test(line)) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve(origin);
     }
 
@@ -55,6 +60,8 @@ export function waitForOpenworkListener(
     read(child.stdout);
     read(child.stderr);
     child.on("error", fail);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     child.once("exit", (code, signal) =>
       fail(new Error(`${label} exited before readiness (${code ?? signal}). ${output.trim().slice(-300)}`)),
     );

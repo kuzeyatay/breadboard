@@ -1,8 +1,14 @@
-import { generateText, type LanguageModelUsage } from 'ai';
+import {
+  generateText,
+  tool,
+  type CoreMessage,
+  type LanguageModelUsage,
+} from 'ai';
 import { compact } from 'lodash-es';
 import pLimit from 'p-limit';
 import { z } from 'zod';
 
+import { readPage } from './ai/direct-search';
 import { getModel, trimPrompt } from './ai/providers';
 import {
   searchWeb,
@@ -12,7 +18,6 @@ import {
 import { generateStructuredObject } from './ai/structured-output';
 import { writingSignal } from './ai/writing-budget';
 import { removeInvalidCitations, validateCitations } from './citations';
-import { annotateSources } from './source-quality';
 import { systemPrompt } from './prompt';
 import type {
   ResearchBudgets,
@@ -21,8 +26,10 @@ import type {
   ResearchEvidence,
   ResearchResult,
   ResearchSource,
+  ResearchStrategy,
   ResearchWarning,
 } from './research-types';
+import { annotateSources } from './source-quality';
 
 export type {
   CitationValidation,
@@ -32,6 +39,7 @@ export type {
   ResearchEvidence,
   ResearchResult,
   ResearchSource,
+  ResearchStrategy,
   ResearchWarning,
   ResearchWarningCode,
 } from './research-types';
@@ -118,6 +126,87 @@ function finiteInteger(
   return Number.isFinite(value)
     ? Math.min(maximum, Math.max(minimum, Math.floor(value as number)))
     : fallback;
+}
+
+function defaultStrategy(): ResearchStrategy {
+  return process.env.DEEP_RESEARCH_STRATEGY?.trim().toLowerCase() === 'breadth'
+    ? 'breadth'
+    : 'investigate';
+}
+
+/**
+ * Budgets for the investigating agent.
+ *
+ * Breadth and depth still scale the run, but an agent spends model calls on
+ * every step — deciding, reading, recording — not only once per search, and it
+ * re-reads its own transcript each step, so its call and token ceilings sit
+ * above the planner's. Explicit overrides still win.
+ */
+export function investigationBudgets(
+  breadth: number,
+  depth: number,
+  overrides: Partial<ResearchBudgets> = {},
+): ResearchBudgets {
+  const base = defaultResearchBudgets(breadth, depth);
+  const searches = Math.min(60, Math.max(16, base.maxSearches * 2));
+  return {
+    maxSearches: finiteInteger(overrides.maxSearches, searches, 1, 100),
+    maxModelCalls: finiteInteger(
+      overrides.maxModelCalls,
+      searches * 2 + 10,
+      1,
+      200,
+    ),
+    maxSources: finiteInteger(
+      overrides.maxSources,
+      Math.min(200, searches * 8),
+      1,
+      500,
+    ),
+    maxTokens: finiteInteger(overrides.maxTokens, 1_500_000, 1_000, 4_000_000),
+    maxDurationMs: finiteInteger(
+      overrides.maxDurationMs,
+      15 * 60_000,
+      1_000,
+      60 * 60_000,
+    ),
+    maxNoProgressBranches: finiteInteger(
+      overrides.maxNoProgressBranches,
+      base.maxNoProgressBranches,
+      1,
+      20,
+    ),
+  };
+}
+
+function investigatorInstructions(objective: 'answer' | 'report'): string {
+  const shared = `You are investigating the question with tools: search (web search), read_page (read one page in full) and note_evidence (record a fact with the source IDs that state it). Only facts recorded with note_evidence can be cited later, so record every fact your conclusion depends on, as the cited source states it.`;
+  if (objective === 'answer') {
+    return `${shared}
+
+Work like an expert investigator:
+1. List the question's constraints — every detail it gives — and what exactly is being asked for.
+2. Start from the most distinctive, searchable constraint. Use precise queries (names, dates, exact phrases in quotes). When a search gives nothing useful, change the angle or the wording rather than repeating it.
+3. Name candidate answers as early as you can, then check each candidate against every constraint with targeted searches. Drop a candidate that fails a constraint and look for others.
+4. When a search summary is thin, second-hand or ambiguous on a deciding detail, read the primary page with read_page.
+5. Stop when one candidate satisfies the constraints, or when a tool says the budget is used up.
+
+Finish, without calling a tool, in this format:
+Answer: <the best-supported answer; "unknown" only if you have no candidate at all>
+Verified: <each constraint, with the evidence IDs (E1, E2, …) that confirm it>
+Unverified: <constraints you could not confirm>
+Confidence: <0–100%>`;
+  }
+  return `${shared}
+
+The goal is a comprehensive, well-sourced report. Work like a senior analyst:
+1. Map the subject's main dimensions first with a few broad searches.
+2. For each important dimension, search specifically: facts and data, concrete examples, expert and official positions, recent developments, and counterevidence or criticism. Read the most important primary sources in full with read_page.
+3. Record each material fact with note_evidence as you go — aim for broad coverage, dozens of facts across all dimensions, with exact figures, dates and names.
+4. Where sources disagree, record both sides.
+5. Stop when every important dimension is covered, or when a tool says the budget is used up.
+
+Finish, without calling a tool, with a short outline: the dimensions you covered with their key evidence IDs, the main conclusions, and the gaps you could not fill.`;
 }
 
 export function defaultResearchBudgets(
@@ -485,6 +574,17 @@ function sourceRegistryPrompt(sources: ResearchSource[]): string {
     .join('\n');
 }
 
+/**
+ * The investigator's closing notes, offered to a writer as reasoning only.
+ * They say which candidate the evidence was gathered for and what stayed open;
+ * the facts still have to come from the evidence registry with its citations.
+ */
+function investigatorBlock(analysis?: string): string {
+  const text = analysis?.trim();
+  if (!text) return '';
+  return `\n\n<investigator_conclusion>\nThe researcher's closing notes. This is reasoning, not evidence: use it to see which answer the evidence was gathered for and what remained unconfirmed, but support every factual statement with the evidence registry and its citations.\n${text.slice(0, 6_000)}\n</investigator_conclusion>`;
+}
+
 export function finalReportPrompt(
   question: string,
   evidence: ResearchEvidence[],
@@ -530,6 +630,7 @@ export async function writeFinalReport({
   visitedUrls = [],
   sources,
   evidence,
+  analysis,
   onUsage,
   signal,
 }: {
@@ -539,6 +640,8 @@ export async function writeFinalReport({
   visitedUrls?: string[];
   sources?: ResearchSource[];
   evidence?: ResearchEvidence[];
+  /** The investigator's conclusion (ResearchResult.analysis), when there is one. */
+  analysis?: string;
   onUsage?: (usage: LanguageModelUsage) => void;
   signal?: AbortSignal;
 }): Promise<string> {
@@ -549,12 +652,14 @@ export async function writeFinalReport({
     system: systemPrompt(userContext, { writing: true }),
     maxTokens: FinalReportMaxTokens,
     prompt: trimPrompt(
-      finalReportPrompt(prompt, grounded.evidence, grounded.sources),
+      finalReportPrompt(prompt, grounded.evidence, grounded.sources) +
+        investigatorBlock(analysis),
       64_000,
     ),
   });
   onUsage?.(res.usage);
-  if (res.finishReason === 'length') throw new Error('The report exceeded its output limit before finishing.');
+  if (res.finishReason === 'length')
+    throw new Error('The report exceeded its output limit before finishing.');
   const reportMarkdown = res.text.trim();
   if (!reportMarkdown) throw new Error('The model returned an empty report.');
 
@@ -602,6 +707,7 @@ export async function writeFinalAnswer({
   learnings,
   sources,
   evidence,
+  analysis,
   onUsage,
   signal,
 }: {
@@ -610,6 +716,8 @@ export async function writeFinalAnswer({
   learnings: string[];
   sources?: ResearchSource[];
   evidence?: ResearchEvidence[];
+  /** The investigator's conclusion (ResearchResult.analysis), when there is one. */
+  analysis?: string;
   onUsage?: (usage: LanguageModelUsage) => void;
   signal?: AbortSignal;
 }): Promise<string> {
@@ -618,8 +726,12 @@ export async function writeFinalAnswer({
     model: getModel(),
     abortSignal: writingSignal(signal),
     system: systemPrompt(userContext, { writing: true }),
+    // The old rule ("if the evidence cannot answer, say it could not be
+    // verified") turned every answer with one unconfirmed detail into no answer
+    // at all. A reader is better served by the best-supported candidate with its
+    // unconfirmed parts named than by a refusal that hides what was found.
     prompt: trimPrompt(
-      `Answer <question>${prompt}</question> in plain language for a first-time reader, using only the supplied evidence. Be as concise as a complete explanation permits: state the practical conclusion first, explain necessary specialist terms on first use, and give important numbers a comparison and practical meaning. Include citations immediately after factual claims as [S1][S2], using only the allowed_source_ids for the supporting evidence. If the evidence cannot answer the question, say that it could not be verified. Never invent a citation or fill a gap from memory. Return only the answer.\n\n<evidence_registry>\n${evidencePrompt(
+      `Answer <question>${prompt}</question> in plain language for a first-time reader, using only the supplied evidence. Be as concise as a complete explanation permits: state the practical conclusion first, explain necessary specialist terms on first use, and give important numbers a comparison and practical meaning. Include citations immediately after factual claims as [S1][S2], using only the allowed_source_ids for the supporting evidence. When the evidence supports a best candidate answer but does not confirm every detail of the question, give that candidate as the answer and say plainly which details are confirmed and which are not. Say that the answer could not be verified only when the evidence supports no candidate at all. Never invent a citation or fill a gap from memory. Return only the answer.${investigatorBlock(analysis)}\n\n<evidence_registry>\n${evidencePrompt(
         grounded.evidence,
         grounded.sources,
       )}\n</evidence_registry>\n\n<source_registry>\n${sourceRegistryPrompt(
@@ -664,6 +776,8 @@ export async function deepResearch({
   onUsage,
   signal,
   budgets: budgetOverrides = {},
+  strategy = defaultStrategy(),
+  objective = 'report',
 }: {
   query: string;
   userContext?: string;
@@ -675,6 +789,10 @@ export async function deepResearch({
   onUsage?: (usage: LanguageModelUsage) => void;
   signal?: AbortSignal;
   budgets?: Partial<ResearchBudgets>;
+  /** Defaults to `investigate`; DEEP_RESEARCH_STRATEGY=breadth restores the planner. */
+  strategy?: ResearchStrategy;
+  /** What the evidence is for: one exact answer, or a report covering the subject. */
+  objective?: 'answer' | 'report';
 }): Promise<ResearchResult> {
   const normalizedBreadth = finiteInteger(
     breadth,
@@ -683,11 +801,18 @@ export async function deepResearch({
     20,
   );
   const normalizedDepth = finiteInteger(depth, DefaultResearchDepth, 1, 10);
-  const budgets = defaultResearchBudgets(
-    normalizedBreadth,
-    normalizedDepth,
-    budgetOverrides,
-  );
+  const budgets =
+    strategy === 'investigate'
+      ? investigationBudgets(
+          normalizedBreadth,
+          normalizedDepth,
+          budgetOverrides,
+        )
+      : defaultResearchBudgets(
+          normalizedBreadth,
+          normalizedDepth,
+          budgetOverrides,
+        );
   const startedAt = Date.now();
   const budgetUsage: ResearchBudgetUsage = {
     searches: 0,
@@ -796,256 +921,514 @@ export async function deepResearch({
     };
   };
 
-  let planned: PlannedQuery[] = [];
-  throwIfAborted(signal);
-  budgetUsage.modelCalls += 1;
-  try {
-    planned = await generateSerpQueries({
-      query,
-      userContext,
-      learnings,
-      numQueries: normalizedBreadth,
-      onUsage: recordUsage,
-      signal,
-    });
-  } catch (error) {
-    if (isAbort(error, signal)) throw error;
-    appendUniqueWarning(warnings, {
-      code: 'analysis_failed',
-      message: `The research planner failed; using the original question as the search query: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-      query,
-      depth: 0,
-      recoverable: true,
-    });
-  }
-  if (planned.length === 0) {
-    planned = [
-      { query, researchGoal: 'Answer the original research question' },
-    ];
-  }
-
-  const seenQueries = new Set<string>();
-  const queue: WorkItem[] = [];
-  const enqueue = (item: WorkItem): boolean => {
-    const key = normalizeQuery(item.query);
-    if (!key || seenQueries.has(key)) return false;
-    seenQueries.add(key);
-    queue.push(item);
-    progress.totalQueries += 1;
-    return true;
-  };
-  for (const item of planned) {
-    enqueue({
-      ...item,
-      breadth: normalizedBreadth,
-      remainingDepth: normalizedDepth,
-    });
-  }
-
-  const budgetStopReason = (): ResearchBudgetUsage['stoppedReason'] => {
-    if (Date.now() - startedAt >= budgets.maxDurationMs) return 'duration';
-    if (budgetUsage.searches >= budgets.maxSearches) return 'searches';
-    if (budgetUsage.modelCalls >= budgets.maxModelCalls) return 'modelCalls';
-    if (sources.length >= budgets.maxSources) return 'sources';
-    if (budgetUsage.tokens >= budgets.maxTokens) return 'tokens';
-    return undefined;
-  };
-
-  const limit = pLimit(ConcurrencyLimit);
-  let consecutiveNoProgress = 0;
-
-  const runBranch = async (item: WorkItem): Promise<BranchResult> => {
-    const branchWarnings: ResearchWarning[] = [];
-    const empty: BranchResult = {
-      item,
-      candidates: [],
-      followUpQuestions: [],
-      allowedSourceIds: new Set(),
-      newSourceCount: 0,
-      warnings: branchWarnings,
+  // ── Investigate ──────────────────────────────────────────────────────────
+  // One agent holds the question, every result so far and its own candidate
+  // answers, and chooses each next search. This is the shape of the research
+  // agents that do well on hard lookups (OpenAI Deep Research, DeerFlow's lead
+  // agent, open_deep_research's researchers): the breadth planner below never
+  // has a step that sees the whole picture, so on a question with several
+  // interlocking constraints it gathers near-misses and cannot converge.
+  //
+  // What it keeps from the planner is everything that makes the result
+  // trustworthy: sources enter only through the registry, evidence is recorded
+  // only against registered source IDs, and every budget still binds.
+  const runInvestigation = async (): Promise<string | undefined> => {
+    const seenQueries = new Set<string>();
+    const stopReason = (): ResearchBudgetUsage['stoppedReason'] => {
+      if (Date.now() - startedAt >= budgets.maxDurationMs) return 'duration';
+      if (budgetUsage.searches >= budgets.maxSearches) return 'searches';
+      if (budgetUsage.modelCalls >= budgets.maxModelCalls) return 'modelCalls';
+      if (sources.length >= budgets.maxSources) return 'sources';
+      if (budgetUsage.tokens >= budgets.maxTokens) return 'tokens';
+      return undefined;
     };
-    throwIfAborted(signal);
-    if (budgetStopReason()) return empty;
+    const exhausted = (
+      reason: NonNullable<ResearchBudgetUsage['stoppedReason']>,
+    ) => {
+      budgetUsage.stoppedReason ??= reason;
+      return `The ${reason} budget is used up. Do not call any more tools; give your conclusion now.`;
+    };
+    const searchContext = (purpose?: string) =>
+      `${query}${purpose?.trim() ? `\n\nThis search should establish: ${purpose.trim()}` : ''}`;
 
-    budgetUsage.searches += 1;
-    const sourcesBefore = sources.length;
+    const tools = {
+      search: tool({
+        description:
+          'Search the web. Returns what the sources say, with a <source_map> that gives each source ID (S1, S2, …) and its URL. Use specific, distinctive queries (names, dates, exact phrases in quotes); rephrase or change angle instead of repeating a query.',
+        parameters: z.object({
+          query: z.string().min(1).describe('One focused web-search query'),
+          purpose: z
+            .string()
+            .optional()
+            .describe(
+              'What this search should establish, e.g. which candidate or constraint it checks',
+            ),
+        }),
+        execute: async ({ query: searchQuery, purpose }) => {
+          throwIfAborted(signal);
+          const stop = stopReason();
+          if (stop) return exhausted(stop);
+          const key = normalizeQuery(searchQuery);
+          if (!key || seenQueries.has(key)) {
+            return 'You already ran this search. Use its result above, or search from a different angle.';
+          }
+          seenQueries.add(key);
+          budgetUsage.searches += 1;
+          progress.totalQueries += 1;
+          reportProgress({ currentQuery: searchQuery });
+          try {
+            const result = await searchWeb(searchQuery, 5, {
+              signal,
+              context: searchContext(purpose),
+            });
+            if (result.usage) recordUsage(result.usage);
+            const materialized = materializeDocuments(result, searchQuery);
+            progress.completedQueries += 1;
+            reportProgress({ currentQuery: searchQuery });
+            if (materialized.documents.length === 0) {
+              appendUniqueWarning(warnings, {
+                code: 'empty_result',
+                message:
+                  'Search returned no cited content that could be retained.',
+                query: searchQuery,
+                depth: 1,
+                recoverable: true,
+              });
+              return 'No cited results. Try a different query.';
+            }
+            return trimPrompt(
+              materialized.documents
+                .map(document => document.content)
+                .join('\n\n'),
+              12_000,
+            );
+          } catch (error) {
+            if (isAbort(error, signal)) throw error;
+            appendUniqueWarning(warnings, {
+              code: 'search_failed',
+              message: `Search failed: ${error instanceof Error ? error.message : String(error)}`,
+              query: searchQuery,
+              depth: 1,
+              recoverable: true,
+            });
+            return 'The search failed. Try again with a different query.';
+          }
+        },
+      }),
+      read_page: tool({
+        description:
+          'Read one web page in full, for when a search summary is thin, ambiguous or second-hand. Returns the page text under a source ID you can cite.',
+        parameters: z.object({
+          url: z.string().min(1).describe('An http(s) URL'),
+        }),
+        execute: async ({ url }) => {
+          throwIfAborted(signal);
+          const stop = stopReason();
+          if (stop) return exhausted(stop);
+          budgetUsage.searches += 1;
+          reportProgress({ currentQuery: `Reading ${url}` });
+          const page = await readPage(url, combinedStepSignal(signal));
+          throwIfAborted(signal);
+          if (!page) {
+            return 'The page could not be read (blocked, not a text page, or empty). Search for the fact instead.';
+          }
+          const source = registerSource(
+            page.url,
+            `Read: ${url}`,
+            page.content,
+            page.title,
+          );
+          if (!source) return exhausted('sources');
+          return `<source id="${source.id}" url="${source.url}">\n${trimPrompt(page.content, 12_000)}\n</source>`;
+        },
+      }),
+      note_evidence: tool({
+        description:
+          'Record one fact that matters for the answer, exactly as the cited sources state it, with the source IDs that support it. Only recorded facts can be cited in the final answer.',
+        parameters: z.object({
+          claim: z
+            .string()
+            .min(1)
+            .describe('One fact, with exact names, dates and numbers'),
+          sourceIds: z
+            .array(z.string().min(1))
+            .min(1)
+            .describe(
+              'Source IDs from search or read_page results that state this fact',
+            ),
+        }),
+        execute: async ({ claim, sourceIds }) => {
+          totalClaims += 1;
+          const known = new Set(sources.map(source => source.id));
+          const valid = [
+            ...new Set(
+              sourceIds
+                .map(id => id.trim().toUpperCase())
+                .filter(id => known.has(id)),
+            ),
+          ];
+          if (valid.length === 0) {
+            appendUniqueWarning(warnings, {
+              code: 'uncited_evidence',
+              message:
+                'A proposed finding was dropped because it did not cite a registered source.',
+              recoverable: true,
+            });
+            return 'Not recorded: cite source IDs that appeared in your search or page results.';
+          }
+          const cleanClaim = claim
+            .replace(/\[S\d+\]/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const claimKey = normalizeClaim(cleanClaim);
+          if (!claimKey) return 'Not recorded: the claim is empty.';
+          citedClaims += 1;
+          const existing = evidenceByClaim.get(claimKey);
+          if (existing) {
+            existing.sourceIds = [
+              ...new Set([...existing.sourceIds, ...valid]),
+            ];
+            return `Already recorded as ${existing.id}; sources merged.`;
+          }
+          const item: ResearchEvidence = {
+            id: `E${evidence.length + 1}`,
+            claim: cleanClaim,
+            sourceIds: valid,
+            query: 'Investigation',
+            depth: 1,
+          };
+          evidence.push(item);
+          evidenceByClaim.set(claimKey, item);
+          return `Recorded as ${item.id}.`;
+        },
+      }),
+    };
+
+    const system = [
+      systemPrompt(userContext),
+      investigatorInstructions(objective),
+    ].join('\n\n');
+    const messages: CoreMessage[] = [
+      {
+        role: 'user',
+        content: `<question>${query}</question>${
+          learnings.length
+            ? `\n\n<unverified_leads>\n${learnings.join('\n')}\n</unverified_leads>`
+            : ''
+        }`,
+      },
+    ];
+    // A hard stop a little past the duration budget, for a provider call that
+    // hangs; the tools already tell the agent to conclude once it is reached.
+    const deadline = AbortSignal.timeout(budgets.maxDurationMs + 3 * 60_000);
+    const loopSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     try {
-      const result = await searchWeb(item.query, 5, { signal });
-      if (result.usage) recordUsage(result.usage);
-      throwIfAborted(signal);
-      const materialized = materializeDocuments(result, item.query);
-      empty.allowedSourceIds = materialized.allowedSourceIds;
-      empty.newSourceCount = sources.length - sourcesBefore;
-      if (materialized.documents.length === 0) {
-        branchWarnings.push({
-          code: 'empty_result',
-          message: 'Search returned no cited content that could be retained.',
-          query: item.query,
-          depth: normalizedDepth - item.remainingDepth + 1,
-          recoverable: true,
+      const run = await generateText({
+        model: getModel(),
+        system,
+        messages,
+        tools,
+        maxSteps: Math.max(2, budgets.maxModelCalls),
+        abortSignal: loopSignal,
+        onStepFinish: step => {
+          budgetUsage.modelCalls += 1;
+          recordUsage(step.usage);
+        },
+      });
+      let conclusion = run.text.trim();
+      if (!conclusion) {
+        // The step budget ended on a tool call: ask for the conclusion the
+        // evidence so far supports, without further tools.
+        budgetUsage.stoppedReason ??= 'modelCalls';
+        const closing = await generateText({
+          model: getModel(),
+          system,
+          messages: [
+            ...messages,
+            ...run.response.messages,
+            {
+              role: 'user',
+              content:
+                'Stop researching now and give your conclusion in the required format.',
+            },
+          ],
+          abortSignal: combinedStepSignal(signal),
         });
-        return empty;
+        budgetUsage.modelCalls += 1;
+        recordUsage(closing.usage);
+        conclusion = closing.text.trim();
       }
-      if (budgetUsage.modelCalls >= budgets.maxModelCalls) {
-        branchWarnings.push({
-          code: 'budget_exhausted',
-          message:
-            'The model-call budget was exhausted before this branch could be analyzed.',
-          query: item.query,
-          depth: normalizedDepth - item.remainingDepth + 1,
-          recoverable: true,
-        });
-        return empty;
-      }
+      return conclusion || undefined;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      appendUniqueWarning(warnings, {
+        code: 'analysis_failed',
+        message: `The investigation ended early: ${error instanceof Error ? error.message : String(error)}`,
+        recoverable: true,
+      });
+      if (deadline.aborted) budgetUsage.stoppedReason ??= 'duration';
+      return undefined;
+    }
+  };
 
-      budgetUsage.modelCalls += 1;
+  let consecutiveNoProgress = 0;
+  let analysis: string | undefined;
+  if (strategy === 'investigate') {
+    analysis = await runInvestigation();
+  } else {
+    let planned: PlannedQuery[] = [];
+    throwIfAborted(signal);
+    budgetUsage.modelCalls += 1;
+    try {
+      planned = await generateSerpQueries({
+        query,
+        userContext,
+        learnings,
+        numQueries: normalizedBreadth,
+        onUsage: recordUsage,
+        signal,
+      });
+    } catch (error) {
+      if (isAbort(error, signal)) throw error;
+      appendUniqueWarning(warnings, {
+        code: 'analysis_failed',
+        message: `The research planner failed; using the original question as the search query: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        query,
+        depth: 0,
+        recoverable: true,
+      });
+    }
+    if (planned.length === 0) {
+      planned = [
+        { query, researchGoal: 'Answer the original research question' },
+      ];
+    }
+
+    const seenQueries = new Set<string>();
+    const queue: WorkItem[] = [];
+    const enqueue = (item: WorkItem): boolean => {
+      const key = normalizeQuery(item.query);
+      if (!key || seenQueries.has(key)) return false;
+      seenQueries.add(key);
+      queue.push(item);
+      progress.totalQueries += 1;
+      return true;
+    };
+    for (const item of planned) {
+      enqueue({
+        ...item,
+        breadth: normalizedBreadth,
+        remainingDepth: normalizedDepth,
+      });
+    }
+
+    const budgetStopReason = (): ResearchBudgetUsage['stoppedReason'] => {
+      if (Date.now() - startedAt >= budgets.maxDurationMs) return 'duration';
+      if (budgetUsage.searches >= budgets.maxSearches) return 'searches';
+      if (budgetUsage.modelCalls >= budgets.maxModelCalls) return 'modelCalls';
+      if (sources.length >= budgets.maxSources) return 'sources';
+      if (budgetUsage.tokens >= budgets.maxTokens) return 'tokens';
+      return undefined;
+    };
+
+    const limit = pLimit(ConcurrencyLimit);
+
+    const runBranch = async (item: WorkItem): Promise<BranchResult> => {
+      const branchWarnings: ResearchWarning[] = [];
+      const empty: BranchResult = {
+        item,
+        candidates: [],
+        followUpQuestions: [],
+        allowedSourceIds: new Set(),
+        newSourceCount: 0,
+        warnings: branchWarnings,
+      };
+      throwIfAborted(signal);
+      if (budgetStopReason()) return empty;
+
+      budgetUsage.searches += 1;
+      const sourcesBefore = sources.length;
       try {
-        const analyzed = await processSearchResult({
-          query: item.query,
-          documents: materialized.documents,
-          numLearnings: FindingsPerSearch,
-          numFollowUpQuestions: Math.max(1, Math.ceil(item.breadth / 2)),
-          onUsage: recordUsage,
-          signal,
-        });
-        return {
-          ...empty,
-          candidates: analyzed.candidates,
-          followUpQuestions: analyzed.followUpQuestions,
-        };
+        const result = await searchWeb(item.query, 5, { signal });
+        if (result.usage) recordUsage(result.usage);
+        throwIfAborted(signal);
+        const materialized = materializeDocuments(result, item.query);
+        empty.allowedSourceIds = materialized.allowedSourceIds;
+        empty.newSourceCount = sources.length - sourcesBefore;
+        if (materialized.documents.length === 0) {
+          branchWarnings.push({
+            code: 'empty_result',
+            message: 'Search returned no cited content that could be retained.',
+            query: item.query,
+            depth: normalizedDepth - item.remainingDepth + 1,
+            recoverable: true,
+          });
+          return empty;
+        }
+        if (budgetUsage.modelCalls >= budgets.maxModelCalls) {
+          branchWarnings.push({
+            code: 'budget_exhausted',
+            message:
+              'The model-call budget was exhausted before this branch could be analyzed.',
+            query: item.query,
+            depth: normalizedDepth - item.remainingDepth + 1,
+            recoverable: true,
+          });
+          return empty;
+        }
+
+        budgetUsage.modelCalls += 1;
+        try {
+          const analyzed = await processSearchResult({
+            query: item.query,
+            documents: materialized.documents,
+            numLearnings: FindingsPerSearch,
+            numFollowUpQuestions: Math.max(1, Math.ceil(item.breadth / 2)),
+            onUsage: recordUsage,
+            signal,
+          });
+          return {
+            ...empty,
+            candidates: analyzed.candidates,
+            followUpQuestions: analyzed.followUpQuestions,
+          };
+        } catch (error) {
+          if (isAbort(error, signal)) throw error;
+          branchWarnings.push({
+            code: 'analysis_failed',
+            message: `Retrieved sources could not be analyzed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+            query: item.query,
+            depth: normalizedDepth - item.remainingDepth + 1,
+            recoverable: true,
+          });
+          return empty;
+        }
       } catch (error) {
         if (isAbort(error, signal)) throw error;
         branchWarnings.push({
-          code: 'analysis_failed',
-          message: `Retrieved sources could not be analyzed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          code: 'search_failed',
+          message: `Search failed: ${error instanceof Error ? error.message : String(error)}`,
           query: item.query,
           depth: normalizedDepth - item.remainingDepth + 1,
           recoverable: true,
         });
         return empty;
       }
-    } catch (error) {
-      if (isAbort(error, signal)) throw error;
-      branchWarnings.push({
-        code: 'search_failed',
-        message: `Search failed: ${error instanceof Error ? error.message : String(error)}`,
-        query: item.query,
-        depth: normalizedDepth - item.remainingDepth + 1,
-        recoverable: true,
+    };
+
+    while (queue.length > 0) {
+      throwIfAborted(signal);
+      const stop = budgetStopReason();
+      if (stop) {
+        budgetUsage.stoppedReason = stop;
+        break;
+      }
+      if (consecutiveNoProgress >= budgets.maxNoProgressBranches) {
+        budgetUsage.stoppedReason = 'noProgress';
+        break;
+      }
+
+      const remainingSearches = budgets.maxSearches - budgetUsage.searches;
+      const batchSize = Math.max(
+        0,
+        Math.min(ConcurrencyLimit, queue.length, remainingSearches),
+      );
+      if (batchSize === 0) {
+        budgetUsage.stoppedReason = 'searches';
+        break;
+      }
+      const batch = queue.splice(0, batchSize);
+      reportProgress({
+        currentQuery: batch[0]?.query,
+        currentDepth: batch[0]?.remainingDepth ?? 0,
+        currentBreadth: queue.length + batch.length,
       });
-      return empty;
-    }
-  };
 
-  while (queue.length > 0) {
-    throwIfAborted(signal);
-    const stop = budgetStopReason();
-    if (stop) {
-      budgetUsage.stoppedReason = stop;
-      break;
-    }
-    if (consecutiveNoProgress >= budgets.maxNoProgressBranches) {
-      budgetUsage.stoppedReason = 'noProgress';
-      break;
-    }
+      const results = await Promise.all(
+        batch.map(item => limit(() => runBranch(item))),
+      );
 
-    const remainingSearches = budgets.maxSearches - budgetUsage.searches;
-    const batchSize = Math.max(
-      0,
-      Math.min(ConcurrencyLimit, queue.length, remainingSearches),
-    );
-    if (batchSize === 0) {
-      budgetUsage.stoppedReason = 'searches';
-      break;
-    }
-    const batch = queue.splice(0, batchSize);
-    reportProgress({
-      currentQuery: batch[0]?.query,
-      currentDepth: batch[0]?.remainingDepth ?? 0,
-      currentBreadth: queue.length + batch.length,
-    });
+      for (const result of results) {
+        for (const warning of result.warnings)
+          appendUniqueWarning(warnings, warning);
+        let newEvidenceCount = 0;
 
-    const results = await Promise.all(
-      batch.map(item => limit(() => runBranch(item))),
-    );
+        for (const candidate of result.candidates) {
+          totalClaims += 1;
+          const validSourceIds = [
+            ...new Set(
+              candidate.sourceIds
+                .map(id => id.trim().toUpperCase())
+                .filter(id => result.allowedSourceIds.has(id)),
+            ),
+          ];
+          if (validSourceIds.length === 0) {
+            appendUniqueWarning(warnings, {
+              code: 'uncited_evidence',
+              message:
+                'A proposed finding was dropped because it did not cite a source from its branch.',
+              query: result.item.query,
+              depth: normalizedDepth - result.item.remainingDepth + 1,
+              recoverable: true,
+            });
+            continue;
+          }
 
-    for (const result of results) {
-      for (const warning of result.warnings)
-        appendUniqueWarning(warnings, warning);
-      let newEvidenceCount = 0;
-
-      for (const candidate of result.candidates) {
-        totalClaims += 1;
-        const validSourceIds = [
-          ...new Set(
-            candidate.sourceIds
-              .map(id => id.trim().toUpperCase())
-              .filter(id => result.allowedSourceIds.has(id)),
-          ),
-        ];
-        if (validSourceIds.length === 0) {
-          appendUniqueWarning(warnings, {
-            code: 'uncited_evidence',
-            message:
-              'A proposed finding was dropped because it did not cite a source from its branch.',
+          const cleanClaim = candidate.claim
+            .replace(/\[S\d+\]/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const claimKey = normalizeClaim(cleanClaim);
+          if (!claimKey) continue;
+          citedClaims += 1;
+          const existing = evidenceByClaim.get(claimKey);
+          if (existing) {
+            existing.sourceIds = [
+              ...new Set([...existing.sourceIds, ...validSourceIds]),
+            ];
+            continue;
+          }
+          const item: ResearchEvidence = {
+            id: `E${evidence.length + 1}`,
+            claim: cleanClaim,
+            sourceIds: validSourceIds,
             query: result.item.query,
             depth: normalizedDepth - result.item.remainingDepth + 1,
-            recoverable: true,
-          });
-          continue;
+          };
+          evidence.push(item);
+          evidenceByClaim.set(claimKey, item);
+          newEvidenceCount += 1;
         }
 
-        const cleanClaim = candidate.claim
-          .replace(/\[S\d+\]/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const claimKey = normalizeClaim(cleanClaim);
-        if (!claimKey) continue;
-        citedClaims += 1;
-        const existing = evidenceByClaim.get(claimKey);
-        if (existing) {
-          existing.sourceIds = [
-            ...new Set([...existing.sourceIds, ...validSourceIds]),
-          ];
-          continue;
+        const madeProgress = newEvidenceCount > 0 || result.newSourceCount > 0;
+        consecutiveNoProgress = madeProgress ? 0 : consecutiveNoProgress + 1;
+
+        if (newEvidenceCount > 0 && result.item.remainingDepth > 1) {
+          const nextBreadth = Math.max(1, Math.ceil(result.item.breadth / 2));
+          for (const question of result.followUpQuestions.slice(
+            0,
+            nextBreadth,
+          )) {
+            enqueue({
+              query: question,
+              researchGoal: `Resolve a gap found while researching: ${result.item.researchGoal}`,
+              remainingDepth: result.item.remainingDepth - 1,
+              breadth: nextBreadth,
+            });
+          }
         }
-        const item: ResearchEvidence = {
-          id: `E${evidence.length + 1}`,
-          claim: cleanClaim,
-          sourceIds: validSourceIds,
-          query: result.item.query,
-          depth: normalizedDepth - result.item.remainingDepth + 1,
-        };
-        evidence.push(item);
-        evidenceByClaim.set(claimKey, item);
-        newEvidenceCount += 1;
+
+        progress.completedQueries += 1;
+        reportProgress({
+          currentQuery: result.item.query,
+          currentDepth: result.item.remainingDepth,
+          currentBreadth: queue.length,
+        });
       }
-
-      const madeProgress = newEvidenceCount > 0 || result.newSourceCount > 0;
-      consecutiveNoProgress = madeProgress ? 0 : consecutiveNoProgress + 1;
-
-      if (newEvidenceCount > 0 && result.item.remainingDepth > 1) {
-        const nextBreadth = Math.max(1, Math.ceil(result.item.breadth / 2));
-        for (const question of result.followUpQuestions.slice(0, nextBreadth)) {
-          enqueue({
-            query: question,
-            researchGoal: `Resolve a gap found while researching: ${result.item.researchGoal}`,
-            remainingDepth: result.item.remainingDepth - 1,
-            breadth: nextBreadth,
-          });
-        }
-      }
-
-      progress.completedQueries += 1;
-      reportProgress({
-        currentQuery: result.item.query,
-        currentDepth: result.item.remainingDepth,
-        currentBreadth: queue.length,
-      });
     }
   }
 
@@ -1105,5 +1488,6 @@ export async function deepResearch({
     warnings,
     coverage,
     budget: finalBudget,
+    ...(analysis ? { analysis } : {}),
   };
 }

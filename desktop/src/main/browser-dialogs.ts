@@ -70,27 +70,40 @@ export function showHtmlDialog(
   size: { width: number; height: number },
   options: HtmlDialogOptions = {},
 ): Promise<Record<string, string> | null> {
+  if (contents.isDestroyed()) return Promise.resolve(null);
   return new Promise(resolve => {
     const parent = parentFor(contents);
     const dark = dialogTheme() === "dark";
-    const window = new BrowserWindow({
-      parent, modal: Boolean(parent) && options.modal !== false && !options.corner,
-      width: size.width, height: Math.round(size.height), useContentSize: true,
-      frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true,
-      autoHideMenuBar: true, title, show: false, backgroundColor: dark ? "#151916" : "#f7fbf7",
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true },
-    });
+    let window: BrowserWindow;
+    try {
+      window = new BrowserWindow({
+        parent, modal: Boolean(parent) && options.modal !== false && !options.corner,
+        width: size.width, height: Math.round(size.height), useContentSize: true,
+        frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true,
+        autoHideMenuBar: true, title, show: false, backgroundColor: dark ? "#151916" : "#f7fbf7",
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true },
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (value: Record<string, string> | null) => {
       if (settled) return;
       settled = true;
+      contents.removeListener("destroyed", dismiss);
+      contents.removeListener("render-process-gone", dismiss);
       if (timer) clearTimeout(timer);
       resolve(value);
       if (!window.isDestroyed()) window.destroy();
     };
-    if (options.timeoutMs) timer = setTimeout(() => finish(null), options.timeoutMs);
-    window.on("closed", () => finish(null));
+    const dismiss = () => finish(null);
+    if (options.timeoutMs) timer = setTimeout(dismiss, options.timeoutMs);
+    contents.once("destroyed", dismiss);
+    contents.once("render-process-gone", dismiss);
+    window.once("closed", dismiss);
+    window.webContents.once("render-process-gone", dismiss);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     // The form "submits" to an address that is never loaded: the navigation is
     // the only channel, so this page needs no preload or IPC.
@@ -193,7 +206,11 @@ export function handleBrowserLogin(contents: WebContents): void {
     void showFormDialog(contents, "Sign in", `${where} requires a username and password.${authInfo.realm ? `\nRealm: ${authInfo.realm}` : ""}`, [
       { name: "username", label: "Username" },
       { name: "password", label: "Password", type: "password" },
-    ]).then(values => values ? callback(values.username, values.password) : callback());
+    ]).then(values => {
+      try {
+        if (values) callback(values.username, values.password); else callback();
+      } catch { /* Chromium can withdraw the challenge while the dialog is open. */ }
+    });
   });
 }
 
@@ -201,9 +218,13 @@ export function handleBrowserLogin(contents: WebContents): void {
 export function handleBrowserPrompt(contents: WebContents): void {
   contents.ipc.on("breadboard:web-dialog:prompt", (event, message: unknown, value: unknown) => {
     const origin = (() => { try { return new URL(event.senderFrame?.url || contents.getURL()).origin; } catch { return "This page"; } })();
+    const reply = (value: string | null) => {
+      if (contents.isDestroyed()) return;
+      try { event.returnValue = value; } catch { /* The frame that called sendSync has already gone away. */ }
+    };
     void showFormDialog(contents, origin, String(message ?? "").slice(0, 4_000), [
       { name: "value", label: "", value: String(value ?? "").slice(0, 4_000) },
-    ]).then(values => { event.returnValue = values ? values.value ?? "" : null; }, () => { event.returnValue = null; });
+    ]).then(values => reply(values ? values.value ?? "" : null), () => reply(null));
   });
 }
 

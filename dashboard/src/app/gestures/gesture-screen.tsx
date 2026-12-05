@@ -48,19 +48,23 @@ export default function GestureScreen() {
     let disposed = false;
     let mutating = false;
     let revision = 0;
+    let saveError: string | undefined;
     let timer: ReturnType<typeof setTimeout>;
     const perform = async (command: GestureControlAction, settings?: GestureSettings) => {
       if (mutating) return;
       mutating = true;
       revision++;
+      saveError = undefined;
       setBusy(true);
       try {
         const next = await bridge(command, settings);
+        if (command === "save-settings") saveError = next.error;
         if (!disposed) setState(next);
         return next;
       } catch {
-        if (!disposed) setState(previous => ({ ...previous, image: null,
-          error: "Could not reach gesture control. Try again, or use Ctrl+Alt+Esc to stop it." }));
+        const error = "Could not reach gesture control. Try again, or use Ctrl+Alt+Esc to stop it.";
+        if (command === "save-settings") saveError = error;
+        if (!disposed) setState(previous => ({ ...previous, image: null, error }));
       } finally {
         mutating = false;
         if (!disposed) setBusy(false);
@@ -73,7 +77,9 @@ export default function GestureScreen() {
         const version = revision;
         try {
           const next = await bridge!("state");
-          if (!disposed && !mutating && version === revision) setState(next);
+          if (!disposed && !mutating && version === revision) {
+            setState(saveError && !next.error ? { ...next, error: saveError } : next);
+          }
         } catch {
           if (!disposed && version === revision) setState(previous => ({ ...previous, image: null,
             error: "Gesture control disconnected. Reopen the camera to reconnect." }));
@@ -110,12 +116,12 @@ export default function GestureScreen() {
       <div className={styles.workspace}>
         <section className={styles.cameraPanel} aria-label="Gesture camera">
           <div className={styles.cameraHeader}>
-            <span className={styles.state} data-active={active} role="status"><i /> {active ? "Control on" : running ? pausedShortcuts.length ? "Pointer paused" : "Paused" : "Camera off"}</span>
+            <span className={styles.state} data-active={active} role="status"><i /> {active ? "Control on" : running ? pausedShortcuts.length ? "Pointer paused" : "Paused" : state.status}</span>
             <div className={styles.buttons}>
-              {running ? <>
-                <button type="button" onClick={() => send("pause")} disabled={busy || state.paused}><Pause size={15} /> Pause</button>
-                <button type="button" onClick={() => send("stop")} disabled={busy}><CameraOff size={15} /> Stop camera</button>
-              </> : <button type="button" className={styles.primary} onClick={() => send("start")} disabled={busy || !state.available}><Camera size={15} /> {state.error ? "Retry camera" : "Open camera"}</button>}
+              {running
+                ? <button type="button" onClick={() => send("pause")} disabled={busy || state.paused}><Pause size={15} /> Pause</button>
+                : <button type="button" className={styles.primary} onClick={() => send("start")} disabled={busy || !state.available}><Camera size={15} /> {state.error ? "Retry camera" : "Open camera"}</button>}
+              {state.phase !== "stopped" && <button type="button" onClick={() => send("stop")} disabled={busy}><CameraOff size={15} /> Stop camera</button>}
             </div>
           </div>
           <div className={styles.preview}>
@@ -126,7 +132,7 @@ export default function GestureScreen() {
           </div>
           <div className={styles.cameraFooter}>
             <div className={styles.readout}>
-              <strong>{running ? state.status : "Camera off"}</strong>
+              <strong>{state.status}</strong>
               <span>{state.detail || (active ? "Relax your hand to move the pointer." : running && pausedShortcuts.length ?
                 `${pausedShortcuts.map(item => item.name).join(", ")} works while paused. Hold a fist for ${fistSeconds} seconds to enable the pointer.` :
                 `Hold a fist for ${fistSeconds} seconds, then open your hand.`)}</span>

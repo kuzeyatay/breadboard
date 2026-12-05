@@ -3,12 +3,15 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
   ABSOLUTE_MIN_FREE_COMMIT_MB,
   COMMIT_RETURN_TOLERANCE_MB,
+  ExactProcessTracker,
+  WindowsCommandObserverSampler,
   MAX_SAFETY_INTERVAL_MS,
   evaluateFinalGates,
   observeCommand,
@@ -104,6 +107,17 @@ function fakeSampler(samples, onSample = () => {}) {
     close() { this.closed = true; },
   };
 }
+
+test("cleanup excludes a process born before the launch that reused its parent's PID", () => {
+  const root = processInfo({ pid: 10, parentPid: 1, creationTime: "134000000000000050" });
+  const previousChild = processInfo({ pid: 20, parentPid: 10, creationTime: "134000000000000049" });
+  const child = processInfo({ pid: 30, parentPid: 10, creationTime: "134000000000000051" });
+  const tracker = new ExactProcessTracker({
+    rootPid: root.pid, rootIdentity: processIdentity(root), rootCreationTime: root.creationTime, candidateRoots: [],
+  });
+  tracker.observe(snapshot({ sampledAt: 1_000, freeCommitMb: 10_000, processes: [previousChild, child, root] }));
+  assert.deepEqual(tracker.terminationIdentities().map(({ pid }) => pid).sort((a, b) => a - b), [10, 30]);
+});
 
 test("passes exact descendant cleanup, treats PID reuse as a different identity, and bounds receipts", async (t) => {
   const exit = deferred();
@@ -894,6 +908,45 @@ test("uses Windows case-insensitive root containment without accepting sibling p
     candidateRoot,
     "win32",
   ), false);
+});
+
+test("a failed Windows sample preserves the channel for final cleanup", { skip: process.platform !== "win32" }, async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.stdin.on("finish", () => child.emit("exit", 0));
+  const sampler = new WindowsCommandObserverSampler({ spawnImplementation: () => child });
+  try {
+    const failed = sampler.sample();
+    const pending = sampler.identityForPid(123);
+    child.stdout.write('{"error":"sample_failed"}\n{"status":"not-found"}\n');
+    await assert.rejects(failed, /sample_failed/u);
+    assert.equal(await pending, null);
+    const malformed = sampler.sample();
+    child.stdout.write("broken JSON\n");
+    await assert.rejects(malformed, /invalid response/u);
+    await assert.rejects(sampler.sample(), /closed/u);
+  } finally {
+    child.emit("exit", 0);
+    await sampler.close();
+  }
+});
+
+test("Windows PowerShell reads multiple exact identities in one cleanup request", { skip: process.platform !== "win32" }, async () => {
+  const sampler = new WindowsCommandObserverSampler();
+  try {
+    const result = await sampler.terminateExactIdentities([
+      { pid: 2147483647, creationTime: "1" },
+      { pid: 2147483646, creationTime: "2" },
+    ]);
+    assert.equal(result.requestedCount, 2);
+    assert.equal(result.matchedCount, 0);
+    assert.equal(result.terminatedCount, 0);
+    assert.equal(result.postTerminationStableScan, true);
+  } finally {
+    await sampler.close();
+  }
 });
 
 test("the Windows sampler requests no command lines or environment data", () => {

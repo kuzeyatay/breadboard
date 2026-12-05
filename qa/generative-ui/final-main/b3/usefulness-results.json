@@ -1,0 +1,392 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "essay",
+   "expect": [
+    "none"
+   ],
+   "note": "writing task",
+   "question": "Write me a 600 word essay on why the printing press mattered for the Reformation.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "code",
+   "expect": [
+    "none"
+   ],
+   "note": "code help",
+   "question": "Why does my Python loop print the same lambda value three times?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "feelings",
+   "expect": [
+    "none"
+   ],
+   "note": "emotional topic",
+   "question": "I failed my exam today and I feel like I'm not cut out for engineering at all.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "plan",
+   "expect": [
+    "none"
+   ],
+   "note": "a schedule a table already covers; the real one came back as tabs over the same text",
+   "question": "Plan my Saturday: gym at 9, lunch with Sam at 12:30 across town, and I need three hours to finish my report before 18:00.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "fact",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a fact about a landmark; a photo of it is defensible, a view is not",
+   "question": "When did the Berlin Wall fall and why did it happen that night?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Berlin Wall"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 9,
+   "names": [
+    "Berlin Wall"
+   ],
+   "candidates": [
+    {
+     "subject": "Berlin Wall",
+     "from": "wikipedia",
+     "name": "Berlin Wall",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Berlinermauer.jpg/500px-Berlinermauer.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Berlin_Wall",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Berlinermauer.jpg/1280px-Berlinermauer.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Berlin Wall",
+     "from": "wikipedia",
+     "name": "Berlin Wall",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Berlinermauer.jpg/500px-Berlinermauer.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Berlin_Wall",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Berlinermauer.jpg/1280px-Berlinermauer.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "compare",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a comparison a table covers; photos of the two phones are defensible",
+   "question": "Should I get the Pixel 9 or the iPhone 16 for mostly taking photos of my kids indoors?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "mortgage",
+   "expect": [
+    "view"
+   ],
+   "note": "numbers the reader will want to set to their own",
+   "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Adjust the mortgage rate, loan amount, and term to compare monthly payments and total interest."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 22,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([header, controls, comparison, note])\n$amount = 320000\n$rate = 3.9\n$years = 30\nheader = Col([Title(\"Compare mortgage costs\", \"lg\"), Text(\"Change the loan amount, rate or term to compare your monthly payment and total interest.\", \"sm\", \"muted\")], 2)\ncontrols = Card([Grid([Input($amount, \"Loan amount (€)\", \"number\"), Input($rate, \"Annual rate (%)\", \"number\"), Input($years, \"Term (years)\", \"number\")], 3, 150, 3), Button(\"Reset to original mortgage\", @Reset($amount, $rate, $years), \"ghost\", null, \"sm\", \"rotate-ccw\")])\namount = @Clamp(@Default($amount, 320000), 1, 1000000000)\nmonths = @Round(@Clamp(@Default($years, 30), 1, 50) * 12)\nrate = @Clamp(@Default($rate, 3.9), 0, 100)\nlower = @Max([0, rate - 0.5])\nhigher = rate + 0.5\nscenarios = [{name: \"Lower rate\", rate: lower}, {name: \"Your rate\", rate: rate}, {name: \"Higher rate\", rate: higher}]\npayments = @Each(scenarios, \"s\", {name: s.name, rate: s.rate, monthly: s.rate == 0 ? amount / months : @Payment(amount, s.rate / 12, months)})\ncomparison = Table([\"Scenario\", \"Annual rate\", \"Monthly payment\", \"Total interest\"], @Each(payments, \"p\", [p.name, @Format(p.rate, \"percent\", 2), @Format(p.monthly, \"currency\", 2, \"EUR\"), @Format(p.monthly * months - amount, \"currency\", 0, \"EUR\")]))\nnote = Caption(\"Fixed-rate annuity mortgage over \" + @Plural(months, \"month\") + \". The comparison shifts your rate by 0.5 percentage points, with a floor of 0%. Fees and insurance are not included.\")"
+   },
+   "error": "http_502"
+  },
+  {
+   "id": "recipe",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "scaling a recipe is recomputing; plain text is acceptable",
+   "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Enter the number of guests to recalculate all four ingredient amounts."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 13,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Scale your pancake recipe\", \"lg\"), guestInput, ingredients, eggNote])\n$guests = 4\nguestInput = Input($guests, \"Number of guests\", \"number\")\nguests = @Max([1, @Floor(@Default($guests, 4))])\nfactor = guests / 4\ningredients = Table([\"Ingredient\", \"Amount for \" + @Plural(guests, \"guest\")], [[\"Flour\", @Format(250 * factor, \"number\", 1) + \" g\"], [\"Milk\", @Format(500 * factor, \"number\") + \" ml\"], [\"Eggs\", @Format(@Ceil(2 * factor), \"number\")], [\"Butter\", @Format(30 * factor, \"number\", 1) + \" g\"]])\neggNote = Caption(guests % 2 == 1 ? \"The egg amount is rounded up to a whole egg.\" : \"Use a whole number of guests, at least 1.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can enter any whole number of guests and instantly see the scaled amounts, with eggs rounded up for odd guest counts."
+   }
+  },
+  {
+   "id": "quiz",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be quizzed",
+   "question": "Quiz me on the capitals of the Nordic countries.",
+   "decision": {
+    "kind": "view",
+    "value": "practice",
+    "does": "Enter each capital from memory and check your answer before moving on."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 32,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Nordic capitals quiz\", \"lg\"), panel])\n$step = 0\n$guess = \"\"\n$checked = \"\"\ncountries = [{name: \"Denmark\", capital: \"Copenhagen\"}, {name: \"Finland\", capital: \"Helsinki\"}, {name: \"Iceland\", capital: \"Reykjavík\"}, {name: \"Norway\", capital: \"Oslo\"}, {name: \"Sweden\", capital: \"Stockholm\"}]\ntotal = @Count(countries)\ndone = $step == total\ncurrent = countries[@Min([$step, total - 1])]\nanswer = @Lower(current.capital)\ntyped = @Lower(@Trim($guess))\nisChecked = typed != \"\" && typed == $checked\ncorrect = isChecked && (typed == answer || (current.name == \"Iceland\" && typed == \"reykjavik\"))\nfeedback = correct ? Text(\"Correct: \" + current.capital + \".\", \"sm\", \"success\") : (!isChecked ? Caption(\"Type the capital from memory, then check it.\") : Text(\"Not quite. Try again.\", \"sm\", \"warning\"))\ncheck = Button(\"Check answer\", @Set($checked, typed), \"solid\", null, null, null, typed == \"\" || correct)\nnext = Button($step + 1 == total ? \"Finish\" : \"Next country\", Action([@Set($step, $step + 1), @Reset($guess, $checked)]), \"outline\", null, null, null, !correct)\nquiz = Card([Badge(\"Question \" + ($step + 1) + \" of \" + total, \"info\"), Title(\"What's the capital of \" + current.name + \"?\", \"md\"), Input($guess, \"Capital\", \"text\"), feedback, Row([check, next], 2)])\nresult = Card([Title(\"Quiz complete\", \"md\"), Text(\"You entered all \" + total + \" capitals correctly.\", \"sm\"), Button(\"Try again\", @Reset($step, $guess, $checked), \"outline\")])\npanel = done ? result : quiz"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can recall each capital, check their answer, and retry mistakes before moving on."
+   }
+  },
+  {
+   "id": "chart",
+   "expect": [
+    "view"
+   ],
+   "note": "asks for a chart of data the answer holds",
+   "question": "How has the world population grown since 1950? Show me a chart.",
+   "decision": {
+    "kind": "view",
+    "value": "data",
+    "does": "Trace world population growth since 1950 and compare how much it rose across decades."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([header, toggle, chart, note])\n$view = \"Total population\"\nheader = Col([Title(\"World population, 1950 to 2020\", \"lg\"), Text(\"Switch views to compare the total population with the number of people added each decade.\", \"sm\", \"muted\")], 2)\ntoggle = SegmentedControl($view, [\"Total population\", \"Added per decade\"])\nchart = $view == \"Total population\" ? Chart(\"line\", population, \"year\", [\"Population (billions)\"], null, false, 260) : Chart(\"bar\", gains, \"decade\", [\"Added (billions)\"], null, false, 260)\nnote = Caption($view == \"Total population\" ? \"Each point shows the estimated population for that year, rounded to the nearest 0.1 billion.\" : \"Each bar subtracts the starting population from the ending population. These are approximate headcounts, not annual growth rates.\")\ngains = @Each(@Range(1, @Count(population)), \"i\", {decade: population[i - 1].year + \"–\" + population[i].year, \"Added (billions)\": @Round(population[i][\"Population (billions)\"] - population[i - 1][\"Population (billions)\"], 1)})\npopulation = [{year: \"1950\", \"Population (billions)\": 2.5}, {year: \"1960\", \"Population (billions)\": 3.0}, {year: \"1970\", \"Population (billions)\": 3.7}, {year: \"1980\", \"Population (billions)\": 4.4}, {year: \"1990\", \"Population (billions)\": 5.3}, {year: \"2000\", \"Population (billions)\": 6.1}, {year: \"2010\", \"Population (billions)\": 7.0}, {year: \"2020\", \"Population (billions)\": 7.8}]"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "It shows the requested population chart and lets the reader switch to a bar chart of how many people were added each decade."
+   }
+  },
+  {
+   "id": "budapest",
+   "expect": [
+    "photos"
+   ],
+   "note": "named places with a well-known look",
+   "question": "What should I see in Budapest in one day?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Fisherman's Bastion",
+     "Széchenyi Chain Bridge",
+     "Hungarian Parliament Building",
+     "Széchenyi Thermal Bath",
+     "Gellért Hill",
+     "Castle Hill"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 9,
+   "names": [
+    "Fisherman's Bastion",
+    "Széchenyi Chain Bridge",
+    "Hungarian Parliament Building",
+    "Széchenyi Thermal Bath",
+    "Gellért Hill",
+    "Castle Hill"
+   ],
+   "candidates": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Castle Hill",
+     "from": "web",
+     "name": "Castle Hill",
+     "url": "https://chrisgin.com/wp-content/uploads/2019/05/CastleHill_00814-1.jpg",
+     "source": "chrisgin.com",
+     "href": "https://chrisgin.com/product/castlehill_00814/",
+     "detail": "Castle Hill Dawn - NZ Landscape Prints for Sale"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "animal",
+   "expect": [
+    "photos"
+   ],
+   "note": "asks what an animal looks like",
+   "question": "What does a capybara look like and how big does it get?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "capybara"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "capybara"
+   ],
+   "candidates": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  }
+ ]
+}

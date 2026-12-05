@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { transform } from "esbuild";
+import { OFFICE_KINDS } from "../src/lib/office/types.ts";
 
 const source = (relativePath) => fs.readFileSync(new URL(relativePath, import.meta.url), "utf8");
 
@@ -43,4 +45,51 @@ test("a run's result is saved into a workspace from the run's own record", () =>
   assert.match(save, /saveToSpaces\(/);
   assert.match(drawer, /\/save-output/);
   assert.match(drawer, /Save to a workspace/);
+});
+
+test("saving a workflow file streams the result, stops at the limit and cancels discarded downloads", async t => {
+  const { code } = await transform(source("../src/lib/workflows/output-to-spaces.ts"), { loader: "ts", format: "cjs" });
+  let output = { file: { name: "result.pdf", url: "https://workflow.test/result.pdf" } };
+  let saved = 0;
+  const imports = {
+    "server-only": {},
+    "@/lib/db": { prepare: () => ({ get: () => ({ output: JSON.stringify(output) }) }) },
+    "@/lib/office/types": { OFFICE_KINDS },
+    "@/lib/spaces/garden-save": { async saveToSpaces(_owner, target, stream) {
+      let size = 0;
+      for await (const chunk of stream) size += chunk.length;
+      saved++;
+      return { size, extension: target.extension };
+    } },
+  };
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)(name => { assert.ok(name in imports); return imports[name]; }, mod, mod.exports);
+  const save = () => mod.exports.saveRunOutputToSpaces({ userId: 1, workflowId: "workflow", runId: "run", gardenId: "root-2", title: "Test" });
+  let response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  let cancelled = false;
+  let count = 0;
+  const block = new Uint8Array(1024 * 1024);
+  response = new Response(new ReadableStream({
+    pull(controller) {
+      if (count === 210) return controller.close();
+      count++;
+      controller.enqueue(block);
+    },
+    cancel() { cancelled = true; },
+  }));
+  response.arrayBuffer = () => assert.fail("A workflow download must be streamed to the file store.");
+  await assert.rejects(save(), { status: 413 });
+  assert.ok(count <= 203);
+  assert.equal(cancelled, true);
+  assert.equal(saved, 0);
+  cancelled = false;
+  response = new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 502 });
+  await assert.rejects(save(), { status: 502 });
+  assert.equal(cancelled, true);
+  response = new Response("pdf data");
+  assert.deepEqual(await save(), { size: 8, extension: "pdf" });
+  output = { file: { name: "letter.pdf", base64: Buffer.from("abc").toString("base64") } };
+  assert.deepEqual(await save(), { size: 3, extension: "pdf" });
+  assert.equal(saved, 2);
 });

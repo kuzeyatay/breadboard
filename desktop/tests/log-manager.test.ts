@@ -52,3 +52,76 @@ test("service ids are sanitized into safe filenames", () => {
   assert.ok(!writer.filePath.includes(".."));
   logs.closeAll();
 });
+
+test("startup reads only the end of an oversized existing log and honors an empty tail request", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-log-tail-"));
+  const logs = new LogManager({ logsDir: dir });
+  t.after(() => { logs.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const file = path.join(dir, "desktop.log");
+  fs.writeFileSync(file, "");
+  fs.truncateSync(file, 8 * 1024 * 1024);
+  fs.appendFileSync(file, "\r\nα\r\n\r\nlast diagnostic\n");
+  const writer = logs.forService("desktop");
+  const native = require("node:fs") as typeof fs;
+  const wholeReads = t.mock.method(native, "readFileSync");
+  assert.deepEqual(writer.readTail(2), ["α", "last diagnostic"]);
+  assert.equal(wholeReads.mock.callCount(), 0);
+  assert.deepEqual(writer.readTail(0), []);
+});
+
+test("the logger resumes writing after its directory returns and a closed writer stays closed", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-log-reopen-"));
+  const dir = path.join(root, "logs");
+  fs.writeFileSync(dir, "temporary blocker");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const logs = new LogManager({ logsDir: dir });
+  t.after(() => logs.closeAll());
+  const writer = logs.forService("desktop");
+  writer.write("unavailable");
+  assert.match(writer.readTail(1)[0] ?? "", /unavailable$/);
+  assert.equal(logs.prune(), 0);
+  fs.unlinkSync(dir);
+  assert.equal(logs.prune(), 0);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  writer.write("reconnected");
+  assert.match(fs.readFileSync(writer.filePath, "utf8"), /unavailable\r?\n.*reconnected/);
+  assert.match(writer.readTail(1)[0] ?? "", /reconnected$/);
+  writer.close();
+  writer.write("after close");
+  assert.match(writer.readTail(1)[0] ?? "", /reconnected$/);
+});
+
+test("a failed rotation preserves the previous diagnostics and retries when the destination becomes available", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-log-rotate-"));
+  const logs = new LogManager({ logsDir: dir, maxBytesPerFile: 120 });
+  t.after(() => { logs.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const writer = logs.forService("desktop");
+  writer.write("important details from the previous failure");
+  const previous = fs.readFileSync(writer.filePath, "utf8");
+  fs.mkdirSync(writer.filePath + ".1");
+  writer.write("new details that need a rotation");
+  assert.equal(fs.readFileSync(writer.filePath, "utf8"), previous);
+  assert.match(writer.readTail(1)[0] ?? "", /need a rotation$/);
+  fs.rmdirSync(writer.filePath + ".1");
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  writer.write("recovered after the lock");
+  assert.equal(fs.readFileSync(writer.filePath + ".1", "utf8"), previous);
+  assert.match(fs.readFileSync(writer.filePath, "utf8"), /need a rotation\r?\n.*after the lock/);
+  assert.match(writer.readTail(1)[0] ?? "", /after the lock$/);
+});
+
+test("a single oversized event and a failing redactor cannot overflow the log or write unredacted input", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-log-bound-"));
+  const logs = new LogManager({ logsDir: dir, maxBytesPerFile: 150, redact(line) {
+    if (line.includes("private-test-value")) throw new Error("test redactor failed");
+    return line;
+  } });
+  t.after(() => { logs.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const writer = logs.forService("desktop");
+  writer.write("🙂".repeat(90));
+  assert.ok(fs.statSync(writer.filePath).size <= 150);
+  assert.doesNotThrow(() => writer.write("private-test-value"));
+  assert.doesNotMatch(fs.readFileSync(writer.filePath, "utf8"), /private-test-value/);
+  writer.write("normal event");
+  assert.match(writer.readTail(1)[0] ?? "", /normal event$/);
+});

@@ -98,6 +98,7 @@ export const RUNTIME_PRODUCT_ENVIRONMENT_NAMES = [
   "AGENT_BROWSER_EXECUTABLE_PATH",
   "HYPERFRAMES_BROWSER_PATH",
   "SF3D_DEVICE",
+  "BREADBOARD_HUMANIZER_MODELS_DIR",
   "SF3D_PRETRAINED_MODEL",
   "SF3D_TIMEOUT_MS",
   "UV_PATH",
@@ -619,7 +620,7 @@ export class RuntimeProcess {
       throw error;
     }
     let readyReader: BoundedLineReader | null = null;
-    const deadline = Date.now() + this.#timeouts.startup;
+    const deadline = performance.now() + this.#timeouts.startup;
 
     try {
       const child = this.#dependencies.spawnRuntime(this.#executable, [], {
@@ -697,7 +698,7 @@ export class RuntimeProcess {
         const exit = await this.#waitForExit(Math.min(
           250,
           this.#timeouts.forcedShutdown,
-          Math.max(0, deadline - Date.now()),
+          Math.max(0, deadline - performance.now()),
         ));
         if (exit && !this.#terminationExpected) {
           startupError = new RuntimeProcessError(
@@ -817,6 +818,9 @@ export class RuntimeProcess {
         // original child again before replacing it.
         if (!result.exited) this.#stopPromise = null;
         return result;
+      }, error => {
+        this.#stopPromise = null;
+        throw error;
       });
     }
     return this.#stopPromise;
@@ -861,7 +865,8 @@ export class RuntimeProcess {
     }
     if (this.#state === "stopped") {
       this.#closePrivateStdin();
-      return Object.freeze({ graceful: true, forced: false, exited: true });
+      const graceful = !this.#exitPromise || isCleanExit(await this.#exitPromise);
+      return Object.freeze({ graceful, forced: false, exited: true });
     }
     if (!this.#child) {
       this.#state = "stopped";
@@ -886,21 +891,11 @@ export class RuntimeProcess {
       this.#state = "stopping";
     }
 
-    if (this.#exitSettled) {
-      const exit = await this.#waitForExit(this.#timeouts.forcedShutdown);
-      this.#closePrivateStdin();
-      return Object.freeze({
-        graceful: shutdownAccepted || (shutdownAttempted && isCleanExit(exit)),
-        forced: false,
-        exited: true,
-      });
-    }
-
     if (shutdownAccepted) {
       const exit = await this.#waitForExit(this.#timeouts.gracefulShutdown);
       if (exit) {
         this.#closePrivateStdin();
-        return Object.freeze({ graceful: true, forced: false, exited: true });
+        return Object.freeze({ graceful: isCleanExit(exit), forced: false, exited: true });
       }
     }
 
@@ -908,7 +903,7 @@ export class RuntimeProcess {
       const exit = await this.#waitForExit(this.#timeouts.forcedShutdown);
       this.#closePrivateStdin();
       return Object.freeze({
-        graceful: shutdownAccepted || (shutdownAttempted && isCleanExit(exit)),
+        graceful: shutdownAttempted && isCleanExit(exit),
         forced: false,
         exited: true,
       });
@@ -1733,7 +1728,7 @@ async function withDeadline<T>(
   deadline: number,
   message: string,
 ): Promise<T> {
-  const remaining = deadline - Date.now();
+  const remaining = deadline - performance.now();
   if (remaining <= 0) throw new RuntimeProcessError("STARTUP_TIMEOUT", message);
   return withTimeout(start(), remaining, message, "STARTUP_TIMEOUT");
 }
@@ -1745,8 +1740,16 @@ function withTimeout<T>(
   code: RuntimeProcessErrorCode = "CONTROL_UNAVAILABLE",
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new RuntimeProcessError(code, message)), timeoutMs);
-    timer.unref?.();
+    // Node converts a delay above 2^31-1 ms to one millisecond. Large
+    // manifests can legitimately have a combined startup budget above it.
+    const arm = (remaining: number): NodeJS.Timeout => {
+      const interval = Math.min(remaining, 0x7fff_ffff);
+      return setTimeout(() => {
+        if (remaining > interval) timer = arm(remaining - interval);
+        else reject(new RuntimeProcessError(code, message));
+      }, interval).unref();
+    };
+    let timer = arm(timeoutMs);
     promise.then(
       (value) => {
         clearTimeout(timer);

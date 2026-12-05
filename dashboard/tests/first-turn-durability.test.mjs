@@ -28,7 +28,8 @@ test("session creation durably reserves an optional first turn before runtime se
 });
 
 test("a newly reserved turn is claimed through the ordinary send endpoints", () => {
-  assert.match(sessionHook, /body: JSON\.stringify\(\{ surface, \.\.\.options, initialTurn \}\)/);
+  assert.match(sessionHook, /const \{ botChatIds: _localBotChatIds, \.\.\.requestOptions \} = options \?\? \{\}/);
+  assert.match(sessionHook, /body: JSON\.stringify\(\{\s*surface,\s*\.\.\.requestOptions,\s*initialTurn: initialTurn\s*\? \{ \.\.\.initialTurn, attachments: attachmentsForRequest\(initialTurn\.attachments\) \}\s*: initialTurn,/);
   assert.equal(
     (sessionHook.match(/Boolean\(resumedBlockedTurn\) \|\| ensured\.initialTurnReserved/g) ?? [])
       .length,

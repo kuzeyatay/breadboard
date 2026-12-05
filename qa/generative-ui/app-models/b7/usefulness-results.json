@@ -1,0 +1,134 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "food",
+   "expect": [
+    "photos"
+   ],
+   "note": "named dishes",
+   "question": "What are the must-try dishes in Lisbon?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "pastel de nata",
+     "Bacalhau à Brás",
+     "bifana",
+     "caldo verde"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 4,
+   "names": [
+    "pastel de nata",
+    "Bacalhau à Brás",
+    "bifana",
+    "caldo verde"
+   ],
+   "candidates": [
+    {
+     "subject": "pastel de nata",
+     "from": "wikipedia",
+     "name": "pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "bifana",
+     "from": "wikipedia",
+     "name": "bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "pastel de nata",
+     "from": "wikipedia",
+     "name": "pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "bifana",
+     "from": "wikipedia",
+     "name": "bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "tracker",
+   "expect": [
+    "gadget"
+   ],
+   "note": "a tool to keep",
+   "question": "Make me a habit tracker for drinking water, reading and stretching.",
+   "decision": {
+    "kind": "gadget"
+   },
+   "kind": "gadget",
+   "decideSeconds": 3
+  },
+  {
+   "id": "mortgage-followup",
+   "expect": [
+    "none"
+   ],
+   "note": "a view was shown one turn ago and nothing new is asked to be seen",
+   "question": "And what would it cost me per month if the rate went up to 5 percent instead?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 6
+  }
+ ]
+}

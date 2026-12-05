@@ -2,6 +2,7 @@
 // control surface into browser code. Only non-NEXT_PUBLIC environment keys are
 // read below, so the per-launch bearer is never compiled into a client bundle.
 import { runtimeControlTransports } from "./runtime-control-transport.ts";
+import { readRuntimeResponseJson } from "./runtime-response-json.ts";
 
 if (typeof window !== "undefined") {
   throw new Error("Breadboard supervisor control is server-only.");
@@ -629,79 +630,8 @@ function isResourceResult(value: unknown): value is ResourceExhaustionResult {
   );
 }
 
-async function readBoundedControlJson(
-  response: Response,
-  maximumBytes = MAX_CONTROL_RESPONSE_BYTES,
-): Promise<unknown> {
-  const declaredLength = response.headers.get("content-length");
-  if (declaredLength !== null) {
-    if (!/^\d+$/.test(declaredLength)) {
-      throw new Error("Supervisor returned an invalid Content-Length header.");
-    }
-    const declaredBytes = Number(declaredLength);
-    if (!Number.isSafeInteger(declaredBytes)) {
-      throw new Error("Supervisor returned an invalid Content-Length header.");
-    }
-    if (declaredBytes > maximumBytes) {
-      throw new Error(
-        `Supervisor response exceeds the ${maximumBytes}-byte limit.`,
-      );
-    }
-  }
-
-  if (!response.body) {
-    throw new Error("Supervisor returned an empty response body.");
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  let reachedEnd = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        reachedEnd = true;
-        break;
-      }
-      if (!value || value.byteLength === 0) continue;
-      totalBytes += value.byteLength;
-      if (totalBytes > maximumBytes) {
-        throw new Error(
-          `Supervisor response exceeds the ${maximumBytes}-byte limit.`,
-        );
-      }
-      chunks.push(value);
-    }
-  } finally {
-    if (!reachedEnd) {
-      await reader.cancel().catch(() => undefined);
-    }
-    reader.releaseLock();
-  }
-
-  if (totalBytes === 0) {
-    throw new Error("Supervisor returned an empty response body.");
-  }
-
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new Error("Supervisor returned invalid UTF-8.");
-  }
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new Error("Supervisor returned invalid JSON.");
-  }
+function readBoundedControlJson(response: Response, maximumBytes = MAX_CONTROL_RESPONSE_BYTES): Promise<unknown> {
+  return readRuntimeResponseJson(response, maximumBytes, "Supervisor");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

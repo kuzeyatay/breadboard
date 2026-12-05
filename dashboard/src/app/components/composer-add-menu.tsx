@@ -3,7 +3,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import dynamic from 'next/dynamic';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ChevronRight, FolderOpen, Paperclip, PencilLine, Plus, Settings2, Sprout } from 'lucide-react';
+import { ChevronRight, FolderOpen, LayoutGrid, Paperclip, PencilLine, Plus, Settings2, Sprout } from 'lucide-react';
 import { uniqueAddConnections, connectionPresentation, matchesAddQuery, type ComposerAppConnection } from '@/lib/composer-add-options';
 import type { DirectCommandGroups } from '@/lib/hermes/direct-slash-commands';
 import type { HermesSurface } from '@/lib/hermes/config';
@@ -11,6 +11,7 @@ import { commandResponseUrl, loadCachedCommandResponse, peekCachedCommandRespons
 import ComposerGardenPicker from './composer-garden-picker';
 
 const ComposerSketchDialog = dynamic(() => import('./composer-sketch-dialog'), { ssr: false });
+const ComposerSpacesPicker = dynamic(() => import('./composer-spaces-picker'), { ssr: false });
 const menuClass = 'z-[160] max-w-[calc(100vw-24px)] rounded-2xl border border-[color-mix(in_srgb,var(--ink)_10%,transparent)] bg-[var(--paper-raised)] p-1.5 text-[var(--ink)] shadow-[0_4px_16px_rgb(0_0_0/8%)]';
 const itemClass = 'flex min-h-9 cursor-default select-none items-center gap-2 rounded-lg px-2 py-2 text-[13px] leading-5 outline-none data-[highlighted]:bg-[color-mix(in_srgb,var(--ink)_7%,transparent)] data-[disabled]:pointer-events-none data-[disabled]:opacity-40 [&>svg]:shrink-0 [&>svg]:text-[var(--ink-muted)] [&>svg]:stroke-[1.75]';
 const hintClass = 'min-w-0 truncate text-xs text-[var(--ink-muted)]';
@@ -58,7 +59,7 @@ const ComposerAddMenu = forwardRef<ComposerAddMenuHandle, ComposerAddMenuProps>(
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
-  const [panel, setPanel] = useState<'sketch' | 'garden' | null>(null);
+  const [panel, setPanel] = useState<'sketch' | 'garden' | 'spaces' | null>(null);
   const [error, setError] = useState('');
   const folderRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -77,6 +78,7 @@ const ComposerAddMenu = forwardRef<ComposerAddMenuHandle, ComposerAddMenuProps>(
   const appOptions = connectedApps.filter(app => matchesAddQuery(query, app.name, app.slug, connectionPresentation(app).description));
   const matches = (...text: string[]) => matchesAddQuery(query, ...text);
   const hasBase = matches('Files and folders Choose files Choose folder attachments') ||
+    matches('From Spaces Attach a Spaces file documents slides sheets') ||
     (onOpenGardenChat && matches('Work in a garden Choose a chat')) ||
     matches('Sketch Draw a sketch');
   const hasMore = onManageConnections && matches('Manage connections apps plugins');
@@ -201,6 +203,9 @@ const ComposerAddMenu = forwardRef<ComposerAddMenuHandle, ComposerAddMenuProps>(
               </DropdownMenu.SubContent>
             </DropdownMenu.Portal>
           </DropdownMenu.Sub>}
+          {matches('From Spaces Attach a Spaces file documents slides sheets') && <DropdownMenu.Item className={itemClass} disabled={!onAddFiles} onSelect={() => setPanel('spaces')}>
+            <LayoutGrid size={17} /><span className="shrink-0">From Spaces</span><span className={hintClass}>Attach a Spaces file</span>
+          </DropdownMenu.Item>}
           {onOpenGardenChat && matches('Work in a garden Choose a chat') && <DropdownMenu.Item className={itemClass} onSelect={() => setPanel('garden')}>
             <Sprout size={17} /><span className="shrink-0">Work in a garden</span><span className={hintClass}>Choose a chat</span>
           </DropdownMenu.Item>}
@@ -239,6 +244,7 @@ const ComposerAddMenu = forwardRef<ComposerAddMenuHandle, ComposerAddMenuProps>(
         catch { setError('The folder could not be attached. Please try again.'); }
       }} />
     {error && <span role="alert" className="text-xs text-[var(--danger)]">{error}</span>}
+    {panel === 'spaces' && onAddFiles && <ComposerSpacesPicker onClose={closePanel} onAttach={onAddFiles} />}
     {panel === 'sketch' && onAddFiles && <ComposerSketchDialog onClose={closePanel} onAttach={onAddFiles} />}
     {panel === 'garden' && onOpenGardenChat && <ComposerGardenPicker currentChatId={String(sessionId ?? '')}
       onClose={closePanel} onSelect={(id) => { onOpenGardenChat(id); closePanel(); }} />}

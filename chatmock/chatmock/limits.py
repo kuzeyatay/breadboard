@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
@@ -16,6 +20,37 @@ _SECONDARY_WINDOW = "x-codex-secondary-window-minutes"
 _SECONDARY_RESET = "x-codex-secondary-reset-after-seconds"
 
 _LIMITS_FILENAME = "usage_limits.json"
+
+
+class HandshakePressure:
+    """Briefly defer discretionary work when a busy upstream refuses connections."""
+
+    def __init__(self) -> None:
+        # Local traffic measurement, not a provider quota. A full window
+        # alone never defers anything without an observed refusal.
+        self._starts: deque[float] = deque(maxlen=60)
+        self._quiet_until = 0.0
+        self._lock = threading.Lock()
+
+    def started(self) -> None:
+        with self._lock:
+            self._starts.append(time.monotonic())
+
+    def refused(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            if len(self._starts) == self._starts.maxlen and now - self._starts[0] < 60:
+                self._quiet_until = now + 30
+
+    def background_retry_after(self) -> int:
+        with self._lock:
+            if not self._starts:
+                return 0
+            until = min(self._quiet_until, self._starts[0] + 60)
+            return max(0, math.ceil(until - time.monotonic()))
+
+
+council_handshake_pressure = HandshakePressure()
 
 
 @dataclass

@@ -1,3 +1,4 @@
+import BASE_ENV_ALLOWLIST from "./base-environment-keys.json";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -77,7 +78,7 @@ export interface CreateQaEnvironmentOptions {
   allowCredentialEnv?: readonly string[];
   /** Seed a QA-only desktop config; integrations stay disabled unless explicitly required. */
   seedDesktopConfig?: boolean;
-  /** Defaults to disabled; completion burn-in may require the real GBrain service. */
+  /** Defaults to disabled. The legacy GBrain scenario opts in explicitly. */
   gbrainMode?: "disabled" | "required";
   /** Full desktop integration policy. Defaults to isolated-disabled. */
   desktopConfigProfile?: QaDesktopConfigProfile;
@@ -129,27 +130,6 @@ interface QaDesktopIntegrationConfig {
   readonly cliproxyMode: "disabled" | "required";
   readonly scriberrEnabled: boolean;
 }
-
-const BASE_ENV_ALLOWLIST = [
-  "SystemRoot",
-  "SystemDrive",
-  "windir",
-  "ComSpec",
-  "PATH",
-  "Path",
-  "PATHEXT",
-  "NUMBER_OF_PROCESSORS",
-  "PROCESSOR_ARCHITECTURE",
-  "PROCESSOR_IDENTIFIER",
-  "OS",
-  "ProgramFiles",
-  "ProgramFiles(x86)",
-  "ProgramW6432",
-  "LANG",
-  "LC_ALL",
-  "TERM",
-  "CI",
-] as const;
 
 /**
  * Empty values take precedence over repository dotenv files, preventing a dev
@@ -651,7 +631,7 @@ function resolveDesktopIntegrationConfig(
   const resolved: QaDesktopIntegrationConfig =
     profile === "production-required"
       ? {
-          gbrainMode: "required",
+          gbrainMode: "disabled",
           comfyUiMode: "managed",
           uiTarsMode: "required",
           cadMode: "optional",
@@ -674,11 +654,11 @@ function resolveDesktopIntegrationConfig(
         };
 
   if (profile === "production-required") {
-    if (options.gbrainMode === "disabled") {
-      throw new Error("production-required QA config cannot disable GBrain");
+    if (options.gbrainMode === "required") {
+      throw new Error("production-required QA config cannot enable the retired GBrain service");
     }
     const requiredEnvironment = {
-      GBRAIN_MODE: "required",
+      GBRAIN_MODE: "disabled",
       UI_TARS_MODE: "required",
       CAD_MODE: "optional",
       COLPALI_MODE: "auto",

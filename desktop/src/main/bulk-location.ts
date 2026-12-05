@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {validateDataRoot} from "./data-location";
+import {validateDataRoot} from "./data-location.ts";
+import { readSettingsJson } from "./settings-json.ts";
+import { atomicWriteFile } from "./atomic-file.ts";
 
 export const BULK_LOCATION_FILE = "breadboard-bulk-storage.json";
 export interface BulkLocation { version: 1; bulkRoot: string; verifiedAt: string }
@@ -28,8 +30,8 @@ export function resolveBulkRoot(userDataDir: string, qaMode: boolean, protectedR
   const metadata = fs.lstatSync(file, {throwIfNoEntry: false});
   if (!metadata) return undefined;
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 4096) throw new Error("Breadboard's large-file storage preference is invalid.");
-  const value = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<BulkLocation>;
-  if (value.version !== 1 || typeof value.bulkRoot !== "string" || typeof value.verifiedAt !== "string" || !Number.isFinite(Date.parse(value.verifiedAt))) {
+  const value = readSettingsJson(file, 4096).value as Partial<BulkLocation> | null;
+  if (value?.version !== 1 || typeof value.bulkRoot !== "string" || typeof value.verifiedAt !== "string" || !Number.isFinite(Date.parse(value.verifiedAt))) {
     throw new Error("Breadboard's large-file storage preference is invalid.");
   }
   return validateBulkRoot(value.bulkRoot, [userDataDir, ...protectedRoots]);
@@ -43,7 +45,5 @@ export function writeBulkLocation(userDataDir: string, location: BulkLocation, p
   const file = path.join(profile, BULK_LOCATION_FILE);
   const existing = fs.lstatSync(file, {throwIfNoEntry: false});
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("The bulk storage preference is redirected.");
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify({...location, bulkRoot}, null, 2) + "\n", {flag: "wx", mode: 0o600});
-  fs.renameSync(temporary, file);
+  atomicWriteFile(file, JSON.stringify({...location, bulkRoot}, null, 2) + "\n");
 }

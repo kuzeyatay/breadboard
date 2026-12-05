@@ -2,7 +2,7 @@
   position: fixed;
   top: calc(var(--breadboard-titlebar-height, 0px) + 160px);
   right: 0;
-  bottom: calc(max(var(--bb-dock-height, 42px), 42px) + 12px);
+  bottom: calc(max(var(--bb-dock-live-height, var(--bb-dock-height, 42px)), 42px) + 12px);
   left: 0;
   z-index: 10;
   overflow: hidden;

@@ -10,7 +10,7 @@ import { requireSameOrigin } from '@/lib/request-origin';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try { return NextResponse.json({ settings: readClapAction(db, await requireUserId(), requestGestureControl(request)) }); }
   catch (error) { return routeErrorResponse(error); }
 }

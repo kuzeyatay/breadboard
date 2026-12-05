@@ -1,7 +1,8 @@
 import { runtimePathWithin as pathWithin, sameRuntimePath, runtimeProcessPath } from "./runtime-v2-paths.mjs";
-import { clearManagedPayloadReady, managedPayloadTarget, markManagedPayloadReady, runtimeBulkDataRoot } from "./runtime-v2-bulk-paths.mjs";
+import { BULK_READY_MARKER, clearManagedPayloadReady, managedPayloadReady, managedPayloadRoot, managedPayloadTarget, markManagedPayloadReady, markStagedManagedPayloadReady, packagedGoogleImagesRoot, runtimeBulkDataRoot } from "./runtime-v2-bulk-paths.mjs";
 import { spawn } from "node:child_process";
 import { resolveHostExecutable, withHostPath } from "./host-path.mjs";
+import { renameRuntimeFileSync } from "./runtime-v2-atomic-file.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -195,8 +196,10 @@ export function runManagedSetupCommand(command, args, options) {
     commandEnv.PLAYWRIGHT_BROWSERS_PATH = runtimeProcessPath(commandEnv.PLAYWRIGHT_BROWSERS_PATH, platform);
   }
   return new Promise((resolve, reject) => {
-    let settled = false;
     let timedOut = false;
+    let stdoutIncomplete = false;
+    let stderrIncomplete = false;
+    let childError;
     let stdout = "";
     let stderr = "";
     const shell = platform === "win32" && /\.(?:cmd|bat)$/iu.test(executable);
@@ -211,6 +214,8 @@ export function runManagedSetupCommand(command, args, options) {
     });
     child.stdout?.setEncoding?.("utf8");
     child.stderr?.setEncoding?.("utf8");
+    child.stdout?.on?.("error", () => { stdoutIncomplete = true; });
+    child.stderr?.on?.("error", () => { stderrIncomplete = true; });
     child.stdout?.on?.("data", (chunk) => {
       stdout = appendTail(stdout, chunk);
       onOutput?.(String(chunk), "stdout");
@@ -219,9 +224,23 @@ export function runManagedSetupCommand(command, args, options) {
       stderr = appendTail(stderr, chunk);
       onOutput?.(String(chunk), "stderr");
     });
+    let forceTimer;
+    let rootExited = false;
+    child.once("exit", () => { rootExited = true; });
     const terminate = () => {
+      if (forceTimer) return;
+      // Some installers handle SIGTERM or leave their output pipes with a
+      // descendant. Wait for the direct child to be reaped even after timeout.
+      forceTimer = setTimeout(() => {
+        if (!rootExited) {
+          try { child.kill("SIGKILL"); } catch { /* The supervisor retains tree ownership. */ }
+        }
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 1_000);
+      forceTimer.unref?.();
       try {
-        child.kill();
+        if (!rootExited) child.kill();
       } catch {
         // The Rust job owns the complete tree and applies the forced bound.
       }
@@ -233,21 +252,27 @@ export function runManagedSetupCommand(command, args, options) {
       terminate();
     }, timeoutMs);
     timer.unref?.();
-    const finish = (error, code, exitSignal) => {
-      if (settled) return;
-      settled = true;
+    child.on("error", error => { childError ??= error; });
+    child.once("close", (code, exitSignal) => {
       clearTimeout(timer);
+      clearTimeout(forceTimer);
       signal.removeEventListener("abort", abort);
       if (signal.aborted) {
         reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-      } else if (error) {
-        reject(error);
+      } else if (childError) {
+        reject(childError);
       } else {
-        resolve({ code, signal: exitSignal, timedOut, stdout, stderr });
+        if (stderrIncomplete) stderr = appendTail(stderr, "\nThe setup command's diagnostic stream closed early.");
+        if (stdoutIncomplete) stderr = appendTail(stderr, "\nThe setup command's output was incomplete.");
+        if (timedOut) stderr = appendTail(stderr, "\nThe setup command exceeded its time limit.");
+        // Several installers use stdout as a verification receipt. A truncated
+        // receipt or a timed-out child that handled SIGTERM cannot certify setup.
+        const successful = code === 0;
+        const resultCode = successful && (timedOut || stdoutIncomplete) ? null : code;
+        resolve({ code: resultCode, signal: exitSignal, timedOut, stdout, stderr });
       }
-    };
-    child.once("error", (error) => finish(error, null, null));
-    child.once("close", (code, exitSignal) => finish(null, code, exitSignal));
+    });
+    if (signal.aborted) abort();
   });
 }
 
@@ -303,21 +328,25 @@ function pythonInVenv(venv, platform = process.platform) {
 
 function fixedClaudeCommand(context) {
   const executable = context.platform === "win32" ? "claude.exe" : "claude";
-  const home = context.env.USERPROFILE?.trim() || context.env.HOME?.trim();
+  const homes = [...new Set([context.env.USERPROFILE?.trim(), context.env.HOME?.trim()].filter(Boolean))];
   const appData = context.env.APPDATA?.trim();
   const localAppData = context.env.LOCALAPPDATA?.trim();
   const configured = context.env.CLAUDE_CLI_PATH?.trim();
+  let managed = null;
+  if (context.dataRoot && context.platform === "win32") {
+    try {
+      managed = path.join(managedPayloadRoot(context.dataRoot, "runtime-v2/toolchains/claude-code", context.env), executable);
+    } catch {
+      // An unavailable optional storage location doesn't invalidate a user install.
+    }
+  }
   const candidates = [
     configured ? path.resolve(configured) : null,
     // The Claude Code that Optional components installs. Most people have no
     // other copy, and without this Accounts said Claude Code was not installed.
-    context.dataRoot && context.platform === "win32"
-      ? path.join(managedPayloadTarget(context.dataRoot, "runtime-v2/toolchains/claude-code", context.env), executable)
-      : null,
-    home ? path.join(path.resolve(home), ".local", "bin", executable) : null,
-    home && context.platform !== "win32"
-      ? path.join(path.resolve(home), ".claude", "local", "claude")
-      : null,
+    managed,
+    ...homes.map(home => path.resolve(home, ".local", "bin", executable)),
+    ...(context.platform === "win32" ? [] : homes.map(home => path.resolve(home, ".claude", "local", "claude"))),
     appData && context.platform === "win32"
       ? path.join(path.resolve(appData), "SPB_Data", ".local", "bin", executable)
       : null,
@@ -512,18 +541,21 @@ async function claudeAccountOperation(action, context, profile) {
   }
 }
 
-function serviceEnvironment(dataRoot, serviceId) {
+function serviceStateRoot(dataRoot, serviceId) {
   const runtimeRoot = path.resolve(dataRoot, "runtime-v2");
   const servicesRoot = path.join(runtimeRoot, "services");
   const serviceRoot = path.join(servicesRoot, serviceId);
-  const target = path.join(serviceRoot, ".venv");
-  if (!pathWithin(dataRoot, serviceRoot) || !pathWithin(dataRoot, target) || path.basename(target) !== ".venv") {
+  if (!pathWithin(servicesRoot, serviceRoot) || path.dirname(serviceRoot) !== servicesRoot) {
     fail("The managed Python environment path is invalid.", 400, "setup_path_invalid");
   }
   ensureDirectDirectory(runtimeRoot, "The Runtime V2 state root");
   ensureDirectDirectory(servicesRoot, "The Runtime V2 services root");
   ensureDirectDirectory(serviceRoot, `The ${serviceId} service state root`);
-  return target;
+  return serviceRoot;
+}
+
+function serviceEnvironment(dataRoot, serviceId) {
+  return path.join(serviceStateRoot(dataRoot, serviceId), ".venv");
 }
 
 function removeEnvironment(dataRoot, serviceId) {
@@ -1140,6 +1172,7 @@ function verifyMoneyPrinterRuntime(root) {
 
 function ensureMoneyPrinterRuntime(context) {
   const destination = moneyPrinterRuntimeRoot(context);
+  restoreInterruptedInstall(destination);
   if (fs.lstatSync(destination, { throwIfNoEntry: false })) {
     return verifyMoneyPrinterRuntime(destination);
   }
@@ -1364,6 +1397,7 @@ async function matraixSetup(context) {
 }
 
 async function subsaiSetup(action, context) {
+  if (action === "remove-subtitles") return removeManagedEnvironments(context, "subsai");
   const root = candidateRoot(
     context.appRoot,
     context.env,
@@ -1375,15 +1409,6 @@ async function subsaiSetup(action, context) {
       ["pyproject.toml"],
     ],
   );
-  if (action === "remove-subtitles") {
-    return {
-      ok: true,
-      message: removeEnvironment(context.dataRoot, "subsai")
-        ? "The subtitle environment was removed."
-        : "There was no subtitle environment to remove.",
-      detail: "",
-    };
-  }
   const uv = resolveOnPath("uv", context.env, context.platform);
   if (!uv) {
     fail(
@@ -1392,7 +1417,7 @@ async function subsaiSetup(action, context) {
       "setup_uv_missing",
     );
   }
-  const venv = serviceEnvironment(context.dataRoot, "subsai");
+  const venv = serviceEnvironment(context.bulkRoot, "subsai");
   let python = pythonInVenv(venv, context.platform);
   if (!python) {
     const created = await createPythonEnvironment({
@@ -1787,6 +1812,7 @@ function stageCareerOpsRuntime(context) {
 
 async function careerOpsSetup(action, context) {
   const destination = careerOpsRuntimeRoot(context);
+  restoreInterruptedInstall(destination);
   if (action === "browsers") {
     const runtime = directPath(destination, "isDirectory", "The Career Ops runtime");
     const playwright = directPath(
@@ -2300,6 +2326,15 @@ function audioPlan(context) {
   };
 }
 
+function audioInitializeResponse(line) {
+  let response;
+  try { response = JSON.parse(line); } catch { return false; }
+  const result = response?.result;
+  return response?.jsonrpc === "2.0" && response.id === 1 && !response.error &&
+    typeof result?.protocolVersion === "string" && isRecord(result.capabilities?.tools) &&
+    typeof result.serverInfo?.name === "string" && typeof result.serverInfo.version === "string";
+}
+
 async function probeAudio(plan, context) {
   const server = path.join(plan.binDirectory, plan.binaries[0]);
   const metadata = fs.lstatSync(server, { throwIfNoEntry: false });
@@ -2314,45 +2349,58 @@ async function probeAudio(plan, context) {
       clientInfo: { name: "breadboard-runtime-setup", version: "1" },
     },
   })}\n`;
-  if (context.signal.aborted) return false;
+  context.signal.throwIfAborted();
   return await new Promise((resolve, reject) => {
     let settled = false;
+    let stopping = false;
+    let ready = false;
     let stdout = "";
-    let timer = null;
+    let received = 0;
     const child = context.spawnImpl(server, [], {
       cwd: plan.binDirectory,
       env: inheritedToolEnvironment(context.env),
       detached: false,
       windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    child.stdout?.setEncoding?.("utf8");
-    child.stdout?.on?.("data", (chunk) => {
-      stdout = appendTail(stdout, chunk, 64 * 1024);
-      if (stdout.includes('"serverInfo"')) terminate(true);
+      stdio: ["pipe", "pipe", "ignore"],
     });
     const done = (value, error) => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       context.signal.removeEventListener("abort", abort);
       if (error) reject(error);
       else resolve(value);
     };
-    const terminate = (success = false) => {
-      try { child.kill(); } catch { /* already gone */ }
-      if (success) done(true);
+    const terminate = () => {
+      if (stopping) return;
+      stopping = true;
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
     };
     const abort = () => {
       terminate();
       done(false, context.signal.reason ?? new DOMException("Aborted", "AbortError"));
     };
-    context.signal.addEventListener("abort", abort, { once: true });
-    timer = setTimeout(() => terminate(false), AUDIO_PROBE_TIMEOUT_MS);
+    const timer = setTimeout(() => { terminate(); done(false); }, AUDIO_PROBE_TIMEOUT_MS);
     timer.unref?.();
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", chunk => {
+      if (stopping) return;
+      received += Buffer.byteLength(chunk);
+      if (received > 64 * 1024) { terminate(); return; }
+      const lines = (stdout + chunk).split("\n");
+      stdout = lines.pop();
+      if (lines.some(audioInitializeResponse)) {
+        ready = true;
+        terminate();
+      }
+    });
+    child.stdout?.on("error", terminate);
+    child.stdin?.on("error", terminate);
     child.once("error", () => done(false));
-    child.once("close", () => done(stdout.includes('"serverInfo"')));
-    child.stdin?.end?.(request);
+    child.once("close", () => done(ready || (!stopping && audioInitializeResponse(stdout))));
+    context.signal.addEventListener("abort", abort, {once:true});
+    if (context.signal.aborted) abort();
+    else child.stdin?.end(request);
   });
 }
 
@@ -2415,80 +2463,65 @@ function readTarGz(buffer) {
   return files;
 }
 
+function rejectSetupDownload(response, message, code) {
+  void response.body?.cancel().catch(() => undefined);
+  fail(message, 502, code);
+}
+
 async function boundedDownload(url, context) {
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(10 * 60_000)]);
   const response = await context.fetchImpl(url, {
     redirect: "follow",
-    signal: AbortSignal.any([context.signal, AbortSignal.timeout(10 * 60_000)]),
+    signal,
   });
   if (!response.ok || !response.body) {
-    fail(`The audio release download failed with HTTP ${response.status}.`, 502, "setup_download_failed");
+    rejectSetupDownload(response, `The audio release download failed with HTTP ${response.status}.`, "setup_download_failed");
   }
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
-    fail("The audio release download exceeded its bound.", 502, "setup_download_too_large");
+    rejectSetupDownload(response, "The audio release download exceeded its bound.", "setup_download_too_large");
   }
   const chunks = [];
   let total = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_DOWNLOAD_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      fail("The audio release download exceeded its bound.", 502, "setup_download_too_large");
-    }
-    chunks.push(Buffer.from(value));
+  for await (const chunk of Readable.fromWeb(response.body, {signal})) {
+    total += chunk.byteLength;
+    if (total > MAX_DOWNLOAD_BYTES) fail("The audio release download exceeded its bound.", 502, "setup_download_too_large");
+    chunks.push(chunk);
   }
+  signal.throwIfAborted();
   return Buffer.concat(chunks, total);
 }
 
-function atomicInstallFiles(binDirectory, binaries, members, platform) {
+async function installAudioBinaries(plan, members, context) {
+  const {binDirectory, binaries} = plan;
   const parent = path.dirname(binDirectory);
   fs.mkdirSync(parent, { recursive: true });
   directPath(parent, "isDirectory", "The audio install parent");
   const staging = fs.mkdtempSync(path.join(parent, ".audio-install-"));
-  const backup = fs.mkdtempSync(path.join(parent, ".audio-backup-"));
-  const replaced = [];
   try {
     for (const name of binaries) {
       const contents = members.get(name);
       if (!contents?.length) fail(`The audio release did not contain ${name}.`);
       const target = path.join(staging, name);
       fs.writeFileSync(target, contents, { flag: "wx", mode: 0o755 });
-      if (platform !== "win32") fs.chmodSync(target, 0o755);
+      if (context.platform !== "win32") fs.chmodSync(target, 0o755);
     }
-    fs.mkdirSync(binDirectory, { recursive: true });
-    directPath(binDirectory, "isDirectory", "The audio install directory");
-    for (const name of binaries) {
-      const destination = path.join(binDirectory, name);
-      const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
-      if (existing) {
-        if (!existing.isFile() || existing.isSymbolicLink()) {
-          fail(`The existing audio ${name} is not a direct regular file.`);
-        }
-        fs.renameSync(destination, path.join(backup, name));
+    // Verify the exact replacement while the previous pair is still usable.
+    if (!(await probeAudio({...plan, binDirectory:staging}, context))) return false;
+    context.signal.throwIfAborted();
+    if (fs.lstatSync(binDirectory, {throwIfNoEntry:false})) {
+      directPath(binDirectory, "isDirectory", "The audio install directory");
+      for (const name of binaries) {
+        const file = path.join(binDirectory, name);
+        if (fs.lstatSync(file, {throwIfNoEntry:false})) directPath(file, "isFile", `The existing audio ${name}`);
       }
-      fs.renameSync(path.join(staging, name), path.join(binDirectory, name));
-      replaced.push(name);
+      await copyUnchangedInstallFiles(binDirectory, staging, context.signal);
     }
-  } catch (error) {
-    for (const name of replaced.reverse()) {
-      fs.rmSync(path.join(binDirectory, name), { force: true });
-      const previous = path.join(backup, name);
-      if (fs.existsSync(previous)) fs.renameSync(previous, path.join(binDirectory, name));
-    }
-    for (const name of binaries) {
-      const previous = path.join(backup, name);
-      const destination = path.join(binDirectory, name);
-      if (fs.existsSync(previous) && !fs.existsSync(destination)) {
-        fs.renameSync(previous, destination);
-      }
-    }
-    throw error;
+    context.signal.throwIfAborted();
+    replaceDirectDirectory(staging, binDirectory, "The audio install directory");
+    return true;
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
-    fs.rmSync(backup, { recursive: true, force: true });
   }
 }
 
@@ -2507,7 +2540,7 @@ async function downloadAudio(plan, context) {
     fail("The audio release checksum did not match; nothing was installed.", 502, "setup_checksum_mismatch");
   }
   const members = asset.file.endsWith(".zip") ? readZip(bytes) : readTarGz(bytes);
-  atomicInstallFiles(plan.binDirectory, plan.binaries, members, context.platform);
+  return installAudioBinaries(plan, members, context);
 }
 
 async function buildAudio(plan, context) {
@@ -2542,12 +2575,12 @@ async function buildAudio(plan, context) {
     if (!metadata?.isFile() || metadata.isSymbolicLink() || metadata.size < 1) return false;
     members.set(name, fs.readFileSync(built));
   }
-  atomicInstallFiles(plan.binDirectory, plan.binaries, members, context.platform);
-  return true;
+  return installAudioBinaries(plan, members, context);
 }
 
 async function audioSetup(action, context) {
   const plan = audioPlan(context);
+  if (action !== "check") restoreInterruptedInstall(plan.binDirectory);
   const ready = await probeAudio(plan, context);
   if (action === "check") {
     return {
@@ -2558,15 +2591,17 @@ async function audioSetup(action, context) {
       detail: "",
     };
   }
-  if (ready && action !== "download") {
+  if (ready && action !== "download" && plan.binaries.every(name => {
+    const file = fs.lstatSync(path.join(plan.binDirectory, name), {throwIfNoEntry:false});
+    return file?.isFile() && file.size > 0;
+  })) {
     return { ok: true, message: `Audio analyzer ${AUDIO_ANALYZER_VERSION} is ready.`, detail: "" };
   }
   const built = action === "download" ? false : await buildAudio(plan, context);
-  if (!built) await downloadAudio(plan, context);
-  if (!(await probeAudio(plan, context))) {
+  if (!built && !(await downloadAudio(plan, context))) {
     return {
       ok: false,
-      message: "The audio analyzer was installed but its server did not start.",
+      message: "The replacement audio analyzer could not start.",
       detail: "",
     };
   }
@@ -2582,12 +2617,6 @@ function googleImagesSourceRoot(context) {
   directPath(path.join(direct, "tsconfig.json"), "isFile", "The Google image-search TypeScript config");
   directPath(path.join(direct, "src"), "isDirectory", "The Google image-search source");
   return direct;
-}
-
-function googleImagesRuntimeRoot(context) {
-  const root = path.join(context.dataRoot, "runtime-v2", "toolchains", "google-images");
-  if (!pathWithin(context.dataRoot, root)) fail("The Google image-search install root escaped Runtime data.");
-  return root;
 }
 
 function copyDirectTree(source, destination, state, label = "The setup source") {
@@ -2618,13 +2647,14 @@ function copyFilteredDirectTree(
   state,
   excludedNames,
   label = "The setup source",
+  excludedRoots,
 ) {
   const metadata = fs.lstatSync(source);
   if (metadata.isSymbolicLink()) fail(`${label} contains an indirect path.`);
   if (metadata.isDirectory()) {
     fs.mkdirSync(destination, { recursive: true });
     for (const name of fs.readdirSync(source)) {
-      if (excludedNames.has(name)) continue;
+      if (excludedNames.has(name) || excludedRoots?.has(name)) continue;
       copyFilteredDirectTree(
         path.join(source, name),
         path.join(destination, name),
@@ -2659,34 +2689,79 @@ function stageGoogleImagesSource(source, staging) {
   }
 }
 
+// A fixed sibling lets the next installer find the old directory if the worker
+// exits between the two renames. The empty version directory marks ownership
+// with one atomic mkdir (there is no partially written journal to parse).
+function restoreInterruptedInstall(destination) {
+  const journal = path.join(path.dirname(destination), `.breadboard-swap-${path.basename(destination)}`);
+  const owner = path.join(journal, "breadboard-directory-swap-v1");
+  const previous = path.join(journal, "previous");
+  const state = { journal, owner, previous };
+  if (!fs.lstatSync(journal, { throwIfNoEntry: false })) return state;
+  directPath(journal, "isDirectory", "The managed install recovery directory");
+  const entries = fs.readdirSync(journal);
+  if (entries.length === 0) return state; // Stopped immediately after mkdir.
+  if (!entries.includes(path.basename(owner)) || entries.some(name => name !== "previous" && name !== path.basename(owner))) {
+    fail("The managed install recovery directory contains unrecognized files.");
+  }
+  directPath(owner, "isDirectory", "The managed install recovery marker");
+  if (fs.readdirSync(owner).length) fail("The managed install recovery marker is invalid.");
+  if (entries.includes("previous")) {
+    directPath(previous, "isDirectory", "The previous managed install");
+    if (!fs.lstatSync(destination, { throwIfNoEntry: false })) renameRuntimeFileSync(previous, destination);
+  }
+  return state;
+}
+
+function clearInstallJournal({ journal, owner, previous }) {
+  fs.rmSync(previous, { recursive: true, force: true });
+  if (fs.existsSync(owner)) fs.rmdirSync(owner);
+  if (fs.existsSync(journal)) fs.rmdirSync(journal);
+}
+
+function finishInstallJournal(recovery) {
+  try {
+    if (fs.existsSync(recovery.journal)) clearInstallJournal(recovery);
+  } catch {
+    // The verified install has already been published. A retry can clean up.
+  }
+}
+
+// Merge user files and already verified siblings into the staged release.
+// The staged version wins whenever a release supplies a replacement file.
+async function copyUnchangedInstallFiles(target, staging, signal, excludedFile) {
+  await fs.promises.cp(target, staging, {
+    recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
+    filter(from, to) {
+      signal.throwIfAborted();
+      if (from === excludedFile) return false;
+      const staged = fs.lstatSync(to, {throwIfNoEntry:false});
+      return !staged || (staged.isDirectory() && fs.lstatSync(from).isDirectory());
+    },
+  });
+}
+
 function replaceDirectDirectory(staging, destination, label = "The managed install") {
-  const parent = path.dirname(destination);
-  const backup = path.join(parent, `.managed-backup-${crypto.randomUUID()}`);
+  const recovery = restoreInterruptedInstall(destination);
   const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
   if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) {
     fail(`${label} root is not a direct directory.`);
   }
-  let movedExisting = false;
+  if (!existing) {
+    renameRuntimeFileSync(staging, destination);
+    return;
+  }
+  clearInstallJournal(recovery);
+  fs.mkdirSync(recovery.journal);
+  fs.mkdirSync(recovery.owner);
+  renameRuntimeFileSync(destination, recovery.previous);
   try {
-    if (existing) {
-      fs.renameSync(destination, backup);
-      movedExisting = true;
-    }
-    fs.renameSync(staging, destination);
+    renameRuntimeFileSync(staging, destination);
   } catch (error) {
-    if (!fs.existsSync(destination) && movedExisting && fs.existsSync(backup)) {
-      fs.renameSync(backup, destination);
-    }
+    restoreInterruptedInstall(destination);
     throw error;
   }
-  if (movedExisting) {
-    try {
-      fs.rmSync(backup, { recursive: true, force: true });
-    } catch {
-      // The verified install is authoritative; a stale backup is recoverable
-      // and must not turn a completed setup into a false failure.
-    }
-  }
+  finishInstallJournal(recovery);
 }
 
 const COMFYUI_ACTIVE_PHASES = new Set([
@@ -2695,7 +2770,11 @@ const COMFYUI_ACTIVE_PHASES = new Set([
   "tooling",
   "acceleration",
   "dependencies",
+  "verifying",
 ]);
+// A freshly unpacked CPU installation imports Torch and the built-in nodes for
+// the first time here. The overall setup job still owns its 55-minute deadline.
+const COMFYUI_VERIFY_TIMEOUT_MS = 12 * 60_000;
 const COMFYUI_SOURCE_EXCLUSIONS = new Set([
   ".ci",
   ".git",
@@ -2705,9 +2784,13 @@ const COMFYUI_SOURCE_EXCLUSIONS = new Set([
   ".runtime",
   ".venv",
   "__pycache__",
+  "node_modules",
+]);
+// These are mutable data or development fixtures at the source root. The
+// nested comfy/ldm/models directory contains required Python implementations.
+const COMFYUI_EXCLUDED_ROOTS = new Set([
   "input",
   "models",
-  "node_modules",
   "output",
   "script_examples",
   "temp",
@@ -2715,6 +2798,7 @@ const COMFYUI_SOURCE_EXCLUSIONS = new Set([
   "tests-unit",
   "user",
 ]);
+const COMFYUI_REQUIRED_SOURCE = ["main.py", "requirements.txt", "folder_paths.py", "server.py", "comfy/ldm/models/autoencoder.py"];
 
 function comfyUiSourceRoot(context) {
   // Never accept COMFYUI_ROOT here. Runtime supplies that variable for the
@@ -2725,16 +2809,8 @@ function comfyUiSourceRoot(context) {
     "isDirectory",
     "The staged ComfyUI source",
   );
-  for (const relative of ["main.py", "requirements.txt", "folder_paths.py", "server.py"]) {
+  for (const relative of COMFYUI_REQUIRED_SOURCE) {
     directPath(path.join(root, relative), "isFile", `The ComfyUI ${relative} source`);
-  }
-  return root;
-}
-
-function comfyUiRuntimeRoot(context) {
-  const root = path.join(context.dataRoot, "runtime-v2", "toolchains", "comfyui");
-  if (!pathWithin(context.dataRoot, root)) {
-    fail("The ComfyUI runtime root escaped Runtime data.", 400, "setup_path_invalid");
   }
   return root;
 }
@@ -2751,14 +2827,11 @@ function prepareComfyUiDataRoot(context) {
   return root;
 }
 
-function stageComfyUiSource(source, destination, context) {
+function stageComfyUiSource(source, destination) {
   const parent = path.dirname(destination);
   ensureDirectDirectory(path.dirname(parent), "The Runtime V2 root");
   ensureDirectDirectory(parent, "The Runtime V2 toolchains root");
   const staging = path.join(parent, `.comfyui-stage-${crypto.randomUUID()}`);
-  if (!pathWithin(context.dataRoot, staging)) {
-    fail("The ComfyUI staging root escaped Runtime data.", 400, "setup_path_invalid");
-  }
   fs.mkdirSync(staging);
   try {
     copyFilteredDirectTree(
@@ -2772,8 +2845,9 @@ function stageComfyUiSource(source, destination, context) {
       },
       COMFYUI_SOURCE_EXCLUSIONS,
       "The ComfyUI source",
+      COMFYUI_EXCLUDED_ROOTS,
     );
-    for (const relative of ["main.py", "requirements.txt", "folder_paths.py", "server.py"]) {
+    for (const relative of COMFYUI_REQUIRED_SOURCE) {
       directPath(path.join(staging, relative), "isFile", `The staged ComfyUI ${relative}`);
     }
     replaceDirectDirectory(staging, destination, "The ComfyUI runtime");
@@ -2782,8 +2856,7 @@ function stageComfyUiSource(source, destination, context) {
   }
 }
 
-function createComfyUiStatusWriter(venv) {
-  const serviceRoot = path.dirname(venv);
+function createComfyUiStatusWriter(serviceRoot) {
   const statusPath = path.join(serviceRoot, "startup-status.json");
   const startedAt = new Date().toISOString();
   const state = {
@@ -2793,7 +2866,7 @@ function createComfyUiStatusWriter(venv) {
     updatedAt: startedAt,
     pid: process.pid,
     step: 0,
-    totalSteps: 4,
+    totalSteps: 5,
     detail: null,
     progress: null,
   };
@@ -2807,19 +2880,18 @@ function createComfyUiStatusWriter(venv) {
     }
     const temporary = `${statusPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     const payload = `${JSON.stringify(state)}\n`;
-    fs.writeFileSync(temporary, payload, { flag: "wx", mode: 0o600 });
     try {
-      try {
-        fs.renameSync(temporary, statusPath);
-      } catch (error) {
-        if (!existing || !["EACCES", "EBUSY", "EEXIST", "EPERM"].includes(error?.code)) {
-          throw error;
-        }
-        fs.rmSync(statusPath, { force: true });
-        fs.renameSync(temporary, statusPath);
-      }
+      fs.writeFileSync(temporary, payload, { flag: "wx", mode: 0o600 });
+      renameRuntimeFileSync(temporary, statusPath);
     } finally {
       fs.rmSync(temporary, { force: true });
+    }
+  };
+  const publishProgress = () => {
+    try {
+      persist();
+    } catch {
+      // The next heartbeat retries. Phase transitions still report persistent storage errors to the job.
     }
   };
   const write = (phase, message, extra = {}) => {
@@ -2831,7 +2903,7 @@ function createComfyUiStatusWriter(venv) {
     persist();
     if (COMFYUI_ACTIVE_PHASES.has(phase)) {
       if (!heartbeat) {
-        heartbeat = setInterval(persist, 5_000);
+        heartbeat = setInterval(publishProgress, 5_000);
         heartbeat.unref?.();
       }
     } else if (heartbeat) {
@@ -2843,7 +2915,7 @@ function createComfyUiStatusWriter(venv) {
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = null;
   };
-  return { state, persist, write, stop };
+  return { state, publishProgress, write, stop };
 }
 
 function createComfyUiOutputObserver(status) {
@@ -2873,7 +2945,7 @@ function createComfyUiOutputObserver(status) {
         const now = Date.now();
         if (now - lastProgressWrite >= 1_000) {
           lastProgressWrite = now;
-          status.persist();
+          status.publishProgress();
         }
       }
       return;
@@ -2882,11 +2954,11 @@ function createComfyUiOutputObserver(status) {
     if (downloading) {
       status.state.detail = describeArtifact(downloading[1]);
       status.state.progress = null;
-      status.persist();
+      status.publishProgress();
     } else if (/^\s*Installing collected packages:/u.test(line)) {
       status.state.detail = "Unpacking the downloaded packages";
       status.state.progress = null;
-      status.persist();
+      status.publishProgress();
     }
   };
   return (chunk, stream) => {
@@ -2900,35 +2972,20 @@ function createComfyUiOutputObserver(status) {
   };
 }
 
-async function detectComfyUiGpu(context) {
-  const executable = resolveOnPath("nvidia-smi", context.env, context.platform);
-  if (!executable) return null;
-  const probe = await runManagedSetupCommand(
-    executable,
-    ["--query-gpu=name", "--format=csv,noheader"],
-    {
-      cwd: context.dataRoot,
-      env: inheritedToolEnvironment(context.env),
-      signal: context.signal,
-      timeoutMs: 30_000,
-      spawnImpl: context.spawnImpl,
-      platform: context.platform,
-    },
-  );
-  if (probe.code !== 0) return null;
-  return probe.stdout.trim().split(/\r?\n/u)[0]?.slice(0, 256) || null;
-}
-
 async function comfyUiSetup(context) {
   const source = comfyUiSourceRoot(context);
-  const runtime = comfyUiRuntimeRoot(context);
-  const venv = serviceEnvironment(context.dataRoot, "comfyui");
-  const status = createComfyUiStatusWriter(venv);
+  const runtime = managedPayloadTarget(context.dataRoot, "runtime-v2/toolchains/comfyui", context.env);
+  const venv = serviceEnvironment(context.bulkRoot, "comfyui");
+  const serviceRoot = serviceStateRoot(context.dataRoot, "comfyui");
+  const status = createComfyUiStatusWriter(serviceRoot);
   const outputObserver = createComfyUiOutputObserver(status);
   const toolEnv = {
     ...inheritedToolEnvironment(context.env),
     PIP_NO_INPUT: "1",
     PYTHONNOUSERSITE: "1",
+    // Torch's default cache calls getpass.getuser(), which requires a Unix
+    // module when no account name is exported by the Windows service owner.
+    TORCHINDUCTOR_CACHE_DIR: path.join(managedPayloadTarget(context.dataRoot, "runtime-v2/toolchains/cache", context.env), "comfyui-torchinductor"),
     UV_LINK_MODE: managedUvLinkMode(context.env, venv, context.platform),
   };
   const command = (executable, args, timeoutMs) => runManagedSetupCommand(
@@ -2949,28 +3006,46 @@ async function comfyUiSetup(context) {
     status.write("error", message, { detail: detail || null, progress: null });
     return { ok: false, message, detail };
   };
+  const verify = async python => {
+    // Exercise the same entry point and CPU policy as the managed service.
+    // The upstream self-test stops before listening. Its temp cleanup and
+    // database initialization run against a fresh directory on every probe.
+    const scratch = fs.mkdtempSync(path.join(serviceRoot, ".verify-"));
+    try {
+      for (const name of ["custom_nodes", "input", "models", "output", "temp", "user"]) fs.mkdirSync(path.join(scratch, name));
+      return await command(python, ["-s", path.join(runtime, "main.py"), "--cpu", "--quick-test-for-ci",
+        "--disable-all-custom-nodes", "--disable-api-nodes", "--disable-auto-launch",
+        "--database-url", "sqlite:///:memory:", "--base-directory", scratch], COMFYUI_VERIFY_TIMEOUT_MS);
+    } finally { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
+  };
 
   try {
     status.write("preparing", "Preparing the local image generator.", {
       step: 0,
-      totalSteps: 4,
+      totalSteps: 5,
       detail: null,
       progress: null,
     });
-    stageComfyUiSource(source, runtime, context);
+    const marker = path.join(venv, ".breadboard-comfyui-ready");
+    if (fs.lstatSync(venv, { throwIfNoEntry: false })) directPath(venv, "isDirectory", "The ComfyUI environment");
+    const previouslyReady = fs.lstatSync(marker, { throwIfNoEntry: false });
+    if (previouslyReady) {
+      directPath(marker, "isFile", "The ComfyUI readiness marker");
+      fs.unlinkSync(marker);
+    }
+    stageComfyUiSource(source, runtime);
     prepareComfyUiDataRoot(context);
 
     let python = pythonInVenv(venv, context.platform);
-    if (python && fs.existsSync(path.join(venv, ".breadboard-comfyui-ready"))) {
-      const ready = await command(
-        python,
-        ["-s", "-c", "import torch; import server; print('ok')"],
-        VERIFY_TIMEOUT_MS,
-      );
-      if (ready.code === 0 && ready.stdout.includes("ok")) {
+    if (python) {
+      status.write("verifying", "Checking the existing ComfyUI installation.", { step: 0, detail: null, progress: null });
+      const ready = await verify(python);
+      if (ready.timedOut) return failed("ComfyUI took too long to start. Retry to check the existing installation.", ready);
+      if (ready.code === 0) {
+        fs.writeFileSync(marker, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
         status.write("installed", "ComfyUI is already installed.", {
-          step: 4,
-          totalSteps: 4,
+          step: 5,
+          totalSteps: 5,
           detail: null,
           progress: null,
         });
@@ -2978,6 +3053,7 @@ async function comfyUiSetup(context) {
       }
     }
 
+    const uv = resolveOnPath("uv", context.env, context.platform);
     if (!python) {
       const partial = fs.lstatSync(venv, { throwIfNoEntry: false });
       if (partial) {
@@ -2986,7 +3062,6 @@ async function comfyUiSetup(context) {
         }
         fs.rmSync(venv, { recursive: true, force: true });
       }
-      const uv = resolveOnPath("uv", context.env, context.platform);
       if (!uv) {
         fail(
           "uv is required to prepare ComfyUI. Install uv, then try again.",
@@ -3019,6 +3094,7 @@ async function comfyUiSetup(context) {
         "install",
         "--disable-pip-version-check",
         "--no-input",
+        "--no-compile",
         "--progress-bar",
         "raw",
         ...args,
@@ -3036,25 +3112,14 @@ async function comfyUiSetup(context) {
       return failed("The ComfyUI package installer could not be updated.", tooling);
     }
 
-    const gpuName = await detectComfyUiGpu(context);
     status.write(
       "acceleration",
-      gpuName
-        ? `Installing GPU acceleration for ${gpuName}.`
-        : "Installing PyTorch for the CPU. Rendering will be slow without a GPU.",
+      "Installing PyTorch for the managed CPU image generator.",
       { step: 3, detail: null, progress: null },
     );
-    const torch = await pip(
-      gpuName
-        ? [
-            "torch",
-            "torchvision",
-            "--index-url",
-            "https://download.pytorch.org/whl/cu128",
-          ]
-        : ["torch", "torchvision"],
-      LARGE_PYTHON_INSTALL_TIMEOUT_MS,
-    );
+    const torchPackages = ["torch==2.11.0", "torchvision==0.26.0", "torchaudio==2.11.0"];
+    const index = context.platform === "darwin" ? [] : ["--index-url", "https://download.pytorch.org/whl/cpu"];
+    const torch = await pip([...torchPackages, ...index], LARGE_PYTHON_INSTALL_TIMEOUT_MS);
     if (torch.code !== 0) return failed("PyTorch could not be installed for ComfyUI.", torch);
 
     status.write("dependencies", "Installing the ComfyUI dependencies.", {
@@ -3062,29 +3127,24 @@ async function comfyUiSetup(context) {
       detail: null,
       progress: null,
     });
-    const dependencies = await pip(
-      ["-r", path.join(runtime, "requirements.txt")],
-      LARGE_PYTHON_INSTALL_TIMEOUT_MS,
-    );
+    // uv links cached wheel files into the venv and skips eager bytecode
+    // compilation. Unpacking the documentation and frontend with pip can
+    // consume the entire setup budget on Windows even after downloading.
+    const requirements = [...torchPackages, "-r", path.join(runtime, "requirements.txt")];
+    const dependencies = uv
+      ? await command(uv, ["pip", "install", "--python", python, ...requirements], LARGE_PYTHON_INSTALL_TIMEOUT_MS)
+      : await pip(requirements, LARGE_PYTHON_INSTALL_TIMEOUT_MS);
     if (dependencies.code !== 0) {
       return failed("The ComfyUI dependencies could not be installed.", dependencies);
     }
-    const verification = await command(
-      python,
-      ["-s", "-c", "import torch; import server; print('ok')"],
-      VERIFY_TIMEOUT_MS,
-    );
-    if (verification.code !== 0 || !verification.stdout.includes("ok")) {
+    status.write("verifying", "Starting ComfyUI to verify the installation.", { step: 5, detail: null, progress: null });
+    const verification = await verify(python);
+    if (verification.code !== 0) {
       return failed("ComfyUI was installed but its runtime verification failed.", verification);
     }
-    const marker = path.join(venv, ".breadboard-comfyui-ready");
-    const markerMetadata = fs.lstatSync(marker, { throwIfNoEntry: false });
-    if (markerMetadata && (!markerMetadata.isFile() || markerMetadata.isSymbolicLink())) {
-      fail("The ComfyUI readiness marker is indirect.", 400, "setup_path_indirect");
-    }
-    fs.writeFileSync(marker, `${new Date().toISOString()}\n`, { mode: 0o600 });
+    fs.writeFileSync(marker, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
     status.write("installed", "ComfyUI is installed and ready to start.", {
-      step: 4,
+      step: 5,
       detail: null,
       progress: null,
     });
@@ -3109,11 +3169,11 @@ async function comfyUiSetup(context) {
 }
 
 async function googleImagesSetup(action, context) {
-  const root = googleImagesRuntimeRoot(context);
-  const entry = path.join(root, GOOGLE_IMAGES_BUILD_ENTRY);
-  const installedEntry = fs.lstatSync(entry, { throwIfNoEntry: false });
-  const ready = installedEntry?.isFile() === true && !installedEntry.isSymbolicLink();
+  const relative = "runtime-v2/toolchains/google-images";
   if (action === "check") {
+    const root = managedPayloadRoot(context.dataRoot, relative, context.env);
+    const entry = path.join(root, GOOGLE_IMAGES_BUILD_ENTRY);
+    const ready = fs.lstatSync(entry, { throwIfNoEntry: false })?.isFile() === true;
     return {
       ok: ready,
       message: ready ? "Google image search is ready." : "Google image search is not built yet.",
@@ -3121,6 +3181,8 @@ async function googleImagesSetup(action, context) {
     };
   }
   const source = googleImagesSourceRoot(context);
+  const root = managedPayloadTarget(context.dataRoot, relative, context.env);
+  restoreInterruptedInstall(root);
   const parent = path.dirname(root);
   fs.mkdirSync(parent, { recursive: true });
   const staging = path.join(parent, `.google-images-stage-${crypto.randomUUID()}`);
@@ -3164,6 +3226,7 @@ async function googleImagesSetup(action, context) {
         detail: commandTail(build),
       };
     }
+    markStagedManagedPayloadReady(staging, relative);
     replaceDirectDirectory(staging, root, "The Google image-search install");
     return { ok: true, message: "Google image search is ready.", detail: "" };
   } finally {
@@ -3705,7 +3768,7 @@ export const OPTIONAL_PYTHON_SERVICES = Object.freeze({
   humanizer: Object.freeze({
     directory: "humanizer-service",
     pythonVersion: "3.13.13",
-    smokeImports: "import pydantic, safetensors, sentencepiece, torch, transformers, breadboard_humanizer.server; from transformers import AutoModelForSeq2SeqLM, AutoTokenizer",
+    smokeImports: "import pydantic, safetensors, sentencepiece, torch, transformers, breadboard_humanizer.server; from transformers import AutoConfig, AutoModel, AutoTokenizer, PreTrainedModel",
     displayName: "natural rewriting (Humanizer)",
   }),
   cad: Object.freeze({
@@ -3804,6 +3867,8 @@ export const OPTIONAL_COMPONENT_DOWNLOADS = Object.freeze({
       sha256: "59BE126B52AD4B7BABAB0BA07F19EFC91AAD72A8FA6FC2ADDDB531E3E61CA410",
       gzip: false,
       prefix: "skills_library/",
+      frameCount: 2088,
+      frameTreeSha256: "0baf112b6c890083e05e2b75500730ebf68fafc0687dff56fa094688d0ac7ea9",
     }),
     files: Object.freeze([]),
   }),
@@ -3848,6 +3913,11 @@ async function optionalPythonServiceSetup(operation, action, context) {
       return { ok: true, message: `${spec.displayName} is already installed.`, detail: "" };
     }
   }
+  // An interrupted repair must not leave the old native install probe valid.
+  fs.rmSync(marker, { force: true });
+  if (!resolveOnPath("uv", env)) {
+    fail("Installing this locked Python environment requires uv. Install uv, then try again.", 409, "setup_uv_missing");
+  }
   if (!python) {
     const created = await createPythonEnvironment({
       root, venv, env, signal: context.signal, spawnImpl: context.spawnImpl,
@@ -3875,23 +3945,78 @@ async function optionalPythonServiceSetup(operation, action, context) {
   return { ok: true, message: `${spec.displayName} is installed and ready.`, detail: "" };
 }
 
-async function fileMatchesPin(filePath, pin) {
+async function fileMatchesPin(filePath, pin, signal) {
+  signal.throwIfAborted();
   const metadata = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (!metadata?.isFile() || metadata.isSymbolicLink() || metadata.size !== pin.size) return false;
+  return (await fileDigest(filePath, signal)).toUpperCase() === pin.sha256;
+}
+
+async function fileDigest(filePath, signal) {
   const hash = crypto.createHash("sha256");
-  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
-  return hash.digest("hex").toUpperCase() === pin.sha256;
+  for await (const chunk of fs.createReadStream(filePath, { signal })) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+// Older frame installs only have a timestamp. Discover their files once and
+// upgrade the marker offline when the complete pinned tree is still present.
+async function discoverFrameNames(root, archive, signal) {
+  const pending = [archive.prefix.slice(0, -1)];
+  const names = [];
+  let directories = 0;
+  while (pending.length) {
+    signal.throwIfAborted();
+    if (++directories > archive.frameCount * 8) return [];
+    const relative = pending.pop();
+    const dir = directPath(path.join(root, relative), "isDirectory", "The reference frame directory");
+    for (const entry of await fs.promises.readdir(dir, {withFileTypes:true})) {
+      const name = relative + "/" + entry.name;
+      if (entry.isDirectory()) pending.push(name);
+      else if (entry.isFile() && name.endsWith(".jpg")) names.push(name);
+      if (names.length > archive.frameCount) return [];
+    }
+  }
+  return names;
+}
+
+async function verifiedFrameNames(root, archive, marker, signal) {
+  const metadata = fs.lstatSync(marker, {throwIfNoEntry:false});
+  let names;
+  try {
+    if (metadata?.isFile() && metadata.size <= 1024 * 1024) {
+      const saved = fs.readFileSync(marker, "utf8");
+      if (saved.startsWith("[")) {
+        try { names = JSON.parse(saved); } catch { /* Rediscover the old installation. */ }
+      }
+    }
+    if (!Array.isArray(names)) names = await discoverFrameNames(root, archive, signal);
+    if (names.length !== archive.frameCount) return null;
+    const tree = crypto.createHash("sha256");
+    const sorted = names.slice().sort();
+    for (const name of sorted) {
+      signal.throwIfAborted();
+      if (typeof name !== "string" || !name.startsWith(archive.prefix) || !name.endsWith(".jpg") ||
+          /[\\:\0]/u.test(name) || name.split("/").some(part => !part || part === "." || part === "..")) return null;
+      const file = directPath(path.join(root, name), "isFile", "The installed reference frame");
+      tree.update(name + "\0" + await fileDigest(file, signal) + "\n");
+    }
+    return tree.digest("hex") === archive.frameTreeSha256 ? sorted : null;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "setup_source_unavailable", "setup_path_indirect"].includes(error.code)) return null;
+    throw error;
+  }
 }
 
 /** Stream one pinned file to disk, hashing as it arrives; the part file only
  * takes the final name once size and SHA-256 match the pin. */
 async function downloadPinnedFile(pin, target, context) {
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(OPTIONAL_COMPONENT_DOWNLOAD_TIMEOUT_MS)]);
   const response = await context.fetchImpl(pin.url, {
     redirect: "follow",
-    signal: AbortSignal.any([context.signal, AbortSignal.timeout(OPTIONAL_COMPONENT_DOWNLOAD_TIMEOUT_MS)]),
+    signal,
   });
   if (!response.ok || !response.body) {
-    fail(`The ${pin.name} download failed with HTTP ${response.status}.`, 502, "setup_download_failed");
+    rejectSetupDownload(response, `The ${pin.name} download failed with HTTP ${response.status}.`, "setup_download_failed");
   }
   const part = `${target}.${crypto.randomUUID()}.part`;
   const hash = crypto.createHash("sha256");
@@ -3911,11 +4036,13 @@ async function downloadPinnedFile(pin, target, context) {
         },
       }),
       fs.createWriteStream(part, { flags: "wx" }),
+      { signal },
     );
+    signal.throwIfAborted();
     if (total !== pin.size || hash.digest("hex").toUpperCase() !== pin.sha256) {
       fail(`The ${pin.name} download did not match its pin; nothing was installed.`, 502, "setup_checksum_mismatch");
     }
-    fs.renameSync(part, target);
+    renameRuntimeFileSync(part, target);
   } finally {
     fs.rmSync(part, { force: true });
   }
@@ -3925,14 +4052,23 @@ async function downloadPinnedFile(pin, target, context) {
  * pin. `members` maps archive paths to file names under `target`; `prefix`
  * keeps every member below it at its own relative path. Reads the archive in
  * place, so a 300 MB executable never sits in memory. */
-function extractTar(archivePath, target, { members, prefix }) {
-  const fd = fs.openSync(archivePath, "r");
+async function extractTar(archivePath, target, { members, prefix }, signal) {
+  const fd = await fs.promises.open(archivePath, "r");
   const header = Buffer.alloc(512);
   const chunk = Buffer.alloc(1024 * 1024);
   const field = (start, length) => header.toString("utf8", start, start + length).replace(/\0.*$/su, "");
   let extracted = 0;
   try {
-    for (let offset = 0; fs.readSync(fd, header, 0, 512, offset) === 512; ) {
+    for (let offset = 0; ; ) {
+      signal.throwIfAborted();
+      let headerBytes = 0;
+      while (headerBytes < header.length) {
+        const { bytesRead } = await fd.read(header, headerBytes, header.length - headerBytes, offset + headerBytes);
+        if (!bytesRead) break;
+        headerBytes += bytesRead;
+      }
+      if (!headerBytes) break;
+      if (headerBytes !== header.length) fail(`The ${path.basename(archivePath)} archive header is truncated.`);
       const name = field(0, 100);
       if (!name) break;
       const size = Number.parseInt(field(124, 12).trim() || "0", 8);
@@ -3953,24 +4089,25 @@ function extractTar(archivePath, target, { members, prefix }) {
         }
         const destination = path.join(target, ...relative.split("/"));
         if (!pathWithin(target, destination)) fail("The archive member escaped its install root.");
-        fs.mkdirSync(path.dirname(destination), { recursive: true });
-        const out = fs.openSync(destination, "w");
+        await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+        const out = await fs.promises.open(destination, "wx");
         try {
           for (let done = 0; done < size; ) {
-            const read = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - done), offset + 512 + done);
+            signal.throwIfAborted();
+            const { bytesRead: read } = await fd.read(chunk, 0, Math.min(chunk.length, size - done), offset + 512 + done);
             if (read <= 0) fail(`The ${path.basename(archivePath)} archive is truncated.`);
-            fs.writeSync(out, chunk, 0, read);
+            await out.writeFile(chunk.subarray(0, read));
             done += read;
           }
         } finally {
-          fs.closeSync(out);
+          await out.close();
         }
         extracted += 1;
       }
       offset += 512 + Math.ceil(size / 512) * 512;
     }
   } finally {
-    fs.closeSync(fd);
+    await fd.close();
   }
   if (extracted === 0) fail(`The ${path.basename(archivePath)} archive held none of the expected files.`);
   return extracted;
@@ -3984,54 +4121,100 @@ async function optionalDownloadSetup(operation, action, context) {
   const spec = OPTIONAL_COMPONENT_DOWNLOADS[operation];
   if (!spec) fail("The optional component is unavailable.");
   if (action === "remove") return removeManagedEnvironments(context, operation);
+  return installPinnedComponent(operation, spec, context);
+}
+
+// A terminated worker can leave gigabytes of staged models. Only reclaim a
+// directory bearing this installer's receipt after its process has exited.
+async function reclaimStoppedDownloads(target, operation, signal) {
+  const parent = path.dirname(target);
+  const prefix = `.breadboard-${operation}-download-`;
+  for (const entry of await fs.promises.readdir(parent, { withFileTypes: true })) {
+    signal.throwIfAborted();
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    const match = /^(\d+)-[A-Za-z0-9]{6}$/u.exec(entry.name.slice(prefix.length));
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) continue;
+    try { process.kill(pid, 0); continue; } catch (error) { if (error.code !== "ESRCH") continue; }
+    const scratch = path.join(parent, entry.name);
+    const receipt = path.join(scratch, ".breadboard-download-owner");
+    const expected = JSON.stringify({ version: 1, operation, pid, target: path.basename(target) });
+    try {
+      const metadata = await fs.promises.lstat(receipt);
+      if (!metadata.isFile() || metadata.size !== Buffer.byteLength(expected)) continue;
+      if (await fs.promises.readFile(receipt, "utf8") !== expected) continue;
+      await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      if (!["ENOENT", "EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+    }
+  }
+}
+
+export async function installPinnedComponent(operation, spec, context) {
+  context.signal.throwIfAborted();
   const target = managedPayloadTarget(context.dataRoot, spec.payload, context.env);
+  const recovery = restoreInterruptedInstall(target);
   fs.mkdirSync(target, { recursive: true });
   directPath(target, "isDirectory", `${spec.displayName} install root`);
-  let downloaded = 0;
-  if (spec.archive) {
-    // One archive yields every file: the marker says the whole set is in
-    // place, the pins (when the archive carries executables) say which bytes.
-    const marker = optionalComponentReadyMarker(target, operation);
-    const pinned = await Promise.all(spec.files.map((pin) => fileMatchesPin(path.join(target, pin.name), pin)));
-    if (!fs.existsSync(marker) || !pinned.every(Boolean)) {
-      fs.rmSync(marker, { force: true });
-      const archivePath = path.join(target, spec.archive.name);
-      const tarPath = spec.archive.gzip ? `${archivePath}.tar` : archivePath;
-      try {
-        await downloadPinnedFile(spec.archive, archivePath, context);
-        if (spec.archive.gzip) {
-          fs.rmSync(tarPath, { force: true });
-          await pipeline(fs.createReadStream(archivePath), zlib.createGunzip(), fs.createWriteStream(tarPath, { flags: "wx" }));
-        }
-        extractTar(tarPath, target, spec.archive);
-      } finally {
-        fs.rmSync(archivePath, { force: true });
-        fs.rmSync(tarPath, { force: true });
+  await reclaimStoppedDownloads(target, operation, context.signal);
+  const matches = await Promise.all(spec.files.map(pin => fileMatchesPin(path.join(target, pin.name), pin, context.signal)));
+  const marker = optionalComponentReadyMarker(target, operation);
+  const hasMarker = fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile();
+  const frameArchive = spec.archive?.frameTreeSha256 ? spec.archive : null;
+  const frames = frameArchive ? await verifiedFrameNames(target, frameArchive, marker, context.signal) : null;
+  if (matches.every(Boolean) && (spec.files.length > 0 || frames)) {
+    context.signal.throwIfAborted();
+    if (frames) {
+      const contents = JSON.stringify(frames);
+      if (!hasMarker || fs.statSync(marker).size !== Buffer.byteLength(contents) || fs.readFileSync(marker, "utf8") !== contents) {
+        const temporary = marker + "." + crypto.randomUUID() + ".tmp";
+        try {
+          fs.writeFileSync(temporary, contents, {flag:"wx"});
+          renameRuntimeFileSync(temporary, marker);
+        } finally { fs.rmSync(temporary, {force:true}); }
       }
+    } else if (spec.archive && !hasMarker) {
+      fs.writeFileSync(marker, `${new Date().toISOString()}\n`, {flag:"wx"});
+    }
+    if (!managedPayloadReady(target, spec.payload)) markManagedPayloadReady(context.dataRoot, spec.payload, context.env);
+    finishInstallJournal(recovery);
+    return {ok: true, message: `${spec.displayName} is already installed.`, detail: ""};
+  }
+  const scratch = fs.mkdtempSync(path.join(path.dirname(target), `.breadboard-${operation}-download-${process.pid}-`));
+  const payload = path.join(scratch, "payload");
+  try {
+    fs.writeFileSync(path.join(scratch, ".breadboard-download-owner"),
+      JSON.stringify({ version: 1, operation, pid: process.pid, target: path.basename(target) }), { flag: "wx" });
+    fs.mkdirSync(payload);
+    if (spec.archive) {
+      const archivePath = path.join(scratch, spec.archive.name);
+      const tarPath = spec.archive.gzip ? `${archivePath}.tar` : archivePath;
+      await downloadPinnedFile(spec.archive, archivePath, context);
+      if (spec.archive.gzip) {
+        await pipeline(fs.createReadStream(archivePath), zlib.createGunzip(), fs.createWriteStream(tarPath, { flags: "wx" }), {signal: context.signal});
+      }
+      await extractTar(tarPath, payload, spec.archive, context.signal);
       for (const pin of spec.files) {
-        if (!(await fileMatchesPin(path.join(target, pin.name), pin))) {
+        if (!(await fileMatchesPin(path.join(payload, pin.name), pin, context.signal))) {
           fail(`The ${spec.displayName} archive did not contain the pinned ${pin.name}.`, 502, "setup_checksum_mismatch");
         }
       }
-      fs.writeFileSync(marker, `${new Date().toISOString()}\n`);
-      downloaded += 1;
+      const stagedMarker = optionalComponentReadyMarker(payload, operation);
+      const stagedFrames = frameArchive ? await verifiedFrameNames(payload, frameArchive, stagedMarker, context.signal) : null;
+      if (frameArchive && !stagedFrames) fail("The reference frames did not match their pinned release.", 502, "setup_checksum_mismatch");
+      fs.writeFileSync(stagedMarker, stagedFrames ? JSON.stringify(stagedFrames) : `${new Date().toISOString()}\n`, {flag:"wx"});
+    } else {
+      for (const [index, pin] of spec.files.entries()) {
+        if (!matches[index]) await downloadPinnedFile(pin, path.join(payload, pin.name), context);
+      }
     }
-  }
-  for (const pin of spec.files) {
-    if (!pin.url) continue;
-    const filePath = path.join(target, pin.name);
-    if (await fileMatchesPin(filePath, pin)) continue;
-    fs.rmSync(filePath, { force: true });
-    await downloadPinnedFile(pin, filePath, context);
-    downloaded += 1;
-  }
-  return {
-    ok: true,
-    message: downloaded === 0
-      ? `${spec.displayName} is already installed.`
-      : `${spec.displayName} is installed and ready.`,
-    detail: "",
-  };
+    await copyUnchangedInstallFiles(target, payload, context.signal, path.join(target, BULK_READY_MARKER));
+    markStagedManagedPayloadReady(payload, spec.payload);
+    context.signal.throwIfAborted();
+    replaceDirectDirectory(payload, target, `The ${spec.displayName} install`);
+    return {ok: true, message: `${spec.displayName} is installed and ready.`, detail: ""};
+  } finally { await fs.promises.rm(scratch, {recursive:true,force:true,maxRetries:3}); }
 }
 
 const REMOVABLE_ENVIRONMENTS = new Set([
@@ -4039,6 +4222,7 @@ const REMOVABLE_ENVIRONMENTS = new Set([
 ]);
 
 export function managedSetupPayloads(operation, action) {
+  if (operation === "subsai" && action === "build-subtitles") return ["runtime-v2/services/subsai/.venv"];
   if (REMOVABLE_ENVIRONMENTS.has(operation) || operation === "matraix" || Object.hasOwn(OPTIONAL_PYTHON_SERVICES, operation)) {
     return [`runtime-v2/services/${operation}/.venv`];
   }
@@ -4050,6 +4234,7 @@ export function managedSetupPayloads(operation, action) {
   if (operation === "career-ops") return action === "browsers" ? ["runtime-v2/toolchains/career-ops-browsers"] : [];
   if (operation === "acestep") return [".venv", "source", "uv-cache", "cache"].map(name => `runtime-v2/services/acestep/${name}`);
   return ({
+    comfyui: ["runtime-v2/toolchains/comfyui", "runtime-v2/services/comfyui/.venv"],
     "bolt-slides": ["runtime-v2/toolchains/bolt-slides"],
     wardrobe: ["runtime-v2/toolchains/wardrobe"],
     hyperframes: ["hyperframes-cli"], openscience: ["openscience-cli"], openwork: ["openwork-runtime"],
@@ -4057,6 +4242,7 @@ export function managedSetupPayloads(operation, action) {
 }
 
 export function managedRemovalTargets(serviceId) {
+  if (serviceId === "subsai") return [["runtime-v2/services/subsai/.venv"]];
   if (REMOVABLE_ENVIRONMENTS.has(serviceId) || serviceId === "matraix" || Object.hasOwn(OPTIONAL_PYTHON_SERVICES, serviceId)) return [[`runtime-v2/services/${serviceId}/.venv`]];
   if (Object.hasOwn(OPTIONAL_COMPONENT_DOWNLOADS, serviceId)) return [[OPTIONAL_COMPONENT_DOWNLOADS[serviceId].payload]];
   // Only dependency/model leaves are removable. Runtime sources may contain
@@ -4087,14 +4273,18 @@ function removeManagedEnvironments(context, serviceId) {
     const target = child ? path.join(payload, ...child.split("/")) : payload;
     if (!pathWithin(payload, target)) fail("The dependency removal escaped its managed payload.");
     if (targets.some(entry => sameRuntimePath(entry.target, target))) continue;
+    const recovery = restoreInterruptedInstall(payload);
     const metadata = fs.lstatSync(target, { throwIfNoEntry: false });
     if (metadata?.isSymbolicLink()) fail("The managed dependency directory is redirected.", 400, "setup_path_indirect");
     if (metadata) directPath(target, "isDirectory", "The managed dependency directory");
     const marker = path.join(payload, ".breadboard-bulk-ready.json");
     if (fs.lstatSync(marker, { throwIfNoEntry: false })) directPath(marker, "isFile", "The managed dependency verification marker");
-    targets.push({target, relative, environment, exists: Boolean(metadata)});
+    targets.push({target, relative, environment, recovery, exists: Boolean(metadata)});
   }
-  for (const entry of targets) clearManagedPayloadReady(context.dataRoot, entry.relative, entry.environment);
+  for (const entry of targets) {
+    if (fs.existsSync(entry.recovery.journal)) clearInstallJournal(entry.recovery);
+    clearManagedPayloadReady(context.dataRoot, entry.relative, entry.environment);
+  }
   for (const entry of targets) if (entry.exists) fs.rmSync(entry.target, {recursive: true, force: false});
   return {ok: true, message: targets.some(entry => entry.exists) ? "Downloaded tools removed. Saved work and settings were kept." : "There were no managed tools to remove.", detail: "Shared download caches and runtime source files were kept."};
 }
@@ -4109,8 +4299,16 @@ export async function executeManagedSetup(request, options) {
   // Git clone). Widen the real environment the way the user's shell would;
   // bundled runtimes keep priority and an injected env (tests) is left exact.
   const environment = options.env ?? withHostPath(process.env);
-  const bulkRoot = MANAGED_SETUP_EXCLUSIVE_OPERATIONS.includes(canonical.operation)
-    ? runtimeBulkDataRoot(dataRoot, environment) : dataRoot;
+  if (!(options.signal instanceof AbortSignal)) fail("Managed setup requires cancellation authority.");
+  options.signal.throwIfAborted();
+  if (canonical.operation === "google-images" && packagedGoogleImagesRoot(appRoot)) {
+    return { ok: true, message: "The bundled Google image search is ready.", detail: "" };
+  }
+  const protectedEnvironment = MANAGED_SETUP_EXCLUSIVE_OPERATIONS.includes(canonical.operation);
+  const usesBulkRoot = protectedEnvironment || canonical.operation === "comfyui" ||
+    (canonical.operation === "subsai" && canonical.action === "build-subtitles") ||
+    (canonical.operation === "google-images" && canonical.action === "install");
+  const bulkRoot = usesBulkRoot ? runtimeBulkDataRoot(dataRoot, environment) : dataRoot;
   const context = {
     dataRoot,
     bulkRoot,
@@ -4122,8 +4320,6 @@ export async function executeManagedSetup(request, options) {
     platform: options.platform ?? process.platform,
     arch: options.arch ?? process.arch,
   };
-  if (!(context.signal instanceof AbortSignal)) fail("Managed setup requires cancellation authority.");
-  const protectedEnvironment = MANAGED_SETUP_EXCLUSIVE_OPERATIONS.includes(canonical.operation);
   if (protectedEnvironment
     && !["2", "3"].includes(context.env.BREADBOARD_MANAGED_SETUP_EXCLUSION)) {
     fail("Restart Breadboard to activate the updated Runtime before installing, repairing, or removing agent dependencies. Active jobs must finish first.", 409, "setup_runtime_update_required");
@@ -4135,8 +4331,12 @@ export async function executeManagedSetup(request, options) {
     return removeManagedEnvironments(context, canonical.operation);
   }
   const payloads = managedSetupPayloads(canonical.operation, canonical.action);
-  for (const relative of payloads) clearManagedPayloadReady(dataRoot, relative, context.env);
-  if (protectedEnvironment && environment.BREADBOARD_BULK_DATA_DIR?.trim()) {
+  const optionalDownload = isOptionalDownloadRequest(canonical);
+  if (!optionalDownload) for (const relative of payloads) {
+    restoreInterruptedInstall(managedPayloadTarget(dataRoot, relative, context.env));
+    clearManagedPayloadReady(dataRoot, relative, context.env);
+  }
+  if (usesBulkRoot && environment.BREADBOARD_BULK_DATA_DIR?.trim()) {
     const cache = managedPayloadTarget(dataRoot, "runtime-v2/toolchains/cache", context.env);
     fs.mkdirSync(cache, { recursive: true });
     directPath(cache, "isDirectory", "The managed dependency cache");
@@ -4147,7 +4347,7 @@ export async function executeManagedSetup(request, options) {
     context.env.npm_config_cache = path.join(cache, "npm");
   }
   const result = await dispatchManagedSetup(canonical, context);
-  if (result.ok) for (const relative of payloads) markManagedPayloadReady(dataRoot, relative, context.env);
+  if (result.ok && !optionalDownload) for (const relative of payloads) markManagedPayloadReady(dataRoot, relative, context.env);
   return result;
 }
 

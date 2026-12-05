@@ -28,9 +28,11 @@ function pdfFileNameFromSource(value: string | undefined): string {
 
 const getPdfPageData = cache(async (clusterSlug: string, slug: string) => {
   let normalizedClusterSlug = clusterSlug;
+  let clusterName: string;
   try {
     const { cluster } = await requireReadableClusterFromSlug(clusterSlug);
     normalizedClusterSlug = cluster.slug;
+    clusterName = cluster.name;
   } catch {
     return null;
   }
@@ -49,7 +51,7 @@ const getPdfPageData = cache(async (clusterSlug: string, slug: string) => {
     pdfFileNameFromSource(fields.source_pdf) ||
     `${title}.pdf`;
 
-  return { normalizedClusterSlug, title, pdfFileName };
+  return { normalizedClusterSlug, clusterName, title, pdfFileName };
 });
 
 export async function generateMetadata({
@@ -85,6 +87,7 @@ export default async function PdfSourcePage({
     <div className="h-screen overflow-hidden bg-gray-950 text-gray-100 flex flex-col">
       <PdfViewerClient
         clusterSlug={clusterSlug}
+        clusterName={data.clusterName}
         documentSlug={slug}
         title={data.title}
         browserTitle={data.pdfFileName}

@@ -28,7 +28,12 @@ export async function POST(request: Request) {
     if (!run) throw new ApiError(409, "breadboard_use_run_required", "A current conversation run is required.");
     const body = await readJsonBody(request, 32768);
     const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args as Record<string, unknown> : body;
-    let data = await executeBreadboardAction(args, String(session.id), session.user_id, run.id);
+    const agent = (request.headers.get("x-agent-subagent-id") ?? "").slice(0, 128);
+    let data = await executeBreadboardAction(args, String(session.id), session.user_id, run.id, agent);
+    if (args.action === "screenshot" && args.attachToReply === true) {
+      const { attachScreenshot } = await import("@/lib/hermes/screenshot-artifact.ts");
+      data = { ...data, artifact: await attachScreenshot(data, session, run, conversation.public_id, "breadboard_use") };
+    }
     if (["recording_stop", "recording_status"].includes(String(args.action))) {
       const { attachScreenRecording } = await import("@/lib/hermes/screen-recording-artifact.ts");
       data = await attachScreenRecording(data, session, run.id);

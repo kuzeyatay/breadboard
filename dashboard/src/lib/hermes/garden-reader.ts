@@ -26,7 +26,11 @@ function wholeCharacterRange(content: string, start: number, length: number) {
 export function normalizeGardenReadPath(value: string, gardenSlug: string): string {
   let normalized = value.trim();
   try { normalized = decodeURIComponent(normalized); } catch { /* literal path */ }
-  normalized = normalized.replace(/\\/g, "/").split(/[?#]/, 1)[0].replace(/^\/+|\/+$/g, "");
+  return gardenFileTarget(normalized.split(/[?#]/, 1)[0], gardenSlug);
+}
+
+function gardenFileTarget(value: string, gardenSlug: string): string {
+  let normalized = value.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (normalized.startsWith(`${gardenSlug}/`)) normalized = normalized.slice(gardenSlug.length + 1);
   if (normalized.split("/").some((part) => !part || part === "." || part === ".." || part.startsWith(".") || part.includes(":"))) {
     throw new Error("Invalid Garden page path.");
@@ -34,11 +38,13 @@ export function normalizeGardenReadPath(value: string, gardenSlug: string): stri
   return normalized.replace(/\.md$/i, "");
 }
 
-export async function gardenReadEntries(contentPath: string, gardenSlug: string, folders?: string[], options: { includeIndexes?: boolean } = {}): Promise<GardenReadEntry[]> {
+export async function gardenReadEntries(contentPath: string, gardenSlug: string, folders?: string[], options: { includeIndexes?: boolean; signal?: AbortSignal } = {}): Promise<GardenReadEntry[]> {
   const root = gardenDirectory(gardenSlug, contentPath);
   const entries: GardenReadEntry[] = [];
   async function walk(folder: string) {
+    options.signal?.throwIfAborted();
     const children = await fs.promises.readdir(path.join(root, folder), { withFileTypes: true });
+    options.signal?.throwIfAborted();
     for (const child of children) {
       // Do not follow symlinks/junctions into another Garden or expose machinery.
       if (child.isSymbolicLink() || child.name.startsWith(".") || child.name === "assets" || (!folder && child.name === "Internal")) continue;
@@ -58,7 +64,21 @@ export function parseGardenReadNode(entry: GardenReadEntry, content: string): Kn
   const str = (key: string) => String(data[key] ?? "");
   const array = (key: string): string[] => semanticFrontmatterArray(data, key);
   const body = withoutDetachedVisualPayloads(markdown).trim();
-  const compact = body.replace(/\s+/g, " ");
+  // Keep the 401st UTF-16 unit for the surrogate-pair check. Counting the
+  // remaining words should not allocate an array or a second copy of the note.
+  const words = /\S+/g;
+  let wordCount = 0;
+  let compact = "";
+  let word;
+  while ((word = words.exec(body)) !== null) {
+    wordCount++;
+    if (compact) compact += " ";
+    compact += word[0].slice(0, 401 - compact.length);
+    if (compact.length === 401) {
+      while (words.test(body)) wordCount++;
+      break;
+    }
+  }
   const type = str("knowledge_type") || (entry.folder === "sources" ? "source-document"
     : array("tags").includes("generated") || str("source") === "generated-chat" || str("generated_by") === "chatmock" ? "generated-note"
     : str("source_document") ? "knowledge-topic" : str("source") ? "source-document" : "generated-note");
@@ -73,38 +93,57 @@ export function parseGardenReadNode(entry: GardenReadEntry, content: string): Kn
     flagColor: str("flag_color"), date: str("date"), locations: array("locations"),
     sourceAnchors: array("sourceAnchors"), tags: array("tags"), primaryConcepts: array("primaryConcepts"),
     supportingConcepts: array("supportingConcepts"), claimIds: array("claimIds"), related: array("related"),
-    wordCount: body.split(/\s+/).length, excerpt: compact.slice(0, wholeCharacterRange(compact, 0, 400).end), content: body,
+    wordCount: Math.max(1, wordCount), excerpt: compact.slice(0, wholeCharacterRange(compact, 0, 400).end), content: body,
   };
 }
 
-async function readEntry(contentPath: string, gardenSlug: string, entry: GardenReadEntry) {
-  const root = await fs.promises.realpath(gardenDirectory(gardenSlug, contentPath));
+/** Read the exact directory entry, even when another folder has the same slug. */
+export async function readGardenEntryText(root: string, entry: GardenReadEntry, signal?: AbortSignal) {
   const file = await fs.promises.realpath(path.join(root, entry.relPath));
   if (!file.startsWith(root + path.sep)) throw new Error("Page is outside this Garden.");
-  const rawContent = await fs.promises.readFile(file, "utf8");
+  const rawContent = await fs.promises.readFile(file, { encoding: "utf8", signal });
+  return { file, rawContent };
+}
+
+async function readEntry(contentPath: string, gardenSlug: string, entry: GardenReadEntry, signal?: AbortSignal) {
+  const root = await fs.promises.realpath(gardenDirectory(gardenSlug, contentPath));
+  const { file, rawContent } = await readGardenEntryText(root, entry, signal);
   const node = parseGardenReadNode(entry, rawContent);
   if (!node.date) node.date = (await fs.promises.stat(file)).mtime.toISOString();
   return { node, rawContent };
 }
 
-export async function readGardenPage(contentPath: string, gardenSlug: string, slug: string) {
-  const target = normalizeGardenReadPath(slug, gardenSlug);
+export async function readGardenPage(contentPath: string, gardenSlug: string, slug: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const root = gardenDirectory(gardenSlug, contentPath);
-  // Most calls already identify a file. Reading it never scans the Garden.
-  const candidates = target.includes("/") ? [target] : [`sources/${target}`, target];
-  for (const candidate of candidates) {
+  async function exact(candidate: string) {
     const relPath = `${candidate}.md`;
     try {
-      if (!(await fs.promises.stat(path.join(root, relPath))).isFile()) continue;
-      const page = await readEntry(contentPath, gardenSlug, { slug: path.basename(candidate), folder: path.posix.dirname(candidate) === "." ? "" : path.posix.dirname(candidate), relPath });
+      if (!(await fs.promises.stat(path.join(root, relPath))).isFile()) return null;
+      const page = await readEntry(contentPath, gardenSlug, { slug: path.basename(candidate), folder: path.posix.dirname(candidate) === "." ? "" : path.posix.dirname(candidate), relPath }, signal);
       return { ...page, availableMatches: [] };
     } catch (error) {
       if (!["ENOENT", "ENOTDIR"].includes(String((error as NodeJS.ErrnoException).code))) throw error;
+      return null;
     }
   }
-  const entries = await gardenReadEntries(contentPath, gardenSlug);
+  // A relPath returned by a directory listing can contain a literal # or %.
+  // Try that file before interpreting URL escapes and fragments.
+  const literal = slug.trim();
+  if (/\.md$/i.test(literal) && /[%#?]/.test(literal)) {
+    const page = await exact(gardenFileTarget(literal, gardenSlug));
+    if (page) return page;
+  }
+  const target = normalizeGardenReadPath(slug, gardenSlug);
+  const candidates = target.includes("/") ? [target]
+    : /\.md(?:[?#].*)?$/i.test(literal) ? [target, `sources/${target}`] : [`sources/${target}`, target];
+  for (const candidate of candidates) {
+    const page = await exact(candidate);
+    if (page) return page;
+  }
+  const entries = await gardenReadEntries(contentPath, gardenSlug, undefined, { signal });
   const matches = entries.filter((entry) => target.includes("/") ? entry.relPath === `${target}.md` : entry.slug === target);
-  if (matches.length === 1) return { ...await readEntry(contentPath, gardenSlug, matches[0]), availableMatches: [] };
+  if (matches.length === 1) return { ...await readEntry(contentPath, gardenSlug, matches[0], signal), availableMatches: [] };
   const terms = path.basename(target).split(/[-\s]+/).filter((part) => part.length > 2);
   const availableMatches = (matches.length ? matches : entries
     .map((entry) => ({ entry, score: terms.filter((term) => entry.slug.includes(term)).length }))
@@ -197,13 +236,15 @@ export function boundedGardenFileList(entries: GardenReadEntry[], args: Record<s
 /** Part of every fingerprint: bump it when the reader admits different pages, so indexed Gardens are re-read. */
 const RETRIEVAL_READER_VERSION = "2";
 
-export async function gardenRetrievalFingerprint(contentPath: string, gardenSlug: string): Promise<string> {
-  const entries = await gardenReadEntries(contentPath, gardenSlug);
+export async function gardenRetrievalFingerprint(contentPath: string, gardenSlug: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const entries = await gardenReadEntries(contentPath, gardenSlug, undefined, { signal });
   const root = gardenDirectory(gardenSlug, contentPath);
   const files = [...entries.map((entry) => entry.relPath), CONCEPT_REGISTRY_REL_PATH, CLAIM_STORE_REL_PATH];
   const hash = createHash("sha256");
   hash.update(`reader:${RETRIEVAL_READER_VERSION}\n`);
   for (let start = 0; start < files.length; start += 64) {
+    signal?.throwIfAborted();
     const stats = await Promise.all(files.slice(start, start + 64).map((file) =>
       fs.promises.stat(path.join(root, file)).then((stat) => `${stat.size}:${stat.mtimeMs}`, () => "-")));
     stats.forEach((stat, index) => hash.update(`${files[start + index]}\0${stat}\n`));
@@ -212,23 +253,25 @@ export async function gardenRetrievalFingerprint(contentPath: string, gardenSlug
 }
 
 /** A Garden for retrieveGraphRag that reads its pages only if they changed since the last index. */
-export async function lazyRetrievalGarden(contentPath: string, garden: { slug: string; name: string }) {
+export async function lazyRetrievalGarden(contentPath: string, garden: { slug: string; name: string }, signal?: AbortSignal) {
   return {
     slug: garden.slug,
     name: garden.name,
     rootPath: path.join(contentPath, garden.slug),
-    fingerprint: await gardenRetrievalFingerprint(contentPath, garden.slug),
-    loadNodes: () => readGardenRetrievalNodes(contentPath, garden.slug),
+    fingerprint: await gardenRetrievalFingerprint(contentPath, garden.slug, signal),
+    loadNodes: (readSignal?: AbortSignal) => readGardenRetrievalNodes(contentPath, garden.slug, readSignal ?? signal),
   };
 }
 
-export async function readGardenRetrievalNodes(contentPath: string, gardenSlug: string): Promise<KnowledgeNode[]> {
-  const entries = await gardenReadEntries(contentPath, gardenSlug);
+export async function readGardenRetrievalNodes(contentPath: string, gardenSlug: string, signal?: AbortSignal): Promise<KnowledgeNode[]> {
+  signal?.throwIfAborted();
+  const entries = await gardenReadEntries(contentPath, gardenSlug, undefined, { signal });
   const nodes: KnowledgeNode[] = [];
   // Async batches keep the dashboard responsive even during a cold search.
   for (let start = 0; start < entries.length; start += 16) {
+    signal?.throwIfAborted();
     const batch = await Promise.all(entries.slice(start, start + 16).map(async (entry) => {
-      try { return (await readEntry(contentPath, gardenSlug, entry)).node; }
+      try { return (await readEntry(contentPath, gardenSlug, entry, signal)).node; }
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
     }));
     nodes.push(...batch.filter((node): node is KnowledgeNode => node !== null && node.internal !== "true" && node.draft !== "true" &&

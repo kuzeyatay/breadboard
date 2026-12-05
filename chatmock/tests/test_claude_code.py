@@ -474,6 +474,217 @@ class ToolServerTests(unittest.TestCase):
         self.assertEqual(replies[3]["error"]["code"], -32601)
 
 
+_LIVE_FAKE_CLI = """
+import json, os, pathlib, sys, time
+sys.stdin.read()
+def out(frame):
+    sys.stdout.write(json.dumps(frame) + chr(10))
+    sys.stdout.flush()
+usage = {"input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100}
+pathlib.Path("seen-live-marker").write_text(str(pathlib.Path("live.json").is_file()))
+step = 1
+while True:
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {**usage, "output_tokens": 3}}}})
+    if step == 1:
+        out({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {
+            "type": "tool_use", "id": "tu_1", "name": "mcp__breadboard__garden_list", "input": {}}}})
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+            "delta": {"type": "input_json_delta", "partial_json": '{"q": "a"}'}}})
+        out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "tool_use"},
+            "usage": {**usage, "output_tokens": 50}}})
+        out({"type": "assistant", "message": {"id": "msg_1", "content": [
+            {"type": "tool_use", "id": "tu_1", "name": "mcp__breadboard__garden_list", "input": {"q": "a"}}]}})
+        # What the tool server does in a live session: hold the call for its result.
+        results = pathlib.Path("results-1.json")
+        while not results.is_file():
+            time.sleep(0.05)
+        content = json.loads(results.read_text())[0]["content"]
+        step = 2
+        continue
+    reset = os.environ.get("FAKE_CLI_LIMIT_RESET")
+    if reset:
+        # The account runs out partway through the turn.
+        out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(reset)}})
+        out({"type": "result", "is_error": True, "result": "Claude usage limit reached"})
+        sys.exit(1)
+    text = "Gardens: " + content
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+        "delta": {"type": "text_delta", "text": text}}})
+    out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+        "usage": {**usage, "output_tokens": 7}}})
+    out({"type": "assistant", "message": {"id": "msg_2", "content": [{"type": "text", "text": text}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": text})
+    break
+"""
+
+
+class LiveSessionTests(unittest.TestCase):
+    """One CLI carries a Hermes turn across its tool steps instead of a fresh one per step."""
+
+    TOOLS = NativeToolsTests.TOOLS
+
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory}))
+        for name in ("CHATMOCK_CLAUDE_CODE_NATIVE_TOOLS", "CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS"):
+            os.environ.pop(name, None)
+        self.script = Path(directory) / "fake_cli.py"
+        self.script.write_text(_LIVE_FAKE_CLI, encoding="utf-8")
+        self.launched = []
+        self.cwds = []
+        real_popen = subprocess.Popen
+
+        def popen(command, **kwargs):
+            self.launched.append(list(command))
+            self.cwds.append(kwargs.get("cwd"))
+            return real_popen([sys.executable, str(self.script)], **kwargs)
+
+        self.enterContext(patch.object(claude_code, "_claude_executable", return_value="claude"))
+        self.enterContext(patch.object(claude_code.subprocess, "Popen", side_effect=popen))
+        self.addCleanup(self._close_all)
+
+    @staticmethod
+    def _close_all():
+        with claude_code._live_lock:
+            sessions = list(claude_code._live_sessions.values())
+            claude_code._live_sessions.clear()
+        for session in sessions:
+            session.close()
+
+    def _first_step(self):
+        question = [{"role": "system", "content": "Be Bread."}, {"role": "user", "content": "List my gardens"}]
+        body = claude_code._run_cli({"messages": question, "tools": self.TOOLS}, "claude-opus-5-5")
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        return question, completion["choices"][0]["message"]
+
+    def test_the_next_step_continues_the_same_cli_with_the_results(self) -> None:
+        question, message = self._first_step()
+        self.assertEqual(json.loads(message["tool_calls"][0]["function"]["arguments"]), {"q": "a"})
+        command = self.launched[0]
+        self.assertEqual(command[command.index("--max-turns") + 1], str(claude_code._LIVE_MAX_TURNS))
+        self.assertEqual((Path(self.cwds[0]) / "seen-live-marker").read_text(), "True")
+        call = message["tool_calls"][0]
+        heard = []
+        body = claude_code._run_cli({"messages": [
+            *question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha, beta"},
+        ], "tools": self.TOOLS}, "claude-opus-5-5", ceiling=60, on_text=heard.append)
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        self.assertEqual(completion["choices"][0]["message"]["content"], "Gardens: alpha, beta")
+        self.assertEqual(heard, ["Gardens: alpha, beta"])
+        # The second step only counts its own model request.
+        self.assertEqual(completion["usage"]["completion_tokens"], 7)
+        self.assertEqual(len(self.launched), 1)
+        self.assertEqual(claude_code._live_sessions, {})
+        self.assertFalse(Path(self.cwds[0]).exists())
+
+    def test_anything_else_after_the_calls_starts_a_fresh_cli(self) -> None:
+        question, message = self._first_step()
+        session = next(iter(claude_code._live_sessions.values()))
+        call = message["tool_calls"][0]
+        with patch.object(claude_code, "_launch", return_value=SimpleNamespace(
+            returncode=0, stdout=json.dumps({"type": "result", "is_error": False, "result": "fresh"}),
+            stderr="", requests=[], drafted=None, reply=None,
+        )) as launch:
+            body = claude_code._run_cli({"messages": [
+                *question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha"},
+                {"role": "user", "content": "actually, stop"},
+            ], "tools": self.TOOLS}, "claude-opus-5-5")
+        self.assertEqual(body["structured_output"]["content"], "fresh")
+        launch.assert_called_once()
+        self.assertEqual(claude_code._live_sessions, {})
+        session.process.process.wait(timeout=10)
+        self.assertFalse(session.process.alive())
+
+    def test_other_functions_do_not_continue_the_session(self) -> None:
+        question, message = self._first_step()
+        call = message["tool_calls"][0]
+        tail = [*question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha"}]
+        self.assertIsNone(claude_code._claim_live(tail, "another tool list"))
+        self.assertEqual(claude_code._live_sessions, {})
+
+    def test_a_limit_mid_turn_moves_the_step_to_the_next_account(self) -> None:
+        root = Path(os.environ["CLAUDE_CONFIG_DIR"])
+        sibling = "12345678-1234-4123-8123-123456789abc"
+        store = root / ".breadboard" / "accounts"
+        store.mkdir(parents=True)
+        (store / (sibling + ".json")).write_text(json.dumps({"loggedIn": True, "email": "two@example.test"}))
+        (store / "preferred.json").write_text(json.dumps("default"))
+        reset = int(time.time()) + 5000
+        with patch.dict(os.environ, {"FAKE_CLI_LIMIT_RESET": str(reset)}):
+            question, message = self._first_step()
+            session = next(iter(claude_code._live_sessions.values()))
+            self.assertEqual(session.account, "default")
+            call = message["tool_calls"][0]
+            fresh = SimpleNamespace(
+                returncode=0, stdout=json.dumps({"type": "result", "is_error": False, "result": "Gardens: alpha"}),
+                stderr="", requests=[], drafted=None, reply=None,
+            )
+            with patch.object(claude_code, "_launch", return_value=fresh) as launch:
+                body = claude_code._run_cli({"messages": [
+                    *question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha"},
+                ], "tools": self.TOOLS}, "claude-opus-5-5", ceiling=60)
+        # The step is answered, not failed, by a fresh call on the other account.
+        self.assertEqual(body["structured_output"]["content"], "Gardens: alpha")
+        launch.assert_called_once()
+        self.assertEqual(launch.call_args.kwargs["env"]["CLAUDE_CONFIG_DIR"], str(store / sibling))
+        # The fresh call reads the whole conversation, results included.
+        self.assertIn("alpha", launch.call_args.kwargs["input"])
+        # The limited account is remembered with its reset time.
+        self.assertEqual(json.loads((store / "default.reset").read_text()), reset * 1000)
+        self.assertEqual(claude_code._live_sessions, {})
+        session.process.process.wait(timeout=10)
+        self.assertFalse(session.process.alive())
+
+    def test_the_switch_turns_live_sessions_off(self) -> None:
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS": "0"}):
+            _question, message = self._first_step()
+        self.assertTrue(message["tool_calls"])
+        self.assertEqual(claude_code._live_sessions, {})
+        command = self.launched[0]
+        self.assertEqual(command[command.index("--max-turns") + 1], "5")
+
+
+class LiveToolServerTests(unittest.TestCase):
+    """In a live session the tool server answers a held call with Breadboard's result."""
+
+    def test_a_held_call_returns_the_result_handed_over(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory) / "functions.json"
+            tools.write_text(json.dumps(ToolServerTests.FUNCTIONS), encoding="utf-8")
+            (Path(directory) / "live.json").write_text(json.dumps({"hold_seconds": 20}), encoding="utf-8")
+            server = subprocess.Popen(
+                [sys.executable, "-I", str(claude_code._MCP_SCRIPT), str(tools)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            )
+            try:
+                def ask(request_id, arguments):
+                    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                                                   "params": {"name": "garden_list", "arguments": arguments}}) + chr(10))
+                    server.stdin.flush()
+
+                ask(1, {"q": "a", "n": 1})
+                ask(2, {"q": "b"})
+                time.sleep(0.3)
+                (Path(directory) / "results-1.json").write_text(json.dumps([
+                    {"key": claude_code.live_call_key("garden_list", {"q": "b"}), "name": "garden_list", "content": "B"},
+                    {"key": claude_code.live_call_key("garden_list", {"n": 1, "q": "a"}), "name": "garden_list", "content": "A"},
+                ]), encoding="utf-8")
+                first = json.loads(server.stdout.readline())
+                second = json.loads(server.stdout.readline())
+                ask(3, {"q": "c"})
+                (Path(directory) / "results-2.json").write_text(json.dumps([
+                    {"key": "re-serialised", "name": "garden_list", "content": "C"},
+                ]), encoding="utf-8")
+                third = json.loads(server.stdout.readline())
+            finally:
+                server.stdin.close()
+                server.wait(timeout=10)
+                server.stdout.close()
+        self.assertEqual((first["id"], first["result"]["content"][0]["text"]), (1, "A"))
+        self.assertEqual((second["id"], second["result"]["content"][0]["text"]), (2, "B"))
+        self.assertEqual((third["id"], third["result"]["content"][0]["text"]), (3, "C"))
+
+
 def _credentials() -> ResolvedCredentials:
     return ResolvedCredentials(
         provider_id="cliproxy",

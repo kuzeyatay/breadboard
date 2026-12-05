@@ -34,6 +34,14 @@ database in an HTTP request.
   30 days. Failure outcomes, recovery evidence and uncertain operations survive.
 * Desktop diagnostic logs have ten-day retention and an installation-wide 250 MiB
   cap within the owned log directory. Shared or redirected files are skipped.
+* `runtime-v2/temp` is TEMP/TMP for every Runtime-launched agent and service.
+  An entry whose whole tree (modification and creation times) has not changed
+  for seven days is renamed aside and removed while idle. Windows refuses the
+  rename while a file inside is open without delete sharing, so running tools
+  and loaded DLLs keep their folder; links are removed, never followed.
+* Spotify playback profiles are disposable per session. A profile whose browser
+  released Chromium's `lockfile`/`SingletonLock` is removed after a two-minute
+  grace; a locked one only after a day. A failed close retries in the background.
 * Rendering scratch directories carry producer receipts. Released or abandoned
   scratch can be removed after seven days; active processes remain protected.
   Verified, completed VS Code installer archives also carry release receipts.
@@ -90,6 +98,18 @@ survives an interrupted deletion. An object is released only after every logical
 reference and physical link is gone and a seven-day grace period has elapsed.
 The current incremental file migration considers files of at least 16 KiB.
 
+A document attached in the desktop app from a file on the same drive becomes a
+second hard link to the user's own file instead of a copy, after the upload
+route returns: the file must hold exactly the uploaded bytes (length and
+SHA-256, unchanged while hashing), be a plain file outside the data folder, and
+share the upload's volume. It keeps working when the user moves, renames or
+deletes their file, and removing the upload removes only Breadboard's name.
+Breadboard never writes into a stored upload in place (every writer renames a
+new file over a name, which separates the names), so its edits never reach the
+user's file. The accepted trade-off: an application that edits the user's file
+in place changes the upload too. Any doubt keeps the copy, which then joins the
+content-addressed store above. Existing uploads are not converted.
+
 PDF revisions use shared SQLite objects and separate revision references. All
 existing revisions are retained; the previous history-count trimming is removed.
 Small revisions migrate while idle. Revisions over 2 MiB migrate in the separate
@@ -118,6 +138,13 @@ estimated output plus that reserve. The desktop quiesces admission, checks
 workers/leases, stops the owning runtime, and launches the fixed native executable
 with `--storage-compact`. The native process must acquire exclusive generation
 authority before proceeding. Runtime storage is processed before content storage.
+
+The runtime returns free pages of its own store on a fixed 60 ms share of every
+maintenance slice, in 1,024-page steps, instead of with whatever the archive and
+pruner leave over. That remainder was usually zero while they had a backlog,
+which is exactly when pages are freed; one install held 3.9 GB of free pages in
+a 5.2 GB store. The incremental vacuum moves live pages and truncates the tail,
+so no row changes.
 
 New managed databases use incremental vacuum. Existing databases are converted
 with `VACUUM INTO`, integrity/FK checks, row-identity checks and exact comparisons

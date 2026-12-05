@@ -16,8 +16,8 @@ const hermesSource = path.join(appRoot, "hermes-agent");
 const serviceManifest = JSON.parse(fs.readFileSync(
   path.join(desktopRoot, "runtime-v2", "manifests", "services.json"), "utf8",
 ));
-const launchProfile = serviceManifest.services.find(({ id }) => id === "hermes")
-  .launchProfiles.find(({ modes }) => modes.includes(development ? "lean" : "packaged"));
+const hermes = serviceManifest.services.find(({ id }) => id === "hermes");
+const launchProfile = hermes.launchProfiles.find(({ modes }) => modes.includes(development ? "lean" : "packaged"));
 
 function allocatePort() {
   return new Promise((resolve, reject) => {
@@ -88,11 +88,11 @@ async function waitForHealthy(baseUrl, child, timeoutMs = 120_000) {
       throw new Error(`Hermes exited before readiness (code ${child.exitCode})`);
     }
     try {
-      const response = await fetch(`${baseUrl}/api/status`, {
+      const response = await fetch(`${baseUrl}${hermes.readiness.path}`, {
         signal: AbortSignal.timeout(2_000),
       });
       const body = await response.json();
-      if (response.ok && typeof body.version === "string") return;
+      if (response.ok && body.service === "hermes" && typeof body.version === "string") return;
     } catch {
       // Retry until the bounded deadline.
     }

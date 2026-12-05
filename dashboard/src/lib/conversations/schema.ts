@@ -215,6 +215,18 @@ export function ensureConversationSchema(database: Database.Database): void {
   ensureColumn(database, "conversations", "highlight", "highlight TEXT");
   // Display provenance for companions that use the shared terminal runtime.
   ensureColumn(database, "conversations", "origin_label", "origin_label TEXT");
+  database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_primary_conversation
+    ON conversations(user_id) WHERE origin_label = 'Primary'`);
+  database.exec(`CREATE TRIGGER IF NOT EXISTS keep_primary_conversation_title
+    BEFORE UPDATE OF title, origin_label ON conversations
+    WHEN OLD.origin_label = 'Primary' AND (NEW.title IS NOT 'Bread' OR NEW.origin_label IS NOT 'Primary')
+    BEGIN SELECT RAISE(ABORT, 'Bread is your permanent primary chat.'); END`);
+  database.exec(`CREATE TABLE IF NOT EXISTS primary_phone_messages (
+    message_id INTEGER NOT NULL REFERENCES conversation_messages(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL, user_id INTEGER NOT NULL, recipient TEXT NOT NULL,
+    retry_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (channel, message_id)
+  )`);
   // Where a reader assistant's chat lives (the PDF it was asked about), so the
   // Terminal can launch that surface on the chat. Recorded by the surface.
   ensureColumn(database, "conversations", "surface_href", "surface_href TEXT");

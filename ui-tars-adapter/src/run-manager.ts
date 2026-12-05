@@ -94,6 +94,7 @@ export class RunManagerError extends Error {
 }
 
 export class RunManager {
+  private stopping = false;
   private runs = new Map<string, ManagedRun>();
   private approvals: ApprovalRegistry;
   private client: RuntimeClient;
@@ -121,6 +122,7 @@ export class RunManager {
   }
 
   create(params: CreateRunParams): RunSummary {
+    if (this.stopping) throw new RunManagerError("adapter_stopping");
     if (this.runs.has(params.runId)) throw new RunManagerError("run_exists");
     if (typeof params.task !== "string" || params.task.trim().length === 0) {
       throw new RunManagerError("empty_task");
@@ -506,6 +508,7 @@ export class RunManager {
   }
 
   async shutdown(): Promise<void> {
+    this.stopping = true;
     for (const run of this.runs.values()) {
       if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
       if (!run.state.terminal) {

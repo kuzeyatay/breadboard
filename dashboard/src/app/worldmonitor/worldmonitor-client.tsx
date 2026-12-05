@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAssistantIntelligence } from "@/app/components/use-assistant-intelligence";
 import BreadboardLoader from "@/app/components/breadboard-loader";
 import { useLoadingTextReveal } from "@/app/components/loading-text-reveal";
+import { markMessageSent, sentBubbleRef } from "@/lib/sent-message-entrance";
 import { hubActivityFrom } from "@/lib/worldmonitor/hub-activity.ts";
 import type {
   ClimateSnapshot,
@@ -517,9 +518,11 @@ export default function WorldMonitorClient({ panels }: Props) {
     setQuestion("");
     setAsking(true);
     const history = turns.slice(-6);
+    const userTurn: AnalystTurn = { role: "user", content: asked };
+    markMessageSent(userTurn);
     setTurns((current) => [
       ...current,
-      { role: "user", content: asked },
+      userTurn,
       { role: "assistant", content: "" },
     ]);
 
@@ -1070,7 +1073,7 @@ export default function WorldMonitorClient({ panels }: Props) {
               {turns.map((turn, index) => (
                 <div key={index} className={turn.role === "user" ? "text-right" : ""}>
                   <div
-                    ref={turn.role === "assistant" && index === turns.length - 1 ? answerReveal : undefined}
+                    ref={turn.role === "user" ? sentBubbleRef(turn) : index === turns.length - 1 ? answerReveal : undefined}
                     className={
                       turn.role === "user"
                         ? "neu-chat-message-user bb-wm-ink inline-block rounded-lg px-2 py-1 text-[0.72rem]"

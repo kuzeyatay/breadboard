@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { CodeDockAction, CodeDockState } from "../shared/code-dock";
 import { findVSCode, findManagedVSCode, installVSCode, saveVSCodeSelection, type VSCodeInstallation, type VSCodeStorage } from "./vscode-installation";
@@ -18,6 +19,7 @@ export class CodeDockHelper {
   private readonly process: ChildProcessWithoutNullStreams;
   private nextId = 0;
   private stopped = false;
+  private exited = false;
   private closing = false;
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   constructor(onEvent: (value: { type: string; error?: string }) => void) {
@@ -28,7 +30,10 @@ export class CodeDockHelper {
     this.process = spawn(executable, [], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let stderr = "";
     this.process.stderr.on("data", chunk => { stderr = (stderr + String(chunk)).slice(-1000); });
-    createInterface({ input: this.process.stdout }).on("line", line => {
+    this.process.stderr.on("error", () => { /* Diagnostic output is optional. */ });
+    const lines = createInterface({ input: this.process.stdout });
+    lines.on("line", line => {
+      if (this.stopped) return;
       try {
         const message = JSON.parse(line.replace(/^\uFEFF/, ""));
         if (message.type) { onEvent(message); return; }
@@ -42,12 +47,20 @@ export class CodeDockHelper {
     const stop = (error: Error) => {
       if (this.stopped) return;
       this.stopped = true;
+      this.process.stdin.end(); // EOF restores the editor to its original parent.
       for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(error); }
       this.pending.clear();
       if (!this.closing) onEvent({ type: "stopped", error: error.message });
     };
     this.process.once("error", error => stop(error));
-    this.process.once("exit", code => stop(new Error(stderr.trim() || `The Code docking helper stopped (${code ?? "signal"}).`)));
+    this.process.once("exit", code => {
+      this.exited = true;
+      stop(new Error(stderr.trim() || `The Code docking helper stopped (${code ?? "signal"}).`));
+    });
+    this.process.once("close", () => { this.exited = true; });
+    lines.on("error", stop);
+    this.process.stdout.on("error", stop);
+    this.process.stdout.once("end", () => stop(new Error("The Code docking helper closed its control pipe.")));
     this.process.stdin.on("error", error => stop(error));
   }
   request(op: string, value: Record<string, unknown> = {}, timeout = 5000): Promise<unknown> {
@@ -60,7 +73,13 @@ export class CodeDockHelper {
     });
   }
   async close(closeEditor = false): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped) {
+      if (!this.exited) {
+        try { await once(this.process, "close", { signal: AbortSignal.timeout(5_000) }); }
+        catch { throw new Error("The Code docking helper has not confirmed that it released the editor."); }
+      }
+      return;
+    }
     // Acknowledgement proves that SetParent/style restoration finished before
     // Electron is allowed to destroy the parent HWND. Never kill the editor.
     this.closing = true;
@@ -106,6 +125,7 @@ export class CodeDockManager {
     this.guardedWindows.add(window);
     let closing = false;
     window.on("close", event => {
+      if (event.defaultPrevented) return;
       if (![...this.sessions.values()].some(session => session.window === window)) return;
       event.preventDefault();
       if (closing) return;
@@ -249,6 +269,7 @@ export class CodeDockManager {
     let diagnostic = "";
     const readDiagnostic = (chunk: Buffer) => { diagnostic = (diagnostic + String(chunk)).slice(-4000); };
     editor.stderr?.on("data", readDiagnostic);
+    editor.stderr?.on("error", () => { /* Attachment and process exit establish launch success. */ });
     let onExit: (code: number | null) => void = () => {};
     const failed = new Promise<never>((_resolve, reject) => {
       onExit = code => {

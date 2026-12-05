@@ -18,6 +18,7 @@ import SignOutButton from "@/app/components/sign-out-button";
 import { FileArchive, RefreshCw } from "lucide-react";
 
 import BackLink from "@/app/components/back-link";
+import NavbarPath from "@/app/components/navbar-path";
 import SettingsSectionNav from "@/app/components/settings-section-nav";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import DefaultModelPanel, { FallbackModelPanel } from "./default-model-panel";
@@ -768,6 +769,43 @@ function IntermediateResponsesPanel({ initialEnabled }: { initialEnabled: boolea
           </p>
         </div>
         <Switch checked={enabled} label="Stream replies while Bread works" busy={busy} onChange={toggle} />
+      </div>
+      {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
+    </Card>
+  );
+}
+
+function SteerOnSendPanel({ initialEnabled }: { initialEnabled: boolean }) {
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    const next = !enabled;
+    setBusy(true);
+    setError(null);
+    try {
+      await patchAssistantPreferences({ switches: { steerOnSend: next } });
+      setEnabled(next);
+    } catch {
+      setError("Could not save the steering preference. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Messages sent while Bread works" hint="What happens to a message you send before the current answer has finished.">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-white">Steer the answer right away</p>
+          <p className="mt-0.5 text-xs leading-5 text-gray-500">
+            {enabled
+              ? "The message goes into the answer being written at once. If the answer cannot take it yet, it waits and is applied at the first opening."
+              : "The message waits in the queue above the composer. Press Steer on it to apply it to the answer being written, or leave it to be sent next."}
+          </p>
+        </div>
+        <Switch checked={enabled} label="Steer the answer right away" busy={busy} onChange={toggle} />
       </div>
       {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
     </Card>
@@ -2442,6 +2480,7 @@ export default function ProfileClient({
   initialWebPdfCleanup = true,
   initialIntermediateResponses = true,
   initialHeadlessTerminals = true,
+  initialSteerOnSend = false,
   initialAskPasswordAtStartup = true,
   initialClapAction,
   initialSnapAction,
@@ -2460,6 +2499,7 @@ export default function ProfileClient({
   initialWebPdfCleanup?: boolean;
   initialIntermediateResponses?: boolean;
   initialHeadlessTerminals?: boolean;
+  initialSteerOnSend?: boolean;
   initialAskPasswordAtStartup?: boolean;
   initialClapAction: ClapActionSettings;
   initialSnapAction: ClapActionSettings;
@@ -2484,11 +2524,7 @@ export default function ProfileClient({
     <div data-hide-scrollbars className="flex min-h-screen flex-col bg-[var(--paper-bg)] text-white">
       <header className="breadboard-flower-navbar relative flex shrink-0 items-center justify-between gap-2 border-b border-gray-800 px-3 py-3.5 sm:gap-4 sm:px-6">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
-          <BackLink fallbackHref="/new-tab" fallbackLabel="Back to home" />
-          <span className="text-gray-700">/</span>
-          <h1 className="truncate text-sm font-semibold text-white">Settings</h1>
-        </div>
+        <NavbarPath heading backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
         <SettingsSectionNav active="/settings" returnTo={returnTo} />
       </header>
 
@@ -2726,6 +2762,10 @@ export default function ProfileClient({
 
           <Packed>
             <IntermediateResponsesPanel initialEnabled={initialIntermediateResponses} />
+          </Packed>
+
+          <Packed>
+            <SteerOnSendPanel initialEnabled={initialSteerOnSend} />
           </Packed>
 
           <Packed>

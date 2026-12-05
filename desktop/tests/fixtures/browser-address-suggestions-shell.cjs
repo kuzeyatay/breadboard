@@ -184,9 +184,12 @@ app.whenReady().then(async () => {
   command({ type: "browser", url: origin + "/draggable-page" });
   const draggable = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => !host.pending && draggable.browser.ready, "draggable website ready");
+  assert.deepEqual(await draggable.browser.contents.executeJavaScript(`['header','input'].map(
+    selector => getComputedStyle(document.querySelector(selector)).getPropertyValue('app-region'))`),
+    ['none', 'none'], 'ordinary web content needs no native drag or exclusion rectangles');
   if (nativeHitTest) await until(async () =>
-    await nativeHitTest(initialBounds.x + 450, initialBounds.y + 20) === 2,
-    "the website's CSS registers a real Windows caption region");
+    await nativeHitTest(initialBounds.x + 450, initialBounds.y + 20) === 1,
+    "website headers remain client input after overriding a site's drag rule");
   for (let cycle = 0; cycle < 3; cycle++) {
     command({ type: "activate", id: first.id });
     await until(() => !host.pending && host.presentedId === first.id, "original website restored");

@@ -12,7 +12,7 @@ test('Quartz navigation shares the green shell bar above the navbar', { timeout:
   const root = path.resolve(import.meta.dirname, '..');
   const hostOrigin = 'http://localhost:53281', quartzOrigin = 'http://localhost:53282';
   const globals = fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8');
-  const progressCss = globals.slice(globals.indexOf('.bb-nav-progress {'), globals.indexOf('@keyframes learn-progress-pulse'));
+  const progressCss = globals.slice(globals.indexOf('\n.bb-nav-progress {'), globals.indexOf('@keyframes learn-progress-pulse'));
   const css = await postcss([tailwindcss({ base: root })]).process(`
     @import "tailwindcss" source(none);
     @source "./src/app/components/navigation-progress-bar.tsx";

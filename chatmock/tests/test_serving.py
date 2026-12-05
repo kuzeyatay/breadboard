@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import ast
 import inspect
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
+from urllib.request import urlopen
 from unittest.mock import Mock, patch
 
 from werkzeug.serving import WSGIRequestHandler
@@ -36,6 +44,93 @@ class _AllocationGuardReader:
 
 
 class ServingTests(unittest.TestCase):
+    def test_managed_server_accepts_a_split_stop_record_and_exits_cleanly(self) -> None:
+        # Publish the bound ephemeral port before serve_forever so the test
+        # exercises the real WSGI listener without racing for a fixed port.
+        fixture = Path(__file__).parent / "fixtures" / "managed_server.py"
+        with tempfile.TemporaryDirectory() as folder:
+            ready = Path(folder) / "port"
+            with subprocess.Popen(
+                [sys.executable, "-B", str(fixture), str(ready)],
+                cwd=Path(__file__).parents[1],
+                env={**os.environ, "BREADBOARD_RUNTIME_V2_ACTIVE": "true"},
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    port = ""
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and child.poll() is None:
+                        if ready.exists():
+                            port = ready.read_text()
+                            if port.isdecimal():
+                                break
+                        time.sleep(0.02)
+                    if not port.isdecimal():
+                        child.kill()
+                        diagnostics = child.communicate(timeout=3)[1].decode(errors="replace")
+                        self.fail(f"ChatMock did not start its test listener. {diagnostics}")
+                    assert child.stdin is not None
+                    child.stdin.write(b'{"type":"stop",')
+                    child.stdin.flush()
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=2) as response:
+                        self.assertEqual(response.read(), b"ok")
+                    # A browser can preconnect and remain idle while an ordinary
+                    # request on a second connection is answered.
+                    address = ("127.0.0.1", int(port))
+                    with socket.create_connection(address, timeout=2), socket.create_connection(address, timeout=2) as partial:
+                        partial.sendall(b"GET /incomplete HTTP/1.1\r\nHost: local")
+                        with urlopen(f"http://127.0.0.1:{port}/", timeout=2) as response:
+                            self.assertEqual(response.read(), b"ok")
+                        with urlopen(f"http://127.0.0.1:{port}/drain", timeout=3) as active:
+                            self.assertEqual(active.read(1), b"a")
+                            child.stdin.write(b'"force":false}\n')
+                            child.stdin.flush()
+                            closing = ready.with_suffix(".closing")
+                            deadline = time.monotonic() + 2
+                            while not closing.exists() and time.monotonic() < deadline:
+                                time.sleep(0.01)
+                            self.assertTrue(closing.exists(), "ChatMock did not enter shutdown")
+                            ready.with_suffix(".resume").touch()
+                            self.assertEqual(active.read(), b"b")
+                        try:
+                            self.assertEqual(child.wait(timeout=3), 0)
+                            self.assertFalse(ready.with_suffix(".unexpected").exists())
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                            self.fail(child.communicate(timeout=3)[1].decode(errors="replace"))
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=3)
+
+    def test_managed_queue_releases_slots_after_cancel_and_executor_failure(self) -> None:
+        with patch.dict(os.environ, {"BREADBOARD_RUNTIME_V2_ACTIVE": "true"}):
+            server = BoundedThreadPoolWSGIServer("127.0.0.1", 0, Mock(), max_workers=1)
+        self.addCleanup(server.server_close)
+        server.request_queue_size = 1
+        active, queued, next_request = Future(), Future(), Future()
+        with patch.object(server._request_executor, "submit", side_effect=[
+            active, queued, RuntimeError("unavailable"), next_request
+        ]) as submit, patch.object(server, "shutdown_request") as close:
+            server.process_request("active", None)
+            server.process_request("queued", None)
+            self.assertTrue(server.requests_waiting.is_set())
+            server.process_request("excess", None)
+            close.assert_called_once_with("excess")
+            self.assertEqual(submit.call_count, 2)
+            self.assertTrue(queued.cancel())
+            close.assert_called_with("queued")
+            self.assertFalse(server.requests_waiting.is_set())
+            server.process_request("failed", None)
+            close.assert_called_with("failed")
+            self.assertFalse(server.requests_waiting.is_set())
+            server.process_request("next", None)
+            self.assertTrue(server.requests_waiting.is_set())
+            active.set_result(None)
+            next_request.set_result(None)
+            self.assertEqual(server._outstanding, 0)
+            self.assertFalse(server.requests_waiting.is_set())
+
     def test_cleanup_initialization_failure_does_not_prevent_serving(self) -> None:
         with patch("chatmock.serving.BoundedThreadPoolWSGIServer") as server_type, patch(
             "chatmock.serving.TempCleanupWorker", side_effect=OSError("temp unavailable")

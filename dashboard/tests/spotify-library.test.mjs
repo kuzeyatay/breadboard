@@ -231,8 +231,11 @@ test("throttled auxiliary requests cannot hide playlists or their songs, and res
   ]);
   const calls = provider(t, failures);
   const first = await spotify.spotifyUserPlaylists(2);
-  assert.deepEqual(first.map(p => p.id), [ownedId, followedId, collaborativeId]);
-  assert.equal(first[0].canEditDetails, false, "unknown identity must not grant ownership");
+  assert.deepEqual(first.map(p => p.id), ["liked-songs", ownedId, followedId, collaborativeId]);
+  assert.equal(first[0].uri, "spotify:collection:tracks");
+  assert.equal(first[0].trackCount, null);
+  assert.equal(first[1].canEditDetails, false, "unknown identity must not grant ownership");
+  await assert.rejects(spotify.spotifyPlaylistTracks(2, "liked-songs"), { code: "spotify_rate_limited" });
   const detail = await spotify.spotifyPlaylistTracks(2, ownedId);
   assert.equal(detail.tracks[0].name, "Song");
   assert.equal(detail.playlist.canDelete, false);
@@ -246,6 +249,9 @@ test("throttled auxiliary requests cannot hide playlists or their songs, and res
   const recovered = await spotify.spotifyUserPlaylists(2);
   assert.deepEqual(recovered.map(p => p.id), ["liked-songs", ownedId, collaborativeId]);
   assert.equal(recovered[1].canEditDetails, true);
+  const liked = await spotify.spotifyPlaylistTracks(2, "liked-songs");
+  assert.equal(liked.playlist.trackCount, 17);
+  assert.equal(liked.tracks[0].uri, track.uri);
   assert.equal(calls.filter(p => p === "/v1/me").length, 2);
 });
 
@@ -265,6 +271,45 @@ test("authentication failures remain visible and failed metadata can recover", a
   await assert.rejects(spotify.spotifyUserPlaylists(4), { status: 409, code: "provider_authentication_failed" });
   failures.clear();
   assert.equal((await spotify.spotifyUserPlaylists(4))[0].id, "liked-songs");
+});
+
+test("the built-in collection survives a missing count and reports a saved-tracks auth failure", async t => {
+  const failures = new Map([["/v1/me/tracks", { status: 503 }]]);
+  provider(t, failures);
+  const library = await spotify.spotifyUserPlaylists(30);
+  assert.equal(library[0].kind, "liked-songs");
+  assert.equal(library[0].trackCount, null);
+  failures.set("/v1/me/tracks", { status: 401 });
+  await assert.rejects(spotify.spotifyUserPlaylists(30), { code: "provider_authentication_failed" });
+});
+
+test("song hearts batch membership, write the selected URI and refresh the collection total", async t => {
+  const saved = new Set([followedId]);
+  const checks = [];
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const url = new URL(input);
+    const uris = url.searchParams.get("uris")?.split(",") ?? [];
+    if (url.pathname === "/v1/me/library/contains") {
+      checks.push(uris);
+      return Response.json(uris.map(uri => saved.has(uri.slice(14))));
+    }
+    if (url.pathname === "/v1/me/tracks") return Response.json({ total: saved.size });
+    if (url.pathname === "/v1/me/playlists") return Response.json({ items: [] });
+    if (url.pathname === "/v1/me") return Response.json({ id: "me" });
+    assert.equal(url.pathname, "/v1/me/library");
+    assert.deepEqual(uris, [track.uri]);
+    if (options.method === "PUT") saved.add(ownedId);
+    else { assert.equal(options.method, "DELETE"); saved.delete(ownedId); }
+    return new Response(null, { status: 204 });
+  });
+  assert.deepEqual(await spotify.spotifySavedTrackFlags(31, [ownedId, followedId]), { [ownedId]: false, [followedId]: true });
+  assert.equal(checks.length, 1);
+  for (const ids of [[], ["bad"], Array(41).fill(ownedId)]) await assert.rejects(spotify.spotifySavedTrackFlags(31, ids), { status: 400 });
+  assert.equal((await spotify.spotifyUserPlaylists(31))[0].trackCount, 1);
+  await spotify.spotifySetTrackSaved(31, track.uri, true);
+  assert.equal((await spotify.spotifyUserPlaylists(31))[0].trackCount, 2);
+  await spotify.spotifySetTrackSaved(31, track.uri, false);
+  assert.equal((await spotify.spotifyUserPlaylists(31))[0].trackCount, 1);
 });
 
 test("playlist throttling is reported accurately instead of returning an empty library", async t => {

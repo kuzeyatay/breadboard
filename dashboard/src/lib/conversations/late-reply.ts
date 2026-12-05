@@ -25,7 +25,7 @@ export interface DeliverLateAssistantReplyInput {
 }
 
 export const LATE_REPLY_FAILURE_TEXT =
-  "That turn did not finish. Open the chat in Breadboard to see what happened.";
+  "I didn't manage to finish that one. The Breadboard app shows where it stopped; tell me if you want me to try again.";
 
 /** How long a late answer is watched for after the inbound wait gave up. */
 export const LATE_REPLY_MAX_WAIT_MS = 2 * 60 * 60 * 1_000;

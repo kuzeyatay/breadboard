@@ -189,7 +189,7 @@ test("garden chat returns to Terminal with a single native navigation", () => {
 
   const homeLink = gardenChat.match(/<Link\s+href="\/new-tab"[\s\S]*?<\/Link>/)?.[0];
   assert.ok(homeLink, "expected a fixed link to Terminal");
-  assert.match(homeLink, /Back to home\s*<\/Link>/);
+  assert.match(homeLink, /aria-label="Back to home"/);
   assert.match(homeLink, /onNavigate=\{\(event\) => \{\s*event\.preventDefault\(\);\s*window\.location\.assign\("\/new-tab"\);\s*\}\}/);
 });
 

@@ -57,6 +57,7 @@
   "exclude": [
     "node_modules",
     "scripts",
+    "genoffice-host-src",
     ".next-dev",
     ".next-qa-hot",
     ".next-desktop",

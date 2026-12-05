@@ -75,6 +75,28 @@ test("a highlight relocates by quote and context when rendered offsets drift", (
   });
 });
 
+test("a nested Ask here carries the answers it hangs off, up to the original", () => {
+  const selection = {
+    id: "inline:12345678", mode: "inline", sourceMessageId: "msg_3",
+    start: 0, end: 12, quote: "Previously, independence allowed us to write",
+  };
+  const thread = [
+    { response: "PROOF: Define the weight error vector v_k = w_k - w*.", highlightedText: "Here we assume", question: "what if we dont assume this?" },
+  ];
+  const prompt = chatTextSelectionQuestionPrompt("i dont see this anywhere in the proof", selection, "Without independence...", thread);
+  assert.match(prompt, /nested Ask here question/);
+  assert.match(prompt, /"askHereThread":\[\{"response":"PROOF: Define the weight error vector/);
+  assert.ok(prompt.indexOf('"askHereThread"') < prompt.indexOf('"sourceResponse"'));
+  // Ask in chat and un-nested turns read exactly as before.
+  assert.doesNotMatch(chatTextSelectionQuestionPrompt("q", selection, "s"), /askHereThread/);
+  assert.doesNotMatch(chatTextSelectionQuestionPrompt("q", { ...selection, mode: "chat" }, "s", thread), /askHereThread/);
+  // A long thread is bounded, and the closest levels keep the most.
+  const long = Array.from({ length: 4 }, (_, i) => ({ response: String(i).repeat(30_000), highlightedText: "h", question: "q" }));
+  const bounded = JSON.parse(chatTextSelectionQuestionPrompt("q", selection, "s", long).split(String.fromCharCode(10)).find(line => line.includes('"askHereThread"')));
+  assert.equal(bounded.askHereThread.at(-1).response.length, 16_000);
+  assert.ok(bounded.askHereThread.reduce((sum, level) => sum + level.response.length, 0) <= 40_000);
+});
+
 test("selected-text questions are explicitly grounded in their excerpt", () => {
   const prompt = chatTextSelectionQuestionPrompt(
     "like how many?",

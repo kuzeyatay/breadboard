@@ -1,5 +1,5 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
+import { readBoundedFile } from "./settings-json";
 import type { RuntimeLaunchMode } from "./runtime-process";
 
 const SERVICE_MANIFEST_RELATIVE_PATH = path.join(
@@ -10,13 +10,14 @@ const SERVICE_MANIFEST_RELATIVE_PATH = path.join(
 
 /**
  * Runtime V2 readiness timeouts are bounded to seven days by the manifest
- * validator. Electron adds a small host/bootstrap allowance after the longest
- * required eager service deadline so both timers cannot expire simultaneously.
+ * validator. The native controller waits for critical services in sequence.
  */
 export const MAX_SERVICE_READINESS_TIMEOUT_MS = 7 * 24 * 60 * 60_000;
 export const RUNTIME_STARTUP_GRACE_MS = 30_000;
+// MAX_MANIFEST_ENTRIES in runtime-protocol.
+const MAX_MANIFEST_SERVICES = 256;
 export const MAX_RUNTIME_STARTUP_TIMEOUT_MS =
-  MAX_SERVICE_READINESS_TIMEOUT_MS + RUNTIME_STARTUP_GRACE_MS;
+  MAX_MANIFEST_SERVICES * MAX_SERVICE_READINESS_TIMEOUT_MS + RUNTIME_STARTUP_GRACE_MS;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,8 +41,8 @@ function supportsMode(service: Record<string, unknown>, mode: RuntimeLaunchMode)
 
 /**
  * Derive Electron's one Runtime V2 startup deadline from the same manifest the
- * native owner will enforce. Only required eager services hold the initial
- * ready handshake closed; on-demand and optional services must not inflate it.
+ * native owner will enforce. bootstrap_wait_services includes required eager
+ * services and their dependencies. bootstrap waits once per eager member.
  */
 export function runtimeInitialStartupTimeoutMs(
   runtimeRoot: string,
@@ -50,9 +51,11 @@ export function runtimeInitialStartupTimeoutMs(
   const manifestPath = path.join(runtimeRoot, SERVICE_MANIFEST_RELATIVE_PATH);
   let value: unknown;
   try {
-    value = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as unknown;
+    // The native service-manifest parser enforces MAX_REQUEST_BODY_BYTES.
+    const bytes = readBoundedFile(manifestPath, 256 * 1024);
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)) as unknown;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = error instanceof SyntaxError ? "invalid JSON" : error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot derive Runtime V2 startup deadline from ${manifestPath}: ${reason}`);
   }
 
@@ -60,16 +63,35 @@ export function runtimeInitialStartupTimeoutMs(
     throw new Error("Runtime V2 service manifest cannot derive an initial startup deadline.");
   }
 
-  let longestReadinessTimeoutMs = 0;
+  if (value["services"].length > MAX_MANIFEST_SERVICES) {
+    throw new Error("Runtime V2 service manifest exceeds the supported service count.");
+  }
+  const services = new Map<string, Record<string, unknown>>();
+  const pending: string[] = [];
   for (const [index, candidate] of value["services"].entries()) {
     if (!isRecord(candidate)) {
       throw new Error(`Runtime V2 services[${index}] is invalid.`);
     }
-    if (candidate["requirement"] !== "required" || candidate["startupPolicy"] !== "eager") {
-      continue;
-    }
-
     const id = serviceId(candidate, index);
+    services.set(id, candidate);
+    if (candidate["requirement"] === "required" && candidate["startupPolicy"] === "eager") pending.push(id);
+  }
+  if (pending.length === 0) throw new Error(`Runtime V2 has no required eager service for ${mode} startup.`);
+
+  const visited = new Set<string>();
+  let total = RUNTIME_STARTUP_GRACE_MS;
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const candidate = services.get(id);
+    if (!candidate) throw new Error(`Runtime V2 startup dependency ${id} is missing.`);
+    const dependencies: unknown = candidate["dependencies"] ?? [];
+    if (!Array.isArray(dependencies) || !dependencies.every(d => typeof d === "string")) {
+      throw new Error(`Runtime V2 service ${id} has invalid startup dependencies.`);
+    }
+    for (const dependency of dependencies) pending.push(dependency);
+    if (candidate["startupPolicy"] !== "eager") continue;
     if (!supportsMode(candidate, mode)) {
       throw new Error(`Required eager Runtime V2 service ${id} has no ${mode} launch profile.`);
     }
@@ -83,11 +105,8 @@ export function runtimeInitialStartupTimeoutMs(
     ) {
       throw new Error(`Required eager Runtime V2 service ${id} has an invalid startup deadline.`);
     }
-    longestReadinessTimeoutMs = Math.max(longestReadinessTimeoutMs, timeout as number);
+    total += timeout as number;
   }
 
-  if (longestReadinessTimeoutMs === 0) {
-    throw new Error(`Runtime V2 has no required eager service for ${mode} startup.`);
-  }
-  return longestReadinessTimeoutMs + RUNTIME_STARTUP_GRACE_MS;
+  return total;
 }

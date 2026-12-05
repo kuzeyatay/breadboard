@@ -57,7 +57,7 @@ export function persistComposerSwitch(key: ComposerSwitchKey, enabled: boolean):
   });
 }
 
-/** Humanizer persists itself; this only keeps hydration from undoing a click. */
+/** For switches that save themselves, keep hydration from undoing the change. */
 export function markComposerSwitchTouched(key: HydratedSwitchKey): void {
   touched.add(key);
 }

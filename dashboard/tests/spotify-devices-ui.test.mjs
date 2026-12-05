@@ -23,6 +23,12 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
   let engine = {ready:true,deviceId:"breadboard-device",status:"ready",error:null};
   let playback = {track,isPlaying:true,positionMs:42000,deviceId:engine.deviceId,deviceName:"Breadboard"};
   const localPlayback = structuredClone(playback);
+  const secondTrack = {...track, id:"secondtrack1234567890", uri:"spotify:track:secondtrack1234567890", name:"Second song"};
+  const saved = new Set([track.id]);
+  const collection = {id:"liked-songs",uri:"spotify:collection:tracks",kind:"liked-songs",name:"Liked Songs",owner:"You",canRemoveTracks:true,canAddTracks:true};
+  const otherPlaylist = {...collection,id:"another",uri:"spotify:playlist:another",name:"Another playlist",kind:"playlist",trackCount:1};
+  let detailUnavailable = true;
+  let failLike = false;
   const available = [
     {id:engine.deviceId,name:"Breadboard",type:"computer",isActive:true,isRestricted:false},
     {id:"phone-device",name:"My iPhone",type:"smartphone",isActive:false,isRestricted:false},
@@ -51,12 +57,26 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
       if(url.pathname==="/style.css")return route.fulfill({contentType:"text/css",body:css});
       if(!url.pathname.startsWith("/api/"))return route.fulfill({contentType:"text/html",body:`<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/style.css"></head><body style="background:#162f29;font-family:Arial"><main id="root" style="position:fixed;right:60px;bottom:45px;width:460px;--browser-widget-font:Arial"></main><script src="/app.js"></script></body></html>`});
       if(url.pathname.endsWith("/engine"))return route.fulfill({json:engine});
+      if(url.searchParams.get("view")==="saved-tracks")return route.fulfill({json:{saved:Object.fromEntries(url.searchParams.get("ids").split(",").map(id=>[id,saved.has(id)]))}});
+      if(url.searchParams.get("view")==="playlists")return route.fulfill({json:{playlists:[otherPlaylist]}});
+      if(url.searchParams.get("view")==="playlist"){
+        if(url.searchParams.get("id")===otherPlaylist.id)return route.fulfill({json:{playlist:otherPlaylist,tracks:[secondTrack]}});
+        assert.equal(url.searchParams.get("id"),"liked-songs");
+        return route.fulfill(detailUnavailable ? {status:429,json:{message:"Try again shortly."}} :
+          {json:{playlist:{...collection,trackCount:saved.size},tracks:[track,secondTrack].filter(item=>saved.has(item.id))}});
+      }
       if(url.searchParams.get("view")==="devices"){
         deviceReads++;
         return route.fulfill(failDevices?{status:503,json:{message:"Could not load devices. Try again."}}:{json:{devices}});
       }
       if(body){
         commands.push(body);
+        if(body.action==="save-track"||body.action==="remove-saved-track"){
+          if(failLike)return route.fulfill({status:503,json:{message:"Could not update Liked Songs."}});
+          const id=body.trackUri.slice(14);
+          if(body.action==="save-track")saved.add(id);else saved.delete(id);
+          return route.fulfill({json:{ok:true,savedTrack:saved.has(id)}});
+        }
         if(body.action==="next"){
           skipsUntilFresh=1;
           return route.fulfill({json:{ok:true,refreshPlayback:true}});
@@ -80,7 +100,7 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
       if(skipsUntilFresh>0 && --skipsUntilFresh===0) {
         playback={...playback,track:{...track,id:'remoteNext0123456789',uri:'spotify:track:remoteNext0123456789',name:'Next on TV'}};
       }
-      return route.fulfill({json:{connected:true,status:"connected",engine,playback:sample,savedTrack:false,history:[track]}});
+      return route.fulfill({json:{connected:true,status:"connected",engine,playback:sample,savedTrack:saved.has(sample?.track.id),history:[track,secondTrack]}});
     });
     await page.goto("https://spotify.test");
     const dockLabel = page.locator(".browser-spotify-summary .browser-spotify-device");
@@ -137,7 +157,7 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
     await expect(picker.getByRole("button",{name:/Breadboard/})).toHaveAttribute("aria-pressed","true");
     await expect(picker.getByRole("button",{name:/Kitchen speaker/})).toBeDisabled();
     assert.equal(commands.length,0,"opening the picker cannot change playback");
-    const artifacts = path.join(root,"artifacts/spotify-devices");
+    const artifacts = process.env.BREADBOARD_SPOTIFY_SCREENSHOT_DIR || path.join(root,"artifacts/spotify-devices");
     fs.mkdirSync(artifacts,{recursive:true});
     await page.screenshot({path:path.join(artifacts,"desktop.png")});
 
@@ -230,6 +250,46 @@ test("the dock and expanded player switch Spotify devices and keep controls on t
     await player.getByRole("button",{name:"Play Ocean Drive by Duke Dumont",exact:true}).click();
     await expect(dockLabel).toHaveText("Playing on My iPhone");
     assert.equal(commands.at(-1).deviceId,"phone-device","an idle device selection applies to the first song");
+    const commandStart=commands.length;
+    const addSecond=player.getByRole("button",{name:"Add Second song to Liked Songs",exact:true});
+    await expect(addSecond).toHaveAttribute("aria-pressed","false");
+    failLike=true;
+    await addSecond.click();
+    await expect(player.getByRole("alert")).toContainText("Could not update Liked Songs.");
+    await expect(addSecond).toHaveAttribute("aria-pressed","false");
+    failLike=false;
+    await addSecond.click();
+    await expect(player.getByRole("button",{name:"Remove Second song from Liked Songs",exact:true})).toHaveAttribute("aria-pressed","true");
+    await expect(player.getByRole("button",{name:"Remove from Liked Songs",exact:true})).toHaveAttribute("aria-pressed","true");
+    await expect(dockLabel).toHaveText("Playing on My iPhone");
+    await player.getByRole("tab",{name:"Playlists"}).click();
+    await expect(player.getByText("Another playlist",{exact:true})).toBeVisible();
+    const firstTile=player.locator(".browser-spotify-playlist-grid button").first();
+    await expect(firstTile).toContainText("Liked Songs");
+    await expect(firstTile).toContainText("Your library");
+    await firstTile.click();
+    await expect(player.getByRole("alert")).toContainText("Try again shortly.");
+    await expect(player.getByText("This playlist is empty.")).toHaveCount(0);
+    detailUnavailable=false;
+    await player.getByRole("button",{name:"Try again",exact:true}).click();
+    await expect(player.locator(".browser-spotify-playlist-heading")).toContainText("2 songs");
+    await player.getByRole("button",{name:"Remove Second song from Liked Songs",exact:true}).click();
+    await expect(player.locator(".browser-spotify-playlist-heading")).toContainText("1 song · You");
+    await expect(player.getByRole("button",{name:"Play Second song by Duke Dumont"})).toHaveCount(0);
+    assert.deepEqual(commands.slice(commandStart).map(cmd=>[cmd.action,cmd.trackUri]),[
+      ["save-track",secondTrack.uri],["save-track",secondTrack.uri],["remove-saved-track",secondTrack.uri]
+    ]);
+    await player.getByRole("button",{name:"Play Ocean Drive by Duke Dumont",exact:true}).click();
+    await expect.poll(()=>commands.at(-1)?.action).toBe("play-track");
+    assert.deepEqual(commands.at(-1).queueUris,[track.uri]);
+    assert.equal(commands.at(-1).deviceId,"phone-device");
+    await player.getByRole("button",{name:"Back to playlists"}).click();
+    await player.getByRole("button",{name:/Another playlist/}).click();
+    await player.getByRole("button",{name:"Add Second song to Liked Songs",exact:true}).click();
+    await expect(player.getByRole("button",{name:"Remove Second song from Liked Songs",exact:true})).toHaveAttribute("aria-pressed","true");
+    await expect(player.getByRole("button",{name:"Remove Second song from Another playlist",exact:true})).toBeEnabled();
+    await expect(player.getByRole("button",{name:"Play Second song by Duke Dumont",exact:true})).toBeEnabled();
+    assert.deepEqual(commands.at(-1),{action:"save-track",trackUri:secondTrack.uri});
     assert.deepEqual(errors,[]);
   } finally { songAccepted.resolve(); await browser.close(); }
 });

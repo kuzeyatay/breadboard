@@ -14,7 +14,9 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import { once } from "node:events";
 import net from "node:net";
+import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import path from "node:path";
 import { chatmockApiKeyValue } from "../agent-browser/provider.ts";
 import { health } from "./client.ts";
@@ -37,8 +39,10 @@ interface ServiceState extends ClassroomService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardClassroomService?: ServiceState | null;
-  __breadboardClassroomStarting?: Promise<ClassroomService> | null;
+  __breadboardClassroomLifecycle?: ServiceLifecycle<ClassroomService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardClassroomLifecycle ??= new ServiceLifecycle<ClassroomService>();
 
 const READY_TIMEOUT_MS = 120_000;
 const READY_POLL_MS = 750;
@@ -101,14 +105,6 @@ function sameShape(state: ServiceState, options: StartOptions): boolean {
   );
 }
 
-function stopChild(child: ChildProcess): void {
-  try {
-    child.kill();
-  } catch {
-    // Already gone.
-  }
-}
-
 export function currentService(): ClassroomService | null {
   const state = runtimeGlobal.__breadboardClassroomService;
   if (!state) return null;
@@ -120,11 +116,10 @@ export function currentService(): ClassroomService | null {
   };
 }
 
-export function stopService(): void {
+export function stopService(): Promise<void> {
   const state = runtimeGlobal.__breadboardClassroomService;
-  if (!state) return;
-  stopChild(state.child);
   runtimeGlobal.__breadboardClassroomService = null;
+  return lifecycle.stop(() => lifecycle.retire([state?.child]));
 }
 
 /**
@@ -193,32 +188,7 @@ export function serviceEnvironment(
   };
 }
 
-async function waitForReady(
-  baseUrl: string,
-  child: ChildProcess,
-  log: () => string,
-): Promise<void> {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  for (;;) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `The OpenMAIC server exited before it was ready. ${log().slice(-400)}`.trim(),
-      );
-    }
-    try {
-      await health(baseUrl);
-      return;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) {
-      throw new Error("The OpenMAIC server did not become ready in time.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-  }
-}
-
-async function start(options: StartOptions): Promise<ClassroomService> {
+async function start(options: StartOptions, startup: ServiceStartup): Promise<ClassroomService> {
   const root = classroomRuntimeRoot();
   const entry = nextEntry();
   if (!entry) {
@@ -227,8 +197,10 @@ async function start(options: StartOptions): Promise<ClassroomService> {
   // OpenMAIC writes under its cwd; `data` there is a junction to the stable
   // data directory, made by setup and re-made here in case it is missing.
   const { ensureClassroomDataLink } = await import("./setup.ts");
+  startup.signal.throwIfAborted();
   ensureClassroomDataLink();
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const child = spawn(
     runtimeProcessPath(process.execPath),
     [runtimeProcessPath(entry), "start", "--hostname", "127.0.0.1", "--port", String(port)],
@@ -240,6 +212,7 @@ async function start(options: StartOptions): Promise<ClassroomService> {
     },
   );
 
+  startup.own(child);
   let log = "";
   const collect = (chunk: string) => {
     log = `${log}${chunk}`.slice(-4_000);
@@ -248,6 +221,7 @@ async function start(options: StartOptions): Promise<ClassroomService> {
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", collect);
   child.stderr?.on("data", collect);
+  child.on("error", error => collect(error.message));
   child.on("exit", () => {
     if (runtimeGlobal.__breadboardClassroomService?.child === child) {
       runtimeGlobal.__breadboardClassroomService = null;
@@ -255,44 +229,38 @@ async function start(options: StartOptions): Promise<ClassroomService> {
   });
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  try {
-    await waitForReady(baseUrl, child, () => log);
-    const state: ServiceState = {
-      baseUrl,
-      root,
-      model: options.model,
-      startedAt: Date.now(),
-      child,
-      upstreamUrl: options.upstreamUrl.replace(/\/$/, ""),
-    };
-    runtimeGlobal.__breadboardClassroomService = state;
-    rememberOptions(options);
-    return currentService() as ClassroomService;
-  } catch (error) {
-    stopChild(child);
-    throw error;
-  }
+  await once(child, "spawn");
+  await waitForServiceReady(child, startup.signal, READY_TIMEOUT_MS, READY_POLL_MS,
+    "The OpenMAIC server", () => log, async signal => (await health(baseUrl, signal)).version.length > 0);
+  startup.signal.throwIfAborted();
+  const state: ServiceState = {
+    baseUrl,
+    root,
+    model: options.model,
+    startedAt: Date.now(),
+    child,
+    upstreamUrl: options.upstreamUrl.replace(/\/$/, ""),
+  };
+  runtimeGlobal.__breadboardClassroomService = state;
+  rememberOptions(options);
+  return currentService() as ClassroomService;
 }
 
 /**
  * The running server, started if there is none and restarted when the model
  * layer it booted against has moved.
  */
-export function ensureService(options: StartOptions): Promise<ClassroomService> {
-  const existing = runtimeGlobal.__breadboardClassroomService;
-  if (existing && sameShape(existing, options)) {
-    const service = currentService();
-    if (service) return Promise.resolve(service);
-  }
-  if (runtimeGlobal.__breadboardClassroomStarting) {
-    return runtimeGlobal.__breadboardClassroomStarting;
-  }
-  if (existing) stopService();
-  const request = start(options).finally(() => {
-    runtimeGlobal.__breadboardClassroomStarting = null;
+export async function ensureService(options: StartOptions): Promise<ClassroomService> {
+  return lifecycle.ensure(JSON.stringify([options.upstreamUrl, options.model]), async startup => {
+    const existing = runtimeGlobal.__breadboardClassroomService;
+    if (existing && sameShape(existing, options)) return currentService() as ClassroomService;
+    if (existing) {
+      runtimeGlobal.__breadboardClassroomService = null;
+      await lifecycle.retire([existing.child]);
+      startup.signal.throwIfAborted();
+    }
+    return start(options, startup);
   });
-  runtimeGlobal.__breadboardClassroomStarting = request;
-  return request;
 }
 
 /**

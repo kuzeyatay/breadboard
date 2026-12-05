@@ -123,6 +123,10 @@ const TOOL_OWNERS: Record<string, ToolOwner> = {
     id: "send-to-my-phone",
     label: "Send to my phone",
   },
+  coding_sessions_list: { kind: "skill", id: "codex", label: "Coding sessions" },
+  coding_session_send: { kind: "skill", id: "codex", label: "Coding sessions" },
+  coding_session_read: { kind: "skill", id: "codex", label: "Coding sessions" },
+  coding_session_start: { kind: "skill", id: "codex", label: "Coding sessions" },
   manim_create: { kind: "skill", id: "math-animation", label: "Math Animation" },
   to_markdown: { kind: "skill", id: "document-to-markdown", label: "Convert to Markdown" },
   video_render: { kind: "skill", id: "film", label: "Film" },
@@ -158,7 +162,7 @@ const TOOL_OWNERS: Record<string, ToolOwner> = {
     id: "remove-ai-marks",
     label: "Remove AI marks",
   },
-  humanize_text: { kind: "skill", id: "humanize", label: "Humanize" },
+  humanize_check: { kind: "skill", id: "humanize", label: "Humanize" },
   humanize_status: { kind: "skill", id: "humanize", label: "Humanize" },
   gadget_bindings: {
     kind: "skill",
@@ -242,6 +246,8 @@ export const AUTOMATIC_SELECTION_REASONS: Record<string, string> = {
   "interactive-visualizer-in-chat":
     "The request asked for something to be shown rather than described.",
   "send-to-my-phone": "The message asked for this to be sent to your phone.",
+  codex: "The message asked for something to be passed to Codex.",
+  "claude-code": "The message asked for something to be passed to Claude Code.",
   "image-to-3d": "The message asked for a 3D model of an attached picture.",
   "audio-analysis": "The message was about an attached track.",
   "ascii-art-diagrams":

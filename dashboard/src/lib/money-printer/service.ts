@@ -23,7 +23,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import net from "node:net";
+import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { credentialFingerprint } from "./credentials.ts";
 import { ownedSettings, writeMoneyPrinterConfig } from "./config-file.ts";
@@ -56,14 +58,15 @@ interface ServiceState extends MoneyPrinterService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardMoneyPrinterService?: ServiceState | null;
-  __breadboardMoneyPrinterStarting?: Promise<MoneyPrinterService> | null;
+  __breadboardMoneyPrinterLifecycle?: ServiceLifecycle<MoneyPrinterService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardMoneyPrinterLifecycle ??= new ServiceLifecycle<MoneyPrinterService>();
 
 // Cold-importing this dependency tree really is this slow the first time.
 const READY_TIMEOUT_MS = 240_000;
 const READY_POLL_MS = 500;
 const HEALTH_TIMEOUT_MS = 8_000;
-const STOP_GRACE_MS = 5_000;
 
 export interface StartOptions {
   /** ChatMock's OpenAI-compatible base URL, e.g. `http://127.0.0.1:8765/v1`. */
@@ -110,15 +113,9 @@ function freePort(): Promise<number> {
  * changed model, a newly added footage key or a moved ffmpeg restarts the
  * service instead of being silently ignored.
  */
-function fingerprintOf(options: StartOptions, root: string): string {
-  const settings = ownedSettings({ root, ...options });
-  return [
-    root,
-    credentialFingerprint(),
-    ...Object.entries(settings)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, value]) => `${key}=${value}`),
-  ].join("|");
+function fingerprintOf(root: string, settings: Record<string, string>): string {
+  const values = Object.entries(settings).sort(([left], [right]) => left.localeCompare(right));
+  return createHash("sha256").update(JSON.stringify([root, credentialFingerprint(), values])).digest("hex");
 }
 
 /**
@@ -126,10 +123,10 @@ function fingerprintOf(options: StartOptions, root: string): string {
  * the project's `/ping` router is never included in the app — and this is the
  * cheapest route that proves both the HTTP stack and the state store are up.
  */
-async function reachable(url: string): Promise<boolean> {
+async function reachable(url: string, signal: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch(new URL("/api/v1/tasks?page=1&page_size=1", url), {
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
     });
     void response.body?.cancel().catch(() => undefined);
     return response.ok;
@@ -138,60 +135,11 @@ async function reachable(url: string): Promise<boolean> {
   }
 }
 
-/**
- * Poll until the server answers. Polling rather than watching stdout for
- * uvicorn's banner: the banner is printed when the socket opens, which is before
- * the app's own startup hook has finished.
- */
-async function waitForReady(
-  child: ChildProcess,
-  url: string,
-  readLog: () => string,
-): Promise<void> {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `The MoneyPrinter service exited before it was ready (code ${
-          child.exitCode ?? child.signalCode
-        }). ${lastLines(readLog())}`.trim(),
-      );
-    }
-    if (await reachable(url)) return;
-    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-  }
-  throw new Error(
-    `The MoneyPrinter service did not become ready within ${Math.round(
-      READY_TIMEOUT_MS / 1000,
-    )}s. ${lastLines(readLog())}`.trim(),
-  );
-}
-
 function lastLines(text: string, lines = 6): string {
   return text.split(/\r?\n/).filter(Boolean).slice(-lines).join("\n");
 }
 
-function kill(child: ChildProcess | null | undefined): void {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    child.kill();
-  } catch {
-    // Already gone.
-  }
-  // uvicorn handles SIGTERM, but a worker wedged inside an ffmpeg call would
-  // otherwise hold the port.
-  const timer = setTimeout(() => {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }, STOP_GRACE_MS);
-  timer.unref?.();
-  child.once("exit", () => clearTimeout(timer));
-}
-
-async function start(options: StartOptions): Promise<MoneyPrinterService> {
+async function start(options: StartOptions, startup: ServiceStartup): Promise<MoneyPrinterService> {
   const runtime = resolveMoneyPrinterRoot();
   if (!runtime) {
     throw new Error("The MoneyPrinterTurbo clone was not found next to the dashboard.");
@@ -206,12 +154,13 @@ async function start(options: StartOptions): Promise<MoneyPrinterService> {
 
   // The configuration has to be on disk before the process imports it, and the
   // fingerprint below is taken from the same settings this writes.
-  writeMoneyPrinterConfig({ root: runtime.root, ...options });
+  const fingerprint = fingerprintOf(runtime.root, writeMoneyPrinterConfig({ root: runtime.root, ...options }));
   // The clone creates this itself on first use, but a task directory that does
   // not exist yet makes the app's own static mount fail at import.
   fs.mkdirSync(tasksDirectory(runtime.root), { recursive: true });
 
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const url = `http://127.0.0.1:${port}`;
   const child = spawn(runtimeProcessPath(python), serveArgv(port), {
     cwd: runtimeProcessPath(runtime.root),
@@ -225,6 +174,7 @@ async function start(options: StartOptions): Promise<MoneyPrinterService> {
     }),
   });
 
+  startup.own(child);
   let log = "";
   const append = (chunk: Buffer | string) => {
     log = `${log}${chunk}`.slice(-8_000);
@@ -233,20 +183,17 @@ async function start(options: StartOptions): Promise<MoneyPrinterService> {
   child.stderr?.on("data", append);
   child.on("error", error => append(error.message));
 
-  try {
-    await once(child, "spawn");
-    await waitForReady(child, url, () => log);
-  } catch (error) {
-    kill(child);
-    throw error;
-  }
+  await once(child, "spawn");
+  await waitForServiceReady(child, startup.signal, READY_TIMEOUT_MS, READY_POLL_MS,
+    "The MoneyPrinter service", () => log, signal => reachable(url, signal));
+  startup.signal.throwIfAborted();
 
   const state: ServiceState = {
     child,
     url,
     root: runtime.root,
     model: options.model,
-    fingerprint: fingerprintOf(options, runtime.root),
+    fingerprint,
     startedAt: Date.now(),
     get log() {
       return log;
@@ -274,25 +221,22 @@ async function start(options: StartOptions): Promise<MoneyPrinterService> {
  */
 export async function ensureService(options: StartOptions): Promise<MoneyPrinterService> {
   const runtime = resolveMoneyPrinterRoot();
-  const wanted = runtime ? fingerprintOf(options, runtime.root) : "";
-  const existing = runtimeGlobal.__breadboardMoneyPrinterService;
-  if (existing) {
-    if (
-      existing.fingerprint === wanted &&
-      existing.child.exitCode === null &&
-      (await reachable(existing.url))
-    ) {
-      return existing;
+  const wanted = runtime ? fingerprintOf(runtime.root, ownedSettings({ root: runtime.root, ...options })) : "";
+  return lifecycle.ensure(wanted, async startup => {
+    const existing = runtimeGlobal.__breadboardMoneyPrinterService;
+    if (existing) {
+      const usable = existing.fingerprint === wanted && existing.child.exitCode === null &&
+        existing.child.signalCode === null && await reachable(existing.url, startup.signal);
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardMoneyPrinterService === existing) return existing;
+      runtimeGlobal.__breadboardMoneyPrinterService = null;
+      setCurrentServiceUrl(null);
+      invalidateHealth();
+      await lifecycle.retire([existing.child]);
+      startup.signal.throwIfAborted();
     }
-    kill(existing.child);
-    runtimeGlobal.__breadboardMoneyPrinterService = null;
-    setCurrentServiceUrl(null);
-  }
-
-  runtimeGlobal.__breadboardMoneyPrinterStarting ??= start(options).finally(() => {
-    runtimeGlobal.__breadboardMoneyPrinterStarting = null;
+    return start(options, startup);
   });
-  return runtimeGlobal.__breadboardMoneyPrinterStarting;
 }
 
 /** The service if it is already running, without starting one. */
@@ -309,14 +253,7 @@ export async function stopService(): Promise<void> {
   runtimeGlobal.__breadboardMoneyPrinterService = null;
   setCurrentServiceUrl(null);
   invalidateHealth();
-  if (!state || state.child.exitCode !== null) return;
-  const exited = new Promise<void>((resolve) => {
-    state.child.once("exit", () => resolve());
-    const timer = setTimeout(resolve, STOP_GRACE_MS + 1_000);
-    timer.unref?.();
-  });
-  kill(state.child);
-  await exited;
+  await lifecycle.stop(() => lifecycle.retire([state?.child]));
 }
 
 /** The tail of the running process's output, for a failure report. */

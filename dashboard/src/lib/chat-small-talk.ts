@@ -62,7 +62,7 @@ export function resolveSmallTalkReply(value: string): SmallTalkReply | null {
 }
 
 /** Return the same minimal SSE contract consumed by both Garden chat clients. */
-export function smallTalkEventStream(reply: SmallTalkReply): Response {
+export function smallTalkEventStream(reply: Pick<SmallTalkReply, "text">): Response {
   const events = [
     { type: "runtime", backend: "breadboard-fast-path", fallback: false },
     { type: "sources", sources: [] },

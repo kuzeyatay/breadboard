@@ -1,0 +1,90 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333889",
+   "expect": [
+    "none"
+   ],
+   "note": "one-word follow-up; the real view was a slider over a made-up score",
+   "question": "how",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  },
+  {
+   "id": "real-29333891",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a number means",
+   "question": "so what does that number tell us",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  },
+  {
+   "id": "real-29333897",
+   "expect": [
+    "none"
+   ],
+   "note": "asks whether another formula would help",
+   "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 27
+  },
+  {
+   "id": "real-29333912",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "a formula derivation; a picture is defensible but not needed",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333921",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what to do with a value",
+   "question": "okay so? what do i do with that value? what does that value tell me?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333927",
+   "expect": [
+    "none"
+   ],
+   "note": "a proof; math-heavy text reads best as text",
+   "question": "explain and derive the perceptron convergence theorem, with proof",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  }
+ ]
+}

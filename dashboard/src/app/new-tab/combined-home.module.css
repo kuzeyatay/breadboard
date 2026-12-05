@@ -122,9 +122,8 @@
    lighting frame can pass underneath without running a blur per widget. */
 .surface:has(> .backdrop [data-spotify-background][data-active="true"]) {
   --home-widget-backdrop: none;
-}
-.surface:has(> .backdrop [data-spotify-background][data-active="true"]) :is(:global(.browser-sketch-outline), :global(.bb-terminal-suggestion-beam)) path:last-child {
-  filter: none;
+  /* Read by the sketch outlines and suggestion beams in globals.css. */
+  --bb-sketch-glow: none;
 }
 .surface:has(> .backdrop [data-spotify-background][data-active="true"]) .accessories :global(.browser-daily-quote) {
   -webkit-backdrop-filter: none;
@@ -154,6 +153,16 @@
 }
 .surface :global([data-terminal-presentation="dock"] [data-terminal-chat]) {
   background: var(--home-widget-tint);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
+}
+
+/* Dragged shorter than the transcript can lay out, the body is hidden until
+   release (globals.css). With the dock's own floor transparent here, that left
+   the bar floating over the bare page for the length of the drag. The dock
+   stands in with the same material the chat is about to bring back. */
+.surface :global([data-terminal-presentation="dock"][data-terminal-drag-small="true"]) {
+  background: var(--home-widget-tint) !important;
   -webkit-backdrop-filter: blur(18px) saturate(125%);
   backdrop-filter: blur(18px) saturate(125%);
 }

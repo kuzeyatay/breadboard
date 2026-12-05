@@ -1,0 +1,410 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "mortgage",
+   "expect": [
+    "view"
+   ],
+   "note": "numbers the reader will want to set to their own",
+   "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Adjust the interest rate, loan amount, and term to compare monthly payments and total interest."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Mortgage payment explorer\", \"lg\"), controls, results, note])\n$amount = 320000\n$rate = 3.9\n$years = 30\ncontrols = Col([Grid([Input($amount, \"Loan amount (€)\", \"number\"), Input($years, \"Term (years)\", \"number\")], 2, 140, 3), Slider($rate, 0, 10, 0.1, \"Annual interest rate\", \"%\")], 3)\nprincipal = @Max([1, @Default($amount, 320000)])\nmonths = @Max([1, @Round(@Default($years, 30) * 12)])\ncomparison = [{label: \"0.5 points lower\", rate: @Max([0, $rate - 0.5])}, {label: \"Selected rate\", rate: $rate}, {label: \"0.5 points higher\", rate: $rate + 0.5}]\npayments = @Each(comparison, \"c\", {label: c.label, rate: c.rate, monthly: c.rate == 0 ? principal / months : @Payment(principal, c.rate / 12, months)})\nselected = payments[1].monthly\nresults = Table([\"Scenario\", \"Rate\", \"Monthly payment\", \"Total interest\", \"Monthly difference\"], @Each(payments, \"p\", [p.label, @Format(p.rate, \"percent\", 1), @Format(p.monthly, \"currency\", 0, \"EUR\"), @Format(p.monthly * months - principal, \"currency\", 0, \"EUR\"), @Format(p.monthly - selected, \"currency\", 0, \"EUR\")]))\nnote = Caption(\"All three scenarios use the same loan amount and term. Rates stay fixed, and payments exclude fees and insurance. The lower comparison stops at 0%.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can change the loan amount, term, or rate and see how a half-point rate change affects monthly payments and total interest."
+   }
+  },
+  {
+   "id": "recipe",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "scaling a recipe is recomputing; plain text is acceptable",
+   "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Enter your guest count to recalculate all four ingredient amounts."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 17,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Scale your pancake recipe\", \"lg\"), guestInput, ingredients, eggNote])\n$guests = 4\nguestInput = Input($guests, \"Number of guests\", \"number\", \"Enter a whole number\")\nguests = @Max([1, @Round(@Default($guests, 4))])\nscale = guests / 4\ningredients = Table([\"Ingredient\", \"Amount for \" + @Plural(guests, \"guest\")], [[\"Flour\", @Format(250 * scale, \"number\", 1) + \" g\"], [\"Milk\", @Format(500 * scale, \"number\", 0) + \" ml\"], [\"Eggs\", @Ceil(2 * scale)], [\"Butter\", @Format(30 * scale, \"number\", 1) + \" g\"]])\neggNote = guests % 2 == 1 ? Caption(\"The recipe scales to \" + @Format(2 * scale, \"number\", 1) + \" eggs. The table rounds up to the next whole egg.\") : null"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can enter any positive whole number of guests and get scaled ingredient amounts, with the egg count rounded up for odd group sizes."
+   }
+  },
+  {
+   "id": "quiz",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be quizzed",
+   "question": "Quiz me on the capitals of the Nordic countries.",
+   "decision": {
+    "kind": "view",
+    "value": "practice",
+    "does": "Enter each Nordic capital from memory and get immediate feedback."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Nordic capitals: from memory\", \"lg\"), Text(\"Type each capital. Case doesn't matter, and Reykjavik is accepted without the accent.\"), exercise, progress, reset])\n$denmark = \"\"\n$finland = \"\"\n$iceland = \"\"\n$norway = \"\"\n$sweden = \"\"\nanswers = [{country: \"Denmark\", typed: $denmark, capital: \"copenhagen\"}, {country: \"Finland\", typed: $finland, capital: \"helsinki\"}, {country: \"Iceland\", typed: $iceland, capital: \"reykjavik\"}, {country: \"Norway\", typed: $norway, capital: \"oslo\"}, {country: \"Sweden\", typed: $sweden, capital: \"stockholm\"}]\nchecked = @Each(answers, \"a\", {status: @Trim(a.typed) == \"\" ? \"blank\" : (@Lower(@Trim(a.typed)) == a.capital || (a.country == \"Iceland\" && @Lower(@Trim(a.typed)) == \"reykjavík\")) ? \"correct\" : \"retry\"})\nfields = [Input($denmark, \"Denmark\", \"text\", \"Type the capital\"), Input($finland, \"Finland\", \"text\", \"Type the capital\"), Input($iceland, \"Iceland\", \"text\", \"Type the capital\"), Input($norway, \"Norway\", \"text\", \"Type the capital\"), Input($sweden, \"Sweden\", \"text\", \"Type the capital\")]\nexercise = Col(@Each(@Range(0, @Count(fields)), \"i\", Col([fields[i], Caption(checked[i].status == \"correct\" ? \"Correct\" : checked[i].status == \"retry\" ? \"Not a match yet\" : \"\", checked[i].status == \"correct\" ? \"success\" : \"muted\")], 1)), 3)\nscore = @Count(@Filter(checked, \"status\", \"==\", \"correct\"))\nprogress = Badge(score + \" of \" + @Count(answers) + \" correct\", score == @Count(answers) ? \"success\" : \"info\")\nreset = Button(\"Start over\", @Reset($denmark, $finland, $iceland, $norway, $sweden), \"outline\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can type all five capitals from memory and get immediate feedback on each answer."
+   }
+  },
+  {
+   "id": "chart",
+   "expect": [
+    "view"
+   ],
+   "note": "asks for a chart of data the answer holds",
+   "question": "How has the world population grown since 1950? Show me a chart.",
+   "decision": {
+    "kind": "view",
+    "value": "data",
+    "does": "Trace world population since 1950 and inspect estimates for individual years."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"World population, 1950 to 2020\", \"lg\"), chart, yearPicker, readout])\n$year = 2020\nchart = Chart(\"line\", data, \"year\", [\"Population (billions)\"], null, false, 250)\nyearPicker = Slider($year, @First(data).year, @Last(data).year, 1, \"Inspect a year\")\ni = @Min([@Floor(($year - @First(data).year) / 10), @Count(data) - 2])\nleft = data[i]\nright = data[i + 1]\nestimate = @Lerp(left[\"Population (billions)\"], right[\"Population (billions)\"], ($year - left.year) / (right.year - left.year))\nreadout = Col([Text($year + \": about \" + @Format(estimate, \"number\", 1) + \" billion people\", \"lg\", null, \"semibold\"), Caption($year % 10 == 0 ? \"Rounded estimate from the answer.\" : \"Linear estimate between the rounded \" + left.year + \" and \" + right.year + \" values, not a separately reported annual estimate.\")], 1)\ndata = [{year: 1950, \"Population (billions)\": 2.5}, {year: 1960, \"Population (billions)\": 3.0}, {year: 1970, \"Population (billions)\": 3.7}, {year: 1980, \"Population (billions)\": 4.4}, {year: 1990, \"Population (billions)\": 5.3}, {year: 2000, \"Population (billions)\": 6.1}, {year: 2010, \"Population (billions)\": 7.0}, {year: 2020, \"Population (billions)\": 7.8}]"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The requested line chart shows how world population rose from 1950 to 2020, and the slider gives clearly labeled estimates for years between the decade marks."
+   }
+  },
+  {
+   "id": "budapest",
+   "expect": [
+    "photos"
+   ],
+   "note": "named places with a well-known look",
+   "question": "What should I see in Budapest in one day?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Fisherman's Bastion",
+     "Széchenyi Chain Bridge",
+     "Hungarian Parliament Building",
+     "Széchenyi Thermal Bath",
+     "Gellért Hill",
+     "Castle Hill"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "Fisherman's Bastion",
+    "Széchenyi Chain Bridge",
+    "Hungarian Parliament Building",
+    "Széchenyi Thermal Bath",
+    "Gellért Hill",
+    "Castle Hill"
+   ],
+   "candidates": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Castle Hill",
+     "from": "web",
+     "name": "Castle Hill",
+     "url": "https://chrisgin.com/wp-content/uploads/2019/05/CastleHill_00814-1.jpg",
+     "source": "chrisgin.com",
+     "href": "https://chrisgin.com/product/castlehill_00814/",
+     "detail": "Castle Hill Dawn - NZ Landscape Prints for Sale"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "animal",
+   "expect": [
+    "photos"
+   ],
+   "note": "asks what an animal looks like",
+   "question": "What does a capybara look like and how big does it get?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "capybara"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "capybara"
+   ],
+   "candidates": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "food",
+   "expect": [
+    "photos"
+   ],
+   "note": "named dishes",
+   "question": "What are the must-try dishes in Lisbon?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Pastel de nata",
+     "Bacalhau à Brás",
+     "Bifana",
+     "caldo verde"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 4,
+   "names": [
+    "Pastel de nata",
+    "Bacalhau à Brás",
+    "Bifana",
+    "caldo verde"
+   ],
+   "candidates": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "tracker",
+   "expect": [
+    "gadget"
+   ],
+   "note": "a tool to keep",
+   "question": "Make me a habit tracker for drinking water, reading and stretching.",
+   "decision": {
+    "kind": "gadget"
+   },
+   "kind": "gadget",
+   "decideSeconds": 4
+  },
+  {
+   "id": "mortgage-followup",
+   "expect": [
+    "none"
+   ],
+   "note": "a view was shown one turn ago and nothing new is asked to be seen",
+   "question": "And what would it cost me per month if the rate went up to 5 percent instead?",
+   "decision": {
+    "kind": "none",
+    "reason": "recent_view"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  }
+ ]
+}

@@ -48,8 +48,8 @@ export interface WindowManagerOptions {
   recoveryHeartbeatMs?: number;
   /** Where window recovery reports what it is doing. Silent when omitted. */
   log?: (line: string) => void;
-  /** Lets the shell retire non-main safety windows before the app closes. */
-  onMainWindowCloseRequested?: () => void;
+  /** Return true when the lifecycle owner will close the window after cleanup. */
+  onMainWindowCloseRequested?: () => boolean | void;
   /** Asked before the main window closes; false keeps it open. */
   confirmMainWindowClose?: (window: BrowserWindow) => boolean;
   /** Lets F12 open the inspector in any tab. Development builds only. */
@@ -212,7 +212,7 @@ export class WindowManager {
   private dashboardPreload: DashboardPreload | null = null;
   /** The floating recording controller, while a demonstration is being taught. */
   private teachControllerWindow: BrowserWindow | null = null;
-  private recoverySceneShownAt = 0;
+  private recoverySceneShownAt = -Infinity;
   private currentTheme: BreadboardWindowTheme;
   private readonly localPageRecovery = new WeakMap<
     BrowserWindow,
@@ -715,7 +715,7 @@ export class WindowManager {
    *  renderer this restores can itself be the one that just died. */
   private showRecoveryScene(window: BrowserWindow): void {
     if (window.isDestroyed()) return;
-    const now = Date.now();
+    const now = performance.now();
     if (now - this.recoverySceneShownAt < RECOVERY_SCENE_RESHOW_MS) return;
     this.recoverySceneShownAt = now;
     void this.page(window)
@@ -892,7 +892,7 @@ export class WindowManager {
     // Replacing a crashed renderer with a file page gives immediate, reliable
     // feedback while the network-backed dashboard is unavailable.
     this.log(`dashboard page lost; showing the reconnect scene and retrying ${state.url}`);
-    this.recoverySceneShownAt = 0;
+    this.recoverySceneShownAt = -Infinity;
     this.showRecoveryScene(failedWindow);
     this.startRecoveryHeartbeat(state);
     retry();
@@ -969,7 +969,7 @@ export class WindowManager {
   }
 
   private installMainWindowLifetime(window: BrowserWindow): void {
-    window.on("close", (event) => {
+    window.prependListener("close", (event) => {
       // Retired startup/recovery windows are destroyed after their replacement
       // has become current. Their close events must not turn that handoff into
       // an application quit request.
@@ -981,7 +981,7 @@ export class WindowManager {
         }
         this.log(`main window ${window.id} received a close request`);
         this.mainWindowCloseRequested = true;
-        this.options.onMainWindowCloseRequested?.();
+        if (this.options.onMainWindowCloseRequested?.()) event.preventDefault();
       }
     });
     window.on("closed", () => {
@@ -1159,7 +1159,7 @@ export class WindowManager {
     }
     if (presentation.aborted || window.isDestroyed() || contents.isDestroyed()) return;
     if (!window.isVisible()) window.show();
-    this.startupShownAt = Date.now();
+    this.startupShownAt = performance.now();
   }
 
   /** The startup renderer reporting that its welcome dissolve has finished. */
@@ -1248,11 +1248,11 @@ export class WindowManager {
   }
 
   private async waitForWindowFrame(window: BrowserWindow): Promise<void> {
-    const deadline = Date.now() + REVEAL_FRAME_MAX_WAIT_MS;
-    while (!window.isDestroyed() && Date.now() < deadline) {
+    const deadline = performance.now() + REVEAL_FRAME_MAX_WAIT_MS;
+    while (!window.isDestroyed() && performance.now() < deadline) {
       const contentBounds = this.tabs.baseViewport(window);
       const size = [contentBounds.width, contentBounds.height];
-      const painted = await waitForViewportFrame(this.page(window), size, deadline - Date.now());
+      const painted = await waitForViewportFrame(this.page(window), size, deadline - performance.now());
       if (window.isDestroyed() || painted === undefined) return;
       const currentBounds = this.tabs.baseViewport(window);
       const current = [currentBounds.width, currentBounds.height];
@@ -1390,7 +1390,7 @@ export class WindowManager {
       if (presentation.aborted) return;
       const remaining = remainingStartupVisibleMs(
         this.startupShownAt,
-        Date.now(),
+        performance.now(),
         this.options.minimumStartupVisibleMs,
       );
       if (remaining > 0) {

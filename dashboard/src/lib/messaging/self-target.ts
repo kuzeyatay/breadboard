@@ -82,7 +82,8 @@ export function resolveWhatsAppSelfTarget(input: {
   const observed = newestFirst(input.chats).find(
     (chat) =>
       chat.is_group !== 1 &&
-      Boolean(chat.chat_id) &&
+      /@(?:s\.whatsapp\.net|lid)$/i.test(chat.chat_id) &&
+      input.normalize(chat.chat_id) === linked &&
       input.normalize(chat.contact_number) === linked,
   );
   if (observed) {

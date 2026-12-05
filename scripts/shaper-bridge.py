@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from collections import deque
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,12 +14,8 @@ import signal
 import subprocess
 import sys
 
-import cv2
-import numpy as np
-from PIL import Image
-
-
-active_process: subprocess.Popen[str] | None = None
+active_process: subprocess.Popen[bytes] | None = None
+MAX_STAGE_LOG_BYTES = 8192
 
 
 def emit(event: str, **payload: object) -> None:
@@ -30,28 +29,62 @@ def stop(_signum: int, _frame: object) -> None:
     raise SystemExit(130)
 
 
-signal.signal(signal.SIGTERM, stop)
-signal.signal(signal.SIGINT, stop)
+def probe_environment() -> dict:
+    # Inspect the single-view pipeline without loading model weights.
+    modules = (
+        "omegaconf", "trimesh", "cv2", "PIL", "numpy", "depth_anything_3",
+        "fpsample", "torchsparse", "transformers", "diffusers", "sklearn", "tqdm",
+        "torchvision", "torch_cluster", "huggingface_hub", "einops", "skimage", "torchdiffeq",
+    )
+    missing = [name for name in modules if importlib.util.find_spec(name) is None]
+    cuda = False
+    try:
+        torch = importlib.import_module("torch")
+    except Exception:
+        missing.append("torch")
+    else:
+        try:
+            cuda = bool(torch.cuda.is_available())
+        except Exception:
+            pass
+    if cuda and not missing:
+        # A wheel can be present while its compiled extension fails to load
+        # with the installed PyTorch version. Check symbols used by ShapeR.
+        for module, symbol in (("torchsparse", "SparseTensor"), ("torch_cluster", "fps"), ("torchvision", "transforms")):
+            try:
+                getattr(importlib.import_module(module), symbol)
+            except Exception:
+                missing.append(module)
+    return {"missing": missing, "cuda": cuda}
 
 
 def automatic_masks(source: Path, photo: Path, foreground: Path, ground: Path) -> None:
-    image = Image.open(source).convert("RGB")
-    image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-    image.save(photo, "JPEG", quality=96)
-    bgr = cv2.imread(str(photo), cv2.IMREAD_COLOR)
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(source) as opened:
+        opened.draft("RGB", (1600, 1600))
+        with opened.convert("RGB") as image:
+            image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            image.save(photo, "JPEG", quality=96)
+    # OpenCV's filename decoder can reject valid Unicode paths on Windows.
+    bgr = cv2.imdecode(np.fromfile(photo, dtype=np.uint8), cv2.IMREAD_COLOR)
     if bgr is None:
         raise RuntimeError("The uploaded picture could not be decoded.")
     height, width = bgr.shape[:2]
-    mask = np.zeros((height, width), np.uint8)
-    bgd = np.zeros((1, 65), np.float64)
-    fgd = np.zeros((1, 65), np.float64)
+    fg = np.zeros((height, width), np.uint8)
     inset_x = max(2, int(width * 0.04))
     inset_y = max(2, int(height * 0.04))
-    rect = (inset_x, inset_y, max(1, width - 2 * inset_x), max(1, height - 2 * inset_y))
-    cv2.grabCut(bgr, mask, rect, bgd, fgd, 5, cv2.GC_INIT_WITH_RECT)
-    fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-    kernel = np.ones((7, 7), np.uint8)
-    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
+    if width > 2 * inset_x and height > 2 * inset_y:
+        mask = np.zeros_like(fg)
+        bgd = np.zeros((1, 65), np.float64)
+        fgd = np.zeros((1, 65), np.float64)
+        rect = (inset_x, inset_y, width - 2 * inset_x, height - 2 * inset_y)
+        cv2.grabCut(bgr, mask, rect, bgd, fgd, 5, cv2.GC_INIT_WITH_RECT)
+        fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+        kernel = np.ones((7, 7), np.uint8)
+        fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
     ratio = float(np.count_nonzero(fg)) / float(fg.size)
     if ratio < 0.03 or ratio > 0.92:
         fg.fill(0)
@@ -71,34 +104,43 @@ def automatic_masks(source: Path, photo: Path, foreground: Path, ground: Path) -
     if np.count_nonzero(floor) < 128:
         floor.fill(0)
         floor[int(height * 0.84) :, :] = 255
-    cv2.imwrite(str(foreground), fg)
-    cv2.imwrite(str(ground), floor)
+    Image.fromarray(fg).save(foreground)
+    Image.fromarray(floor).save(ground)
 
 
 def run_stage(command: list[str], cwd: Path, stage: str, env: dict[str, str]) -> None:
     global active_process
     emit("stage.started", stage=stage)
-    active_process = subprocess.Popen(
+    lines: deque[bytes] = deque(maxlen=12)
+    with subprocess.Popen(
         command,
         cwd=str(cwd),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    tail: list[str] = []
-    assert active_process.stdout is not None
-    for line in active_process.stdout:
-        clean = line.strip()
-        if clean:
-            tail.append(clean)
-            tail = tail[-30:]
-    code = active_process.wait()
-    active_process = None
+    ) as child:
+        active_process = child
+        try:
+            assert child.stdout is not None
+            pending = b""
+            while part := child.stdout.readline(MAX_STAGE_LOG_BYTES):
+                pending = (pending + part)[-MAX_STAGE_LOG_BYTES:]
+                if part.endswith(b"\n"):
+                    if clean := pending.strip():
+                        lines.append(clean)
+                    pending = b""
+            if clean := pending.strip():
+                lines.append(clean)
+            code = child.wait()
+        except BaseException:
+            if child.poll() is None:
+                child.kill()
+            raise
+        finally:
+            active_process = None
     if code != 0:
-        raise RuntimeError(f"{stage} failed.\n" + "\n".join(tail[-12:]))
+        tail = b"\n".join(lines)[-MAX_STAGE_LOG_BYTES:].decode("utf-8", errors="replace")
+        raise RuntimeError(f"{stage} failed.\n" + "\n".join(tail.splitlines()[-12:]))
     emit("stage.completed", stage=stage)
 
 
@@ -165,8 +207,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     try:
-        main()
+        if sys.argv[1:] == ["--probe"]:
+            print(json.dumps(probe_environment()), flush=True)
+        else:
+            main()
     except Exception as exc:
         emit("error", message=str(exc))
         raise SystemExit(1)

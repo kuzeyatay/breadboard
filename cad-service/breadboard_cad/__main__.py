@@ -35,8 +35,10 @@ def main(argv: list[str]) -> int:
         return 0
 
     import os
+    from .memory_limit import own_service_children
 
     secret = (arguments.secret or os.environ.get("BREADBOARD_CAD_SECRET", "")).strip()
+    own_service_children()
     serve(arguments.host, arguments.port, secret, arguments.workspace)
     return 0
 

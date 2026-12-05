@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { readSettingsJson } from "./settings-json.ts";
+import { atomicWriteFile } from "./atomic-file.ts";
 
 export const DATA_LOCATION_FILE = "breadboard-storage.json";
 export const DATA_MIGRATION_LOCK = "breadboard-data-migration.lock";
@@ -47,8 +49,8 @@ export function readDataLocation(userDataDir: string): DataLocation | null {
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 16_384) {
     throw new Error("Breadboard's storage preference is invalid.");
   }
-  const value = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<DataLocation>;
-  if (value.version !== 1 || typeof value.dataRoot !== "string"
+  const value = readSettingsJson(file, 16_384).value as Partial<DataLocation> | null;
+  if (value?.version !== 1 || typeof value.dataRoot !== "string"
     || typeof value.previousDataRoot !== "string" || typeof value.verifiedAt !== "string"
     || !Number.isFinite(Date.parse(value.verifiedAt))) {
     throw new Error("Breadboard's storage preference is invalid.");
@@ -76,7 +78,5 @@ export function writeDataLocation(userDataDir: string, location: DataLocation): 
     throw new Error("The data location cannot contain its Electron profile.");
   }
   const file = path.join(profile, DATA_LOCATION_FILE);
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify({...location, dataRoot, previousDataRoot}, null, 2) + "\n", {flag: "wx", mode: 0o600});
-  fs.renameSync(temporary, file);
+  atomicWriteFile(file, JSON.stringify({...location, dataRoot, previousDataRoot}, null, 2) + "\n");
 }

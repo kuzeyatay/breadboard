@@ -1,0 +1,222 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333831",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "says they do not understand; spatial topic",
+   "question": "dont understand this bit, and the covers theorem",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Switch the corner labels and move a line to see why only the two diagonal labelings resist separation."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 43,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, controls, plane])\n$l0 = \"+\"\n$l1 = \"+\"\n$l2 = \"-\"\n$l3 = \"-\"\n$w1 = 0\n$w2 = 1\n$b = 0\ntitle = Title(\"Try the labels and boundary\", \"md\")\ncontrols = Col([Text(\"Tap a corner's label to switch it. Adjust the boundary with the sliders.\", \"sm\"), Row([Button(\"Top left: \" + $l0, @Set($l0, $l0 == \"+\" ? \"-\" : \"+\"), \"outline\", null, \"sm\"), Button(\"Top right: \" + $l1, @Set($l1, $l1 == \"+\" ? \"-\" : \"+\"), \"outline\", null, \"sm\")], 2, null, null, true), Row([Button(\"Bottom left: \" + $l2, @Set($l2, $l2 == \"+\" ? \"-\" : \"+\"), \"outline\", null, \"sm\"), Button(\"Bottom right: \" + $l3, @Set($l3, $l3 == \"+\" ? \"-\" : \"+\"), \"outline\", null, \"sm\")], 2, null, null, true), Slider($w1, -2, 2, 0.1, \"Boundary tilt: x₁ coefficient\"), Slider($w2, -2, 2, 0.1, \"Boundary tilt: x₂ coefficient\"), Slider($b, -2, 2, 0.1, \"Boundary shift\")], 2)\nplane = Plot([PlotLine($w1, $w2, $b, \"boundary\", \"chart1\"), PlotPoint(-1, 1, \"top left\", $l0 == \"+\" ? \"chart2\" : \"chart4\"), PlotPoint(1, 1, \"top right\", $l1 == \"+\" ? \"chart2\" : \"chart4\"), PlotPoint(-1, -1, \"bottom left\", $l2 == \"+\" ? \"chart2\" : \"chart4\"), PlotPoint(1, -1, \"bottom right\", $l3 == \"+\" ? \"chart2\" : \"chart4\")], -2, 2, -2, 2, \"x₁\", \"x₂\", \"Corners and a movable boundary\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can flip the labels on the same four corners and move the line to see which labelings it can separate."
+   }
+  },
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the number of dimensions and see how quickly the fraction of points near the center shrinks."
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "buildSeconds": 80,
+   "build": {
+    "outcome": "dropped",
+    "why": "not useful: confusing (reader of the corrected page: The slider shows the chance of landing in a newly defined center, not how much of the grid the answer's 100 data points can cover.)",
+    "review": "CONFUSING"
+   }
+  },
+  {
+   "id": "real-29333851",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question words answer",
+   "question": "why do we do that",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 6
+  },
+  {
+   "id": "real-29333861",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'",
+   "question": "so am i right",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate a 3D decision plane and move a point to see how the margin formula measures perpendicular distance.",
+    "figures": [
+     "SVM margin planes"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 5,
+   "buildSeconds": 80,
+   "build": {
+    "outcome": "dropped",
+    "why": "not useful: confusing (second reader: The distance updates correctly, but the drawing makes the starting point look like it's already on the plane and leaves out the blue step the answer contrasts with the perpendicular one.)",
+    "review": "CONFUSING"
+   }
+  },
+  {
+   "id": "real-29333887",
+   "expect": [
+    "none"
+   ],
+   "note": "one computed number",
+   "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "decision plane"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "decision plane"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333889",
+   "expect": [
+    "none"
+   ],
+   "note": "one-word follow-up; the real view was a slider over a made-up score",
+   "question": "how",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333891",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a number means",
+   "question": "so what does that number tell us",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333897",
+   "expect": [
+    "none"
+   ],
+   "note": "asks whether another formula would help",
+   "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333912",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "a formula derivation; a picture is defensible but not needed",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "point-to-plane distance"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "point-to-plane distance"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333921",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what to do with a value",
+   "question": "okay so? what do i do with that value? what does that value tell me?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333927",
+   "expect": [
+    "none"
+   ],
+   "note": "a proof; math-heavy text reads best as text",
+   "question": "explain and derive the perceptron convergence theorem, with proof",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  }
+ ]
+}

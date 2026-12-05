@@ -79,7 +79,10 @@ def test_register_installs_the_computer_use_guard_hook():
         def register_tool(self, **kwargs):
             pass
     breadboard.register(Context())
-    assert hooks == {'pre_tool_call': breadboard._guard_computer_use}
+    assert hooks['pre_tool_call'] is breadboard._guard_computer_use
+    # The Codex-style Stop hook (plugins/breadboard/stop_gate.py) is the only other one.
+    assert set(hooks) == {'pre_tool_call', 'pre_stop'}
+    assert callable(hooks['pre_stop'])
 
 
 @pytest.fixture

@@ -28,71 +28,103 @@ export interface DiagnosticBundleResult {
 export async function writeDiagnosticBundle(
   input: DiagnosticBundleInput,
 ): Promise<DiagnosticBundleResult> {
-  const staging = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-diagnostics-"));
+  const staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), "breadboard-diagnostics-"));
+  let archiveDir: string | undefined;
   try {
-    let files = 0;
-    const add = (source: string, target: string) => {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(source, target);
-      files += 1;
-    };
-    fs.writeFileSync(
+    await fs.promises.writeFile(
       path.join(staging, "diagnostics.json"),
       JSON.stringify(input.report, null, 2),
     );
-    files += 1;
-    copyNewest(input.logsDir, path.join(staging, "logs"), MAX_LOG_BYTES, Infinity, add);
-    copyNewest(
+    let files = 1 + await copyNewest(input.logsDir, path.join(staging, "logs"), MAX_LOG_BYTES, Infinity);
+    files += await copyNewest(
       input.crashDumpsDir,
       path.join(staging, "crash-dumps"),
       MAX_CRASH_DUMP_BYTES,
       MAX_CRASH_DUMP_AGE_MS,
-      add,
     );
-    await zipDirectory(staging, input.destination);
+    // Only a completed archive replaces an earlier export on this volume.
+    archiveDir = await fs.promises.mkdtemp(path.join(path.dirname(input.destination), ".breadboard-diagnostics-"));
+    const archive = path.join(archiveDir, "report.zip");
+    await zipDirectory(staging, archive);
+    await fs.promises.rename(archive, input.destination);
     return { path: input.destination, files };
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    const options = { recursive: true, force: true, maxRetries: 3 };
+    try { if (archiveDir) await fs.promises.rm(archiveDir, options); }
+    finally { await fs.promises.rm(staging, options); }
   }
 }
 
-/** Copies the newest files first until the byte budget is spent. */
-function copyNewest(
+// Optional evidence can rotate, be locked by its writer, or live on a volume that disconnected.
+const unavailableSource = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM", "EBUSY", "ESTALE", "EIO", "ENODEV", "ENXIO", "ELOOP"]);
+async function optionalSource<T>(operation: Promise<T>): Promise<T | undefined> {
+  try { return await operation; }
+  catch (error) {
+    if (unavailableSource.has((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+    throw error;
+  }
+}
+
+async function copyNewest(
   sourceDir: string,
   targetDir: string,
   budget: number,
   maxAgeMs: number,
-  add: (source: string, target: string) => void,
-): void {
-  if (!fs.existsSync(sourceDir)) return;
+): Promise<number> {
   const now = Date.now();
-  const entries = listFiles(sourceDir)
-    .flatMap((file) => {
-      const stat = fs.statSync(file, { throwIfNoEntry: false });
-      return stat && now - stat.mtimeMs <= maxAgeMs ? [{ file, stat }] : [];
-    })
-    .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
-  let used = 0;
-  for (const { file, stat } of entries) {
-    if (used + stat.size > budget) continue;
-    try {
-      add(file, path.join(targetDir, path.relative(sourceDir, file)));
-      used += stat.size;
-    } catch (error) {
-      // Rotation can retire a file after enumeration while the app is live.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || fs.existsSync(file)) throw error;
+  const entries: { file: string; stat: fs.Stats }[] = [];
+  const directories = [sourceDir];
+  while (directories.length) {
+    const dir = directories.pop()!;
+    if (!(await optionalSource(fs.promises.lstat(dir)))?.isDirectory()) continue;
+    const children = await optionalSource(fs.promises.readdir(dir, { withFileTypes: true }));
+    for (const child of children ?? []) {
+      const file = path.join(dir, child.name);
+      if (child.isDirectory()) directories.push(file);
+      if (!child.isFile()) continue;
+      const stat = await optionalSource(fs.promises.lstat(file));
+      if (stat?.isFile() && stat.size <= budget && now - stat.mtimeMs <= maxAgeMs) entries.push({ file, stat });
     }
   }
+  entries.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  let files = 0;
+  for (const { file, stat } of entries) {
+    if (stat.size > budget) continue;
+    const target = path.join(targetDir, path.relative(sourceDir, file));
+    const written = await copySnapshot(file, target, stat, buffer);
+    if (written === undefined) continue;
+    budget -= written;
+    files++;
+  }
+  return files;
 }
 
-function listFiles(dir: string): string[] {
-  const found: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...listFiles(full));
-    else if (entry.isFile()) found.push(full);
+async function copySnapshot(file: string, target: string, expected: fs.Stats, buffer: Buffer): Promise<number | undefined> {
+  const source = await optionalSource(fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK));
+  if (!source) return;
+  try {
+    const opened = await optionalSource(source.stat());
+    if (!opened?.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) return;
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const destination = await fs.promises.open(target, "wx");
+    let copied = 0;
+    try {
+      // An active log can grow during export. Copy at most its enumerated size.
+      while (copied < expected.size) {
+        const read = await optionalSource(source.read(buffer, 0, Math.min(buffer.length, expected.size - copied), copied));
+        if (!read) break;
+        if (!read.bytesRead) return copied;
+        await destination.writeFile(buffer.subarray(0, read.bytesRead));
+        copied += read.bytesRead;
+      }
+      if (copied === expected.size) return copied;
+    } finally { await destination.close(); }
+    await fs.promises.unlink(target);
+    return undefined;
+  } finally {
+    await optionalSource(source.close());
   }
-  return found;
 }
 
 /** Windows 10 1803+ ships bsdtar, which writes a zip when told to by the extension. */
@@ -108,11 +140,14 @@ function zipDirectory(dir: string, destination: string): Promise<void> {
     });
     let stderr = "";
     child.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
+      stderr = (stderr + String(chunk)).slice(-4096);
     });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) resolve();
+    child.stderr?.on("error", () => { /* The archiver exit status remains authoritative. */ });
+    let processError: Error | undefined;
+    child.once("error", error => { processError = error; });
+    child.on("close", (code) => {
+      if (processError) reject(processError);
+      else if (code === 0) resolve();
       else reject(new Error(`tar exited with ${code}: ${stderr.trim()}`));
     });
   });

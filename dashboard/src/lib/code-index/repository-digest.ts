@@ -27,6 +27,22 @@ export interface RepositoryDigest {
   readme: { file: string; excerpt: string } | null;
 }
 
+/**
+ * What the owner has been doing in a repository lately, as commit subjects,
+ * newest first. A cheap, honest picture of where a project stands and what it
+ * is struggling with, for anything that reasons about the project as a whole.
+ */
+export function repositoryRecentCommits(repositoryPath: string, limit = 25): string[] {
+  const log = git(path.resolve(repositoryPath), [
+    "log",
+    `-${Math.max(1, Math.min(60, Math.trunc(limit)))}`,
+    "--no-merges",
+    "--pretty=format:%ad %s",
+    "--date=short",
+  ]);
+  return log ? log.split(/\r?\n/).map((line) => line.trim().slice(0, 160)).filter(Boolean) : [];
+}
+
 /** The Breadboard-owned MCP connection that exposes a repository's code index. */
 export const CODE_INDEX_CONNECTION_PREFIX = "code-index-";
 

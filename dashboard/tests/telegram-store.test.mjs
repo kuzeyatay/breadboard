@@ -190,3 +190,12 @@ test("attention alerts are on by default, can be switched off, and older databas
   `);
   assert.equal(new TelegramStore(legacy).settings().attentionAlerts, true);
 });
+
+test("acting without asking from the owner's chat is on by default and can be switched off", () => {
+  const { store } = freshStore();
+  assert.equal(store.settings().fullAuthority, true);
+  assert.equal(store.updateSettings({ fullAuthority: false }).fullAuthority, false);
+  // Other settings writes leave it alone.
+  assert.equal(store.updateSettings({ attentionAlerts: false }).fullAuthority, false);
+  assert.equal(store.updateSettings({ fullAuthority: true }).fullAuthority, true);
+});

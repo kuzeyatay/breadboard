@@ -277,6 +277,49 @@ test("a history that could not be checked is never set aside", async (t) => {
   assert.deepEqual(fs.readdirSync(dataDir), ["db.sqlite.quarantine.json"]);
 });
 
+test("a Recall repair resumes after interruption between moving the database and releasing quarantine", async t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "recall-interrupted-repair-"));
+  t.after(() => fs.rmSync(dataRoot, {recursive:true,force:true}));
+  const plan = installPinnedFixture(dataRoot);
+  const dataDir = path.join(plan.home, "data");
+  fs.mkdirSync(dataDir);
+  const marker = path.join(dataDir, "db.sqlite.quarantine.json");
+  const database = path.join(dataDir, "db.sqlite");
+  const original = "damaged fixture ".repeat(100);
+  fs.writeFileSync(database, original);
+  fs.writeFileSync(marker, JSON.stringify({sqlite_code:11}));
+  let launches = 0;
+  const run = () => executeRecallInstall({dataRoot,signal:new AbortController().signal,availableBytes:() => 10 * 1024 ** 3,
+    spawnImpl:() => {
+      launches++;
+      fs.writeFileSync(database + "-journal", "original rollback journal");
+      const child = new EventEmitter();
+      setImmediate(() => child.emit("close", 1));
+      return child;
+    }});
+  const rename = fs.renameSync;
+  const interruption = t.mock.method(fs, "renameSync", (from, to) => {
+    if (from === marker) throw Object.assign(new Error("volume interrupted"), {code:"EIO"});
+    return rename(from, to);
+  });
+  try { await assert.rejects(run(), /volume interrupted/); }
+  finally { interruption.mock.restore(); }
+  const folder = path.join(dataDir, fs.readdirSync(dataDir).find(name => name.startsWith("damaged-history-")));
+  assert.equal(fs.readFileSync(path.join(folder, "db.sqlite"), "utf8"), original);
+  assert.ok(fs.existsSync(marker));
+  // A new or restored database at the old name is a conflict, not a file to overwrite.
+  fs.writeFileSync(database, "replacement");
+  await assert.rejects(run(), /conflict/i);
+  assert.equal(fs.readFileSync(database, "utf8"), "replacement");
+  assert.equal(fs.readFileSync(path.join(folder, "db.sqlite"), "utf8"), original);
+  fs.unlinkSync(database);
+  await run();
+  assert.equal(launches, 1);
+  assert.deepEqual(fs.readdirSync(dataDir), [path.basename(folder)]);
+  assert.equal(fs.readFileSync(path.join(folder, "db.sqlite-journal"), "utf8"), "original rollback journal");
+  assert.ok(fs.existsSync(path.join(folder, "db.sqlite.quarantine.json")));
+});
+
 test("a corruption quarantine over a history that passes integrity_check is released", async (t) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-recall-corrupt-"));
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
@@ -355,6 +398,36 @@ test("a fresh install launches one attached fixed npm child with a scrubbed envi
     undefined,
   );
   assert.equal(launch.options.env.OPENAI_API_KEY, undefined);
+});
+
+test("Recall keeps the installer alive across a failed heartbeat or a broken progress pipe", async t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-recall-progress-"));
+  t.after(() => fs.rmSync(dataRoot, {recursive:true,force:true}));
+  const plan = buildRecallInstallPlan({dataRoot});
+  let beat;
+  t.mock.method(globalThis, "setInterval", callback => { beat = callback; return {unref() {}}; });
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  const launched = Promise.withResolvers();
+  const install = executeRecallInstall({dataRoot,signal:new AbortController().signal,spawnImpl:() => {launched.resolve(); return child;}});
+  await Promise.race([launched.promise,install]);
+  const rename = fs.renameSync;
+  const locked = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === plan.statusPath) throw Object.assign(new Error("volume unavailable"), {code:"EIO"});
+    return rename(from, to);
+  });
+  try {
+    assert.doesNotThrow(() => beat());
+    assert.doesNotThrow(() => child.stderr.emit("error", new Error("progress pipe closed")));
+    assert.doesNotThrow(() => child.stdout.emit("error", new Error("progress pipe closed")));
+  } finally {
+    locked.mock.restore();
+    installPinnedFixture(dataRoot);
+    child.emit("close", 0);
+    await install;
+  }
+  assert.equal(JSON.parse(fs.readFileSync(plan.statusPath, "utf8")).phase, "installed");
 });
 
 test("cancellation terminates the attached npm root and records interruption", async (t) => {

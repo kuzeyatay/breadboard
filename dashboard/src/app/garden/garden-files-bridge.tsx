@@ -9,6 +9,9 @@ import { gardenFileUploadQueue } from "@/lib/garden-files/upload-queue";
 import { fileRequest } from "@/lib/garden-files/client";
 import { droppedGardenFiles } from "@/lib/garden-files/drop";
 import { inSpacesFolder, spacesKindForPath } from "@/lib/office/types";
+import type { QuartzAssistantSelectionRequest } from "@/lib/quartz-assistant-selection";
+import { usePageLoading } from "@/app/components/use-page-loading";
+import GardenSourceView, { useGardenSource } from "./garden-source-view";
 import styles from "./garden-files.module.css";
 
 const Viewer = dynamic(() => import("./garden-file-viewer"), { ssr: false });
@@ -79,17 +82,19 @@ function FilesFolder({ target, files, canEdit, onOpen, onFolder, onClose, onAdd,
 }
 
 /** Keeps Quartz's existing tree; only the selected file replaces the reading pane. */
-export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialCluster, onSelectCluster, onSelectDocument, onSelectFile }: { iframeRef: RefObject<HTMLIFrameElement | null>; quartzOrigin: string; initialCluster?: string; onSelectCluster?: (cluster: string) => void; onSelectDocument?: (value: null) => void; onSelectFile?: (fileId: string | null) => void }) {
+export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialCluster, onSelectCluster, onSelectDocument, onSelectFile, onAsk }: { iframeRef: RefObject<HTMLIFrameElement | null>; quartzOrigin: string; initialCluster?: string; onSelectCluster?: (cluster: string) => void; onSelectDocument?: (value: null) => void; onSelectFile?: (fileId: string | null) => void; onAsk: (request: QuartzAssistantSelectionRequest) => void }) {
   const [file, setFile] = useState<GardenFileEntry | null>(null), [folder, setFolder] = useState<Target | null>(null), [bounds, setBounds] = useState<Bounds | null>(null);
   const [snapshots, setSnapshots] = useState<Record<string, { files: GardenFileEntry[]; canEdit: boolean }>>({});
   const [trash, setTrash] = useState<GardenFileEntry[]>([]), [error, setError] = useState(""), [mounted, setMounted] = useState(false);
   const [picker, setPicker] = useState<Target | null>(null), [showUploads, setShowUploads] = useState(() => gardenFileUploadQueue.snapshot().some(entry => ["queued", "uploading", "failed"].includes(entry.state)));
-  // Whether this bridge has Quartz's file view open. Only then may it close it: the source viewer
-  // (garden-source-view) opens the same view for PDFs and recordings, and an unconditional "closed" on a page
-  // change or first history sync left Quartz showing its text and reader layout under that viewer.
-  const ownsView = useRef(false);
+  const [page, setPage] = useState("");
+  const [fileRequestMode, setFileRequestMode] = useState<"open" | "restore" | null>(null);
+  const { source, pending: sourcePending, raw, setRaw, updateFile } = useGardenSource(page);
+  const paneBusy = Boolean(fileRequestMode || (sourcePending && !file && !folder));
+  usePageLoading(paneBusy);
   const dirty = useRef(false), pickFiles = useRef<HTMLInputElement>(null), pickFolder = useRef<HTMLInputElement>(null), requests = useRef(new Map<string, AbortController>());
-  const clusters = useRef(new Set(initialCluster ? [initialCluster] : [])), generation = useRef(0), navigationReady = useRef(false);
+  const clusters = useRef(new Set(initialCluster ? [initialCluster] : [])), generation = useRef(0);
+  const lastPage = useRef(""), leavingFile = useRef(false);
   const currentFile = useRef(file); currentFile.current = file;
   const uploads = useSyncExternalStore(gardenFileUploadQueue.subscribe, gardenFileUploadQueue.snapshot, () => emptyUploads);
   useEffect(() => { if (file) { onSelectCluster?.(file.gardenId); onSelectDocument?.(null); } }, [file?.id, onSelectCluster, onSelectDocument]);
@@ -118,15 +123,15 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
   }, [post]);
   const mayLeave = useCallback(() => !dirty.current || window.confirm("Discard your unsaved changes?"), []);
   const close = useCallback(() => {
-    if (!mayLeave()) { post({ type: "second-brain:file-view", open: true }); return; }
-    generation.current++; dirty.current = false; setFile(null); setFolder(null); setPicker(null);
-    if (ownsView.current) { ownsView.current = false; post({ type: "second-brain:file-view", open: false }); }
+    if (!mayLeave()) return;
+    generation.current++; dirty.current = false; leavingFile.current = false;
+    setFileRequestMode(null); setFile(null); setFolder(null); setPicker(null);
     const url = new URL(window.location.href); url.searchParams.delete("file"); url.searchParams.delete("fileGarden"); window.history.replaceState(window.history.state, "", url);
-  }, [mayLeave, post]);
+  }, [mayLeave]);
   const [startEditing, setStartEditing] = useState(false);
   const openFile = useCallback(async (cluster: string, id: string, history = true) => {
     if (!mayLeave()) return;
-    const ticket = ++generation.current; setError("");
+    const ticket = ++generation.current; leavingFile.current = false; setError(""); setFileRequestMode(history ? "open" : "restore");
     try {
       const body = await fileRequest<{ file: GardenFileEntry }>(gardenFileApi(cluster, id));
       if (generation.current !== ticket) return;
@@ -135,9 +140,7 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
       if (params.has("edit")) { const url = new URL(location.href); url.searchParams.delete("edit"); window.history.replaceState(window.history.state, "", url); }
       // Files made in Spaces (its folders: documents, pages, PDFs, designs, videos) open straight into their editor; other Garden files open to read.
       dirty.current = false; setStartEditing(edit || (inSpacesFolder(body.file.folder) && spacesKindForPath(body.file.path) !== null)); setFile(body.file); setFolder(null); setPicker(null);
-      await refresh(cluster);
-      if (generation.current !== ticket) return;
-      ownsView.current = true; post({ type: "second-brain:file-view", open: true, fileId: id });
+      void refresh(cluster);
       if (history) { const url = new URL(window.location.href); url.searchParams.set("file", id); url.searchParams.set("fileGarden", cluster); window.history.pushState(window.history.state, "", url); }
       // Office hands a document to Bread by opening it with ?ask=: attach it to this Garden's chat with the instruction ready to send.
       const ask = new URLSearchParams(location.search).get("ask");
@@ -145,15 +148,17 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
         const url = new URL(location.href); url.searchParams.delete("ask"); window.history.replaceState(window.history.state, "", url);
         window.dispatchEvent(new CustomEvent("sb:garden-file-use", { detail: { file: body.file, action: "chat", instruction: ask } }));
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The file could not be opened."); }
-  }, [mayLeave, post, refresh]);
+    } catch (cause) { if (generation.current === ticket) setError(cause instanceof Error ? cause.message : "The file could not be opened."); }
+    finally { if (generation.current === ticket) setFileRequestMode(null); }
+  }, [mayLeave, refresh]);
   const openFolder = useCallback((target: Target) => {
     if (!mayLeave()) return;
-    const ticket = ++generation.current; dirty.current = false; setFile(null); setFolder(target); setPicker(null); setError("");
+    ++generation.current; dirty.current = false; leavingFile.current = false;
+    setFileRequestMode(null); setFile(null); setFolder(target); setPicker(null); setError("");
     const url = new URL(location.href); url.searchParams.delete("file"); url.searchParams.delete("fileGarden"); history.replaceState(history.state, "", url);
-    void refresh(target.cluster).then(() => { if (generation.current === ticket) { ownsView.current = true; post({ type: "second-brain:file-view", open: true }); } });
+    void refresh(target.cluster);
     if (target.trash) void fileRequest<{ files: GardenFileEntry[] }>(`${gardenFileApi(target.cluster)}?trash=1`).then(body => setTrash(body.files)).catch(cause => setError(cause.message));
-  }, [mayLeave, post, refresh]);
+  }, [mayLeave, refresh]);
   const add = useCallback((target: Target, items: { file: File; path: string }[]) => {
     if (items.length > 5000) { setError("Add up to 5,000 files at a time."); return; }
     gardenFileUploadQueue.add(target.cluster, target.folder, items); setShowUploads(true); setPicker(null);
@@ -190,17 +195,29 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
         void fileRequest<{ file: GardenFileEntry }>(gardenFileApi(data.cluster, data.fileId), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "move", revision: data.revision, path: `${data.folder ? `${data.folder}/` : ""}${data.name}` }) }).then(body => { if (!dirty.current) setFile(current => current?.id === body.file.id ? body.file : current); void refresh(data.cluster); }).catch(cause => setError(cause.message));
       }
       if (data.type === "second-brain:file-bounds" && [data.left,data.top,data.width,data.height].every(Number.isFinite)) {
+        if (data.slug && lastPage.current && data.slug !== lastPage.current) return;
         const rect = iframeRef.current?.getBoundingClientRect();
         // Files and their editors take everything right of Quartz's file tree, not just its reading column.
-        if (rect) setBounds({ left: rect.left + data.left, top: rect.top + data.top, width: Math.max(Math.min(data.width, rect.width), rect.width - data.left - 16), height: rect.height - data.top }); // down to the frame's bottom: no strip of the page shows under it
+        if (rect && data.width > 0 && rect.width > data.left && rect.height > data.top) {
+          const available = rect.width - data.left;
+          const next = { left: rect.left + data.left, top: rect.top + data.top,
+            width: Math.max(Math.min(data.width, available), available - 16), height: rect.height - data.top };
+          setBounds(current => current && current.left === next.left && current.top === next.top &&
+            current.width === next.width && current.height === next.height ? current : next);
+        }
       }
+      if (data.type === "second-brain:source-view" && data.open === true) setRaw(false);
       if (data.type === "second-brain:file-error" && typeof data.error === "string") setError(data.error);
       if (data.type === "second-brain:leave-file" && typeof data.url === "string" && mayLeave()) {
-        dirty.current = false; close(); post({ type: "second-brain:open-library-url", url: data.url });
+        dirty.current = false; leavingFile.current = true;
+        post({ type: "second-brain:open-library-url", url: data.url });
       }
-      if (data.type === "second-brain:navigate") {
-        if (!navigationReady.current) { navigationReady.current = true; syncHistory(); }
-        else close();
+      if (data.type === "second-brain:navigate" && typeof data.slug === "string" && data.slug) {
+        const previous = lastPage.current;
+        lastPage.current = data.slug;
+        setPage(data.slug);
+        if (!previous) syncHistory();
+        else if (previous !== data.slug || (leavingFile.current && !data.snapshot)) close();
       }
     };
     const changed = (event: Event) => {
@@ -216,25 +233,55 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
     ref?.addEventListener("load", loaded); window.addEventListener("message", onMessage); window.addEventListener("popstate", syncHistory); window.addEventListener("sb:garden-file-updated", changed); window.addEventListener("focus", loaded);
     loaded();
     return () => { ref?.removeEventListener("load", loaded); window.removeEventListener("message", onMessage); window.removeEventListener("popstate", syncHistory); window.removeEventListener("sb:garden-file-updated", changed); window.removeEventListener("focus", loaded); requests.current.forEach(controller => controller.abort()); };
-  }, [iframeRef, quartzOrigin, initialCluster, post, refresh, openFile, openFolder, close, add, mayLeave]);
+  }, [iframeRef, quartzOrigin, initialCluster, post, refresh, openFile, openFolder, close, add, mayLeave, setRaw]);
   const selectedTarget = picker ?? folder ?? (file ? { cluster: file.gardenId, folder: file.folder } : null);
   const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   const onChanged = useCallback((entry: GardenFileEntry) => {
     setFile(entry.deletedAt ? null : entry);
     if (entry.deletedAt) {
       const url = new URL(location.href); url.searchParams.delete("file"); url.searchParams.delete("fileGarden"); history.replaceState(history.state, "", url);
-      if (ownsView.current) { ownsView.current = false; post({ type: "second-brain:file-view", open: false }); }
     }
     else {
       const url = new URL(location.href); url.searchParams.set("file", entry.id); url.searchParams.set("fileGarden", entry.gardenId); history.replaceState(history.state, "", url);
-      ownsView.current = true; post({ type: "second-brain:file-view", open: true, fileId: entry.id });
     }
-  }, [post]);
+  }, []);
+  const fileId = file?.id;
+  const restoring = fileRequestMode === "restore" && !file && !folder;
+  const sourceShown = !file && !folder && !restoring && !raw && source;
+  const open = Boolean(file || folder || restoring || sourcePending || sourceShown);
+  // The host owns one pane. Re-synchronize its layout when the iframe loads, including older
+  // publications that install their file listener only after the first navigation announcement.
+  useEffect(() => {
+    if (!page) return;
+    let timer: number | undefined;
+    const send = () => {
+      post({ type: "second-brain:file-view", slug: page, open, raw: !open && raw, fileId });
+      if (!open && !raw) post({ type: "second-brain:source-none", slug: page });
+    };
+    const sync = () => {
+      window.clearInterval(timer);
+      send();
+      let tries = 0;
+      if (open) timer = window.setInterval(() => { send(); if (++tries >= 40) window.clearInterval(timer); }, 250);
+    };
+    const answered = (event: MessageEvent) => {
+      if (event.source === iframeRef.current?.contentWindow && event.origin === quartzOrigin &&
+          event.data?.type === "second-brain:file-bounds" && event.data.open === true &&
+          (!event.data.slug || event.data.slug === page)) window.clearInterval(timer);
+    };
+    const frame = iframeRef.current;
+    window.addEventListener("message", answered);
+    frame?.addEventListener("load", sync);
+    sync();
+    return () => { window.clearInterval(timer); window.removeEventListener("message", answered); frame?.removeEventListener("load", sync); };
+  }, [page, open, raw, fileId, iframeRef, quartzOrigin, post]);
   const pending = uploads.filter(entry => entry.state === "queued" || entry.state === "uploading"), failed = uploads.filter(entry => entry.state === "failed");
   return <>
     <input ref={pickFiles} type="file" multiple hidden onChange={event => { if (selectedTarget && event.target.files) add(selectedTarget, Array.from(event.target.files).map(file => ({ file, path: file.name }))); event.target.value = ""; }} />
     <input ref={pickFolder} type="file" multiple hidden {...({ webkitdirectory: "" } as Record<string,string>)} onChange={event => { if (selectedTarget && event.target.files) add(selectedTarget, Array.from(event.target.files).map(file => ({ file, path: file.webkitRelativePath || file.name }))); event.target.value = ""; }} />
-    {mounted && (file || folder) && bounds && createPortal(<div className={styles.overlay} style={bounds}
+    {mounted && open && bounds && createPortal(<div className={styles.overlay} style={bounds}
+      data-garden-source-view={sourceShown ? sourceShown.kind : sourcePending && !file && !folder ? "pending" : undefined}
+      aria-busy={paneBusy}
       onDragOver={event => { if (folder && !folder.trash && snapshots[folder.cluster]?.canEdit && event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
       onDrop={event => {
         if (!folder || folder.trash || !snapshots[folder.cluster]?.canEdit || !event.dataTransfer.types.includes("Files")) return;
@@ -246,10 +293,11 @@ export default function GardenFilesBridge({ iframeRef, quartzOrigin, initialClus
           await refresh(target.cluster);
         }).catch(cause => setError(cause.message));
       }}>
-      {file ? <Viewer key={file.id} file={file} startEditing={startEditing} onChanged={onChanged} onClose={close} onDirtyChange={onDirty} /> : folder && <FilesFolder target={folder} files={folder.trash ? trash : snapshots[folder.cluster]?.files ?? []} canEdit={snapshots[folder.cluster]?.canEdit ?? false}
+      {file ? <Viewer key={file.id} file={file} startEditing={startEditing} onChanged={onChanged} onClose={close} onDirtyChange={onDirty} /> : folder ? <FilesFolder target={folder} files={folder.trash ? trash : snapshots[folder.cluster]?.files ?? []} canEdit={snapshots[folder.cluster]?.canEdit ?? false}
         onOpen={entry => void openFile(entry.gardenId, entry.id)} onFolder={openFolder} onClose={close} onAdd={() => pickFiles.current?.click()} onImportFolder={() => pickFolder.current?.click()}
         onRefresh={() => { void refresh(folder.cluster); if (folder.trash) void fileRequest<{ files: GardenFileEntry[] }>(`${gardenFileApi(folder.cluster)}?trash=1`).then(body => setTrash(body.files)); }} onError={setError}
-        onNote={path => { close(); post({ type: "second-brain:open-library-note", cluster: folder.cluster, path }); }} />}
+        onNote={path => { leavingFile.current = true; post({ type: "second-brain:open-library-note", cluster: folder.cluster, path }); }} /> :
+        sourceShown && <GardenSourceView key={page} source={sourceShown} onRaw={() => setRaw(true)} onAsk={onAsk} onFileChanged={updateFile} post={post} />}
     </div>, document.body)}
     {picker && <div className={styles.uploadStatus} role="dialog" aria-label="Add files"><div><strong>Add to {picker.folder || picker.cluster}</strong><button onClick={() => setPicker(null)} aria-label="Close"><X size={14} /></button></div><div><button onClick={() => pickFiles.current?.click()}>Choose files</button><button onClick={() => pickFolder.current?.click()}>Import folder</button><button onClick={() => openFolder(picker)}>Browse files</button></div></div>}
     {error && <div className={styles.uploadStatus} role="alert"><div><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div></div>}

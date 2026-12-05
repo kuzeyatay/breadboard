@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Undo2 } from "lucide-react";
 import type { ExternalAgentEdits } from "@/lib/conversations/external-agent-runs.ts";
 import { isReviewableCodePath, type ReviewFile } from "@/lib/agent-edits/code-files.ts";
+import { useCodeChangeWidgets } from "../use-code-change-widgets";
 
 /**
  * What a coding agent changed, and the way back. The file list and diffs are
@@ -58,7 +60,8 @@ interface SnapshotProps {
 }
 
 export default function AgentEditsCard(props: SnapshotProps) {
-  return <SnapshotReview key={JSON.stringify([props.gardenSlug, props.edits.before, props.edits.after])} {...props} />;
+  const enabled = useCodeChangeWidgets();
+  return enabled ? <SnapshotReview key={JSON.stringify([props.gardenSlug, props.edits.before, props.edits.after])} {...props} /> : null;
 }
 
 function SnapshotReview({ gardenSlug, edits, agentName }: SnapshotProps) {
@@ -109,20 +112,20 @@ function SnapshotReview({ gardenSlug, edits, agentName }: SnapshotProps) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "undo", gardenSlug, ...edits }),
     });
-    const data = (await response.json().catch(() => ({}))) as {
-      restored?: string[];
-      skipped?: string[];
-      error?: string;
-    };
-    if (!response.ok || !Array.isArray(data.restored)) {
-      throw new Error(data.error ?? "These changes could not be reverted.");
-    }
-    return { restored: data.restored.length, skipped: data.skipped ?? [] };
+    return readUndoResult(response);
   }
 
   return summary?.files.some(file => isReviewableCodePath(file.path)) ? (
     <EditReviewCard key={query} files={summary.files} readPatch={readPatch} undoChanges={undo} agentName={agentName} />
   ) : null;
+}
+
+export async function readUndoResult(response: Response) {
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(data?.restored) || !Array.isArray(data?.skipped)) {
+    throw new Error(typeof data?.message === "string" ? data.message : "Could not undo these changes. Try again.");
+  }
+  return { restored: data.restored.length, skipped: data.skipped as string[] };
 }
 
 export function EditReviewCard<T extends ReviewFile & { id?: number }>({
@@ -172,25 +175,35 @@ export function EditReviewCard<T extends ReviewFile & { id?: number }>({
 
   return (
     <section className="bb-agent-run-card mt-[13px] space-y-[8px] p-[21px] text-[13px]">
-      {/* One line: what changed, by how much, and the two things you can do
-          about it. The label already says "files", so no icon repeats it. */}
-      <header className="flex flex-wrap items-center gap-x-[8px] gap-y-[5px]">
-        <p className="bb-agent-run-title min-w-0">
-          {replyCode ? "Code in this reply" : `${undone && !undone.skipped.length ? "Reverted" : "Edited"} ${countLabel(fileCount)} ${fileCount === 1 ? "file" : "files"}`}
-          {knownCounts && !replyCode ? <span className="ml-[8px] font-normal tabular-nums">
-            <span className="text-[var(--botanical)]">+{countLabel(additions)}</span>{" "}
-            <span className="text-[var(--danger)]">-{countLabel(deletions)}</span>
-          </span> : null}
-        </p>
-        <div className="ml-auto flex items-center gap-[5px]">
-          {undoChanges && !undone ? (
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="bb-edit-review-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="4" />
+              <path d="M9 10h6m-3-3v6m-3 3h6" />
+            </svg>
+          </span>
+          <div className="min-w-0">
+            <p className="bb-agent-run-title">
+              {replyCode ? "Code in this reply" : `${undone && !undone.skipped.length ? "Reverted" : "Edited"} ${countLabel(fileCount)} ${fileCount === 1 ? "file" : "files"}`}
+            </p>
+            {knownCounts && !replyCode ? <p className="mt-0.5 tabular-nums">
+              <span className="text-[var(--botanical)]">+{countLabel(additions)}</span>{" "}
+              <span className="text-[var(--danger)]">-{countLabel(deletions)}</span>
+            </p> : null}
+          </div>
+        </div>
+        <div className="ml-auto flex items-center gap-3">
+          {undoChanges && (!undone || undone.skipped.length > 0) ? (
             <button
               type="button"
               onClick={undo}
               disabled={undoing}
-              className="bb-agent-run-action"
+              className="bb-edit-review-action bb-edit-review-undo"
             >
-              {undoing ? "Reverting." : "Undo"}
+              {undoing ? "Reverting…" : undone ? "Retry undo" : "Undo"}
+              <Undo2 aria-hidden="true" size={16} strokeWidth={1.75} />
             </button>
           ) : null}
           <button
@@ -200,9 +213,9 @@ export function EditReviewCard<T extends ReviewFile & { id?: number }>({
               setExpanded(true);
             }}
             aria-expanded={reviewing}
-            className="bb-agent-run-action"
+            className="bb-edit-review-action bb-edit-review-view"
           >
-            {reviewing ? "Close" : "Review"}
+            {reviewing ? "Close" : replyCode ? "View code" : "View changes"}
           </button>
         </div>
       </header>
@@ -275,17 +288,16 @@ export function EditReviewCard<T extends ReviewFile & { id?: number }>({
       ) : null}
 
       {undone ? (
-        <p className="px-1 text-[var(--ink-muted)]">
-          Put back {countLabel(undone.restored)}{" "}
-          {undone.restored === 1 ? "file" : "files"} to the state before {agentName} ran.
+        <p role="status" className="px-1 text-[var(--ink-muted)]">
+          {undone.restored
+            ? `Reverted ${countLabel(undone.restored)} ${undone.restored === 1 ? "file" : "files"}${agentName ? ` from the ${agentName} run` : ""}.`
+            : "No files were reverted."}
           {undone.skipped.length
-            ? ` Left ${countLabel(undone.skipped.length)} ${
-                undone.skipped.length === 1 ? "file" : "files"
-              } alone — edited since the run: ${undone.skipped.join(", ")}.`
+            ? ` Skipped files with later edits or unavailable paths: ${undone.skipped.join(", ")}.`
             : ""}
         </p>
       ) : null}
-      {error ? <p className="px-1 text-[var(--danger)]">{error}</p> : null}
+      {error ? <p role="alert" className="px-1 text-[var(--danger)]">{error}</p> : null}
     </section>
   );
 }

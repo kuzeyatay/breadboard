@@ -149,8 +149,8 @@ export function parseSemanticMarkdown(content: string): ParsedMarkdown {
     const value = line.slice(separator + 1).trim();
     if (!value) {
       const items: string[] = [];
-      for (const next of lines.slice(index + 1)) {
-        const item = yamlListItem(next);
+      for (let next = index + 1; next < lines.length; next++) {
+        const item = yamlListItem(lines[next]);
         if (item === null) break;
         items.push(item);
       }
@@ -437,26 +437,34 @@ function claimPlansForUnit(
   });
 }
 
-export function readGardenSemanticArtifacts(
+export function readGardenConceptRegistry(
   gardenDir: string,
   gardenId = path.basename(gardenDir),
   sourceSetHash = '',
-): GardenSemanticArtifacts {
+): ConceptRegistry {
   const registryPath = path.join(gardenDir, CONCEPT_REGISTRY_REL_PATH);
-  const claimsPath = path.join(gardenDir, CLAIM_STORE_REL_PATH);
   const registry = sortConceptRegistry(
     readJson<ConceptRegistry>(registryPath, createEmptyConceptRegistry(gardenId, sourceSetHash)),
   );
+  return { ...registry, gardenId: registry.gardenId || gardenId, sourceSetHash: registry.sourceSetHash || sourceSetHash };
+}
+
+export function readGardenClaimStore(gardenDir: string, gardenId = path.basename(gardenDir), sourceSetHash = ''): ClaimStore {
+  const claimsPath = path.join(gardenDir, CLAIM_STORE_REL_PATH);
   const claims = readJson<ClaimStore>(claimsPath, createEmptyClaimStore(gardenId, sourceSetHash));
   return {
-    registry: { ...registry, gardenId: registry.gardenId || gardenId, sourceSetHash: registry.sourceSetHash || sourceSetHash },
-    claims: {
-      ...claims,
-      schemaVersion: SEMANTIC_SCHEMA_VERSION,
-      gardenId: claims.gardenId || gardenId,
-      sourceSetHash: claims.sourceSetHash || sourceSetHash,
-      claims: [...(claims.claims ?? [])].sort((left, right) => left.id.localeCompare(right.id)),
-    },
+    ...claims,
+    schemaVersion: SEMANTIC_SCHEMA_VERSION,
+    gardenId: claims.gardenId || gardenId,
+    sourceSetHash: claims.sourceSetHash || sourceSetHash,
+    claims: [...(claims.claims ?? [])].sort((left, right) => left.id.localeCompare(right.id)),
+  };
+}
+
+export function readGardenSemanticArtifacts(gardenDir: string, gardenId = path.basename(gardenDir), sourceSetHash = ''): GardenSemanticArtifacts {
+  return {
+    registry: readGardenConceptRegistry(gardenDir, gardenId, sourceSetHash),
+    claims: readGardenClaimStore(gardenDir, gardenId, sourceSetHash),
   };
 }
 

@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Breadboard</title>
+<meta name="description" content="Breadboard is a whole workspace on your own computer: your knowledge, documents, code, browser and team in one app, with AI agents that work across all of it.">
+<link rel="icon" href="assets/favicon.ico">
+<link rel="preload" href="assets/fonts/schibsted.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/></symbol>
+    <symbol id="i-thumb" viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-7a2 2 0 0 1 2 2v4h5a2 2 0 0 1 2 2.3l-1 6a2 2 0 0 1-2 1.7H7"/></symbol>
+    <symbol id="i-speak" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5ZM15.5 9a4 4 0 0 1 0 6M18 6.5a7.500 7.500 0 0 1 0 11"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.500-5.360M19 4v4h-4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.600"/></symbol>
+    <symbol id="i-anchor" viewBox="0 0 24 24"><circle cx="12" cy="5.500" r="2"/><path d="M12 7.500V20M5 13a7 7 0 0 0 14 0M9 11h6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 4 2.400 5 5.600.700-4.100 3.800 1.100 5.500L12 16.300 7 19l1.100-5.500L4 9.700 9.600 9Z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.500"/><path d="m7.500 8.500 3.300 6.300M16.800 7.700l-3.600 7M8 7h8"/></symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><path d="M3 5.500 10.500 4.400v7.100H3zM11.500 4.300 21 3v8.500h-9.500zM3 12.500h7.500v7.100L3 18.500zM11.500 12.500H21V21l-9.500-1.300z" fill="currentColor" stroke="none"/></symbol>
+  </defs>
+</svg>
+
+<!-- sky, 3D field, light -->
+<div class="sky sky-night" aria-hidden="true"></div>
+<div class="sky sky-day" aria-hidden="true"></div>
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="shaft" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+<div class="vig" aria-hidden="true"></div>
+
+<!-- nav -->
+<header class="nav">
+  <a class="brand" href="#top" aria-label="Breadboard home">
+    <span class="mark" aria-hidden="true"></span><span>breadboard</span>
+  </a>
+  <nav class="links" aria-label="Sections">
+    <a href="#garden">Gardens</a>
+    <a href="#ask">Ask here</a>
+    <a href="#map">Map</a>
+    <a href="#agents">Agents</a>
+    <a href="#all">Everything</a>
+    <a href="#together">Teams</a>
+    <a href="#faq">Questions</a>
+  </nav>
+  <div class="nav-spacer"></div>
+</header>
+
+<!-- installer, top-right corner -->
+<aside class="inst" id="inst" data-open="false" aria-label="Install Breadboard">
+  <button class="inst-pill" id="instPill" aria-expanded="true" aria-controls="instCard">
+    <svg class="ic"><use href="#i-down"/></svg><span>Install</span>
+  </button>
+  <div class="inst-card" id="instCard">
+    <div class="inst-head">
+      <span class="mark" aria-hidden="true"></span>
+      <div><strong>Breadboard for Windows</strong><small>Windows 10 / 11</small></div>
+    </div>
+    <a class="inst-dl" href="https://github.com/kuzeyatay/breadboard/releases" target="_blank" rel="noopener">
+      <svg class="ic"><use href="#i-win"/></svg><span>Download installer</span><svg class="ic arr"><use href="#i-arrow"/></svg>
+    </a>
+    <ol class="inst-steps">
+      <li><b>1</b><span>Download the installer</span></li>
+      <li><b>2</b><span>Run it. If SmartScreen appears: <i>More info</i> → <i>Run anyway</i></span></li>
+      <li><b>3</b><span>Open Breadboard from the Start menu</span></li>
+    </ol>
+  </div>
+</aside>
+
+<button class="sound" id="sound" aria-pressed="false" aria-label="Ambient sound">
+  <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5Z"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="m16 10 4 4m0-4-4 4"/></svg>
+</button>
+
+<main id="top">
+
+<!-- 0 · hero -->
+<section class="hero" data-ch="hero">
+  <div class="hero-in">
+    <p class="eyebrow">The agentic OS that is yours.</p>
+    <h1><span class="l1"><span>Tend what</span></span><span class="l2"><span>you know.</span></span></h1>
+    <p class="cap">A whole workspace on your own computer: your knowledge, documents, code, browser and team in one app, with AI agents that work across all of it.</p>
+    <a class="go" href="#garden" aria-label="Wander in"><svg class="ic"><use href="#i-arrow"/></svg></a>
+  </div>
+  <div class="hero-foot">
+    <span class="wander"><i></i>Scroll to wander</span>
+  </div>
+</section>
+
+<!-- 1 · the window rises -->
+<section class="ch ch-win" id="garden" data-ch="win">
+  <div class="stage">
+    <div class="capset">
+      <div class="capx" data-cap="a"><h2>It begins as <em>a pile of files.</em></h2><p>Reports, slides, recordings, spreadsheets, links, half-finished notes.</p></div>
+      <div class="capx" data-cap="b"><h2>Then a Garden <em>grows around them.</em></h2><p>A Garden is the home for one topic. Breadboard reads what you dropped in and writes it up as pages you can trust, with every claim linked to its source.</p></div>
+    </div>
+
+    <div class="drops" aria-hidden="true">
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>interviews-q3.pdf</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>pricing-model.xlsx</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>kickoff-recording.mp4</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>roadmap.pptx</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>support-tickets.csv</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>meeting-notes.md</span>
+      <span class="drop"><svg class="ic"><use href="#i-file"/></svg>competitor-site.url</span>
+    </div>
+
+    <div class="legend" aria-hidden="true">
+      <h2>See through <em>every layer.</em></h2>
+      <ol>
+        <li data-l="1"><span>Files and pages<small>Everything you dropped in, kept as files you own</small></span></li>
+        <li data-l="2"><span>Written-up knowledge<small>Clear pages, each claim linked to where it came from</small></span></li>
+        <li data-l="3"><span>Knowledge map<small>A picture of how the ideas connect</small></span></li>
+        <li data-l="4"><span>Built-in browser<small>Look things up without leaving your work</small></span></li>
+        <li data-l="5"><span>Ask box<small>Ask a question, or hand a task to a helper</small></span></li>
+      </ol>
+    </div>
+
+    <div class="win-wrap">
+      <div class="win" id="win">
+        <div class="wl win-base" data-z="0"></div>
+
+        <div class="wl win-side" data-z="1">
+          <div class="field-in"><svg class="ic"><use href="#i-search"/></svg>Search</div>
+          <p class="side-h ds" data-s="3">Atlas launch</p>
+          <ul class="tree">
+            <li class="on ds" data-s="3">Customer interviews</li>
+            <li class="ds" data-s="4">Launch plan</li>
+            <li class="ds" data-s="4">Pricing research</li>
+            <li class="ds" data-s="5">Competitor notes</li>
+            <li class="ds" data-s="5">Support playbook</li>
+            <li class="ds" data-s="6">Decisions log</li>
+          </ul>
+          <p class="side-h ds" data-s="0">Sources <span>12</span></p>
+          <ul class="srcs">
+            <li class="ds" data-s="0"><svg class="ic"><use href="#i-file"/></svg>interviews-q3.pdf</li>
+            <li class="ds" data-s="1"><svg class="ic"><use href="#i-file"/></svg>pricing-model.xlsx</li>
+            <li class="ds" data-s="2"><svg class="ic"><use href="#i-file"/></svg>kickoff-recording.mp4</li>
+          </ul>
+        </div>
+
+        <div class="wl win-doc" data-z="2">
+          <p class="crumbs ds" data-s="3">Home <svg class="ic"><use href="#i-right"/></svg> Customer interviews</p>
+          <h3 class="ds" data-s="3">Customer interviews</h3>
+          <p class="meta ds" data-s="4">12 sources · 14 interviews · updated today</p>
+          <p class="btns ds" data-s="4"><span class="btn">Edit</span><span class="btn">Listen</span><span class="btn">Publish</span></p>
+          <h4 class="ds" data-s="5">Summary</h4>
+          <p class="ds" data-s="5">Fourteen teams were interviewed between July and September. Eleven said <mark>onboarding took longer than a week</mark><sup>1</sup>, and most blamed the import step rather than the product itself<sup>2</sup>.</p>
+          <p class="ds" data-s="6">Teams that finished setup in a day all had one person who owned it. Price came up in only three conversations, always after the import problem was mentioned first<sup>3</sup>.</p>
+          <h4 class="ds" data-s="7">What to do next</h4>
+          <p class="dim ds" data-s="7">Make import resumable · show progress · name an owner during setup · revisit pricing after the fix</p>
+        </div>
+
+        <div class="wl win-rail" data-z="3">
+          <p class="rail-h">Knowledge Map</p>
+          <div class="minimap ds" data-s="6"><canvas id="minimap" width="440" height="330"></canvas><svg class="ic"><use href="#i-graph"/></svg></div>
+          <p class="rail-h">Table of Contents <svg class="ic"><use href="#i-chev"/></svg></p>
+          <ul class="toc ds" data-s="7">
+            <li class="on">Summary</li><li>What to do next</li><li>Who we spoke to</li><li class="sub">Agencies</li><li class="sub">In-house teams</li><li>What slowed them down</li><li class="sub">The import step</li><li>What they said about price</li>
+          </ul>
+        </div>
+
+        <div class="wl win-chrome" data-z="4">
+          <div class="tabs">
+            <i style="background:#5ad8e6"></i><i style="background:#7bb8f5"></i><i style="background:#dfa6f7"></i>
+            <span class="tab">Workspace <svg class="ic"><use href="#i-anchor"/></svg></span>
+            <span class="tab on">Atlas launch <svg class="ic"><use href="#i-anchor"/></svg><svg class="ic"><use href="#i-x"/></svg></span>
+            <span class="tab ghost">Browser</span>
+            <b>+</b>
+          </div>
+          <div class="bar">
+            <svg class="ic"><use href="#i-back"/></svg><svg class="ic flip"><use href="#i-back"/></svg><svg class="ic"><use href="#i-redo"/></svg>
+            <div class="addr"><span class="mark"></span>breadboard <i>›</i> gardens <i>›</i> atlas-launch <svg class="ic"><use href="#i-star"/></svg></div>
+            <svg class="ic"><use href="#i-down"/></svg><svg class="ic"><use href="#i-gear"/></svg>
+          </div>
+          <div class="grass"></div>
+        </div>
+
+        <div class="wl win-comp" data-z="5">
+          <div class="composer">
+            <span class="ph" id="winAsk" data-empty="Ask this Garden anything">Ask this Garden anything</span>
+            <span class="effort">Medium <svg class="ic"><use href="#i-chev"/></svg></span>
+            <span class="send"><svg class="ic"><use href="#i-up"/></svg></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 · ask here -->
+<section class="ch ch-ask" id="ask" data-ch="ask">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">Ask Here</p>
+      <h2>Answers, <em>right where you wonder.</em></h2>
+      <p>Highlight any sentence and ask about it. The answer opens right beside it, drawn from your own files, and you can ask again inside the answer. Nothing gets lost in a long chat.</p>
+    </div>
+    <div class="ask-scene" id="askScene">
+      <div class="page">
+        <p class="page-t">Customer interviews</p>
+        <p class="page-p">Eleven of the fourteen teams said <mark class="hl" id="hl0">onboarding took longer than a week</mark>, and most blamed the import step rather than the product itself.</p>
+        <p class="page-p dim">Teams that finished setup in a day all had one person who owned it from start to finish.</p>
+      </div>
+      <article class="acard" data-i="0">
+        <header><svg class="ic"><use href="#i-more"/></svg><i></i><svg class="ic"><use href="#i-x"/></svg></header>
+        <h5>Which teams said this, and how long did it take?</h5>
+        <p class="thought">Thought <svg class="ic"><use href="#i-right"/></svg></p>
+        <p>Eleven of fourteen. The longest was a 40-person agency at nineteen days. Nearly all were stuck on <mark class="hl" id="hl1">the import step</mark>.</p>
+        <footer><svg class="ic"><use href="#i-copy"/></svg><svg class="ic on"><use href="#i-thumb"/></svg><svg class="ic"><use href="#i-speak"/></svg><svg class="ic"><use href="#i-reply"/></svg><svg class="ic"><use href="#i-redo"/></svg><svg class="ic"><use href="#i-more"/></svg></footer>
+      </article>
+      <article class="acard" data-i="1">
+        <header><svg class="ic"><use href="#i-more"/></svg><i></i><svg class="ic"><use href="#i-x"/></svg></header>
+        <h5>What goes wrong in the import step?</h5>
+        <p class="thought">Thought <svg class="ic"><use href="#i-right"/></svg></p>
+        <p>Merged spreadsheet cells, duplicate contacts, and <mark class="hl" id="hl2">no progress indicator</mark>, so people assume it has frozen.</p>
+        <footer><svg class="ic"><use href="#i-copy"/></svg><svg class="ic on"><use href="#i-thumb"/></svg><svg class="ic"><use href="#i-speak"/></svg><svg class="ic"><use href="#i-reply"/></svg><svg class="ic"><use href="#i-redo"/></svg><svg class="ic"><use href="#i-more"/></svg></footer>
+      </article>
+      <article class="acard" data-i="2">
+        <header><svg class="ic"><use href="#i-more"/></svg><i></i><svg class="ic"><use href="#i-x"/></svg></header>
+        <h5>Has anyone proposed a fix?</h5>
+        <p class="thought">Thought <svg class="ic"><use href="#i-right"/></svg></p>
+        <p>Yes. The March decisions log records a plan for an import that can resume and shows a progress bar.</p>
+        <footer><svg class="ic"><use href="#i-copy"/></svg><svg class="ic"><use href="#i-thumb"/></svg><svg class="ic"><use href="#i-speak"/></svg><svg class="ic"><use href="#i-reply"/></svg><svg class="ic"><use href="#i-redo"/></svg><svg class="ic"><use href="#i-more"/></svg></footer>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · knowledge map -->
+<section class="ch ch-map" id="map" data-ch="map">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">Knowledge Map</p>
+      <h2>Unlock <em>collective wisdom.</em></h2>
+      <p>Every page, file and note becomes a dot. Each Garden gathers into its own cluster, and the lines between them show where one topic depends on another. It is the quickest way to see what you already know and where the gaps are.</p>
+      <p class="stat mono"><b id="mG">0</b> Gardens · <b id="mN">0</b> nodes · <b id="mC">0</b> connections</p>
+    </div>
+    <div class="map-labels" id="mapLabels" aria-hidden="true"></div>
+    <span class="filters" aria-hidden="true"><svg class="ic"><use href="#i-more"/></svg>Filters</span>
+  </div>
+</section>
+
+<!-- 4 · agents -->
+<section class="ch ch-agents" id="agents" data-ch="agents">
+  <div class="stage">
+    <div class="copy center">
+      <p class="eyebrow">Agents</p>
+      <h2>Unleash agents <em>on the heavy lifting.</em></h2>
+      <p>Agents are helpers that carry out a whole task for you: research a question, write a report, build slides, fix code. You describe what you want, and every result comes back saved with its earlier versions.</p>
+    </div>
+    <div class="ring-wrap">
+      <div class="ring" id="ring">
+        <article class="run" data-c="#2f77d0"><header><i></i>Deep Research<span>running</span></header><h5>What are competitors charging this quarter?</h5><ul><li class="ok">Searched 42 sources</li><li class="ok">Read and cross-checked</li><li class="now">Drafting the cited report</li></ul><footer><svg class="ic"><use href="#i-file"/></svg>pricing-report.pdf<b>v3</b></footer></article>
+        <article class="run" data-c="#1f9461"><header><i></i>Code<span>running</span></header><h5>Fix the flaky ingest test</h5><ul><li class="ok">Read the repository</li><li class="ok">Wrote the patch</li><li class="now">Running the test suite</li></ul><footer><svg class="ic"><use href="#i-file"/></svg>3 files changed<b>diff</b></footer></article>
+        <article class="run" data-c="#d9702a"><header><i></i>Office<span>done</span></header><h5>Turn the interviews into a board deck</h5><ul><li class="ok">Outlined 14 slides</li><li class="ok">Charted the findings</li><li class="ok">Checked against the source</li></ul><footer><svg class="ic"><use href="#i-file"/></svg>board-deck.pptx<b>v2</b></footer></article>
+        <article class="run" data-c="#c23aa0"><header><i></i>Media<span>running</span></header><h5>A 90-second product explainer</h5><ul><li class="ok">Wrote the script</li><li class="ok">Recorded narration</li><li class="now">Rendering the animation</li></ul><footer><svg class="ic"><use href="#i-file"/></svg>explainer.mp4<b>v1</b></footer></article>
+        <article class="run" data-c="#7a57c4"><header><i></i>CAD<span>done</span></header><h5>A bracket for a 40 mm fan</h5><ul><li class="ok">Sketched the profile</li><li class="ok">Added mounting holes</li><li class="ok">Exported for printing</li></ul><footer><svg class="ic"><use href="#i-file"/></svg>fan-bracket.step<b>v5</b></footer></article>
+      </div>
+    </div>
+    <div class="dock">
+      <div class="menu" id="menu">
+        <p>Intelligence</p>
+        <ul>
+          <li>Light<small>Quick, light reasoning</small></li>
+          <li>Medium<small>Balanced reasoning</small></li>
+          <li>High<small>Deeper thinking</small></li>
+          <li>Extra high<small>Extended thinking</small></li>
+          <li>Ultra<small>Maximum reasoning depth</small></li>
+        </ul>
+      </div>
+      <div class="composer big">
+        <span class="ph" id="typed"></span>
+        <span class="effort"><span id="effort">Medium</span> <svg class="ic"><use href="#i-chev"/></svg></span>
+        <span class="send"><svg class="ic"><use href="#i-up"/></svg></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 · everything -->
+<section class="ch ch-all" id="all" data-ch="all">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">Everything inside</p>
+      <h2>One app. <em>A whole universe inside.</em></h2>
+      <p class="all-lede">Gardens are where Breadboard starts, not where it ends. Every part plugs into the same board, so they all work together.</p>
+      <div class="detail" id="detail">
+        <h3 id="dName">Gardens</h3>
+        <p id="dDesc"></p>
+      </div>
+    </div>
+    <div class="board-wrap">
+      <div class="board" id="board">
+        <svg class="wires" viewBox="0 0 800 350" aria-hidden="true"><path class="w0" d="M96 99 L248 99 L400 99 L552 99 L704 99 L704 251 L552 251 L400 251 L248 251 L96 251"/><path class="w1" id="wire" pathLength="1" d="M96 99 L248 99 L400 99 L552 99 L704 99 L704 251 L552 251 L400 251 L248 251 L96 251"/></svg>
+        <div class="chip" data-i="0" data-desc="A home for each topic: its files, written-up pages, map and conversations." style="--g:#1f9461;left:31px;top:34px"><span class="glyph"><svg class="ic"><use href="#i-graph"/></svg></span><b>Gardens</b></div>
+        <div class="chip" data-i="1" data-desc="Helpers for research, writing, code, media and design that finish whole tasks." style="--g:#2f77d0;left:183px;top:34px"><span class="glyph"><svg class="ic"><use href="#i-up"/></svg></span><b>Agents</b></div>
+        <div class="chip" data-i="2" data-desc="Build a process once by connecting steps, then run it whenever you need it." style="--g:#d9702a;left:335px;top:34px"><span class="glyph"><svg class="ic"><use href="#i-redo"/></svg></span><b>Workflows</b></div>
+        <div class="chip" data-i="3" data-desc="Companions with their own personality, from a patient teacher to a research partner. Make your own." style="--g:#c23aa0;left:487px;top:34px"><span class="glyph"><svg class="ic"><use href="#i-speak"/></svg></span><b>Bots</b></div>
+        <div class="chip" data-i="4" data-desc="Search a library of skills and add new abilities to your agents in a click." style="--g:#b08a12;left:639px;top:34px"><span class="glyph"><svg class="ic"><use href="#i-search"/></svg></span><b>Skill search</b></div>
+        <div class="chip" data-i="5" data-desc="Create documents, slides and spreadsheets, and keep every earlier version." style="--g:#7a57c4;left:31px;top:186px"><span class="glyph"><svg class="ic"><use href="#i-file"/></svg></span><b>Spaces</b></div>
+        <div class="chip" data-i="6" data-desc="Talk with others, share documents and bring your agents into the room." style="--g:#0f8f8f;left:183px;top:186px"><span class="glyph"><svg class="ic"><use href="#i-reply"/></svg></span><b>Organizations</b></div>
+        <div class="chip" data-i="7" data-desc="A full web browser built in, so research and work happen in one window." style="--g:#4f6f68;left:335px;top:186px"><span class="glyph"><svg class="ic"><use href="#i-back"/></svg></span><b>Browser</b></div>
+        <div class="chip" data-i="8" data-desc="A social layer for the whole web: leave notes on any page and see what others left there." style="--g:#d43a5c;left:487px;top:186px"><span class="glyph"><svg class="ic"><use href="#i-star"/></svg></span><b>Crumbs</b></div>
+        <div class="chip" data-i="9" data-desc="Connect a code repository to a Garden and build software alongside what you know." style="--g:#13201b;left:639px;top:186px"><span class="glyph"><svg class="ic"><use href="#i-anchor"/></svg></span><b>Code</b></div>
+      </div>
+    </div>
+    <p class="more all-more">And voice, dictation, a calendar, music, 3D printing and more.</p>
+  </div>
+</section>
+
+<!-- 5b · together -->
+<section class="ch ch-prism" id="together" data-ch="together">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">Teams</p>
+      <h2>Many minds. <em>One living memory.</em></h2>
+      <p>A Garden can be one person's notebook or a whole group's shared memory. The same tools work for a study group, a research lab, a small company or a family archive.</p>
+      <ol class="ulist plist"><li>Organizations</li><li>Crumbs</li><li>Publish a Garden</li></ol>
+    </div>
+    <div class="prism-wrap"><div class="prism">
+        <article class="face card3">
+        <div class="mock room">
+          <p><i style="background:#2f77d0">M</i><span><b>Mira</b>Can someone pull the pricing numbers from the interviews?</span></p>
+          <p><i style="background:#4f6f68" class="bot"><span class="mark"></span></i><span><b>Breadboard</b>Three teams mentioned price. I put the quotes and a summary in <u>Pricing research</u>.</span></p>
+          <p><i style="background:#d9702a">J</i><span><b>Jonas</b>Perfect, adding it to the deck.</span></p>
+        </div>
+        <h3>Organizations</h3>
+        <p>Set up a shared home for your group: rooms where teammates and AI agents answer in the same thread, with documents everyone can reach.</p>
+      </article>
+        <article class="face card3">
+        <div class="mock web">
+          <div class="web-bar"><i></i><i></i><i></i><span>example.org/annual-report</span></div>
+          <p>Revenue grew in every region, <mark>led by the northern markets</mark>, while costs stayed flat.</p>
+          <div class="note"><b>Priya</b>This matches what we heard in the interviews.</div>
+        </div>
+        <h3>Crumbs</h3>
+        <p>Highlight a sentence anywhere on the web and leave a note there. Your group, or everyone, sees it on the same page. A way to make the web social again.</p>
+      </article>
+        <article class="face card3">
+        <div class="mock site">
+          <div class="web-bar"><i></i><i></i><i></i><span>atlas-launch.garden</span></div>
+          <b>Atlas launch</b>
+          <ul><li>Customer interviews</li><li>Launch plan</li><li>Pricing research</li></ul>
+        </div>
+        <h3>Publish a Garden as a website</h3>
+        <p>Turn any Garden into a clean, searchable site in one step, for your team or for everyone.</p>
+      </article>
+      <i class="pcap"></i>
+    </div></div>
+  </div>
+</section>
+
+<!-- 6 · uses -->
+<section class="ch ch-uses" id="uses" data-ch="uses">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">What people use it for</p>
+      <h2>From first spark <em>to finished work.</em></h2>
+      <ol class="ulist">
+        <li>A team's shared memory</li>
+        <li>Getting to the bottom of a topic</li>
+        <li>Making sense of long documents</li>
+        <li>Learning something new</li>
+      </ol>
+    </div>
+    <div class="ustack" id="ustack">
+      <article class="ucard" style="--g:#2f77d0">
+        <div class="art a-team">
+          <svg viewBox="0 0 440 190"><g class="ln"><path d="M220 95 70 40"/><path d="M220 95 60 150"/><path d="M220 95 372 36"/><path d="M220 95 384 148"/><path d="M220 95 220 22"/></g>
+            <g class="pp"><circle cx="70" cy="40" r="17" fill="#2f77d0"/><circle cx="60" cy="150" r="17" fill="#d9702a"/><circle cx="372" cy="36" r="17" fill="#7a57c4"/><circle cx="384" cy="148" r="17" fill="#c23aa0"/><circle cx="220" cy="22" r="14" fill="#1f9461"/></g>
+            <circle class="ring2" cx="220" cy="95" r="34"/><circle cx="220" cy="95" r="30" fill="#13201b"/></svg>
+          <span class="mark"></span>
+        </div>
+        <h3>A team's shared memory</h3><p>Keep decisions, research and meeting notes where everyone can find and question them.</p>
+      </article>
+      <article class="ucard" style="--g:#1f9461">
+        <div class="art a-research">
+          <ul><li>Industry report, 2026</li><li>Competitor pricing page</li><li>Customer interview notes</li><li>Analyst briefing</li></ul>
+          <div class="bar"><i></i></div><span class="out"><svg class="ic"><use href="#i-file"/></svg>report.pdf</span>
+        </div>
+        <h3>Getting to the bottom of a topic</h3><p>Ask for a deep dive and get a written report with the sources it relied on.</p>
+      </article>
+      <article class="ucard" style="--g:#d9702a">
+        <div class="art a-doc">
+          <div class="sheet"><i></i><i></i><i class="hit"></i><i></i><i></i><i></i><i></i><b></b></div>
+          <div class="bub q">Can we cancel early?</div><div class="bub a">Yes, with 30 days' notice. See clause 14.</div>
+        </div>
+        <h3>Making sense of long documents</h3><p>Drop in a contract, a manual or a 200-page report and ask it plain questions.</p>
+      </article>
+      <article class="ucard" style="--g:#7a57c4">
+        <div class="art a-learn">
+          <svg viewBox="0 0 440 190"><path class="p0" d="M40 150 C120 150 110 60 190 60 S270 140 330 110 400 40 410 36"/><path class="p1" pathLength="1" d="M40 150 C120 150 110 60 190 60 S270 140 330 110 400 40 410 36"/>
+            <g class="st"><circle cx="40" cy="150" r="13"/><circle cx="190" cy="60" r="13"/><circle cx="330" cy="110" r="13"/><circle cx="410" cy="36" r="13"/></g></svg>
+          <span class="lab">Lesson 3 of 4</span>
+        </div>
+        <h3>Learning something new</h3><p>Turn textbooks, lectures and videos into step-by-step lessons made from your own material.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- 7 · local-first -->
+<section class="ch ch-prism" id="local" data-ch="local">
+  <div class="stage">
+    <div class="copy">
+      <p class="eyebrow">Yours</p>
+      <h2>Your machine. Your rules. <em>Your AI.</em></h2>
+      <div class="chips">
+      <span><img src="assets/logos/openai.svg" alt="">ChatGPT sign-in</span><span><img src="assets/logos/claude-color.svg" alt="">Claude Pro / Max</span><span><img src="assets/logos/gemini-color.svg" alt="">Gemini</span><span><img src="assets/logos/kimi-color.svg" alt="">Kimi</span><span><img src="assets/logos/grok.svg" alt="">Grok</span><span><img src="assets/logos/aistudio.svg" alt="">Google AI Studio</span><span><img src="assets/logos/openrouter.svg" alt="">OpenRouter</span><span><img src="assets/logos/groq.svg" alt="">Groq</span><span><img src="assets/logos/deepseek-color.svg" alt="">DeepSeek</span><span><img src="assets/logos/mistral-color.svg" alt="">Mistral</span><span><img src="assets/logos/ollama.svg" alt="">Ollama, on your machine</span>
+    </div>
+    </div>
+    <div class="prism-wrap"><div class="prism">
+        <article class="face fact"><svg class="ficon" viewBox="0 0 48 48"><rect x="6" y="9" width="36" height="24" rx="5"/><path d="M17 40h14M24 33v7"/></svg><h3>It runs on your computer</h3><p>Breadboard is an app you install, not a website. Your Gardens are ordinary files in a folder on your disk, and they survive every update.</p></article>
+        <article class="face fact"><svg class="ficon" viewBox="0 0 48 48"><rect x="10" y="21" width="28" height="20" rx="5"/><path d="M16 21v-5a8 8 0 0 1 16 0v5M24 29v5"/></svg><h3>Nothing leaves unless you say so</h3><p>Only the AI service, apps and web tools you switch on ever see what you send them.</p></article>
+        <article class="face fact"><svg class="ficon" viewBox="0 0 48 48"><path d="M24 6l4.5 12.5L41 23l-12.5 4.5L24 40l-4.5-12.5L7 23l12.5-4.5z"/></svg><h3>Use the AI you already have</h3><p>Sign in with a subscription you already pay for, add a key, or run a model on your own machine.</p></article>
+      <i class="pcap"></i>
+    </div></div>
+  </div>
+</section>
+<section class="local-tail">
+  <div class="marquee" aria-hidden="true"><div>
+    <span>PDF</span><span>Word</span><span>PowerPoint</span><span>Excel</span><span>Images</span><span>Archives</span><span>Audio</span><span>Video</span><span>Markdown</span><span>Links</span>
+    <span>PDF</span><span>Word</span><span>PowerPoint</span><span>Excel</span><span>Images</span><span>Archives</span><span>Audio</span><span>Video</span><span>Markdown</span><span>Links</span>
+  </div></div>
+</section>
+
+<!-- 8 · questions -->
+<section class="band faq" id="faq">
+  <div class="band-in narrow">
+    <p class="eyebrow rv">Questions</p>
+    <h2 class="rv">Curious? <em>Ask away.</em></h2>
+    <div class="qa rv">
+      <details><summary>Is it free?</summary><p>Yes, for personal and other noncommercial use. Breadboard is released under the PolyForm Noncommercial licence.</p></details>
+      <details><summary>Do I need to create an account?</summary><p>No. The first time you open Breadboard it sets up a local profile on your computer. There is nothing to register.</p></details>
+      <details><summary>Do my files leave my computer?</summary><p>Your files and Gardens stay in a folder you own. When you ask a question, the passages needed to answer it are sent to the AI service you chose, and only to the services you have switched on.</p></details>
+      <details><summary>Which AI does it use, and does that cost money?</summary><p>You choose. You can sign in with a ChatGPT, Claude, Gemini, Kimi or Grok subscription you already have, add a key from a provider such as Google AI Studio or OpenRouter, or run a model on your own machine with Ollama. Breadboard itself adds no charge.</p></details>
+      <details><summary>What do I need to run it?</summary><p>A PC with Windows 10 or 11, 64-bit, and about 10 GB of free disk space. Optional extras such as speech and local models download only when you turn them on. Mac and Linux are not supported yet.</p></details>
+      <details><summary>Why does Windows show a warning when I install it?</summary><p>The installer is not yet signed with a publisher certificate, so Windows SmartScreen shows a caution the first time. Choose <b>More info</b>, then <b>Run anyway</b>.</p></details>
+      <details><summary>Can a group use it together?</summary><p>Yes. Each person installs Breadboard on their own computer. From there you can work in shared rooms, leave notes for each other on web pages, and publish a Garden as a website for others to read.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- 9 · footer -->
+<footer class="end" id="install" data-ch="end">
+  <div class="end-in">
+    <p class="eyebrow">Free for personal use</p>
+    <h2>Grow something <em>that lasts.</em></h2>
+    <a class="cta" href="https://github.com/kuzeyatay/breadboard/releases" target="_blank" rel="noopener"><svg class="ic"><use href="#i-win"/></svg>Download for Windows</a>
+  </div>
+  <div class="word" aria-hidden="true">breadboard</div>
+  <div class="grass tall"></div>
+  <div class="end-bar">
+    <span>© 2026 Breadboard · PolyForm Noncommercial 1.0.0</span>
+    <nav><a href="https://github.com/kuzeyatay/breadboard" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/kuzeyatay/breadboard/releases" target="_blank" rel="noopener">Releases</a><a href="#top">Back to top</a></nav>
+  </div>
+</footer>
+
+</main>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>

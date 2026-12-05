@@ -8,7 +8,7 @@ import { build } from "esbuild";
 
 // Keep the real process launch, port allocation, startup promise and retry path.
 // Only the installed toolchain and its configuration are replaced by this fixture.
-for (const serviceId of ["openscience", "money-printer", "wardrobe"]) {
+for (const serviceId of ["openscience", "money-printer", "wardrobe", "classroom", "gods-eye"]) {
   test(`${serviceId} survives a missing child executable or working directory and accepts another start`, async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "service-spawn-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -27,21 +27,27 @@ for (const serviceId of ["openscience", "money-printer", "wardrobe"]) {
         export const resolveWardrobeRoot = () => ${directory};
         export const viteEntry = () => "vite.js";
         export const modelReferencePath = () => null;
-        export const wardrobeDataDir = () => ${directory};`,
-      "./setup.ts": `export const ensureWorkspace = () => ${directory};`,
+        export const wardrobeDataDir = () => ${directory};
+        export const classroomDataDir = () => ${directory};
+        export const classroomRuntimeRoot = () => ${missing};
+        export const classroomProcessEnvironment = env => env;
+        export const nextEntry = () => "fixture.js";
+        export const resolveGodsEyeRoot = () => ${missing};`,
+      "./setup.ts": `export const ensureWorkspace = () => ${directory}; export const ensureClassroomDataLink = () => {};`,
       "./state-paths.ts": `export const plainOpensciencePath = x => x;
         export const configRoot = () => "."; export const dataRoot = () => "."; export const workspaceRoot = () => ${directory};`,
       "./config.ts": 'export const readConfig = () => ({provider:{chatmock:{models:{test:{}}}}});',
-      "./config-file.ts": "export const ownedSettings = () => ({}); export const writeMoneyPrinterConfig = () => {};",
-      "./credentials.ts": 'export const credentialFingerprint = () => "fixture";',
-      "./bridge.ts": 'export const ensureImagesBridge = async () => ({apiKey:"fixture",baseUrl:"http://127.0.0.1:1"});',
+      "./config-file.ts": "export const ownedSettings = () => ({}); export const writeMoneyPrinterConfig = ownedSettings;",
+      "./credentials.ts": 'export const credentialFingerprint = () => "fixture"; export const googleMapsKeyValue = () => null; export const GOOGLE_MAPS_ENV = "FAKE_MAP_KEY";',
+      "../agent-browser/provider.ts": 'export const chatmockApiKeyValue = () => "fixture";',
+      "./bridge.ts": 'export const ensureImagesBridge = async () => ({apiKey:"fixture",baseUrl:"http://127.0.0.1:1"}); export const closeImagesBridge = () => {};',
     };
     const output = path.join(root, "service.mjs");
     await build({
       entryPoints: [path.resolve(import.meta.dirname, "../src/lib", serviceId, "service.ts")],
       bundle: true, platform: "node", format: "esm", outfile: output,
       plugins: [{ name: "toolchain-fixture", setup(builder) {
-        builder.onResolve({ filter: /^\.\// }, args =>
+        builder.onResolve({ filter: /^\./ }, args =>
           Object.hasOwn(fixture, args.path) ? {path:args.path, namespace:"fixture"} : undefined);
         builder.onLoad({filter:/.*/, namespace:"fixture"}, args => ({contents:fixture[args.path]}));
       }}],

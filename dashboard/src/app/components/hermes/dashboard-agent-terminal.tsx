@@ -45,7 +45,8 @@ import {
   recordBrowserAssistantChatSite,
   type BrowserAssistantChatSite,
 } from "@/lib/browser-assistant-chat-sites";
-import { CODE_ORIGIN_LABEL } from "@/lib/conversations/origin-label.ts";
+import { CODE_ORIGIN_LABEL, conversationDisplayTitle } from "@/lib/conversations/origin-label.ts";
+import BotSettingsDialog from "../bots/bot-settings-dialog";
 import WorkspaceSideChat from "./workspace-side-chat";
 import ArchivedChatsPanel from "./archived-chats-panel";
 import { initialStarredMessageTarget, type StarredMessageTarget } from "../use-starred-message-jump";
@@ -357,6 +358,7 @@ import { taskFromCodexCommand } from "@/lib/codex/identity.ts";
 import { useRufloAgent } from "./use-ruflo-agent";
 import { taskFromRufloCommand } from "@/lib/ruflo/identity.ts";
 import { findCapabilityConflict } from "@/lib/hermes/capability-combinations.ts";
+import { routesToPlanChat } from "@/lib/composer-mode";
 import {
   MAX_AGENT_LAUNCH_HOPS,
   agentLaunchContinuationMessage,
@@ -431,6 +433,8 @@ interface RuntimeHistorySession {
   id: string;
   title: string;
   titlePrefix: string;
+  defaultBotContacted?: boolean;
+  defaultBotId?: string;
   transcriptVersion: string;
   updatedAt: string;
   active: boolean;
@@ -463,6 +467,8 @@ function sameHistoryList(
       x.id !== y.id ||
       x.title !== y.title ||
       x.titlePrefix !== y.titlePrefix ||
+      x.defaultBotContacted !== y.defaultBotContacted ||
+      x.defaultBotId !== y.defaultBotId ||
       x.transcriptVersion !== y.transcriptVersion ||
       x.updatedAt !== y.updatedAt ||
       x.active !== y.active ||
@@ -1554,6 +1560,9 @@ function RuntimeTerminal({
   // it was last left in. A conversation with a turn still running is not lost
   // by this: the run belongs to the server-side pump, and opening the chat from
   // history reattaches to it mid-flight.
+  const botChatIds = useMemo(() => new Set(history.filter(chat => chat.defaultBotId).map(chat => chat.id)), [history]);
+  const [botSettings, setBotSettings] = useState<{ botId?: string } | null>(null);
+  const openBotSettings = useCallback((botId?: string) => setBotSettings({ botId }), []);
   const sessionCreateOptions = useMemo(
     () => ({
       title: "New chat",
@@ -1564,10 +1573,11 @@ function RuntimeTerminal({
       pageTitle:privateBrowser ? undefined : viewingWebsite || undefined,
       voice: voicePresentation,
       concurrentInline: true,
+      botChatIds,
       workspaceSlug: newChatWorkspace?.slug,
       restoreLastConversation: false,
     }),
-    [temporaryChat, presentation, voicePresentation, newChatWorkspace, viewingWebsite, privateBrowser, scope, restoreOwnerKey],
+    [botChatIds, temporaryChat, presentation, voicePresentation, newChatWorkspace, viewingWebsite, privateBrowser, scope, restoreOwnerKey],
   );
   const session = useAgentSession("dashboard_terminal", sessionCreateOptions);
   const router = useRouter();
@@ -2116,6 +2126,8 @@ function RuntimeTerminal({
                   typeof item.title === "string" ? item.title : "New chat",
                 titlePrefix:
                   typeof item.originLabel === "string" ? item.originLabel : "Terminal",
+                defaultBotContacted: typeof item.defaultBotContacted === "boolean" ? item.defaultBotContacted : undefined,
+                defaultBotId: typeof item.defaultBotId === "string" ? item.defaultBotId : undefined,
                 transcriptVersion:
                   typeof item.transcriptVersion === "string" ? item.transcriptVersion : "",
                 updatedAt:
@@ -6755,11 +6767,14 @@ const launchCareerOpsRun = useCallback(
       // Hermes turn and not one of the runtime-agent launches below, which bind
       // their run to whichever conversation is selected when they start.
       if (session.loadingSession) return;
-      let text: string;
-      let workflowPlanning: boolean;
+      let text = (textOverride ?? input).trim();
+      const planChat = routesToPlanChat(text, session.messages);
+      let workflowPlanning = false;
       try {
-        text = normalizeUnifiedWorkflowDispatch((textOverride ?? input).trim());
-        workflowPlanning = Boolean(parseUnifiedWorkflowCommand(text));
+        if (!planChat) {
+          text = normalizeUnifiedWorkflowDispatch(text);
+          workflowPlanning = Boolean(parseUnifiedWorkflowCommand(text));
+        }
       } catch (error) {
         setAttachmentStatus(error instanceof Error ? error.message : "This workflow could not be selected.");
         return;
@@ -6774,7 +6789,7 @@ const launchCareerOpsRun = useCallback(
       }
       // The one Video capability picks the engine that fits and sends the brief
       // as that engine's own command, so its launcher below runs unchanged.
-      const videoRoute = videoCapabilityRoute(text, {
+      const videoRoute = !planChat && videoCapabilityRoute(text, {
         hasVideo: chatAttachments.some((attachment) => attachment.type === "video"),
       });
       if (videoRoute) {
@@ -6786,7 +6801,7 @@ const launchCareerOpsRun = useCallback(
       // they have their own deterministic server planner before the generic
       // cron parser. The planner is intentionally narrow and typo-tolerant:
       // “remind my classes and hour erlier today” is a supported request.
-      const calendarReminder = textOverride === undefined && chatAttachments.length === 0
+      const calendarReminder = !planChat && textOverride === undefined && chatAttachments.length === 0
         ? parseCalendarReminderRequest(text)
         : null;
       if (calendarReminder) {
@@ -6836,7 +6851,7 @@ const launchCareerOpsRun = useCallback(
       // instead of a message. The gate is deliberately narrow — see
       // parseExplicitHookRequest — and covers only the triggers Breadboard
       // fires itself; a webhook's URL and secret belong in the Hooks panel.
-      const hookRequest = textOverride === undefined && chatAttachments.length === 0
+      const hookRequest = !planChat && textOverride === undefined && chatAttachments.length === 0
         ? parseExplicitHookRequest(text)
         : null;
       if (hookRequest) {
@@ -6890,7 +6905,7 @@ const launchCareerOpsRun = useCallback(
       // branches below are a priority cascade, so without this a second runtime
       // agent or a stacked skill would be silently swallowed into the winner's
       // task string instead of being reported.
-      const conflict = findCapabilityConflict({
+      const conflict = !planChat && findCapabilityConflict({
         text,
         surface: "dashboard_terminal",
         attachmentCount: chatAttachments.length,
@@ -6902,7 +6917,7 @@ const launchCareerOpsRun = useCallback(
       }
       // A workflow has its own planner; a previously selected specialist must
       // not consume its request or files before it reaches that planner.
-      if (!workflowPlanning) {
+      if (!workflowPlanning && !planChat) {
       const paperTask = taskFromPaperOrchestraCommand(text);
       if (paperTask !== null) {
         if (paperOrchestra.launching) return;
@@ -8275,10 +8290,11 @@ if (careerOpsAgent) {
       text: string,
       attachments: readonly ChatAttachment[],
       textSelection?: ChatTextSelectionReference,
+      requestId?: string,
     ): Promise<boolean> => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
       if (!trimmed || runtimeUnavailable) return false;
-      return session.steer(trimmed, attachments, textSelection);
+      return session.steer(trimmed, attachments, textSelection, requestId);
     },
     [runtimeUnavailable, session],
   );
@@ -8287,7 +8303,7 @@ if (careerOpsAgent) {
     async (text: string, attachments: readonly ChatAttachment[], textSelection?: ChatTextSelectionReference) => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
       if (!trimmed || runtimeUnavailable) return;
-      if (textSelection) {
+      if (textSelection || routesToPlanChat(trimmed, session.messages)) {
         await session.send(trimmed, { model, reasoningEffort, attachments: [...attachments], textSelection });
         return;
       }
@@ -9004,12 +9020,14 @@ if (careerOpsAgent) {
   // and its memoized rows can all bail.
   const sidebarChats: TerminalSidebarChat[] = useMemo(
     () =>
-      history.map((item) => ({
+      history.filter((item) => item.defaultBotContacted !== false).map((item) => ({
         id: item.id,
         memoryConversationId: item.id,
         href: `/dashboard?terminalChat=${encodeURIComponent(item.id)}`,
         title: item.title,
         titlePrefix: item.titlePrefix,
+        defaultBotContacted: item.defaultBotContacted,
+        defaultBotId: item.defaultBotId,
         updatedAt: item.updatedAt,
         active: item.active,
         pinned: item.pinned,
@@ -9043,7 +9061,7 @@ if (careerOpsAgent) {
   );
   const searchTerminalChats = useCallback(async (query: string, signal: AbortSignal) => {
     if (!query) return sidebarChats.filter((chat) => chat.titlePrefix !== CODE_ORIGIN_LABEL).slice(0, 10)
-      .map((chat) => ({ id: chat.id, title: `${chat.titlePrefix ? `${chat.titlePrefix}: ` : ""}${chat.title}`, updatedAt: chat.updatedAt, active: chat.active }));
+      .map((chat) => ({ id: chat.id, title: conversationDisplayTitle(chat.title, chat.titlePrefix), updatedAt: chat.updatedAt, active: chat.active }));
     const response = await fetch(`/api/hermes/sessions/search?${new URLSearchParams({ q: query, surface: "dashboard_terminal" })}`, { signal, cache: "no-store" });
     const body = response.ok ? await response.json() as { results?: Array<{ id: string; title: string; updatedAt: string }> } : {};
     return (body.results ?? []).map((hit) => ({ id: hit.id, title: hit.title, updatedAt: hit.updatedAt }));
@@ -9729,9 +9747,15 @@ if (careerOpsAgent) {
     // The surface follows the body rather than `isOpen`, or a closing dock
     // would drop to the bar's color for the length of its own animation, with
     // the transcript still standing on it.
+    //
+    // An opening dock takes the body's surface from its first frame, the
+    // prewarmed one included. A click starts the slide on the DOM and React
+    // only learns the dock is open once that slide is under way; left on the
+    // bar's color until then, the Terminal home's translucent chat rode up on
+    // a flat slab and turned to glass partway through the open.
     background: glassActive
       ? "transparent"
-      : bodyMounted
+      : bodyMounted || glide === "opening"
         ? "var(--terminal-body-surface, var(--paper-surface))"
         : "var(--terminal-bar)",
     borderTopColor: glassActive ? "transparent" : "rgba(169, 193, 177, 0.7)",
@@ -10060,6 +10084,8 @@ if (careerOpsAgent) {
             {codePresentation || embeddedPresentation || browserAssistantPresentation ? null : (
             <TerminalSidebar
               surface="tinted"
+              showBots
+              onEditBot={openBotSettings}
               collapsed={terminalRailCollapsed}
               onToggleCollapsed={toggleTerminalRail}
               resize={drawerPresentation ? undefined : rail}
@@ -10118,6 +10144,7 @@ if (careerOpsAgent) {
             )}
 
             <div data-terminal-chat className="relative flex min-w-0 flex-1 flex-col">
+              {botSettings && <BotSettingsDialog botId={botSettings.botId} onClose={() => setBotSettings(null)} />}
               <input
                 ref={attachmentInputRef}
                 type="file"
@@ -10186,6 +10213,7 @@ if (careerOpsAgent) {
                 </div>
               ) : null}
               <AgentRuntimePanel
+                botChat={Boolean(session.sessionId && botChatIds.has(session.sessionId))}
                 personalizedSuggestions={scope !== 'public' && !temporaryChat && !privateBrowser}
                 suggestionPageTitle={viewingWebsite}
                 suggestionPage={browserPage}

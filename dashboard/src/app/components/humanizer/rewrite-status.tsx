@@ -25,10 +25,16 @@ export default function RewriteStatus({ review, progress }: {
     : review.disposition === "kept_worse"
       ? "The rewrite scored worse."
       : kept ? "The rewrite did not improve the score." : "Rewritten naturally.";
+  // Detector scores are a local classifier's AI likelihood (0-100); older
+  // versions and the fallback carry the legacy pattern count, labelled as such.
+  const detector = review.scorer === "detector";
+  const title = detector
+    ? `${reason} AI likelihood from Breadboard's local AI-text detector; lower reads more human. One detector's opinion, not evidence of authorship.`
+    : `${reason} Lower is better. This measures writing patterns, not the probability that text is AI-written.`;
   return (
-    <span role="status" className="ml-2 text-xs tabular-nums text-[var(--ink-muted)]"
-      title={`${reason} Lower is better. This measures writing patterns, not the probability that text is AI-written.`}>
-      Style score {review.original} → {review.rewrite}{kept ? " · original kept" : ""}
+    <span role="status" className="ml-2 text-xs tabular-nums text-[var(--ink-muted)]" title={title}>
+      {detector ? "AI likelihood" : "Style score"} {review.original}{detector ? "%" : ""} → {review.rewrite}
+      {detector ? "%" : ""}{kept ? " · original kept" : ""}
     </span>
   );
 }

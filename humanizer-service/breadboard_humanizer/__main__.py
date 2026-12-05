@@ -6,14 +6,7 @@ import argparse
 import os
 import sys
 
-from . import (
-    DEFAULT_IDLE_UNLOAD_SECONDS,
-    DEFAULT_MAX_CHUNK_TOKENS,
-    DEFAULT_MODEL_ID,
-    DEFAULT_MODEL_REVISION,
-    HARD_CEILING_TOKENS,
-    SERVICE_VERSION,
-)
+from . import DEFAULT_IDLE_UNLOAD_SECONDS, SERVICE_VERSION
 
 
 def _configure_offline_telemetry() -> None:
@@ -28,10 +21,6 @@ def _configure_offline_telemetry() -> None:
         ("DISABLE_TELEMETRY", "1"),
         ("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1"),
         ("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1"),
-        # Inference is a local operation. The loader also passes
-        # local_files_only, so this is belt and braces rather than the only
-        # thing standing between a rewrite and the network.
-        ("HF_HUB_OFFLINE", "1"),
     ):
         os.environ.setdefault(name, value)
 
@@ -39,7 +28,7 @@ def _configure_offline_telemetry() -> None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="breadboard_humanizer",
-        description="Breadboard's local text-humanization service",
+        description="Breadboard's local humanizer checks (AI-text detector and fact checks)",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
 
@@ -49,12 +38,12 @@ def main(argv: list[str]) -> int:
     serve_command.add_argument(
         "--model",
         default=None,
-        help="Checkpoint to load. Defaults to " + DEFAULT_MODEL_ID + ".",
+        help="Ignored. Kept so older launchers still start the service.",
     )
     serve_command.add_argument(
         "--revision",
         default=None,
-        help="Pinned model revision. Defaults to " + DEFAULT_MODEL_REVISION + ".",
+        help="Ignored. Kept so older launchers still start the service.",
     )
     serve_command.add_argument(
         "--device",
@@ -70,10 +59,11 @@ def main(argv: list[str]) -> int:
     serve_command.add_argument(
         "--preload",
         action="store_true",
-        help="Load an installed checkpoint before opening the service socket.",
+        help="Ignored: the detector loads on first use.",
     )
 
     subcommands.add_parser("version", help="Print the service version.")
+    subcommands.add_parser("install-detector", help="Download and verify the detector without loading it.")
 
     arguments = parser.parse_args(argv[1:])
     if arguments.command == "version":
@@ -81,6 +71,15 @@ def main(argv: list[str]) -> int:
         return 0
 
     _configure_offline_telemetry()
+    if arguments.command == "install-detector":
+        from .detector import install_detector
+
+        try:
+            install_detector()
+        except Exception as error:
+            print(f"[humanizer] detector install failed: {error}", file=sys.stderr)
+            return 1
+        return 0
 
     # The host binding is not configurable beyond loopback on purpose. There is
     # no authentication story here beyond a per-launch bearer, and a service
@@ -88,12 +87,6 @@ def main(argv: list[str]) -> int:
     host = "127.0.0.1" if arguments.host != "127.0.0.1" else arguments.host
 
     secret = (arguments.secret or os.environ.get("BREADBOARD_HUMANIZER_SECRET", "")).strip()
-    model_id = arguments.model or os.environ.get("BREADBOARD_HUMANIZER_MODEL", "").strip() or DEFAULT_MODEL_ID
-    revision = (
-        arguments.revision
-        or os.environ.get("BREADBOARD_HUMANIZER_REVISION", "").strip()
-        or DEFAULT_MODEL_REVISION
-    )
     device = arguments.device or os.environ.get("BREADBOARD_HUMANIZER_DEVICE", "").strip() or "auto"
     if device not in {"auto", "cuda", "cpu"}:
         sys.stderr.write("[humanizer] unknown device '" + device + "'; using auto\n")
@@ -105,28 +98,9 @@ def main(argv: list[str]) -> int:
     except ValueError:
         idle_seconds = DEFAULT_IDLE_UNLOAD_SECONDS
 
-    raw_budget = os.environ.get("BREADBOARD_HUMANIZER_MAX_CHUNK_TOKENS", "").strip()
-    try:
-        max_chunk_tokens = int(raw_budget) if raw_budget else DEFAULT_MAX_CHUNK_TOKENS
-    except ValueError:
-        max_chunk_tokens = DEFAULT_MAX_CHUNK_TOKENS
-    # Past the hard ceiling the model is outside the regime it was trained on,
-    # whatever the environment says.
-    max_chunk_tokens = max(32, min(HARD_CEILING_TOKENS, max_chunk_tokens))
-
     from .server import serve
 
-    serve(
-        host,
-        arguments.port,
-        secret,
-        model_id,
-        revision,
-        device,
-        idle_seconds,
-        max_chunk_tokens,
-        arguments.preload,
-    )
+    serve(host, arguments.port, secret, device, idle_seconds)
     return 0
 
 

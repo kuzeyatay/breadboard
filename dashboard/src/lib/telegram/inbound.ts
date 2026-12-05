@@ -7,27 +7,35 @@
 // is the whole point of driving the Bot API here rather than pointing it at some
 // separate bot runtime with a transcript store of its own.
 //
-// A Telegram thread maps to one conversation per local calendar day.
-// An explicit /new can still start a fresh chat within the day.
+// A Telegram thread is one never-ending conversation: the owner texts
+// Breadboard the way they would text a person. /new only marks a change of
+// subject inside that same conversation.
 
 import { wakeAgentRuntime } from "../agent-runtime/wake.ts";
+import { acknowledgePrimaryPhoneWork } from "../conversations/primary-acknowledgment.ts";
+import { ensurePrimaryConversation } from "../conversations/primary.ts";
+import { PRIMARY_ORIGIN_LABEL } from "../conversations/origin-label.ts";
 import {
   deliverLateAssistantReply,
+  LATE_REPLY_FAILURE_TEXT,
   LATE_REPLY_MAX_WAIT_MS,
 } from "../conversations/late-reply.ts";
+import { NO_MODEL_SENTINEL } from "../ai-models.ts";
 import db from "../db.ts";
 import { prepareTelegramAttachments } from "../messaging-attachments/prepare.ts";
 import {
   completeAssistantMessage,
   createConversation,
+  appendConversationAssistantMessage,
   deleteConversation,
+  failAssistantMessage,
   getConversationById,
+  getConversationMessageByClientId,
   listConversationMessages,
   presentConversationMessage,
   reserveConversationTurn,
   type ConversationRow,
 } from "../conversations/store.ts";
-import { fallbackConversationTitle } from "../conversations/title-service.ts";
 import { startConversationTurn } from "../conversations/turn-service.ts";
 import { startSessionEventPump } from "../hermes/event-stream.ts";
 import { requireEnabled } from "../hermes/route-core.ts";
@@ -56,10 +64,15 @@ import { telegramTimings } from "./config.ts";
 import {
   contactHandle,
   contactLabel,
-  conversationTitleFor,
   senderIsAllowed,
 } from "./identity.ts";
-import { conversationIsSameDay, messageText, HELP_TEXT } from "./inbound-policy.ts";
+import {
+  conversationContinues,
+  messageText,
+  HELP_TEXT,
+  NEW_SUBJECT_REPLY,
+  TELEGRAM_CONVERSATION_TITLE,
+} from "./inbound-policy.ts";
 import {
   deliverTelegramDelegatedFollowUps,
   telegramDelegatedWorkers,
@@ -67,6 +80,8 @@ import {
   type TelegramFollowUpMessage,
 } from "./delegated-follow-up.ts";
 import { handleInboundReview } from "../review/delivery.ts";
+import { getInitiativeStore } from "../initiative/instance.ts";
+import { getMessagingNotificationStore } from "../messaging-notifications/instance.ts";
 import type { TelegramInboundMessage } from "./gateway.ts";
 import type { TelegramStore } from "./store.ts";
 
@@ -92,11 +107,81 @@ export interface TelegramTurnRef {
   clientMessageId: string;
 }
 
+interface StartingTelegramTurn {
+  conversation: ConversationRow;
+  clientMessageId: string;
+  newMessage: boolean;
+}
+
+/** Reconcile the exact reservation before telling the phone its dispatch failed. */
+function settleTelegramStartError(turn: StartingTelegramTurn, cause: unknown): TelegramRouteOutcome | null {
+  if (cause instanceof Error && "code" in cause && cause.code === "client_message_id_conflict") return null;
+  const { conversation, clientMessageId } = turn;
+  const conversationId = conversation.id;
+  return db.transaction((): TelegramRouteOutcome | null => {
+    const row = getConversationMessageByClientId(conversationId, clientMessageId, "assistant");
+    if (!row) return null;
+    if (row.status === "complete") {
+      return { status: "replied", reply: row.content, conversationId: conversation.public_id, turn: { conversationId, clientMessageId } };
+    }
+    if (row.status !== "pending") {
+      return { status: "failed", reason: row.status, reply: row.content.trim() || LATE_REPLY_FAILURE_TEXT };
+    }
+    const active = db.prepare(`
+      SELECT 1 FROM hermes_runtime_sessions s JOIN hermes_runs r ON r.runtime_session_id = s.id
+      WHERE s.conversation_id = ? AND r.status = 'active'
+        AND json_extract(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json END, '$.clientMessageId') = ?
+      LIMIT 1
+    `).get(conversationId, clientMessageId);
+    if (!turn.newMessage || active) {
+      return {
+        status: "failed", reason: "pending", lateReply: { conversationId, clientMessageId },
+        reply: "I’m still working on your message. I’ll send the reply here.",
+      };
+    }
+    const reply = "I received your message, but couldn’t start my reply. You can resend it here or retry it in Bread.";
+    failAssistantMessage({ conversationId, clientMessageId, status: "failed", error: "telegram_turn_start_failed", content: reply });
+    return { status: "failed", reason: "turn_start_failed", reply };
+  }).immediate();
+}
+
 export interface RouteDependencies {
   store: TelegramStore;
+  acknowledge?: (text: string) => Promise<void>;
   now?: () => Date;
   /** Called once the agent run is live, so later texts can steer it. */
   onTurnStarted?: (conversation: ConversationRow) => void;
+  /** Whether `chatId` is the owner's own private thread. Injected by tests. */
+  isOwnerChat?: (ownerUserId: number, chatId: string) => boolean;
+}
+
+/**
+ * The owner's own private thread, and nobody else's.
+ *
+ * The allowlist can admit other people, and their messages also run as the
+ * owner's agent. Standing approval is only for the one chat Breadboard itself
+ * would write to: the same single destination reminders and results go to.
+ */
+function isOwnerPrivateChat(ownerUserId: number, chatId: string): boolean {
+  try {
+    const target = getMessagingNotificationStore().telegramOwnerTarget(ownerUserId);
+    return target.ok && target.target.chatId === chatId;
+  } catch {
+    return false;
+  }
+}
+
+/** Settle "was it ignored?" for whatever Breadboard said since they last wrote. */
+function noteOwnerWroteBack(ownerUserId: number, conversationId: number): void {
+  try {
+    const prior = db.prepare(
+      "SELECT MAX(created_at) AS at FROM conversation_messages WHERE conversation_id = ? AND role = 'user'",
+    ).get(conversationId) as { at: string | null } | undefined;
+    const since = prior?.at ? Date.parse(sqliteTimeToIso(prior.at)) : 0;
+    getInitiativeStore().markAnswered(ownerUserId, Number.isFinite(since) ? since : 0, Date.now());
+  } catch {
+    // Feedback bookkeeping must never cost the owner their answer.
+  }
 }
 
 /**
@@ -115,12 +200,10 @@ async function awaitAssistantReply(
 }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const message = listConversationMessages(conversationId, { limit: 500 })
-      .map(presentConversationMessage)
-      .find(
-        (candidate) =>
-          candidate.role === "assistant" && candidate.clientMessageId === clientMessageId,
-      );
+    // Looked up by id, not by scanning a page: this chat never ends, and a
+    // page read from the start stops reaching new replies after 500 rows.
+    const row = getConversationMessageByClientId(conversationId, clientMessageId, "assistant");
+    const message = row ? presentConversationMessage(row) : null;
     if (message && message.status !== "pending") {
       return {
         status: message.status,
@@ -192,12 +275,15 @@ export async function routeTelegramMessage(
     : null;
   let createdConversation: ConversationRow | null = null;
   let createdScheduleId: number | null = null;
+  let startingTurn: StartingTelegramTurn | null = null;
 
   try {
     // Fail before creating anything when the runtime is off, so a stopped runtime
     // answers Telegram with a reason instead of leaving an empty chat behind.
     if (!scheduledReminder) requireEnabled();
-    const attachments = await prepareTelegramAttachments(ownerUserId, message);
+    const ownerThread = !message.isGroup && (deps.isOwnerChat ?? isOwnerPrivateChat)(ownerUserId, message.chatId);
+    await acknowledgePrimaryPhoneWork(ownerThread && !forceNew && !scheduledReminder, text, `telegram-${message.messageId}`, deps.acknowledge);
+    const { attachments, transcript } = await prepareTelegramAttachments(ownerUserId, message);
 
     // Hermes is an on-demand service: after a few quiet minutes the supervisor
     // stops it, and only a lease can start it again — which this gateway
@@ -211,40 +297,59 @@ export async function routeTelegramMessage(
       // Read the current binding and claim it atomically with outbound sends.
       const now = deps.now?.() ?? new Date();
       const chat = store.getChat(message.chatId)!;
+      if (!message.isGroup && (deps.isOwnerChat ?? isOwnerPrivateChat)(ownerUserId, message.chatId)) {
+        const conversation = ensurePrimaryConversation(ownerUserId);
+        store.bindConversation(message.chatId, conversation.id);
+        return { conversation, created: false };
+      }
       const existing =
-        !forceNew && chat.conversation_id !== null
+        chat.conversation_id !== null
           ? getConversationById(chat.conversation_id)
           : null;
-      const dailyConversation =
+      const continuing =
         existing !== null &&
         existing.user_id === ownerUserId &&
+        existing.origin_label !== PRIMARY_ORIGIN_LABEL &&
         existing.surface === "dashboard_terminal" &&
-        conversationIsSameDay(existing.created_at, now)
+        conversationContinues("telegram", existing.created_at, now)
           ? existing
           : null;
-      const initialSummary = forceNew ? null : fallbackConversationTitle(text);
 
       const conversation =
-        dailyConversation ??
+        continuing ??
         createConversation({
           userId: ownerUserId,
-          title:
-            initialSummary
-              ? `Telegram:${initialSummary}`.slice(0, 120)
-              : conversationTitleFor(label, forceNew ? "" : text),
+          // One permanent thread, so it is named for the channel rather than
+          // for whatever its first message happened to say.
+          title: TELEGRAM_CONVERSATION_TITLE,
           surface: "dashboard_terminal",
           originLabel: "Telegram",
           scopeKind: "global",
         });
       store.bindConversation(message.chatId, conversation.id);
-      return { conversation, created: !dailyConversation };
+      return { conversation, created: !continuing };
     }).immediate();
     if (created) createdConversation = conversation;
 
     if (forceNew) {
+      // The thread and its memory stay. The marker row is what tells the next
+      // turn not to carry the previous subject forward.
+      appendConversationAssistantMessage({
+        conversation,
+        clientMessageId: `telegram-new-subject-${message.messageId || Date.now()}`,
+        surface: "dashboard_terminal",
+        content: NEW_SUBJECT_REPLY,
+        metadata: {
+          externalMessaging: true,
+          externalMessagingChannel: "telegram",
+          externalMessagingDirection: "outbound",
+          externalMessagingKind: "assistant",
+          telegramNewSubject: true,
+        },
+      });
       return {
         status: "replied",
-        reply: "Started a fresh chat. Send your first message.",
+        reply: NEW_SUBJECT_REPLY,
         conversationId: conversation.public_id,
       };
     }
@@ -303,25 +408,50 @@ export async function routeTelegramMessage(
     });
     startSessionEventPump(runtime);
 
+    // Texting Breadboard is texting the whole of it: in the owner's own
+    // thread it acts without asking, as it would at the PC. Any other
+    // allow-listed sender keeps whatever the saved switch says.
+    const fullAuthority =
+      settings.fullAuthority &&
+      !message.isGroup &&
+      (deps.isOwnerChat ?? isOwnerPrivateChat)(ownerUserId, message.chatId);
+
+    // Writing back after Breadboard brought something up means it was not
+    // ignored, whatever the owner goes on to say about it.
+    if (fullAuthority) noteOwnerWroteBack(ownerUserId, conversation.id);
+
+    const preferredModel = getHermesUserSettings(ownerUserId).defaultModel?.trim() ?? "";
+    const ownerModel = preferredModel && preferredModel !== NO_MODEL_SENTINEL ? preferredModel : "";
+
+    startingTurn = {
+      conversation, clientMessageId,
+      newMessage: !getConversationMessageByClientId(conversation.id, clientMessageId, "assistant"),
+    };
     const result = await startConversationTurn({
       conversation,
       clientMessageId,
-      text,
+      text: messageText(message, transcript),
       attachments,
       surface: "dashboard_terminal",
       surfaceContext: { deliveryChannel: "telegram" },
       // Messaging has no composer switch, so every inbound phone turn uses
       // Breadboard's full inventory-aware router by default.
       superAgent: true,
+      ...(fullAuthority ? { yoloMode: true } : {}),
+      // The owner's own thread answers on their main model, like the app's
+      // composer does. Without this a phone turn fell through to the
+      // background model, which made Telegram the less capable Breadboard.
+      ...(fullAuthority && ownerModel ? { model: ownerModel } : {}),
     });
 
-    if (!result.accepted) {
+    startingTurn = null;
+    if (!result.accepted && !("replayed" in result)) {
       if ("blocked" in result) {
         return {
           status: "failed",
           reason: "awaiting_permission",
           reply:
-            "That needs a permission decision I can only take in the Breadboard app. Open the chat there to approve it.",
+            "I need your go-ahead for that one, and I can only take it in the Breadboard app. Approve it in our chat there and I'll carry on.",
         };
       }
       if ("clarified" in result) {
@@ -334,7 +464,7 @@ export async function routeTelegramMessage(
       return {
         status: "failed",
         reason: "not_accepted",
-        reply: "Breadboard could not start that turn. Try again in a moment.",
+        reply: "I couldn't get started on that just now. Send it again in a moment?",
       };
     }
 
@@ -353,9 +483,10 @@ export async function routeTelegramMessage(
         turn: { conversationId: conversation.id, clientMessageId },
         ...(reply.orderIndex !== undefined &&
         telegramDelegatedWorkers(
-          listConversationMessages(conversation.id, { limit: 500 }).map(
-            telegramFollowUpMessage,
-          ),
+          listConversationMessages(conversation.id, {
+            limit: 500,
+            afterOrder: reply.orderIndex,
+          }).map(telegramFollowUpMessage),
           reply.orderIndex,
         ).length > 0
           ? {
@@ -372,7 +503,7 @@ export async function routeTelegramMessage(
         status: "failed",
         reason: "timeout",
         reply:
-          "That is taking a while. I will send the answer here when it finishes; it is also in the Breadboard app.",
+          "This one is taking me longer than usual. I'm still on it and will text you the answer as soon as it's done.",
         lateReply: { conversationId: conversation.id, clientMessageId },
       };
     }
@@ -381,9 +512,13 @@ export async function routeTelegramMessage(
       reason: reply.status,
       reply:
         reply.content.trim() ||
-        "That turn did not finish. Open the chat in Breadboard to see what happened.",
+        LATE_REPLY_FAILURE_TEXT,
     };
   } catch (cause) {
+    if (startingTurn) {
+      const outcome = settleTelegramStartError(startingTurn, cause);
+      if (outcome) return outcome;
+    }
     if (createdScheduleId !== null) {
       try {
         getScheduledChatJobStore().delete(ownerUserId, createdScheduleId);
@@ -414,8 +549,8 @@ export async function routeTelegramMessage(
       reason: "error",
       reply:
         cause instanceof Error
-          ? `Breadboard could not answer: ${cause.message}`
-          : "Breadboard could not answer that message.",
+          ? `Something broke on my side before I could answer: ${cause.message}`
+          : "Something broke on my side before I could answer. Try me again?",
     };
   }
 }
@@ -447,10 +582,14 @@ export async function deliverTelegramLateReply(
   if (!conversation || conversation.surface !== "dashboard_terminal") return;
   const result = await deliverLateAssistantReply({
     clientMessageId: late.clientMessageId,
-    listMessages: () =>
-      listConversationMessages(conversation.id, { limit: 500 }).map(
-        telegramFollowUpMessage,
-      ),
+    listMessages: () => {
+      const row = getConversationMessageByClientId(
+        conversation.id,
+        late.clientMessageId,
+        "assistant",
+      );
+      return row ? [telegramFollowUpMessage(row)] : [];
+    },
     onReply,
     maxWaitMs: LATE_REPLY_MAX_WAIT_MS,
   });
@@ -472,10 +611,13 @@ export async function deliverTelegramFollowUps(
 
   await deliverTelegramDelegatedFollowUps({
     ...followUp,
+    // Workers and their hand-back turns all come after the reply that
+    // launched them, so read forward from it rather than from the chat's start.
     listMessages: () =>
-      listConversationMessages(conversation.id, { limit: 500 }).map(
-        telegramFollowUpMessage,
-      ),
+      listConversationMessages(conversation.id, {
+        limit: 500,
+        afterOrder: followUp.afterOrder,
+      }).map(telegramFollowUpMessage),
     startContinuation: async ({ clientMessageId, text }) => {
       const result = await startConversationTurn({
         conversation,
@@ -559,11 +701,10 @@ export async function steerTelegramTurn(
     resultMode: "steer",
   });
   try {
-    const pending = dispatch.clientMessageId
-      ? listConversationMessages(conversation.id, { limit: 500, includePending: true })
-        .map(presentConversationMessage)
-        .find((row) => row.role === "assistant" && row.clientMessageId === dispatch.clientMessageId)
-      : undefined;
+    const pendingRow = dispatch.clientMessageId
+      ? getConversationMessageByClientId(conversation.id, dispatch.clientMessageId, "assistant")
+      : null;
+    const pending = pendingRow ? presentConversationMessage(pendingRow) : undefined;
     appendConversationSteerMessage({
       conversationId: conversation.id,
       clientMessageId: `steer:${clientRequestId}`,
@@ -607,8 +748,7 @@ export function telegramTurnMedia(
   exclude: ReadonlySet<string> = new Set(),
 ): { files: TelegramReplyFile[]; imageUrls: string[] } {
   const imageUrls = telegramImageUrls(content);
-  const userMessage = listConversationMessages(turn.conversationId, { limit: 500 })
-    .find((row) => row.role === "user" && presentConversationMessage(row).clientMessageId === turn.clientMessageId);
+  const userMessage = getConversationMessageByClientId(turn.conversationId, turn.clientMessageId, "user");
   if (!userMessage) return { files: [], imageUrls };
   const rows = db.prepare(
     `SELECT id, kind FROM hermes_artifacts

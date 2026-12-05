@@ -359,12 +359,26 @@ for (const channel of ["telegram", "whatsapp"]) {
     assert.equal((await send("After /new")).id, explicitNew.id);
   });
 
-  test(`${channel}: the next local day starts a new transcript for outgoing messages and review replies`, async () => {
+  test(`${channel}: ${channel === "telegram" ? "one conversation carries on across days" : "the next local day starts a new transcript"} for outgoing messages and review replies`, async () => {
     const first = await send("Yesterday's reminder");
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
     db.prepare("UPDATE conversations SET created_at = ? WHERE id = ?").run(yesterday.toISOString(), first.id);
     const today = await send("Today's reminder");
+    if (channel === "telegram") {
+      // Telegram is one never-ending chat: midnight changes nothing.
+      assert.equal(today.id, first.id);
+      const review = await messaging.recordDeliveredOwnerExchange({
+        channel, userId: 1, chatId: target.chatId, userText: "Answer today",
+        assistantText: "Feedback today", clientMessageId: "review-new-day",
+      });
+      assert.equal(review.id, first.id);
+      assert.equal((await send("Reminder after the review")).id, first.id);
+      assert.deepEqual(store.listConversationMessages(first.id).map(message => message.content), [
+        "Yesterday's reminder", "Today's reminder", "Answer today", "Feedback today", "Reminder after the review",
+      ]);
+      return;
+    }
     assert.notEqual(today.id, first.id);
     assert.equal((await send("Another reminder today")).id, today.id);
     assert.deepEqual(store.listConversationMessages(first.id).map(message => message.content), ["Yesterday's reminder"]);
@@ -1226,4 +1240,27 @@ test("a bare server error is stored as failed while explanatory prose remains co
     assert.equal(result.status, expected);
     assert.equal(result.content, content);
   }
+});
+
+test("a chat far past the page cap is still read from its newest rows", async () => {
+  const chat = store.createConversation({
+    userId: 1, title: "Telegram", surface: "dashboard_terminal", originLabel: "Telegram", scopeKind: "global",
+  });
+  for (let index = 0; index < 620; index += 1) {
+    store.appendConversationAssistantMessage({
+      conversation: chat, clientMessageId: `long-chat-${index}`, surface: "dashboard_terminal", content: `Message ${index}`,
+    });
+  }
+  // The paged read stops at its cap, which is why a never-ending Telegram
+  // thread cannot rely on it to find what was just said.
+  const paged = store.listConversationMessages(chat.id, { limit: 500 });
+  assert.equal(paged.length, 500);
+  assert.equal(paged.at(-1).content, "Message 499");
+  const tail = store.listConversationMessagesTail(chat.id, { limit: 500 });
+  assert.equal(tail.length, 500);
+  assert.equal(tail[0].content, "Message 120");
+  assert.equal(tail.at(-1).content, "Message 619");
+  assert.ok(tail.every((row, index) => index === 0 || row.order_index > tail[index - 1].order_index));
+  // A reply is found by its id however long the chat is.
+  assert.equal(store.getConversationMessageByClientId(chat.id, "long-chat-619", "assistant").content, "Message 619");
 });

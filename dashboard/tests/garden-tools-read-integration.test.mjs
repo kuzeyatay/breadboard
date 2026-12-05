@@ -6,6 +6,7 @@ import path from "node:path";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { applyGardenRevision } from "../src/lib/garden-revision.ts";
+import { markPageEdit } from "../src/lib/quartz-document-metadata.ts";
 import sharp from "sharp";
 import { PDFDocument, rgb } from '@cantoo/pdf-lib';
 
@@ -45,6 +46,14 @@ test("authorized Garden tools search, read returned paths, and paginate without 
   fs.writeFileSync(path.join(garden, "sources/guide.md"), `---\ntitle: "Study guide"\nknowledge_type: "source-document"\nsource_type: "pdf"\nsource_file: "guide.pdf"\ntopics: ${JSON.stringify(Array(500).fill("ignored metadata"))}\n---\n# Assessment\nAttendance is compulsory for four MAC laboratory exercises.\n`);
   const rawToken = issueCapabilityToken({ userId, gardenId: "course", surface: "garden_chat", hermesSessionId: "read-test", allowedTools: ["garden_search", "garden_get_page", "garden_list_files", "garden_get_source_figure"] });
   const search = await executeGardenTool({ rawToken, tool: "garden_search", args: { query: "compulsory MAC laboratory" } });
+  const reads = t.mock.method(fs.promises, "readFile");
+  try {
+    const repeat = await executeGardenTool({ rawToken, tool: "garden_search", args: { query: "compulsory MAC laboratory" } });
+    assert.equal(repeat.ok, true, repeat.error);
+    assert.deepEqual(repeat.data.chunks, search.data.chunks);
+    assert.equal(reads.mock.calls.filter(({ arguments: [file] }) => String(file).endsWith("guide.md")).length, 0,
+      "Searching an unchanged Garden should use its index without reading the whole source page again");
+  } finally { reads.mock.restore(); }
   assert.equal(search.ok, true, JSON.stringify(search));
   assert.equal(search.data.chunks[0].relPath, "sources/guide.md");
   const read = await executeGardenTool({ rawToken, tool: "garden_get_page", args: { slug: `course/${search.data.chunks[0].pageSlug}`, query: "attendance" } });
@@ -203,6 +212,7 @@ test("authorized Garden tools search, read returned paths, and paginate without 
   const approval = await executeGardenTool({ rawToken: approvalToken, tool: "garden_decide_proposals", args: { proposalIds: [valid.proposalId], decision: "apply" } });
   assert.equal(approval.ok, true, JSON.stringify(approval));
   assert.equal(approval.data.complete, true, JSON.stringify(approval));
-  assert.equal(fs.readFileSync(path.join(garden, 'sources/guide.md'), 'utf8'), original.replace(originalText, patchOrReplacement));
+  assert.equal(fs.readFileSync(path.join(garden, 'sources/guide.md'), 'utf8'),
+    markPageEdit(original, original.replace(originalText, patchOrReplacement), "ai"));
   assert.equal(db.prepare("SELECT status FROM hermes_proposals WHERE id=?").get(valid.proposalId).status, "applied");
 });

@@ -8,6 +8,9 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { managedPayloadTarget } from "../../../scripts/runtime-v2-bulk-paths.mjs";
+import { renameRuntimeFileSync } from "../../../scripts/runtime-v2-atomic-file.mjs";
+import { sameRuntimePath } from "../../../scripts/runtime-v2-paths.mjs";
 import { repositoryRoot } from "../runtime-paths.ts";
 import { isRuntimeV2ServiceControlConfigured } from "../supervisor-control.ts";
 import {
@@ -15,9 +18,30 @@ import {
   SETTLED_STARTUP_PHASES,
   type VoiceboxStartupStatus,
 } from "../speech/startup-status.ts";
-import { comfyUiPython, type ComfyUiConfig } from "./config.ts";
+import { COMFYUI_TOOLCHAIN, COMFYUI_VENV, comfyUiPython, type ComfyUiConfig } from "./config.ts";
 
 export type ComfyUiSetupStatus = VoiceboxStartupStatus;
+
+// Workers replace their JSON records atomically. Read a single open file so
+// a growing or accidentally oversized progress log cannot stall the dashboard.
+function readStatusText(file: string): string {
+  if (!fs.lstatSync(file).isFile()) throw new Error("Invalid ComfyUI status file.");
+  const fd = fs.openSync(file, "r");
+  try {
+    const metadata = fs.fstatSync(fd);
+    if (!metadata.isFile() || metadata.size > 512 * 1024) throw new Error("Invalid ComfyUI status file.");
+    const bytes = Buffer.allocUnsafe(metadata.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!count) throw new Error("Incomplete ComfyUI status file.");
+      offset += count;
+    }
+    return bytes.toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 /** A managed ComfyUI source is installed only when Runtime's copied entry exists. */
 export function cloneInstalled(config: ComfyUiConfig): boolean {
@@ -33,17 +57,23 @@ export function environmentReady(config: ComfyUiConfig): boolean {
 }
 
 export function readSetupStatus(config: ComfyUiConfig): ComfyUiSetupStatus | null {
+  let raw: string;
   try {
-    return parseStartupStatus(fs.readFileSync(config.statusFile, "utf8"));
+    raw = readStatusText(config.statusFile);
   } catch {
     return null;
   }
-}
-
-function samePath(left: string, right: string): boolean {
-  const a = path.resolve(left);
-  const b = path.resolve(right);
-  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const status = parseStartupStatus(raw);
+  if (status?.phase !== "queued") return status;
+  // Only a dashboard submission can be rejected. Once the worker publishes
+  // progress it owns this status, even if its submit response was lost.
+  try {
+    const submissionId: unknown = JSON.parse(raw).submissionId;
+    if (typeof submissionId !== "string") return status;
+    const failure = readStatusText(path.join(path.dirname(config.statusFile), "submission-error.json"));
+    if (JSON.parse(failure).submissionId === submissionId) return parseStartupStatus(failure) ?? status;
+  } catch { /* No matching failure was published for this request. */ }
+  return status;
 }
 
 /**
@@ -52,16 +82,15 @@ function samePath(left: string, right: string): boolean {
  * arbitrary dashboard filesystem write.
  */
 function setupStatusAuthority(config: ComfyUiConfig): string {
-  const serviceRoot = path.dirname(config.envDir);
-  const runtimeRoot = path.dirname(path.dirname(serviceRoot));
-  const expectedServiceRoot = path.join(runtimeRoot, "services", "comfyui");
-  const expectedCloneRoot = path.join(runtimeRoot, "toolchains", "comfyui");
+  const dataRoot = process.env.BREADBOARD_DATA_DIR?.trim() || path.resolve(config.envDir, "../../../..");
+  const localVenv = managedPayloadTarget(dataRoot, COMFYUI_VENV, {});
+  const serviceRoot = path.dirname(localVenv);
+  const validPayload = (candidate: string, relative: string, local: string) =>
+    sameRuntimePath(candidate, local) || sameRuntimePath(candidate, managedPayloadTarget(dataRoot, relative));
   if (
-    path.basename(config.envDir) !== ".venv" ||
-    path.basename(config.statusFile) !== "startup-status.json" ||
-    !samePath(serviceRoot, expectedServiceRoot) ||
-    !samePath(path.dirname(config.statusFile), expectedServiceRoot) ||
-    !samePath(config.cloneRoot, expectedCloneRoot)
+    !sameRuntimePath(config.statusFile, path.join(serviceRoot, "startup-status.json")) ||
+    !validPayload(config.envDir, COMFYUI_VENV, localVenv) ||
+    !validPayload(config.cloneRoot, COMFYUI_TOOLCHAIN, managedPayloadTarget(dataRoot, COMFYUI_TOOLCHAIN, {}))
   ) {
     throw new Error("Runtime V2 supplied inconsistent managed ComfyUI setup paths.");
   }
@@ -78,7 +107,7 @@ function setupSourceAvailable(): boolean {
   try {
     const rootMetadata = fs.lstatSync(root);
     if (!rootMetadata.isDirectory() || rootMetadata.isSymbolicLink()) return false;
-    return ["main.py", "requirements.txt", "folder_paths.py", "server.py"].every((name) => {
+    return ["main.py", "requirements.txt", "folder_paths.py", "server.py", "comfy/ldm/models/autoencoder.py"].every((name) => {
       const metadata = fs.lstatSync(path.join(root, name));
       return metadata.isFile() && !metadata.isSymbolicLink();
     });
@@ -87,21 +116,23 @@ function setupSourceAvailable(): boolean {
   }
 }
 
-function writeSetupStatus(config: ComfyUiConfig, phase: string, message: string): void {
+function writeSetupStatus(config: ComfyUiConfig, phase: "queued" | "error", message: string, submissionId: string): void {
   const serviceRoot = setupStatusAuthority(config);
-  const existing = fs.lstatSync(config.statusFile, { throwIfNoEntry: false });
+  const destination = phase === "queued" ? config.statusFile : path.join(serviceRoot, "submission-error.json");
+  const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
     throw new Error("The managed ComfyUI setup status path is indirect.");
   }
   const now = new Date().toISOString();
   const payload = `${JSON.stringify({
     phase,
+    submissionId,
     message: message.slice(0, 8_000),
     startedAt: now,
     updatedAt: now,
     pid: process.pid,
     step: 0,
-    totalSteps: 4,
+    totalSteps: 5,
     detail: null,
     progress: null,
   })}\n`;
@@ -109,18 +140,9 @@ function writeSetupStatus(config: ComfyUiConfig, phase: string, message: string)
     serviceRoot,
     `.startup-status-${process.pid}-${randomUUID()}.tmp`,
   );
-  fs.writeFileSync(temporary, payload, { flag: "wx", mode: 0o600 });
   try {
-    try {
-      fs.renameSync(temporary, config.statusFile);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (!existing || !["EACCES", "EBUSY", "EEXIST", "EPERM"].includes(code)) {
-        throw error;
-      }
-      fs.rmSync(config.statusFile, { force: true });
-      fs.renameSync(temporary, config.statusFile);
-    }
+    fs.writeFileSync(temporary, payload, { flag: "wx", mode: 0o600 });
+    renameRuntimeFileSync(temporary, destination);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -130,7 +152,7 @@ function writeSetupStatus(config: ComfyUiConfig, phase: string, message: string)
  * Reserve the existing status channel immediately before the route submits the
  * authenticated Runtime job. This never launches work itself.
  */
-export function beginSetup(config: ComfyUiConfig): { started: boolean; reason?: string } {
+export function beginSetup(config: ComfyUiConfig): { started: true; submissionId: string } | { started: false; reason: string } {
   if (!config.managed) {
     return { started: false, reason: "Breadboard is not allowed to manage this ComfyUI." };
   }
@@ -148,8 +170,9 @@ export function beginSetup(config: ComfyUiConfig): { started: boolean; reason?: 
     return { started: false, reason: "Setup is already running." };
   }
   try {
-    writeSetupStatus(config, "queued", "Waiting for Runtime to start ComfyUI setup.");
-    return { started: true };
+    const submissionId = randomUUID();
+    writeSetupStatus(config, "queued", "Waiting for Runtime to start ComfyUI setup.", submissionId);
+    return { started: true, submissionId };
   } catch (error) {
     return {
       started: false,
@@ -159,10 +182,13 @@ export function beginSetup(config: ComfyUiConfig): { started: boolean; reason?: 
 }
 
 /** Keep the polling UI truthful when Runtime rejects the submitted job. */
-export function recordSetupSubmissionFailure(config: ComfyUiConfig, error: unknown): void {
+export function recordSetupSubmissionFailure(config: ComfyUiConfig, submissionId: string, error: unknown): void {
   const detail = error instanceof Error ? error.message : "Runtime rejected ComfyUI setup.";
   try {
-    writeSetupStatus(config, "error", `ComfyUI setup could not start: ${detail}`);
+    const current = JSON.parse(readStatusText(config.statusFile));
+    if (current.phase === "queued" && current.submissionId === submissionId) {
+      writeSetupStatus(config, "error", `ComfyUI setup could not start: ${detail}`, submissionId);
+    }
   } catch {
     // The route still returns the authoritative Runtime error.
   }

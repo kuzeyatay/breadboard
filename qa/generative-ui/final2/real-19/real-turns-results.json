@@ -1,0 +1,406 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "real-29333006",
+   "question": "can you make it so that the threshold is constant but i can change the wights, instead of changing the bias,",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "ESSENTIAL",
+   "program": "root = Col([Title(\"Tilt the score plane\", \"lg\"), controls, presets, slicePicker, plane, note, results])\n$w1 = 1.25\n$w2 = 1.25\n$slice = \"0\"\ncontrols = Grid([Slider($w1, 0, 2, 0.05, \"Weight w₁\"), Slider($w2, 0, 2, 0.05, \"Weight w₂\")], 2, 180, 3)\npresets = Row([Button(\"OR\", Action([@Set($w1, 1.25), @Set($w2, 1.25)]), \"outline\"), Button(\"AND\", Action([@Set($w1, 0.75), @Set($w2, 0.75)]), \"outline\")], 2)\nslicePicker = Row([Label(\"Slice at x₂\"), SegmentedControl($slice, [\"0\", \"1\"])], 2)\nx2 = $slice == \"0\" ? 0 : 1\noffset = $w2 * x2\nlines = $w1 == 0 && offset == 1 ? [PlotLine(0, 1, -1, \"Score and threshold: z = 1\", \"#2563eb\")] : [PlotLine(0, 1, -1, \"z = 1\", \"muted\", null, true), PlotLine(-$w1, 1, -offset, \"Score\", \"#2563eb\")]\nplane = Plot(@Concat(lines, [PlotPoint(0, offset, \"(0, \" + x2 + \")\", offset >= 1 ? \"success\" : \"muted\"), PlotPoint(1, offset + $w1, \"(1, \" + x2 + \")\", offset + $w1 >= 1 ? \"success\" : \"muted\")]), -0.25, 1.25, -0.35, 4.35, \"x₁\", \"z (score)\", \"Cross-section of the score and threshold planes at x₂ = \" + x2, true)\nnote = Caption(\"In this slice, w₁ changes the blue line's slope. Switch to x₂ = 1 to see how w₂ shifts it. A point on or above z = 1 outputs 1.\")\ninputs = [[0, 0], [1, 0], [0, 1], [1, 1]]\nrows = @Each(inputs, \"p\", {input: \"(\" + p[0] + \", \" + p[1] + \")\", score: @Round($w1 * p[0] + $w2 * p[1], 2)})\nresults = Table([\"Input (x₁, x₂)\", \"Score z\", \"Output\"], @Each(rows, \"r\", [r.input, r.score, Badge(r.score >= 1 ? \"1\" : \"0\", r.score >= 1 ? \"success\" : \"neutral\")]))",
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can change either weight independently while the threshold stays fixed at z = 1, and immediately see how the score and outputs change."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Tilt the score plane\", \"lg\"), controls, presets, slicePicker, plane, note, results])\n$w1 = 1.25\n$w2 = 1.25\n$slice = \"0\"\ncontrols = Grid([Slider($w1, 0, 2, 0.05, \"Weight w₁\"), Slider($w2, 0, 2, 0.05, \"Weight w₂\")], 2, 180, 3)\npresets = Row([Button(\"OR\", Action([@Set($w1, 1.25), @Set($w2, 1.25)]), \"outline\"), Button(\"AND\", Action([@Set($w1, 0.75), @Set($w2, 0.75)]), \"outline\")], 2)\nslicePicker = Row([Label(\"Slice at x₂\"), SegmentedControl($slice, [\"0\", \"1\"])], 2)\nx2 = $slice == \"0\" ? 0 : 1\noffset = $w2 * x2\nlines = $w1 == 0 && offset == 1 ? [PlotLine(0, 1, -1, \"Score and threshold: z = 1\", \"#2563eb\")] : [PlotLine(0, 1, -1, \"z = 1\", \"muted\", null, true), PlotLine(-$w1, 1, -offset, \"Score\", \"#2563eb\")]\nplane = Plot(@Concat(lines, [PlotPoint(0, offset, \"(0, \" + x2 + \")\", offset >= 1 ? \"success\" : \"muted\"), PlotPoint(1, offset + $w1, \"(1, \" + x2 + \")\", offset + $w1 >= 1 ? \"success\" : \"muted\")]), -0.25, 1.25, -0.35, 4.35, \"x₁\", \"z (score)\", \"Cross-section of the score and threshold planes at x₂ = \" + x2, true)\nnote = Caption(\"In this slice, w₁ changes the blue line's slope. Switch to x₂ = 1 to see how w₂ shifts it. A point on or above z = 1 outputs 1.\")\ninputs = [[0, 0], [1, 0], [0, 1], [1, 1]]\nrows = @Each(inputs, \"p\", {input: \"(\" + p[0] + \", \" + p[1] + \")\", score: @Round($w1 * p[0] + $w2 * p[1], 2)})\nresults = Table([\"Input (x₁, x₂)\", \"Score z\", \"Output\"], @Each(rows, \"r\", [r.input, r.score, Badge(r.score >= 1 ? \"1\" : \"0\", r.score >= 1 ? \"success\" : \"neutral\")]))"
+   }
+  },
+  {
+   "id": "real-29333018",
+   "question": "can you make one wher ei can also change the weight? but decioson plane stays z=0",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "none",
+   "reason": "picture_not_asked",
+   "now": "none"
+  },
+  {
+   "id": "real-29333752",
+   "question": "is this the margin? what is this dont get it",
+   "was": {
+    "status": "none",
+    "kind": null,
+    "reason": "not_helpful"
+   },
+   "wasShown": null,
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Which training point is closest?\", \"lg\"), control, plane, result, note])\n$cutoff = 0\nscores = [-2, -0.3, 1]\ndistances = @Abs(@Each(scores, \"s\", s - $cutoff))\ndistance = @Min(distances)\nclosest = @Each(@Filter(@Each(scores, \"s\", {score: s, gap: @Round(@Abs(s - $cutoff), 2)}), \"gap\", \"==\", @Round(distance, 2)), \"p\", p.score)\ncontrol = Slider($cutoff, -2, 1, 0.05, \"Boundary position\")\ndots = @Each(scores, \"s\", PlotPoint(s, 0, \"\" + s, @Includes(closest, s) ? \"chart2\" : \"muted\"))\nsegments = @Each(closest, \"s\", PlotSegment(s, 0, $cutoff, 0, \"\", \"chart2\"))\nplane = Plot(@Concat([PlotLine(1, 0, -$cutoff, \"Boundary\", \"chart1\")], @Concat(segments, dots)), -2.6, 1.6, -0.8, 0.8, \"Original score\", \"\", \"Three training scores and their perpendicular distance to the movable cutoff\")\nresult = Text(\"**Closest original \" + @Plural(@Count(closest), \"score\") + \":** \" + @Join(closest) + \" · **Perpendicular distance:** \" + @Round(distance, 2))\nnote = Caption(\"At cutoff 0, this matches the book example in the answer. The points stay fixed here. This measures distance along the score axis, not in the original input space.\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "You can move the cutoff and see which of the same three scores is closest and how its distance changes."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Which training point is closest?\", \"lg\"), control, plane, result, note])\n$cutoff = 0\nscores = [-2, -0.3, 1]\ndistances = @Abs(@Each(scores, \"s\", s - $cutoff))\ndistance = @Min(distances)\nclosest = @Each(@Filter(@Each(scores, \"s\", {score: s, gap: @Round(@Abs(s - $cutoff), 2)}), \"gap\", \"==\", @Round(distance, 2)), \"p\", p.score)\ncontrol = Slider($cutoff, -2, 1, 0.05, \"Boundary position\")\ndots = @Each(scores, \"s\", PlotPoint(s, 0, \"\" + s, @Includes(closest, s) ? \"chart2\" : \"muted\"))\nsegments = @Each(closest, \"s\", PlotSegment(s, 0, $cutoff, 0, \"\", \"chart2\"))\nplane = Plot(@Concat([PlotLine(1, 0, -$cutoff, \"Boundary\", \"chart1\")], @Concat(segments, dots)), -2.6, 1.6, -0.8, 0.8, \"Original score\", \"\", \"Three training scores and their perpendicular distance to the movable cutoff\")\nresult = Text(\"**Closest original \" + @Plural(@Count(closest), \"score\") + \":** \" + @Join(closest) + \" · **Perpendicular distance:** \" + @Round(distance, 2))\nnote = Caption(\"At cutoff 0, this matches the book example in the answer. The points stay fixed here. This measures distance along the score axis, not in the original input space.\")"
+   }
+  },
+  {
+   "id": "real-29333756",
+   "question": "Now write 1200 words on how lithium-ion batteries differ",
+   "was": {
+    "status": "none",
+    "kind": null,
+    "reason": "not_helpful"
+   },
+   "wasShown": null,
+   "decided": "none",
+   "reason": "writing_task",
+   "now": "none"
+  },
+  {
+   "id": "real-29333774",
+   "question": "In the curse of dimensionality, why does a tiny box around a point need to cover almost the whole range of every feature once there are many features? I don't g",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"How wide does the box need to be?\", \"lg\"), controls, result, picture, Caption(\"The highlighted interval shows the width along one feature. The box uses that same width along every feature.\")])\n$features = 10\n$target = 10\ncontrols = Col([Slider($features, 1, 100, 1, \"Number of features\"), Slider($target, 1, 100, 1, \"Target share inside the box\", \"%\")], 2)\nwidth = @Pow($target / 100, 1 / $features)\nresult = Text(\"To keep \" + @Format($target, \"percent\") + \" of the data across \" + @Plural($features, \"feature\") + \", cover **\" + @Format(width * 100, \"percent\", 1) + \" of each feature's range**.\")\nleft = 20 + 100 * (1 - width)\nright = left + 200 * width\npicture = Svg([Line(20, 32, 220, 32, \"muted\", 3), Line(left, 32, right, 32, \"chart1\", 10), Line(20, 23, 20, 41, \"ink\", 1), Line(220, 23, 220, 41, \"ink\", 1), SvgText(\"0\", 20, 56, 12, \"muted\", \"middle\"), SvgText(\"1\", 220, 56, 12, \"muted\", \"middle\")], \"0 0 240 64\", \"A centered interval covering \" + @Format(width * 100, \"percent\", 1) + \" of the range from 0 to 1\", \"100%\", 92)",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The sliders let the reader change the number of features or the target share and see how much of the 0-to-1 range the box must cover along each feature."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"How wide does the box need to be?\", \"lg\"), controls, result, picture, Caption(\"The highlighted interval shows the width along one feature. The box uses that same width along every feature.\")])\n$features = 10\n$target = 10\ncontrols = Col([Slider($features, 1, 100, 1, \"Number of features\"), Slider($target, 1, 100, 1, \"Target share inside the box\", \"%\")], 2)\nwidth = @Pow($target / 100, 1 / $features)\nresult = Text(\"To keep \" + @Format($target, \"percent\") + \" of the data across \" + @Plural($features, \"feature\") + \", cover **\" + @Format(width * 100, \"percent\", 1) + \" of each feature's range**.\")\nleft = 20 + 100 * (1 - width)\nright = left + 200 * width\npicture = Svg([Line(20, 32, 220, 32, \"muted\", 3), Line(left, 32, right, 32, \"chart1\", 10), Line(20, 23, 20, 41, \"ink\", 1), Line(220, 23, 220, 41, \"ink\", 1), SvgText(\"0\", 20, 56, 12, \"muted\", \"middle\"), SvgText(\"1\", 220, 56, 12, \"muted\", \"middle\")], \"0 0 240 64\", \"A centered interval covering \" + @Format(width * 100, \"percent\", 1) + \" of the range from 0 to 1\", \"100%\", 92)"
+   }
+  },
+  {
+   "id": "real-29333776",
+   "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "ESSENTIAL",
+   "program": "root = Col([title, slider, intro, picture, readout, gap, note])\n$d = 1000\ntitle = Title(\"Watch the distances bunch together\", \"lg\")\nslider = Slider($d, 1, 2000, 1, \"Number of features\")\nintro = Text(\"The typical distance is the reference at 100%. Change the feature count to see how close the two example neighbours are to that reference.\", \"sm\")\nmiddle = $d / 2\noffset = 30 * @Sqrt($d / 1000)\nnearBits = @Clamp(@Round(middle - offset), 0, $d)\nfarBits = @Clamp(@Round(middle + offset), 0, $d)\ntypical = @Sqrt(middle)\nnear = @Sqrt(nearBits)\nfar = @Sqrt(farBits)\nnearPct = @Percent(near, typical)\nfarPct = @Percent(far, typical)\npicture = Plot([PlotSegment(nearPct, 0, farPct, 0, null, \"muted\"), PlotPoint(nearPct, 0, \"Near\", \"chart1\"), PlotPoint(100, 0, \"Typical\", \"chart2\"), PlotPoint(farPct, 0, \"Far\", \"chart4\")], -5, 150, -1, 1, \"% of typical distance\", \"\", \"Nearest, typical and farthest distances on a shared percentage scale\", true)\nreadout = Table([\"Point\", \"Bit differences\", \"Straight-line distance\", \"% of typical\"], [[\"Nearest example\", nearBits, @Format(near, \"number\", 1), @Format(nearPct, \"percent\", 1)], [\"Typical reference\", middle, @Format(typical, \"number\", 1), @Format(100, \"percent\", 1)], [\"Farthest example\", farBits, @Format(far, \"number\", 1), @Format(farPct, \"percent\", 1)]])\ngap = Text(near > 0 ? \"The farthest example is \" + @Format(@Percent(far - near, near), \"percent\", 1) + \" farther than the nearest.\" : \"The nearest example is at distance zero, so a percentage gap relative to it is undefined.\", \"sm\")\nnote = Caption(\"These are illustrative neighbours, not measured extremes. The examples start at 470 and 530 bit differences. As the feature count changes, their offsets from half the bits scale with the square root of the feature count, as the spread of independent coin flips does.\")",
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader see the answer's 470- and 530-mismatch examples move toward 100% of the typical distance as features are added, even as their straight-line distances grow."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([title, slider, intro, picture, readout, gap, note])\n$d = 1000\ntitle = Title(\"Watch the distances bunch together\", \"lg\")\nslider = Slider($d, 1, 2000, 1, \"Number of features\")\nintro = Text(\"The typical distance is the reference at 100%. Change the feature count to see how close the two example neighbours are to that reference.\", \"sm\")\nmiddle = $d / 2\noffset = 30 * @Sqrt($d / 1000)\nnearBits = @Clamp(@Round(middle - offset), 0, $d)\nfarBits = @Clamp(@Round(middle + offset), 0, $d)\ntypical = @Sqrt(middle)\nnear = @Sqrt(nearBits)\nfar = @Sqrt(farBits)\nnearPct = @Percent(near, typical)\nfarPct = @Percent(far, typical)\npicture = Plot([PlotSegment(nearPct, 0, farPct, 0, null, \"muted\"), PlotPoint(nearPct, 0, \"Near\", \"chart1\"), PlotPoint(100, 0, \"Typical\", \"chart2\"), PlotPoint(farPct, 0, \"Far\", \"chart4\")], -5, 150, -1, 1, \"% of typical distance\", \"\", \"Nearest, typical and farthest distances on a shared percentage scale\", true)\nreadout = Table([\"Point\", \"Bit differences\", \"Straight-line distance\", \"% of typical\"], [[\"Nearest example\", nearBits, @Format(near, \"number\", 1), @Format(nearPct, \"percent\", 1)], [\"Typical reference\", middle, @Format(typical, \"number\", 1), @Format(100, \"percent\", 1)], [\"Farthest example\", farBits, @Format(far, \"number\", 1), @Format(farPct, \"percent\", 1)]])\ngap = Text(near > 0 ? \"The farthest example is \" + @Format(@Percent(far - near, near), \"percent\", 1) + \" farther than the nearest.\" : \"The nearest example is at distance zero, so a percentage gap relative to it is undefined.\", \"sm\")\nnote = Caption(\"These are illustrative neighbours, not measured extremes. The examples start at 470 and 530 bit differences. As the feature count changes, their offsets from half the bits scale with the square root of the feature count, as the spread of independent coin flips does.\")"
+   }
+  },
+  {
+   "id": "real-29333778",
+   "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "ESSENTIAL",
+   "program": "root = Col([Title(\"How wide is the 1% box?\", \"lg\"), control, readout, ruler, Caption(\"The shaded interval is the same on every feature's ruler. Switch dimensions to see how its width changes while the box still captures 1% of the total volume.\")])\n$dimensions = \"100\"\ncontrol = SegmentedControl($dimensions, [{value: \"1\", label: \"1 dimension\"}, {value: \"10\", label: \"10 dimensions\"}, {value: \"100\", label: \"100 dimensions\"}])\nd = $dimensions == \"1\" ? 1 : ($dimensions == \"10\" ? 10 : 100)\nshare = 10 / 1000\nw = @Pow(share, 1 / d)\nreadout = Row([Badge(@Format(@Percent(w, 1), \"percent\", d == 1 ? 0 : 1) + \" of each feature's range\", \"info\"), Badge(@Format(@Percent(@Pow(w, d), 1), \"percent\") + \" of total volume\")], 2, null, null, true)\nspan = 200\nleft = 20 + span * (1 - w) / 2\nruler = Svg([Rect(20, 24, span, 22, \"surface\", \"muted\", 1), Rect(left, 24, span * w, 22, \"chart1\"), Line(20, 46, 20, 53, \"muted\", 1), Line(20 + span, 46, 20 + span, 53, \"muted\", 1), SvgText(\"0\", 20, 68, 11, \"ink\", \"middle\"), SvgText(\"1\", 20 + span, 68, 11, \"ink\", \"middle\")], \"0 0 240 76\", \"Feature ruler from 0 to 1 with the box interval shaded in the middle\")",
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can switch between 1, 10, and 100 dimensions and see how much wider the shaded interval becomes on the same ruler while the box still covers 1% of the total volume."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"How wide is the 1% box?\", \"lg\"), control, readout, ruler, Caption(\"The shaded interval is the same on every feature's ruler. Switch dimensions to see how its width changes while the box still captures 1% of the total volume.\")])\n$dimensions = \"100\"\ncontrol = SegmentedControl($dimensions, [{value: \"1\", label: \"1 dimension\"}, {value: \"10\", label: \"10 dimensions\"}, {value: \"100\", label: \"100 dimensions\"}])\nd = $dimensions == \"1\" ? 1 : ($dimensions == \"10\" ? 10 : 100)\nshare = 10 / 1000\nw = @Pow(share, 1 / d)\nreadout = Row([Badge(@Format(@Percent(w, 1), \"percent\", d == 1 ? 0 : 1) + \" of each feature's range\", \"info\"), Badge(@Format(@Percent(@Pow(w, d), 1), \"percent\") + \" of total volume\")], 2, null, null, true)\nspan = 200\nleft = 20 + span * (1 - w) / 2\nruler = Svg([Rect(20, 24, span, 22, \"surface\", \"muted\", 1), Rect(left, 24, span * w, 22, \"chart1\"), Line(20, 46, 20, 53, \"muted\", 1), Line(20 + span, 46, 20 + span, 53, \"muted\", 1), SvgText(\"0\", 20, 68, 11, \"ink\", \"middle\"), SvgText(\"1\", 20 + span, 68, 11, \"ink\", \"middle\")], \"0 0 240 76\", \"Feature ruler from 0 to 1 with the box interval shaded in the middle\")"
+   }
+  },
+  {
+   "id": "real-29333780",
+   "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "ESSENTIAL",
+   "program": "root = Col([header, controls, readout, trend, axisNote])\n$dimension = 10\nheader = Col([Title(\"Same radius, less of the cube\", \"lg\"), Text(\"Keep the radius at 0.5 and change the number of features.\", \"sm\", \"muted\")], 2)\ncontrols = Col([Slider($dimension, 1, 100, 1, \"Number of dimensions\"), Row(@Each([1, 2, 3, 10, 100], \"d\", Button(d + \"D\", @Set($dimension, d), $dimension == d ? \"solid\" : \"outline\", null, \"sm\")), 2, \"center\", \"start\", true)], 2)\npi = 3.14159265\nvolumes = @Each(@Range(1, 101), \"d\", @Exp((d % 2 == 0 ? 0 : @Ln(1)) + @Sum(@Each(@Range(2 + d % 2, d + 1, 2), \"k\", @Ln(pi / (2 * k))))))\nshare = volumes[$dimension - 1]\npct = 100 * share\nexponent = @Floor(@Ln(pct) / @Ln(10))\nshareLabel = pct >= 0.01 ? @Format(pct, \"percent\", 2) : @Format(pct / @Pow(10, exponent), \"number\", 2) + \" × 10^(\" + exponent + \")%\"\nreadout = Row([Badge(shareLabel + \" of the cube\", \"info\"), Badge(share * 1000 >= 0.01 ? @Format(share * 1000, \"number\", 2) + \" of 1,000 points on average\" : \"Fewer than 0.01 of 1,000 points on average\")], 2, \"center\", \"start\", true)\nrows = @Each(@Range(1, @Max([3, $dimension]) + 1), \"d\", {\"Dimensions\": d, \"Share (%)\": 100 * volumes[d - 1]})\ntrend = Chart(\"line\", rows, \"Dimensions\", [\"Share (%)\"], null, false, 220)\naxisNote = Caption(\"Across: number of dimensions. Up: percent of the cube within the fixed radius. Near-zero shares can look like zero on this scale.\")",
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader add dimensions and see the share of points within the fixed 0.5 radius shrink on the chart."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([header, controls, readout, trend, axisNote])\n$dimension = 10\nheader = Col([Title(\"Same radius, less of the cube\", \"lg\"), Text(\"Keep the radius at 0.5 and change the number of features.\", \"sm\", \"muted\")], 2)\ncontrols = Col([Slider($dimension, 1, 100, 1, \"Number of dimensions\"), Row(@Each([1, 2, 3, 10, 100], \"d\", Button(d + \"D\", @Set($dimension, d), $dimension == d ? \"solid\" : \"outline\", null, \"sm\")), 2, \"center\", \"start\", true)], 2)\npi = 3.14159265\nvolumes = @Each(@Range(1, 101), \"d\", @Exp((d % 2 == 0 ? 0 : @Ln(1)) + @Sum(@Each(@Range(2 + d % 2, d + 1, 2), \"k\", @Ln(pi / (2 * k))))))\nshare = volumes[$dimension - 1]\npct = 100 * share\nexponent = @Floor(@Ln(pct) / @Ln(10))\nshareLabel = pct >= 0.01 ? @Format(pct, \"percent\", 2) : @Format(pct / @Pow(10, exponent), \"number\", 2) + \" × 10^(\" + exponent + \")%\"\nreadout = Row([Badge(shareLabel + \" of the cube\", \"info\"), Badge(share * 1000 >= 0.01 ? @Format(share * 1000, \"number\", 2) + \" of 1,000 points on average\" : \"Fewer than 0.01 of 1,000 points on average\")], 2, \"center\", \"start\", true)\nrows = @Each(@Range(1, @Max([3, $dimension]) + 1), \"d\", {\"Dimensions\": d, \"Share (%)\": 100 * volumes[d - 1]})\ntrend = Chart(\"line\", rows, \"Dimensions\", [\"Share (%)\"], null, false, 220)\naxisNote = Caption(\"Across: number of dimensions. Up: percent of the cube within the fixed radius. Near-zero shares can look like zero on this scale.\")"
+   }
+  },
+  {
+   "id": "real-29333782",
+   "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Move the point across the boundary\", \"md\"), Text(\"Drag the y slider from 2 to 4. Then move the cutoff and see if the same point changes class.\", \"sm\"), plane, result, controls])\n$x = 2\n$y = 2\n$cutoff = 5\nsum = $x + $y\nisA = sum >= $cutoff\nonLine = sum == $cutoff\nplane = Plot([PlotLine(1, 1, -$cutoff, \"x + y = \" + $cutoff, \"chart1\", \"positive\"), PlotPoint($x, $y, \"(\" + $x + \", \" + $y + \")\", isA ? \"chart1\" : \"chart4\")], -1, 7, -1, 7, \"x\", \"y\", \"A movable point and decision boundary. The shaded side and the line predict Class A.\")\nresult = Row([Badge(isA ? \"Class A\" : \"Class B\", isA ? \"info\" : \"purple\"), Text($x + \" + \" + $y + \" = \" + sum + (onLine ? \" (on the boundary)\" : isA ? \" > \" + $cutoff : \" < \" + $cutoff), \"sm\")], 2, null, null, true)\ncontrols = Col([Slider($y, 0, 6, 1, \"Point y\"), Slider($x, 0, 6, 1, \"Point x\"), Slider($cutoff, 1, 6, 1, \"Boundary cutoff\")], 2)",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can move the point or the cutoff and see exactly when the prediction switches, including why a point on the line counts as Class A."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Move the point across the boundary\", \"md\"), Text(\"Drag the y slider from 2 to 4. Then move the cutoff and see if the same point changes class.\", \"sm\"), plane, result, controls])\n$x = 2\n$y = 2\n$cutoff = 5\nsum = $x + $y\nisA = sum >= $cutoff\nonLine = sum == $cutoff\nplane = Plot([PlotLine(1, 1, -$cutoff, \"x + y = \" + $cutoff, \"chart1\", \"positive\"), PlotPoint($x, $y, \"(\" + $x + \", \" + $y + \")\", isA ? \"chart1\" : \"chart4\")], -1, 7, -1, 7, \"x\", \"y\", \"A movable point and decision boundary. The shaded side and the line predict Class A.\")\nresult = Row([Badge(isA ? \"Class A\" : \"Class B\", isA ? \"info\" : \"purple\"), Text($x + \" + \" + $y + \" = \" + sum + (onLine ? \" (on the boundary)\" : isA ? \" > \" + $cutoff : \" < \" + $cutoff), \"sm\")], 2, null, null, true)\ncontrols = Col([Slider($y, 0, 6, 1, \"Point y\"), Slider($x, 0, 6, 1, \"Point x\"), Slider($cutoff, 1, 6, 1, \"Boundary cutoff\")], 2)"
+   }
+  },
+  {
+   "id": "real-29333829",
+   "question": "how does the curese of dimensionality relate to the perceptron?",
+   "was": {
+    "status": "none",
+    "kind": null,
+    "reason": "router_failed"
+   },
+   "wasShown": null,
+   "decided": "none",
+   "reason": "not_helpful",
+   "now": "none"
+  },
+  {
+   "id": "real-29333853",
+   "question": "how is this true? u is in 3space not 2space",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "photos",
+   "reason": "withheld: not useful: decorative (second reader: The fixed plot shows an illustrative decision line, but it doesn't show how the slice u₃ = 1 sits inside 3D space.)",
+   "now": "none"
+  },
+  {
+   "id": "real-29333859",
+   "question": "dont understand how they form a plane because we know that the input can only be four vectors, a plane needs the possibillity of every vector no?",
+   "was": {
+    "status": "none",
+    "kind": null,
+    "reason": "not_helpful"
+   },
+   "wasShown": null,
+   "decided": "view",
+   "reason": "withheld: not useful: decorative (second reader: The sliders move the decision boundary and update the four corner scores, but the top-down view doesn't show how scores at non-binary inputs fill out the blue plane.)",
+   "now": "none"
+  },
+  {
+   "id": "real-29333869",
+   "question": "why is the weight vector (w1, w2) perpendicular to the perceptron's decision boundary? i dont get it. keep it short",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Rotate the weight vector\", \"md\"), angle, plane])\n$angle = 45\nangle = Slider($angle, 0, 360, 1, \"Weight vector angle\", \"°\")\nw1 = @Cos(@Rad($angle))\nw2 = @Sin(@Rad($angle))\nplane = Plot([PlotLine(w1, w2, 0, \"Boundary\", \"chart1\"), PlotVector(w1, w2, \"w\", \"chart4\"), PlotSegment(0.35 * w1, 0.35 * w2, 0.35 * (w1 - w2), 0.35 * (w2 + w1), null, \"muted\"), PlotSegment(0.35 * (w1 - w2), 0.35 * (w2 + w1), -0.35 * w2, 0.35 * w1, null, \"muted\")], -2, 2, -2, 2, \"x₁\", \"x₂\", \"Decision boundary with b = 0. The purple weight vector and blue boundary rotate together, and the corner mark shows their right angle.\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader rotate the weight vector and see that the decision boundary stays at a right angle to it."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Rotate the weight vector\", \"md\"), angle, plane])\n$angle = 45\nangle = Slider($angle, 0, 360, 1, \"Weight vector angle\", \"°\")\nw1 = @Cos(@Rad($angle))\nw2 = @Sin(@Rad($angle))\nplane = Plot([PlotLine(w1, w2, 0, \"Boundary\", \"chart1\"), PlotVector(w1, w2, \"w\", \"chart4\"), PlotSegment(0.35 * w1, 0.35 * w2, 0.35 * (w1 - w2), 0.35 * (w2 + w1), null, \"muted\"), PlotSegment(0.35 * (w1 - w2), 0.35 * (w2 + w1), -0.35 * w2, 0.35 * w1, null, \"muted\")], -2, 2, -2, 2, \"x₁\", \"x₂\", \"Decision boundary with b = 0. The purple weight vector and blue boundary rotate together, and the corner mark shows their right angle.\")"
+   }
+  },
+  {
+   "id": "real-29333871",
+   "question": "why is the weight vector perpendicular to the decision boundary? i dont get it, keep it short",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Rotate w\", \"md\"), control, plane, Caption(\"The boundary turns with w. The angle stays 90°.\")])\n$angle = 45\ncontrol = Slider($angle, 0, 360, 1, \"Direction of w\", \"°\")\nwx = @Cos(@Rad($angle))\nwy = @Sin(@Rad($angle))\nplane = Plot([PlotLine(wx, wy, 0, \"boundary\", \"chart1\"), PlotVector(2.5 * wx, 2.5 * wy, \"w\", \"chart2\"), PlotSegment(0.35 * wx, 0.35 * wy, 0.35 * (wx - wy), 0.35 * (wy + wx), null, \"muted\"), PlotSegment(0.35 * (wx - wy), 0.35 * (wy + wx), -0.35 * wy, 0.35 * wx, null, \"muted\")], -4, 4, -4, 4, \"x₁\", \"x₂\", \"The weight vector and decision boundary rotate together, with a square marking the right angle.\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader rotate the weight vector and see the decision boundary rotate with it while the marked angle stays at 90°."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Rotate w\", \"md\"), control, plane, Caption(\"The boundary turns with w. The angle stays 90°.\")])\n$angle = 45\ncontrol = Slider($angle, 0, 360, 1, \"Direction of w\", \"°\")\nwx = @Cos(@Rad($angle))\nwy = @Sin(@Rad($angle))\nplane = Plot([PlotLine(wx, wy, 0, \"boundary\", \"chart1\"), PlotVector(2.5 * wx, 2.5 * wy, \"w\", \"chart2\"), PlotSegment(0.35 * wx, 0.35 * wy, 0.35 * (wx - wy), 0.35 * (wy + wx), null, \"muted\"), PlotSegment(0.35 * (wx - wy), 0.35 * (wy + wx), -0.35 * wy, 0.35 * wx, null, \"muted\")], -4, 4, -4, 4, \"x₁\", \"x₂\", \"The weight vector and decision boundary rotate together, with a square marking the right angle.\")"
+   }
+  },
+  {
+   "id": "real-29333881",
+   "question": "since we are in 3d, and the decision boundary is actually the decison plane, then the margin is the length of the smallest input vector where a = (x1,x2,b)?",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "photos",
+   "reason": null,
+   "now": "view",
+   "value": "figure",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"The decision line in the x₃ = 1 slice\", \"md\"), drawing, Caption(\"Every point shown has x₃ = 1. In this slice, the plane w₁x₁ + w₂x₂ + bx₃ = 0 becomes the line w₁x₁ + w₂x₂ + b = 0. For a generic input a, the solid segment gives its distance to the line; the dashed segment gives ‖a‖ from the input origin.\")])\ndrawing = Plot([PlotLine(1, 0, -1, \"decision line\", \"chart2\"), PlotSegment(0, 0, 3, 2, \"‖a‖\", \"muted\", true), PlotSegment(3, 2, 1, 2, \"perpendicular distance\", \"chart1\"), PlotPoint(3, 2, \"a = (x₁, x₂)\", \"chart1\"), PlotPoint(1, 2, null, \"chart1\", true), PlotPoint(0, 0, \"input origin\", \"muted\")], -2, 5, -1, 4, \"x₁\", \"x₂\", \"Schematic view of the x₃ = 1 slice. A perpendicular segment joins a generic input to the decision line. A dashed segment joins the same input to the input origin.\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The plot lets the reader see that the perpendicular step to the decision line and the dashed step from the origin are two different segments."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"The decision line in the x₃ = 1 slice\", \"md\"), drawing, Caption(\"Every point shown has x₃ = 1. In this slice, the plane w₁x₁ + w₂x₂ + bx₃ = 0 becomes the line w₁x₁ + w₂x₂ + b = 0. For a generic input a, the solid segment gives its distance to the line; the dashed segment gives ‖a‖ from the input origin.\")])\ndrawing = Plot([PlotLine(1, 0, -1, \"decision line\", \"chart2\"), PlotSegment(0, 0, 3, 2, \"‖a‖\", \"muted\", true), PlotSegment(3, 2, 1, 2, \"perpendicular distance\", \"chart1\"), PlotPoint(3, 2, \"a = (x₁, x₂)\", \"chart1\"), PlotPoint(1, 2, null, \"chart1\", true), PlotPoint(0, 0, \"input origin\", \"muted\")], -2, 5, -1, 4, \"x₁\", \"x₂\", \"Schematic view of the x₃ = 1 slice. A perpendicular segment joins a generic input to the decision line. A dashed segment joins the same input to the input origin.\")"
+   }
+  },
+  {
+   "id": "real-29333885",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "view",
+   "reason": "picture",
+   "now": "view",
+   "value": "picture",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"One point, two distances\", \"lg\"), intro, control, picture, distances, note])\n$x1 = 2\nintro = Text(\"Drag the slider to move a = (x₁, 0, 1) while keeping x₃ = 1. In this view of the x₂ = 0 slice, the diagonal line is where the decision plane cuts the slice.\")\ncontrol = Slider($x1, 0, 3, 0.1, \"x₁ of a\")\nfoot = ($x1 + 1) / 2\nscore = ($x1 - 1) / @Sqrt(2)\ndashedDistance = @Abs(score)\nblueDistance = @Abs($x1 - 1)\npicture = Plot([PlotLine(1, -1, 0, \"x₁ = x₃\", \"muted\"), PlotLine(0, 1, -1, \"x₃ = 1\", \"faint\"), PlotSegment($x1, 1, foot, foot, \"\", \"chart4\", true), PlotSegment($x1, 1, 1, 1, \"\", \"#2563eb\"), PlotPoint(1, 1, \"blue end\", \"#2563eb\", true), PlotPoint(foot, foot, $x1 == 1 ? \"\" : \"dashed end\", \"chart4\", true), PlotPoint($x1, 1, \"a\", \"ink\")], -0.5, 3.5, -0.5, 3.5, \"x₁\", \"x₃\", \"The dashed step goes straight to the decision plane. The blue step stays at x₃ = 1.\")\ndistances = Table([\"Step\", \"Where it lands (x₁, x₂, x₃)\", \"Length\"], [[\"Dashed: perpendicular to the plane\", \"(\" + @Round(foot, 2) + \", 0, \" + @Round(foot, 2) + \")\", @Round(dashedDistance, 3)], [\"Blue: stays at x₃ = 1\", \"(1, 0, 1)\", @Round(blueDistance, 3)]])\nnote = Text(\"The dashed length is |u · a| for this point. To find the 3D margin, you'd compare that length across all training points. The blue length answers a different question: how far can you go to reach the boundary without changing x₃?\", \"sm\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the training point lets the reader see both steps change and check that |u · a| gives the dashed distance, not the blue one."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"One point, two distances\", \"lg\"), intro, control, picture, distances, note])\n$x1 = 2\nintro = Text(\"Drag the slider to move a = (x₁, 0, 1) while keeping x₃ = 1. In this view of the x₂ = 0 slice, the diagonal line is where the decision plane cuts the slice.\")\ncontrol = Slider($x1, 0, 3, 0.1, \"x₁ of a\")\nfoot = ($x1 + 1) / 2\nscore = ($x1 - 1) / @Sqrt(2)\ndashedDistance = @Abs(score)\nblueDistance = @Abs($x1 - 1)\npicture = Plot([PlotLine(1, -1, 0, \"x₁ = x₃\", \"muted\"), PlotLine(0, 1, -1, \"x₃ = 1\", \"faint\"), PlotSegment($x1, 1, foot, foot, \"\", \"chart4\", true), PlotSegment($x1, 1, 1, 1, \"\", \"#2563eb\"), PlotPoint(1, 1, \"blue end\", \"#2563eb\", true), PlotPoint(foot, foot, $x1 == 1 ? \"\" : \"dashed end\", \"chart4\", true), PlotPoint($x1, 1, \"a\", \"ink\")], -0.5, 3.5, -0.5, 3.5, \"x₁\", \"x₃\", \"The dashed step goes straight to the decision plane. The blue step stays at x₃ = 1.\")\ndistances = Table([\"Step\", \"Where it lands (x₁, x₂, x₃)\", \"Length\"], [[\"Dashed: perpendicular to the plane\", \"(\" + @Round(foot, 2) + \", 0, \" + @Round(foot, 2) + \")\", @Round(dashedDistance, 3)], [\"Blue: stays at x₃ = 1\", \"(1, 0, 1)\", @Round(blueDistance, 3)]])\nnote = Text(\"The dashed length is |u · a| for this point. To find the 3D margin, you'd compare that length across all training points. The blue length answers a different question: how far can you go to reach the boundary without changing x₃?\", \"sm\")"
+   }
+  },
+  {
+   "id": "real-29333907",
+   "question": "what is the smallest distance from a point to a plane?",
+   "was": {
+    "status": "none",
+    "kind": null,
+    "reason": "not_helpful"
+   },
+   "wasShown": null,
+   "decided": "photos",
+   "reason": null,
+   "now": "view",
+   "value": "figure",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Point-to-plane distance\", \"lg\"), drawing, Caption(\"Slice at y = 5. The solid segment meets the floor at a right angle; the dashed segment ends farther along the floor.\")])\nx = 4\nz = 3\nside = z / 10\ndrawing = Plot([PlotLine(0, 1, 0, \"z = 0\", \"muted\"), PlotSegment(x, z, x, 0, \"3 units\", \"chart1\"), PlotSegment(x, z, x + z, 0, null, \"chart4\", true), PlotSegment(x, side, x + side, side, null, \"chart1\"), PlotSegment(x + side, side, x + side, 0, null, \"chart1\"), PlotPoint(x, z, \"(4, 5, 3)\", \"chart1\"), PlotPoint(x, 0, \"(4, 5, 0)\", \"chart1\")], 1, 9, -1, 4.5, \"x\", \"z\", \"At y = 5, the vertical segment from (4, 5, 3) to the floor is shorter than the dashed diagonal\")",
+   "judged": {
+    "usefulness": "DECORATIVE",
+    "why": "The fixed drawing shows the same right-angle and diagonal paths described in the floor example, but the reader can't move the point or try another path."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Point-to-plane distance\", \"lg\"), drawing, Caption(\"Slice at y = 5. The solid segment meets the floor at a right angle; the dashed segment ends farther along the floor.\")])\nx = 4\nz = 3\nside = z / 10\ndrawing = Plot([PlotLine(0, 1, 0, \"z = 0\", \"muted\"), PlotSegment(x, z, x, 0, \"3 units\", \"chart1\"), PlotSegment(x, z, x + z, 0, null, \"chart4\", true), PlotSegment(x, side, x + side, side, null, \"chart1\"), PlotSegment(x + side, side, x + side, 0, null, \"chart1\"), PlotPoint(x, z, \"(4, 5, 3)\", \"chart1\"), PlotPoint(x, 0, \"(4, 5, 0)\", \"chart1\")], 1, 9, -1, 4.5, \"x\", \"z\", \"At y = 5, the vertical segment from (4, 5, 3) to the floor is shorter than the dashed diagonal\")"
+   }
+  },
+  {
+   "id": "real-29333912",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "photos",
+   "reason": null,
+   "now": "view",
+   "value": "figure",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Point-to-plane distance\", \"md\"), drawing, Caption(\"The horizontal line is the intersection of the plane with this cross-section.\")])\nnormalLength = @Sqrt(2 * 2 + (-1) * (-1) + 2 * 2)\ndistance = @Abs(2 * 1 - 2 + 2 * 0 - 3) / normalLength\nother = 2 * distance\ncorner = distance / 6\ndrawing = Plot([PlotLine(0, 1, 0, \"Plane cross-section\", \"muted\"), PlotSegment(0, distance, 0, 0, \"Distance = 1\", \"chart1\"), PlotSegment(0, distance, other, 0, \"\", \"chart4\", true), PlotSegment(0, corner, corner, corner, \"\", \"muted\"), PlotSegment(corner, corner, corner, 0, \"\", \"muted\"), PlotPoint(0, distance, \"P = (1, 2, 0)\", \"chart1\"), PlotPoint(0, 0, \"Closest point\", \"chart1\"), PlotPoint(other, 0, \"Another point\", \"chart4\")], -1.5, 3.5, -0.75, 1.75, \"Along the plane\", \"Perpendicular to the plane\", \"Cross-section showing the perpendicular distance from P and a longer slanted segment to another point on the plane\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The cross-section shows the worked example's perpendicular distance of 1 beside a longer, slanted path to another point on the plane."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Point-to-plane distance\", \"md\"), drawing, Caption(\"The horizontal line is the intersection of the plane with this cross-section.\")])\nnormalLength = @Sqrt(2 * 2 + (-1) * (-1) + 2 * 2)\ndistance = @Abs(2 * 1 - 2 + 2 * 0 - 3) / normalLength\nother = 2 * distance\ncorner = distance / 6\ndrawing = Plot([PlotLine(0, 1, 0, \"Plane cross-section\", \"muted\"), PlotSegment(0, distance, 0, 0, \"Distance = 1\", \"chart1\"), PlotSegment(0, distance, other, 0, \"\", \"chart4\", true), PlotSegment(0, corner, corner, corner, \"\", \"muted\"), PlotSegment(corner, corner, corner, 0, \"\", \"muted\"), PlotPoint(0, distance, \"P = (1, 2, 0)\", \"chart1\"), PlotPoint(0, 0, \"Closest point\", \"chart1\"), PlotPoint(other, 0, \"Another point\", \"chart4\")], -1.5, 3.5, -0.75, 1.75, \"Along the plane\", \"Perpendicular to the plane\", \"Cross-section showing the perpendicular distance from P and a longer slanted segment to another point on the plane\")"
+   }
+  },
+  {
+   "id": "real-29333919",
+   "question": "explain what the hell is going in in here",
+   "was": {
+    "status": "ready",
+    "kind": "view",
+    "reason": null
+   },
+   "wasShown": "view",
+   "decided": "photos",
+   "reason": null,
+   "now": "view",
+   "value": "figure",
+   "review": "HELPFUL",
+   "program": "root = Col([Title(\"Two perceptron updates projected onto u\", \"lg\"), drawing, Caption(\"Slice x₁ = x₂. Dashed lines drop each weight vector onto the u-axis.\")])\nfirstAlong = 0.5 / 1.5\nfirstSide = -4 / @Sqrt(18)\nsecondGain = (1 + 1 - 0.5) / 1.5\nlastAlong = firstAlong + secondGain\nlastSide = firstSide + (1 + 1 + 4) / @Sqrt(18)\ndrawing = Plot([PlotSegment(firstAlong, firstSide, firstAlong, 0, null, \"muted\", true), PlotSegment(lastAlong, lastSide, lastAlong, 0, null, \"muted\", true), PlotVector(firstAlong, firstSide, \"−αa\", \"chart1\"), PlotVector(secondGain, lastSide - firstSide, \"+αa\", \"chart4\", firstAlong, firstSide), PlotSegment(0, 0, firstAlong, 0, \"+1/3\", \"chart1\"), PlotSegment(firstAlong, 0, lastAlong, 0, \"+1\", \"chart4\"), PlotPoint(0, 0, \"(0,0,0)\", \"ink\"), PlotPoint(firstAlong, firstSide, \"(0,0,−1)\", \"chart1\"), PlotPoint(lastAlong, lastSide, \"(1,1,0)\", \"chart4\")], -0.5, 2, -1.5, 0.9, \"Along u\", \"Perpendicular to u\", \"The first weight update moves down and right. The second moves up and right. Their projections onto u advance by one third and one.\")",
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The plot lets the reader see how the two updates move in opposite directions perpendicular to u while both move forward along u, by 1/3 and 1."
+   },
+   "build": {
+    "outcome": "shown",
+    "program": "root = Col([Title(\"Two perceptron updates projected onto u\", \"lg\"), drawing, Caption(\"Slice x₁ = x₂. Dashed lines drop each weight vector onto the u-axis.\")])\nfirstAlong = 0.5 / 1.5\nfirstSide = -4 / @Sqrt(18)\nsecondGain = (1 + 1 - 0.5) / 1.5\nlastAlong = firstAlong + secondGain\nlastSide = firstSide + (1 + 1 + 4) / @Sqrt(18)\ndrawing = Plot([PlotSegment(firstAlong, firstSide, firstAlong, 0, null, \"muted\", true), PlotSegment(lastAlong, lastSide, lastAlong, 0, null, \"muted\", true), PlotVector(firstAlong, firstSide, \"−αa\", \"chart1\"), PlotVector(secondGain, lastSide - firstSide, \"+αa\", \"chart4\", firstAlong, firstSide), PlotSegment(0, 0, firstAlong, 0, \"+1/3\", \"chart1\"), PlotSegment(firstAlong, 0, lastAlong, 0, \"+1\", \"chart4\"), PlotPoint(0, 0, \"(0,0,0)\", \"ink\"), PlotPoint(firstAlong, firstSide, \"(0,0,−1)\", \"chart1\"), PlotPoint(lastAlong, lastSide, \"(1,1,0)\", \"chart4\")], -0.5, 2, -1.5, 0.9, \"Along u\", \"Perpendicular to u\", \"The first weight update moves down and right. The second moves up and right. Their projections onto u advance by one third and one.\")"
+   }
+  }
+ ]
+}

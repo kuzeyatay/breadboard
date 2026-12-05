@@ -1,6 +1,7 @@
 "use client";
 
 import { chatQuestionSelections } from "@/lib/chat-text-selection";
+import { IMPLEMENT_PLAN_COMMAND } from "@/lib/proposed-plan";
 import { notificationMessageKeys } from "@/lib/chat-notification-visibility";
 import { sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
 import { useBrowserInlineAnswer } from "./use-browser-inline-answer";
@@ -30,6 +31,7 @@ import ChatMarkdown, {
 } from "@/app/components/chat-markdown";
 import ChatTimeSeparator from "@/app/components/chat-time-separator";
 import { CourseCorrectionBubble } from "@/app/components/steered-assistant-response";
+import { useSteerOnSend } from "./use-steer-on-send";
 import ChatModelChangeSeparator from "@/app/components/chat-model-change-separator";
 import ChatMessageAttachments from "@/app/components/chat-message-attachments";
 import { reusableChatAttachments, visibleChatMessageText } from "@/lib/chat-attachments";
@@ -135,6 +137,7 @@ import InlineRufloRun from "./inline-ruflo-run";
 import ScheduledChatReceiptCard from "./scheduled-chat-receipt-card";
 import { UserMessageText } from "./command-text";
 import CollapsibleUserMessage from "@/app/components/chat/collapsible-user-message";
+import { sentBubbleRef } from "@/lib/sent-message-entrance";
 import SavePromptDialog from "./save-prompt-dialog";
 import {
   restoreQueuedFollowUpDraft,
@@ -226,6 +229,7 @@ import {
   delegatedTurnCarriedDurationMs,
   delegatedTurnTotalUsage,
   supersededDelegationAssistantIndices,
+  continuedAssistantIndices,
 } from "@/lib/hermes/super-agent-activity";
 
 interface Props {
@@ -320,14 +324,14 @@ interface Props {
     text: string,
     attachments: readonly ComposerAttachment[],
     textSelection?: ChatTextSelectionReference,
+    /** Stable identity of this steer; a retry after a reload reuses it. */
+    requestId?: string,
   ) => Promise<boolean>;
   /**
-   * Whether a run that can actually take a course correction is behind the
-   * working answer. `runState` alone is not enough: a provider-direct turn
-   * (agent mode off) and a turn still being dispatched both look active while
-   * having no runtime run for `onSteer` to reach, and offering Steer there
-   * gives a control that can only fail. Defaults to true so a surface that
-   * does not know keeps the old behaviour.
+   * Whether a runtime run exists behind the working answer yet. No longer
+   * gates Steer: `onSteer` (the session's `steer`) takes a correction at any
+   * point of a working turn, shows it at once, and holds it until the run can
+   * apply it; a turn that never gets a run sends it as the next message.
    */
   steerableRun?: boolean;
   /** Freeze reader context when a follow-up is queued, before it is dispatched. */
@@ -394,6 +398,7 @@ interface Props {
   statusMessage?: string;
   compact?: boolean;
   sessionId?: string | null;
+  botChat?: boolean;
   /**
    * The id assigned to the blank conversation currently on screen. Artifact
    * readiness must not turn that already-visible optimistic turn back into a
@@ -757,7 +762,6 @@ export default function AgentRuntimePanel({
   onAskSelection,
   onAbortInline,
   onSteer,
-  steerableRun = true,
   captureQueuedAttachments,
   onSendQueued,
   onEditMessage,
@@ -793,6 +797,7 @@ export default function AgentRuntimePanel({
   statusMessage,
   compact,
   sessionId,
+  botChat = false,
   createdSessionId = null,
   surface = "dashboard_terminal",
   gardenSlug = null,
@@ -889,6 +894,7 @@ export default function AgentRuntimePanel({
   // Intermediate responses (Settings): progress notes also appear inline in
   // the transcript, Codex-style. The Thinking disclosure is unaffected.
   const intermediateResponses = useIntermediateResponses();
+  const steerOnSend = useSteerOnSend();
   // The panel focuses the composer for its own reasons (asking about a
   // selection, opening an annotation). An owner that also puts text there —
   // picking an opener from the empty state — needs the same handle, so it may
@@ -1032,7 +1038,11 @@ export default function AgentRuntimePanel({
     useQueuedFollowUps({
       conversationKey: sessionId ?? null,
       runInFlight: queueHeld,
-      steerableRunActive: activeRun && steerableRun,
+      // The session takes a steer at any point of a working chat turn and
+      // holds it until the runtime can apply it, so Steer never has to wait
+      // for the run id here.
+      steerableRunActive: activeRun,
+      steerHolds: true,
       stopping: runState === "stopping",
       externalRunActive,
       onSteer,
@@ -1048,6 +1058,7 @@ export default function AgentRuntimePanel({
   // screen. Destructive/direct actions stay locked; the composer instead adds
   // typed messages to the held queue above it.
   const conversationLocked = Boolean(disabled) || conversationLoading;
+  const implementPlan = useCallback(() => { void onSendQueued(IMPLEMENT_PLAN_COMMAND, []); }, [onSendQueued]);
   // The composer's stop has to reach whatever is actually working. A Hermes
   // turn is stopped through the session; an external agent runs outside that
   // state machine and is stopped at its own endpoint. Both can be true when a
@@ -1312,6 +1323,8 @@ export default function AgentRuntimePanel({
       if (assistantIndex < 0) return;
       const boundaries = byAssistantIndex.get(assistantIndex) ?? [];
       boundaries.push({
+        bubbleRef: sentBubbleRef(message),
+        ...(message.courseCorrectionPending ? { pending: true } : {}),
         id:
           message.clientRequestId ??
           message.id ??
@@ -1331,6 +1344,11 @@ export default function AgentRuntimePanel({
   }, [messages]);
   const supersededDelegationAssistants = useMemo(
     () => supersededDelegationAssistantIndices(messages),
+    [messages],
+  );
+  // Answers a task-recovery turn carries on: one reply, one action row at its end.
+  const continuedAssistants = useMemo(
+    () => continuedAssistantIndices(messages),
     [messages],
   );
   // Every message that actually draws something, paired with its position in
@@ -2565,6 +2583,9 @@ export default function AgentRuntimePanel({
                 const delegatedWorkers = delegatedWorkersForMessage(messages, index);
                 const message = interruptedDelegationMessage(originalMessage, delegatedWorkers);
                 const delegationInterrupted = message !== originalMessage;
+                if (message.role === "assistant" && message.clientMessageId?.startsWith("primary-ack:")) {
+                  return <p className="text-sm leading-relaxed text-foreground" dir="auto">{message.content}</p>;
+                }
                 if (message.modelChange) {
                   return (
                     <ChatModelChangeSeparator modelName={message.modelChange} />
@@ -2756,10 +2777,17 @@ export default function AgentRuntimePanel({
                     ]
                   : [];
                 // A steer Bread has not answered yet gets a pulsing dot at once.
+                // So does one the runtime has not taken yet, whatever the
+                // Intermediate responses setting: it is being held for the
+                // turn's next opening and must not look ignored.
                 const awaitingSteerReply = Boolean(
-                  progressLayout &&
+                  (progressLayout &&
                     (liveTimeline.at(-1)?.kind === "correction" ||
-                      (!liveTimeline.length && progressLayout.leading.length > 0)),
+                      (!liveTimeline.length && progressLayout.leading.length > 0))) ||
+                  (message.role === "assistant" &&
+                    index === lastAssistantIndex &&
+                    (streaming || activeRun) &&
+                    rowCorrections.some((correction) => correction.pending)),
                 );
                 const leadingCorrections = progressLayout ? progressLayout.leading : rowCorrections;
                 const answerBody = liveDraft ? "" : responseContent;
@@ -2787,7 +2815,7 @@ export default function AgentRuntimePanel({
                     data-notification-message={message.role === "assistant" && !message.pending && responseContent.trim()
                       ? JSON.stringify(notificationMessageKeys(message)) : undefined}
                   >
-                    <div className={message.role === "user"
+                    <div ref={message.role === "user" ? sentBubbleRef(message) : undefined} className={message.role === "user"
                       ? `flex min-w-0 flex-col items-end gap-1 ${editingMessageId === messageBranchId(message, index) ? "w-full" : "w-fit max-w-[75%]"}`
                       : "w-full"}>
                     {leadingCorrections.length > 0 ? (
@@ -2796,6 +2824,7 @@ export default function AgentRuntimePanel({
                           <CourseCorrectionBubble
                             key={correction.id}
                             id={correction.id}
+                            bubbleRef={correction.bubbleRef}
                             content={correction.content}
                             textSelection={correction.textSelection}
                           />
@@ -4211,11 +4240,14 @@ export default function AgentRuntimePanel({
                             </div>
                           </form>
                         ) : (
-                          <ReplyText>
+                          // An answer a recovery turn carries on is progress inside the
+                          // same reply, drawn like the inline progress notes.
+                          <ReplyText className={continuedAssistants.has(index) ? "bb-continued-answer" : botChat ? "bb-bot-reply" : undefined}>
                             {answerBody ? (
                               <TypeInAnswer id={heldAnswerKey} content={answerBody}>{(typedAnswer) => (
                                 <SelectableAssistantMarkdown
                                   content={typedAnswer}
+                                  onImplementPlan={!conversationLocked && !runInFlight && !streaming && surface !== "quartz_ai" && index === lastAssistantIndex ? implementPlan : undefined}
                                   sourceMessageId={messageSelectionSourceId(message, index)}
                                   annotations={annotationsByMessage.get(messageSelectionSourceId(message, index)) ?? []}
                                   onSelection={receiveTextSelection}
@@ -4262,6 +4294,7 @@ export default function AgentRuntimePanel({
                     ) : null}
                     {message.role === "assistant" &&
                     !isExternalAgentRunMessage(message) &&
+                    !continuedAssistants.has(index) &&
                     Boolean(responseContent.trim() || branchNavigationForAssistant(message, index)) &&
                     !((runInFlight || companionBuilding) && index === lastAssistantIndex) ? (
                       <AssistantMessageActions
@@ -4310,6 +4343,9 @@ export default function AgentRuntimePanel({
                     </MessageActionsSlot>
                     </div>
                   </div>
+                  {message.role === "user" && message.primaryAcknowledgment && !messages[index + 1]?.clientMessageId?.startsWith("primary-ack:") ? (
+                    <p className={botChat ? "bb-bot-reply mt-5" : "mt-5 text-sm leading-relaxed text-foreground"} dir="auto">{message.primaryAcknowledgment}</p>
+                  ) : null}
                 </div>
                 </MentionedBot>
               );
@@ -4327,7 +4363,7 @@ export default function AgentRuntimePanel({
           {failureText && !failureInline ? (
             <div className="text-sm leading-relaxed">
               <ActivityPanel activities={[]} connection="error" pendingPermission={null} onPermissionDecision={onPermissionDecision} stateFailed stateLabel="Interrupted" />
-              <ChatMarkdown content={failureText} />
+              <div className={botChat ? "bb-bot-reply" : undefined}><ChatMarkdown content={failureText} /></div>
               <AssistantMessageActions
                 content={failureText}
                 onRetry={onRetryMessage && lastAssistantIndex >= 0 && !activeRun && !conversationLocked && !disabled
@@ -4648,7 +4684,7 @@ onSelectCareerOps={onSelectCareerOps}
           runState={respondingToInlineSelection || locallyStopped ? "idle" : runState}
           externalRunActive={externalRunActive || respondingToInlineSelection}
           onQueueSteer={(text, queuedAttachments) => {
-            queueFollowUp(text, [...(captureQueuedAttachments?.() ?? []), ...queuedAttachments], composerSelection ?? undefined);
+            queueFollowUp(text, [...(captureQueuedAttachments?.() ?? []), ...queuedAttachments], composerSelection ?? undefined, { steer: steerOnSend });
             setComposerSelection(null);
           }}
           // An "Ask here" turn is the popover's run, not the chat's: its

@@ -58,138 +58,74 @@ function env(overrides = {}) {
   };
 }
 
-function completeBody(overrides = {}) {
+function checkBody(overrides = {}) {
   return {
-    requestId: "req-1",
-    status: "complete",
-    modelId: "cive202/humanize-ai-text-bart-large",
-    modelRevision: "main",
-    device: "cpu",
-    dtype: "float32",
-    originalText: "The system represents a groundbreaking step forward.",
-    rewrittenText: "The system is a real step up.",
-    chunks: { total: 3, rewritten: 2, reverted: 1 },
-    preservation: {
-      passed: true,
-      warnings: [{ code: "literal_invented", chunkIndex: 1, kinds: ["percent"], count: 1 }],
-    },
-    timingMs: { load: 0, inference: 1420, total: 1495 },
+    detectorAvailable: true,
+    target: 0.5,
+    overall: { original: 0.99, rewrite: 0.2 },
+    paragraphs: [
+      {
+        index: 0,
+        kind: "prose",
+        opening: "The system is a real step up.",
+        words: 30,
+        aiLikelihood: { original: 0.99, rewrite: 0.2 },
+        flags: [{ severity: "fact", code: "literal_removed", message: "missing", values: ["World Health Organization"] }],
+      },
+    ],
+    documentFlags: [],
+    revise: [0],
+    review: [],
+    done: false,
+    detector: { model: "desklib AI-text detector v1.01", revision: "x", device: "cuda", unavailable: null },
     ...overrides,
   };
 }
 
-test("a successful rewrite carries the sidecar's counts and warnings through", async () => {
-  respond = () => ({ status: 200, body: completeBody() });
+test("rewrites run the /humanize loop; text with nothing to rewrite calls nothing", async () => {
+  // The loop itself is covered in humanizer-loop.test.mjs.
+  seen.length = 0;
   const result = await service.humanizerRewrite({ requestId: "req-1", text: "hello" }, env());
   assert.equal(result.ok, true);
-  assert.equal(result.rewrittenText, "The system is a real step up.");
-  assert.deepEqual(result.chunks, { total: 3, rewritten: 2, reverted: 1 });
-  assert.equal(result.preservation.warnings[0].code, "literal_invented");
-  assert.deepEqual(result.preservation.warnings[0].kinds, ["percent"]);
+  assert.equal(result.rewrittenText, "hello");
+  assert.equal(seen.length, 0);
+  const off = await service.humanizerRewrite({ requestId: "req-2", text: "hello" }, env({ HUMANIZER_MODE: "disabled" }));
+  assert.equal(off.reason, "disabled");
 });
 
-test("the bearer travels on every call and the browser never sees it", async () => {
+test("a check sends both texts with the bearer and returns the report", async () => {
   seen.length = 0;
-  respond = () => ({ status: 200, body: completeBody() });
-  await service.humanizerRewrite({ requestId: "req-2", text: "hello" }, env());
-  assert.equal(seen.at(-1).authorization, "Bearer loopback-test-secret");
-  assert.equal(seen.at(-1).path, "/humanize");
-  // Only what the contract allows: no model id, no device, no paths.
-  assert.deepEqual(Object.keys(seen.at(-1).body).sort(), ["mode", "requestId", "text"]);
+  respond = () => ({ status: 200, body: checkBody() });
+  const result = await service.humanizerCheck({ original: "Before.", rewrite: "After." }, env());
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.report.revise, [0]);
+  assert.equal(result.report.paragraphs[0].flags[0].values[0], "World Health Organization");
+  assert.equal(seen[0].path, "/check");
+  assert.equal(seen[0].authorization, "Bearer loopback-test-secret");
+  assert.deepEqual(seen[0].body, { original: "Before.", rewrite: "After." });
 });
 
-test("a sidecar that is not running is unavailable, not an error to fall back from", async () => {
-  const result = await service.humanizerRewrite(
-    { requestId: "req-3", text: "hello" },
-    // A port nothing is listening on.
+test("a sidecar that is not running is unavailable", async () => {
+  const result = await service.humanizerCheck(
+    { original: "a", rewrite: "b" },
     env({ HUMANIZER_SERVICE_URL: "http://127.0.0.1:1" }),
   );
   assert.equal(result.ok, false);
   assert.equal(result.reason, "unavailable");
 });
 
-test("a missing checkpoint is its own reason", async () => {
-  respond = () => ({ status: 409, body: { error: "humanizer_model_not_installed" } });
-  const result = await service.humanizerRewrite({ requestId: "req-4", text: "hello" }, env());
+test("invalid input is reported as such", async () => {
+  respond = () => ({ status: 422, body: { error: "invalid_request", detail: "too long" } });
+  const result = await service.humanizerCheck({ original: "a", rewrite: "b" }, env());
   assert.equal(result.ok, false);
-  assert.equal(result.reason, "not_installed");
+  assert.equal(result.reason, "invalid_input");
 });
 
-test("a busy sidecar is distinguished from a broken one", async () => {
-  respond = () => ({ status: 503, body: { error: "humanizer_busy" } });
-  assert.equal(
-    (await service.humanizerRewrite({ requestId: "req-5", text: "hello" }, env())).reason,
-    "busy",
-  );
-  respond = () => ({ status: 503, body: { error: "humanizer_model_unavailable", detail: "no torch" } });
-  assert.equal(
-    (await service.humanizerRewrite({ requestId: "req-6", text: "hello" }, env())).reason,
-    "inference_failed",
-  );
-});
-
-test("a preservation failure is refused rather than offered", async () => {
-  respond = () => ({
-    status: 200,
-    body: completeBody({
-      status: "preservation_failed",
-      rewrittenText: "The system represents a groundbreaking step forward.",
-      preservation: {
-        passed: false,
-        warnings: [{ code: "document_structure_changed", chunkIndex: -1, kinds: [], count: 2 }],
-      },
-    }),
-  });
-  const result = await service.humanizerRewrite({ requestId: "req-7", text: "hello" }, env());
+test("a malformed report is a failure, not a pass", async () => {
+  respond = () => ({ status: 200, body: { done: true } });
+  const result = await service.humanizerCheck({ original: "a", rewrite: "b" }, env());
   assert.equal(result.ok, false);
-  assert.equal(result.reason, "preservation_failed");
-});
-
-test("terminal protocol outputs never become rewrite candidates", async () => {
-  const cases = [
-    { label: "empty body", answer: { status: 200, raw: "" } },
-    { label: "literal null body", answer: { status: 200, raw: "null" } },
-    { label: "fenced null body", answer: { status: 200, raw: "```json\nnull\n```" } },
-    { label: "missing rewrittenText", answer: { status: 200, body: completeBody({ rewrittenText: undefined }) } },
-    { label: "empty rewrittenText", answer: { status: 200, body: completeBody({ rewrittenText: "" }) } },
-    { label: "literal null rewrittenText", answer: { status: 200, body: completeBody({ rewrittenText: "null" }) } },
-    { label: "fenced null rewrittenText", answer: { status: 200, body: completeBody({ rewrittenText: "```markdown\nnull\n```" }) } },
-  ];
-
-  for (const { label, answer } of cases) {
-    seen.length = 0;
-    respond = () => answer;
-    const result = await service.humanizerRewrite(
-      { requestId: `terminal-${seen.length}`, text: "hello" },
-      env(),
-    );
-    assert.equal(result.ok, false, label);
-    assert.equal(result.reason, "inference_failed", label);
-    assert.equal(seen.length, 1, `${label} must remain one outbound request`);
-  }
-});
-
-test("a caller that goes away is cancelled, and the sidecar is told", async () => {
-  respond = (_request, response) => {
-    // Never answers: the abort has to be what ends this.
-    response.setTimeout(0);
-    return null;
-  };
-  const controller = new AbortController();
-  const pending = service.humanizerRewrite(
-    { requestId: "req-8", text: "hello", signal: controller.signal },
-    env(),
-  );
-  setTimeout(() => controller.abort(), 50);
-  const result = await pending;
-  assert.equal(result.ok, false);
-  assert.equal(result.reason, "cancelled");
-
-  seen.length = 0;
-  respond = () => ({ status: 200, body: { cancelled: true } });
-  await service.humanizerCancel("req-8", env());
-  assert.equal(seen.at(-1).path, "/cancel");
-  assert.equal(seen.at(-1).body.requestId, "req-8");
+  assert.equal(result.reason, "failed");
 });
 
 test("a sidecar that never answers times out rather than hanging", async () => {
@@ -197,8 +133,8 @@ test("a sidecar that never answers times out rather than hanging", async () => {
     response.setTimeout(0);
     return null;
   };
-  const result = await service.humanizerRewrite(
-    { requestId: "req-9", text: "hello" },
+  const result = await service.humanizerCheck(
+    { original: "a", rewrite: "b" },
     env({ BREADBOARD_HUMANIZER_TIMEOUT_MS: "5000" }),
   );
   assert.equal(result.ok, false);
@@ -207,8 +143,8 @@ test("a sidecar that never answers times out rather than hanging", async () => {
 
 test("disabled mode never touches the network", async () => {
   seen.length = 0;
-  const result = await service.humanizerRewrite(
-    { requestId: "req-10", text: "hello" },
+  const result = await service.humanizerCheck(
+    { original: "a", rewrite: "b" },
     env({ HUMANIZER_MODE: "disabled" }),
   );
   assert.equal(result.ok, false);
@@ -250,4 +186,44 @@ test("an unreachable sidecar reports a state rather than throwing", async () => 
   const health = await service.humanizerHealth(env({ HUMANIZER_SERVICE_URL: "http://127.0.0.1:1" }));
   assert.equal(health.status, "unreachable");
   assert.equal(health.modelState, "unknown");
+});
+
+test("a check waits while the detector downloads, then returns the real scores", async () => {
+  const installing = checkBody({
+    detectorAvailable: false,
+    detector: { model: "d", revision: "x", device: "", unavailable: { error: "detector_installing", detail: "Downloading.", retryAfterSeconds: 15 } },
+  });
+  const answers = [installing, installing, checkBody()];
+  let calls = 0;
+  respond = () => ({ status: 200, body: answers[Math.min(calls++, answers.length - 1)] });
+  const slept = [];
+  const result = await service.humanizerCheckWhenReady({ original: "a", rewrite: "b" }, env(), { sleep: async (ms) => { slept.push(ms); } });
+  assert.equal(result.ok, true);
+  assert.equal(result.report.detectorAvailable, true);
+  assert.deepEqual(slept, [15_000, 15_000]);
+
+  // A failed install is not waited on, and the wait has a budget.
+  calls = 0;
+  respond = () => ({ status: 200, body: checkBody({ detectorAvailable: false,
+    detector: { model: "d", revision: "x", device: "", unavailable: { error: "detector_install_failed", detail: "No space." } } }) });
+  slept.length = 0;
+  await service.humanizerCheckWhenReady({ original: "a", rewrite: "b" }, env(), { sleep: async (ms) => { slept.push(ms); } });
+  assert.deepEqual(slept, []);
+  respond = () => ({ status: 200, body: installing });
+  const capped = await service.humanizerCheckWhenReady({ original: "a", rewrite: "b" }, env(), { maxWaitMs: 40_000, sleep: async (ms) => { slept.push(ms); } });
+  assert.deepEqual(slept, [15_000, 15_000]);
+  assert.equal(capped.report.detectorAvailable, false);
+});
+
+test("a downloading detector is presented as pending, a failed one as something to tell", async () => {
+  const { presentHumanizerCheck } = await import("../src/lib/humanizer/check-presentation.ts");
+  const base = { ...checkBody(), detectorAvailable: false, revise: [], done: true };
+  const pending = presentHumanizerCheck({ ...base,
+    detector: { model: "d", revision: "x", device: "", unavailable: { error: "detector_installing", detail: "Downloading.", retryAfterSeconds: 15 } } });
+  assert.deepEqual(pending.pending, { detail: "Downloading.", retryAfterSeconds: 15 });
+  assert.equal(pending.tell_the_user, undefined);
+  const failed = presentHumanizerCheck({ ...base,
+    detector: { model: "d", revision: "x", device: "", unavailable: { error: "detector_install_failed", detail: "No space." } } });
+  assert.equal(failed.pending, undefined);
+  assert.match(failed.tell_the_user, /did not run \(No space\.\)/);
 });

@@ -634,10 +634,10 @@ export default function GardenAgentChat({
   );
 
   const steer = useCallback(
-    async (text: string, attachments: readonly ChatAttachment[], textSelection?: ChatTextSelectionReference): Promise<boolean> => {
+    async (text: string, attachments: readonly ChatAttachment[], textSelection?: ChatTextSelectionReference, requestId?: string): Promise<boolean> => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
       if (!trimmed) return false;
-      return session.steer(trimmed, attachments, textSelection);
+      return session.steer(trimmed, attachments, textSelection, requestId);
     },
     [session],
   );

@@ -8833,19 +8833,30 @@ mod tests {
 
     #[test]
     fn managed_setup_guard_serializes_competing_run_and_removal_submissions() {
+        for (operation, action, job_type, worker_kind) in [
+            ("legal", "remove", "legal-run", "outer-legal-node"),
+            ("subsai", "remove-subtitles", "subsai-transcription", "subsai-transcription-node"),
+            ("google-images", "install", "image-search-google", "image-search-node"),
+            ("audio-analyzer", "download", "audio-analysis", "audio-analyzer-node"),
+        ] {
+            assert_single_installation_winner(operation, action, job_type, worker_kind);
+        }
+    }
+
+    fn assert_single_installation_winner(operation: &str, action: &str, job_type: &str, worker_kind: &str) {
         let (_directory, store) = store();
         let store = Arc::new(store);
         let barrier = Arc::new(Barrier::new(2));
         let mut requests = vec![
             input_for("job_setup", "setup", owner(1), serde_json::json!({
-                "protocolVersion": 1, "operation": "legal", "action": "remove"
+                "protocolVersion": 1, "operation": operation, "action": action
             })),
             input_for("job_run", "run", owner(1), serde_json::json!({"task": "review"})),
         ];
         requests[0].job_type = "managed-setup".into();
         requests[0].worker_kind = "managed-setup-node".into();
-        requests[1].job_type = "legal-run".into();
-        requests[1].worker_kind = "outer-legal-node".into();
+        requests[1].job_type = job_type.into();
+        requests[1].worker_kind = worker_kind.into();
         let threads: Vec<_> = requests.into_iter().map(|mut request| {
             request.request_digest = compute_submission_digest(
                 &request.owner, &request.job_type, request.garden_id.as_deref(),
@@ -8857,8 +8868,8 @@ mod tests {
             thread::spawn(move || { barrier.wait(); store.submit_raw(&request) })
         }).collect();
         let results: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
-        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
-        assert_eq!(results.iter().filter(|result| matches!(result, Err(StoreError::InstallationBusy(_)))).count(), 1);
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1, "{operation}");
+        assert_eq!(results.iter().filter(|result| matches!(result, Err(StoreError::InstallationBusy(id)) if id == operation)).count(), 1, "{operation}");
     }
 
     fn internal_input(job_id: &str, key: &str) -> NewJob {

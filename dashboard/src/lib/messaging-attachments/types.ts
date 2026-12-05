@@ -20,10 +20,12 @@ export function attachmentMessageText(message: {
   mediaType: string;
   fileName: string;
   attachments?: InboundAttachment[];
-}): string {
+}, transcript?: string): string {
   const body = message.body.trim();
   if (body && !/^\[(?:ptt|audio|image|video|gif|document) received\]$/.test(body)) return body;
   if (!message.hasMedia && !message.attachments?.length) return "";
-  if (message.attachments?.some((file) => file.voice)) return "Please transcribe this voice message and respond to it.";
+  if (message.attachments?.some((file) => file.voice)) {
+    return transcript && transcript.length <= 100_000 ? transcript : "Please transcribe this voice message and respond to it.";
+  }
   return `Please read the attached ${message.fileName || message.mediaType || "file"} and help me with it.`;
 }

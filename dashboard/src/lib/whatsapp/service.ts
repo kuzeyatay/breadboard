@@ -56,7 +56,9 @@ async function handleMessage(message: WhatsAppInboundMessage): Promise<void> {
   if (!messages.claimMessage(message.messageId)) return;
 
   await bridge.sendTyping(message.chatId);
-  const outcome = await routeWhatsAppMessage(message, { store: messages });
+  const outcome = await routeWhatsAppMessage(message, {
+    store: messages, acknowledge: text => bridge.sendMessage(message.chatId, text),
+  });
   if (outcome.status === "ignored") return;
   try {
     await bridge.sendMessage(message.chatId, outcome.reply);
@@ -82,10 +84,30 @@ async function pollOnce(): Promise<void> {
   }
   const owner = (await store()).settings().ownerUserId;
   if (owner !== null) {
+    const [{ deliverPrimaryTurn }, { default: db }] = await Promise.all([
+      import("../conversations/primary-mirror.ts"), import("../db.ts"),
+    ]);
+    await deliverPrimaryTurn(db, owner, "whatsapp", (recipient, text) => bridge.sendMessage(recipient, text));
     const { queueMessagingNotifications } = await import("../messaging-notifications/instance.ts");
-    queueMessagingNotifications(owner, "whatsapp", (chatId, text) =>
-      // The bridge applies the Breadboard prefix and self-chat echo guard.
-      bridge.sendMessage(chatId, text));
+    queueMessagingNotifications(owner, "whatsapp", async (chatId, _text, notice) => {
+      const { noticeNote } = await import("../telegram/notices.ts");
+      const { primaryPhoneTarget } = await import("../messaging/primary-target.ts");
+      const note = noticeNote(notice);
+      if (primaryPhoneTarget(owner, "whatsapp") !== chatId) {
+        await bridge.sendMessage(chatId, note.fallback);
+        return;
+      }
+      const [{ writeForOwner }, { sendOwnerText }] = await Promise.all([
+        import("../telegram/owner-thread.ts"), import("../hermes/messaging-service.ts"),
+      ]);
+      const { text } = await writeForOwner(owner, note);
+      await sendOwnerText({ channel: "whatsapp", userId: owner, text, kind: "notification", metadata: {
+        phoneEventKey: `notice:${notice.id}`,
+        noticeChatTitle: notice.sourceChatTitle || notice.chatTitle,
+        noticeChatId: notice.target.conversationId ?? notice.target.chatId,
+        noticeKind: notice.kind ?? "chat_response",
+      } });
+    });
   }
 }
 

@@ -4,6 +4,8 @@ import { getSpeechSettings } from "@/lib/speech/settings";
 import { transcribeElevenLabsAudio } from "@/lib/speech/elevenlabs";
 import { transcribeWebAudio } from "@/lib/speech/web-speech";
 import { voiceboxFetch, voiceboxResponseError } from "@/lib/speech/voicebox-client";
+import { readVoiceboxBody, requireVoiceboxTranscript } from "@/lib/speech/voicebox-response";
+import { readSpeechUpload, SPEECH_MULTIPART_OVERHEAD_BYTES } from "@/lib/speech/upload-body";
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
@@ -12,10 +14,12 @@ export async function POST(request: Request) {
     const userId = await requireUserId();
     const settings = getSpeechSettings(userId);
     if (!settings.enabled) throw new RouteError(409, "Speech is turned off in Intelligence → Settings → Speech.");
-    const incoming = await request.formData();
+    const tooLarge = "Dictation recordings may be at most 25 MB.";
+    const incoming = await readSpeechUpload(request, MAX_AUDIO_BYTES + SPEECH_MULTIPART_OVERHEAD_BYTES,
+      tooLarge, body => body.formData());
     const file = incoming.get("file");
     if (!(file instanceof File) || file.size === 0) throw new RouteError(400, "No microphone recording was received.");
-    if (file.size > MAX_AUDIO_BYTES) throw new RouteError(413, "Dictation recordings may be at most 25 MB.");
+    if (file.size > MAX_AUDIO_BYTES) throw new RouteError(413, tooLarge);
 
     if (settings.speechProvider === "chatgpt") {
       throw new RouteError(409, "Subscription dictation requires the browser audio connection. Reload Breadboard and try again.");
@@ -36,7 +40,7 @@ export async function POST(request: Request) {
       { method: "POST", body: outgoing, signal: request.signal },
       10 * 60_000,
     );
-    const body = await response.json().catch(() => null);
+    const body = await readVoiceboxBody(response);
     // A model download is accepted work, but it is not a transcription yet.
     // Preserve Voicebox's 202 so the composer can wait and retry the same WAV.
     if (response.status === 202) {
@@ -55,7 +59,7 @@ export async function POST(request: Request) {
         { status: response.status },
       );
     }
-    return NextResponse.json(body);
+    return NextResponse.json(requireVoiceboxTranscript(body));
   } catch (error) {
     return routeErrorResponse(error);
   }

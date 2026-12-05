@@ -17,6 +17,8 @@ import {
   normalizeDurableMemoryContent,
   stableMemoryKey,
 } from "./memory.ts";
+import { clearHistoryNotes, ensureHistoryNotesSchema, historyNotesEnabled, readChatSummary, updateHistoryNotes } from "./history-notes.ts";
+import { memoryExtractionEnabled } from "../mem0/conversation-extraction.ts";
 import { semanticMemoryStatus, type SemanticMemoryStatus } from "../mem0/status.ts";
 import {
   getMemoryProfile,
@@ -53,6 +55,10 @@ export interface ConversationMemoryStateView {
   updatedAt: string;
   hasSavedMemory: boolean;
   memoryUpdatedAt: string | null;
+  /** The chat's generated summary (history-notes.ts), as the hover card shows it. */
+  chatSummary: string;
+  /** Dated notes taken from this chat, oldest first. */
+  notes: Array<{ date: string; content: string }>;
 }
 
 export interface AgentMemoryOverview {
@@ -137,33 +143,46 @@ export function countDurableMemories(
 }
 
 /** A read-only view for one sidebar row. Opening a preview must never create memory. */
+/**
+ * What the sidebar's hover card says about a chat: its generated summary
+ * (history-notes.ts). A chat that has none yet gets a plain line about what
+ * it started with, and its summary is queued in the background, one chat at
+ * a time, so sweeping the pointer down the sidebar cannot start a burst.
+ */
 export function readChatMemoryPreview(
   userId: number,
   publicId: string,
   database: Database.Database = db,
 ): string | null {
   const row = database.prepare(`
-    SELECT s.rolling_summary, s.working_state
-    FROM conversations c
-    LEFT JOIN conversation_memory_state s ON s.conversation_id = c.id
+    SELECT c.id, c.surface FROM conversations c
     WHERE c.public_id = ? AND c.user_id = ? AND c.temporary = 0
-  `).get(publicId, userId) as { rolling_summary: string | null; working_state: string | null } | undefined;
+  `).get(publicId, userId) as { id: number; surface: string } | undefined;
   if (!row) return null;
-  const summary = row.rolling_summary?.trim();
-  if (summary) return summary;
-  const state = safeWorkingState(row.working_state ?? "{}");
-  return [
-    state.currentGoal,
-    ...state.knownFacts,
-    ...state.decisions,
-    ...state.completedActions,
-    ...state.openQuestions,
-    ...state.temporaryPreferences,
-    ...state.referencedFiles,
-    ...state.referencedPages.map((page) => page.pageSlug),
-    ...state.referencedGardenIds.map((id) => `Garden ${id}`),
-    ...(Array.isArray(state.historicalInstructions) ? state.historicalInstructions.map((item) => item?.content) : []),
-  ].filter((line) => typeof line === "string" && line.trim()).join("\n");
+  const summary = readChatSummary(row.id, database);
+  // Read before (or cleared by the user): say exactly what is there.
+  if (summary !== null) return summary;
+  const first = database.prepare(`
+    SELECT content FROM conversation_messages
+    WHERE conversation_id = ? AND role = 'user' AND status <> 'pending' AND trim(content) <> ''
+    ORDER BY order_index LIMIT 1
+  `).pluck().get(row.id) as string | undefined;
+  if (!first) return "";
+  if (row.surface === "dashboard_terminal" || row.surface === "garden_chat") queueSummary(row.id, userId, database);
+  const opening = first.replace(/\s+/g, " ").trim();
+  return `You asked: ${opening.length > 220 ? `${opening.slice(0, 220).trimEnd()}…` : opening}`;
+}
+
+let summaryQueue: Promise<unknown> = Promise.resolve();
+const queued = new Set<number>();
+function queueSummary(conversationId: number, userId: number, database: Database.Database): void {
+  if (queued.has(conversationId) || queued.size >= 20) return;
+  if (!historyNotesEnabled() || !memoryExtractionEnabled(userId)) return;
+  queued.add(conversationId);
+  summaryQueue = summaryQueue
+    .then(() => updateHistoryNotes(conversationId, { database, maxCalls: 2 }))
+    .catch(() => {})
+    .finally(() => queued.delete(conversationId));
 }
 
 export function listConversationMemoryStates(
@@ -197,9 +216,28 @@ export function listConversationMemoryStates(
       message_count: number;
     }>;
 
+  ensureHistoryNotesSchema(database);
+  const summaryRows = database.prepare(`
+    SELECT s.conversation_id, s.summary, s.updated_at FROM conversation_history_notes_state s
+      JOIN conversations c ON c.id = s.conversation_id WHERE c.user_id = ?
+  `).raw().all(userId) as Array<[number, string, string]>;
+  const summaries = new Map(summaryRows.map(([id, summary, updatedAt]) => [id, { summary, updatedAt }] as const));
+  const notesByChat = new Map<number, Array<{ date: string; content: string }>>();
+  for (const note of database.prepare(`
+    SELECT n.conversation_id AS id, coalesce(n.event_date, substr(n.said_at, 1, 10)) AS date, n.content
+      FROM conversation_history_notes n JOIN conversations c ON c.id = n.conversation_id
+     WHERE c.user_id = ? ORDER BY date, n.id
+  `).all(userId) as Array<{ id: number; date: string; content: string }>) {
+    const list = notesByChat.get(note.id) ?? [];
+    list.push({ date: note.date, content: note.content });
+    notesByChat.set(note.id, list);
+  }
   return rows.map((row) => {
     const workingState = safeWorkingState(row.working_state);
+    const chat = summaries.get(row.id);
+    const notes = notesByChat.get(row.id) ?? [];
     const hasSavedMemory = Boolean(
+      chat?.summary.trim() || notes.length ||
       row.rolling_summary.trim() || workingState.currentGoal ||
       Object.values(workingState).some((value) => Array.isArray(value) && value.length > 0),
     );
@@ -213,7 +251,12 @@ export function listConversationMemoryStates(
       messageCount: row.message_count,
       updatedAt: row.updated_at,
       hasSavedMemory,
-      memoryUpdatedAt: hasSavedMemory ? row.memory_updated_at : null,
+      memoryUpdatedAt: hasSavedMemory
+        ? [row.memory_updated_at, chat?.summary.trim() || notes.length ? chat?.updatedAt ?? null : null]
+            .filter((value): value is string => Boolean(value)).sort().at(-1) ?? null
+        : null,
+      chatSummary: chat?.summary.trim() ?? "",
+      notes,
     };
   });
 }
@@ -371,7 +414,9 @@ export function clearConversationMemoryState(
        )`,
     )
     .run(conversationId, userId);
-  return result.changes === 1;
+  const owned = database.prepare("SELECT 1 FROM conversations WHERE id = ? AND user_id = ?").get(conversationId, userId);
+  if (owned) clearHistoryNotes(conversationId, database);
+  return result.changes === 1 || Boolean(owned);
 }
 
 function safeWorkingState(value: string): ConversationWorkingState {

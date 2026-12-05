@@ -408,8 +408,8 @@
         }
       ],
       "readiness": {
-        "path": "/api/status",
-        "expectedBodyContains": "\"version\"",
+        "path": "/api/status/ready",
+        "expectedBodyContains": "\"service\":\"hermes\"",
         "requestTimeoutMs": 3000,
         "pollIntervalMs": 750,
         "startupTimeoutMs": 120000
@@ -525,6 +525,10 @@
               {
                 "authority": "data-root",
                 "path": "runtime-v2/toolchains/comfyui/server.py"
+              },
+              {
+                "authority": "data-root",
+                "path": "runtime-v2/toolchains/comfyui/comfy/ldm/models/autoencoder.py"
               }
             ]
           },
@@ -1391,7 +1395,7 @@
           "arguments": [
             {
               "kind": "app-path",
-              "path": "penecho/server.js"
+              "path": "dashboard/scripts/runtime-v2-penecho-service.mjs"
             }
           ],
           "environmentSource": "penecho",
@@ -1409,6 +1413,10 @@
               {
                 "authority": "app-root",
                 "path": "penecho/server.js"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-penecho-service.mjs"
               }
             ]
           },
@@ -3084,7 +3092,7 @@
         "expectedBodyContains": null,
         "requestTimeoutMs": 5000,
         "pollIntervalMs": 750,
-        "startupTimeoutMs": 60000
+        "startupTimeoutMs": 90000
       },
       "startupPolicy": "on-demand",
       "resourceClass": "document-model",

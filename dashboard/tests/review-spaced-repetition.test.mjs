@@ -265,7 +265,7 @@ test("a bare 1-4 reply grades without calling a model", async () => {
   });
 
   assert.ok(outcome, "the reply was recognised as a review answer");
-  assert.match(outcome.reply, /Easy/);
+  assert.match(outcome.reply, /easy/i);
   assert.equal(store.card(id).reps, 1);
   assert.equal(store.openDeliveryForChat("chat-grade"), null, "the question is closed");
 });
@@ -288,7 +288,7 @@ test("an admission of not knowing grades as again", async () => {
     text: "no idea",
   });
   assert.ok(outcome);
-  assert.match(outcome.reply, /Again/);
+  assert.match(outcome.reply, /again/i);
 });
 
 test("a message with no open question is not a review reply", async () => {

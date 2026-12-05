@@ -11,6 +11,10 @@ import { systemPromptText } from "../system-prompts/service.ts";
 // call. Evidence and output are both hard-bounded. Generation stays off the
 // response path, but every completed turn is eligible to refresh the profile.
 
+import { scheduleHistoryNotes } from "./history-notes.ts";
+import { scheduleActivityMemory } from "../recall/activity-memory.ts";
+import { scheduleHistoryVectors } from "./history-vectors.ts";
+import { memoryExtractionEnabled } from "../mem0/conversation-extraction.ts";
 import type Database from "better-sqlite3";
 import db from "../db.ts";
 import { localChatmockBaseUrl } from "../chatmock-server.ts";
@@ -204,6 +208,15 @@ export function scheduleMemoryProfileSynthesisForConversation(input: {
   // A temporary chat is not evidence, so finishing one is not a reason to
   // re-synthesize the portrait either.
   if (Number(conversation.temporary ?? 0) === 1) return;
+  // Dated notes and the hover summary for this chat (history-notes.ts), under
+  // the same Settings → Memory switch as background extraction.
+  if (memoryExtractionEnabled(conversation.user_id)) {
+    scheduleHistoryNotes(input.conversationId, database);
+  }
+  // Screen activity → short-term → long-term memory (activity-memory.ts).
+  // Gated on Recall's own settings inside; one timer per user.
+  if (database === db) scheduleActivityMemory(conversation.user_id);
+  if (database === db) scheduleHistoryVectors(conversation.user_id);
   const profile = ensureProfileRow(conversation.user_id, database);
   if (!profile.generation_enabled) return;
 

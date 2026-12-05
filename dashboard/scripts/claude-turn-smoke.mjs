@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -61,8 +61,38 @@ function claudeClis() {
 }
 const claudeCliCount = () => claudeClis().length;
 
-// Tool callbacks would land here. These turns need none, so it only answers 404.
-const internal = http.createServer((_req, res) => { res.writeHead(404, { "Content-Type": "application/json" }); res.end("{}"); });
+// Tool callbacks land here. The essay and stop parts need none, so without
+// --real-tools it only answers 404. With it, a Hermes tool call runs the real
+// Breadboard route handler in this process, against this run's database, so a
+// skill part can see its tool actually succeed.
+const realTools = argv.includes("--real-tools");
+const internal = http.createServer(async (req, res) => {
+  const match = /^\/api\/hermes\/tools\/([a-z0-9-]+)(?:\/|\?|$)/.exec(req.url || "");
+  const routeFile = match && path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/app/api/hermes/tools", match[1], "route.ts");
+  if (!realTools || !routeFile || !fs.existsSync(routeFile)) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end("{}");
+    return;
+  }
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const route = await import(pathToFileURL(routeFile).href);
+    const handler = route[req.method || "GET"];
+    if (typeof handler !== "function") throw new Error(`${match[1]} has no ${req.method} handler`);
+    const response = await handler(new Request(`http://127.0.0.1${req.url}`, {
+      method: req.method,
+      headers: Object.entries(req.headers).filter(([, v]) => typeof v === "string"),
+      body: chunks.length && req.method !== "GET" ? Buffer.concat(chunks) : undefined,
+    }));
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  } catch (error) {
+    logs.push(`[real-tools] ${req.url}: ${error?.stack || error}\n`);
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: String(error?.message || error) }));
+  }
+});
 
 async function startHermes(home, port, modelBase) {
   const python = process.env.BREADBOARD_TEST_PYTHON || path.join(root, "desktop/build-resources/runtimes/python/python.exe");
@@ -97,7 +127,11 @@ try {
     HERMES_ROOT: path.join(scratch, "workspaces"), HERMES_BASE_URL: `http://127.0.0.1:${port}`,
     HERMES_DASHBOARD_SESSION_TOKEN: token, BREADBOARD_INTERNAL_URL: base,
     BREADBOARD_HERMES_TOOL_SECRET: toolSecret, CHATMOCK_BASE_URL: modelBase,
-    NEXTAUTH_SECRET: crypto.randomUUID(), HERMES_FIRST_PARTY_SKILLS_ROOT: path.join(scratch, "skills"),
+    NEXTAUTH_SECRET: crypto.randomUUID(),
+    // The skill part needs the real first-party skills; the others need none.
+    HERMES_FIRST_PARTY_SKILLS_ROOT: flag("--only", "").includes("skill")
+      ? path.join(root, "hermes-skills", "prebuilt")
+      : path.join(scratch, "skills"),
   });
   const home = path.join(scratch, "hermes-home");
   fs.mkdirSync(home, { recursive: true });
@@ -153,6 +187,27 @@ try {
   assert.ok(words >= 800, `the answer shown is only ${words} words: "${essay.content.slice(0, 300)}"`);
   assert.match(essay.content, /^#{1,3} /m, "the answer shown has no headings");
   assert.equal(runFor(essayChat).status, "completed");
+  }
+  if (only.includes("skill")) {
+  // ---------------------------------------------------------------- Part 3
+  // A "/" skill on Claude reaches the same tools it reaches on GPT: the turn
+  // calls the skill's own function (2026-12-02: /humanize on Claude did not).
+  step(`PART 3: /humanize on ${model}.`);
+  const skillChat = createConversation({ userId: 1, title: "Skill" });
+  const skillTurn = await startConversationTurn({
+    conversation: skillChat, clientMessageId: "skill-turn", surface: "dashboard_terminal", model, reasoningEffort: effort, personalize: false,
+    superAgent: true, yoloMode: true,
+    text: flag("--skill-text", "/humanize this paragraph of my blog post: \"In today's fast-paced digital landscape, leveraging cutting-edge tools is paramount. Our team delved into the intricacies of remote work, unlocking a myriad of benefits that foster seamless collaboration.\""),
+  });
+  assert.equal(skillTurn.accepted, true, JSON.stringify(skillTurn).slice(0, 600));
+  await Promise.race([waitForSessionEventPump(skillTurn.session), pause(300_000).then(() => { throw new Error("The skill turn did not end in 5 minutes"); })]);
+  const reply = answer(skillChat, "skill-turn");
+  const calls = (JSON.parse(reply?.metadata || "{}").toolCalls || []).map(call => `${call.toolName}:${call.success}`);
+  step(`Status ${reply?.status}; tool calls: ${calls.join(", ") || "none"}. It begins: "${String(reply?.content || "").trim().slice(0, 300).replace(/\s+/g, " ")}"`);
+  const expected = new RegExp(flag("--expect-tool", "^humanize_check"));
+  assert.ok(calls.some(call => expected.test(call)), `the skill turn never called a tool matching ${expected}`);
+  if (realTools) assert.ok(calls.some(call => expected.test(call) && call.endsWith(":true")), `no call matching ${expected} succeeded: ${calls.join(", ")}`);
+  step(`First tool call: ${calls[0] || "none"}.`);
   }
   if (!only.includes("stop")) throw Object.assign(new Error("done"), { done: true });
 

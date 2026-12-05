@@ -1,0 +1,72 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the number of dimensions and sample points to see how quickly space grows sparse."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 35,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How much space can your points cover?\", \"lg\"), controls, results, picture, note])\n$dimensions = 3\n$points = 100\ncontrols = Col([Slider($dimensions, 1, 10, 1, \"Features\"), Slider($points, 1, 1000, 1, \"Sample points\")], 2)\nbins = @Pow(10, $dimensions)\ncovered = @Min([$points, bins])\nempty = bins - covered\nrate = @Percent(covered, bins)\nresults = Row([Badge(@Format(bins) + \" total bins\", \"info\"), Badge(\"At least \" + @Format(empty) + \" bins empty\"), Badge(@Format(rate, \"percent\", @Max([0, $dimensions - 2])) + \" covered at most\", \"success\")], 2, null, null, true)\npicture = Plot([PlotCurve(@Each(@Range(1, 11), \"d\", [d, @Ln(@Min([$points, @Pow(10, d)]) / @Pow(10, d)) / @Ln(10)]), \"Best possible coverage\", \"chart1\"), PlotPoint($dimensions, @Ln(covered / bins) / @Ln(10), \"Selected\", \"chart4\")], 0, 11, -11, 1, \"Features\", \"Coverage (log₁₀ scale)\", \"Best possible bin coverage by number of features. On the vertical axis, 0 means 100%, −1 means 10%, and −2 means 1%.\", true)\nnote = Caption(\"Read the vertical axis this way: 0 means 100% coverage, −1 means 10%, and −2 means 1%. Each drop of 1 divides coverage by 10. The graph shows the best case: two points in the same bin still cover only one bin.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The sliders let the reader see how adding features or changing the sample size affects the maximum share of bins their points can cover."
+   }
+  },
+  {
+   "id": "heart",
+   "expect": [
+    "view"
+   ],
+   "note": "a cycle with chambers and valves that open and close",
+   "question": "How does blood flow through the heart during one heartbeat? Which valves are open when?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through one heartbeat and see which chambers contract and which valves open.",
+    "figures": [
+     "heart blood flow"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 38,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"One heartbeat\", \"md\"), stages, heart, Caption(status)])\n$stage = \"Diastole\"\nstages = SegmentedControl($stage, [{value: \"Diastole\", label: \"Diastole\"}, {value: \"Atrial contraction\", label: \"Atrial top-up\"}, {value: \"Pressure rise\", label: \"Pressure rise\"}, {value: \"Systole\", label: \"Ejection\"}], true)\nfilling = $stage == \"Diastole\" || $stage == \"Atrial contraction\"\natrialContraction = $stage == \"Atrial contraction\"\nejection = $stage == \"Systole\"\natrialColor = atrialContraction ? \"warning\" : \"surface\"\nventricularColor = filling ? \"surface\" : \"warning\"\ninletColor = filling ? \"chart1\" : \"muted\"\noutletColor = ejection ? \"chart1\" : \"muted\"\ninletBend = filling ? 7 : 0\noutletBend = ejection ? 7 : 0\nstatus = $stage == \"Diastole\" ? \"The ventricles relax. The mitral and tricuspid valves open for filling; the aortic and pulmonary valves are closed.\" : atrialContraction ? \"The atria contract and top up the ventricles through the open mitral and tricuspid valves.\" : ejection ? \"The ventricles contract and push blood into the pulmonary artery and aorta through the open pulmonary and aortic valves.\" : \"The ventricles start to contract. The mitral and tricuspid valves close before the aortic and pulmonary valves open.\"\nrightInlet = G([Polyline(\"42,81 \" + (42 - inletBend) + \",88 42,95\", null, inletColor, 2), Polyline(\"58,81 \" + (42 + inletBend) + \",88 58,95\", null, inletColor, 2)])\nleftInlet = G([Polyline(\"182,81 \" + (182 - inletBend) + \",88 182,95\", null, inletColor, 2), Polyline(\"198,81 \" + (182 + inletBend) + \",88 198,95\", null, inletColor, 2)])\nrightOutlet = G([Polyline(\"42,160 \" + (42 - outletBend) + \",167 42,174\", null, outletColor, 2), Polyline(\"58,160 \" + (42 + outletBend) + \",167 58,174\", null, outletColor, 2)])\nleftOutlet = G([Polyline(\"182,160 \" + (182 - outletBend) + \",167 182,174\", null, outletColor, 2), Polyline(\"198,160 \" + (182 + outletBend) + \",167 198,174\", null, outletColor, 2)])\ninflow = G([Line(50,66,50,106,\"chart1\",2), Polygon(\"45,102 55,102 50,110\",\"chart1\"), Line(190,66,190,106,\"chart1\",2), Polygon(\"185,102 195,102 190,110\",\"chart1\")], null, filling ? 1 : 0)\noutflow = G([Line(50,146,50,187,\"chart1\",2), Polygon(\"45,183 55,183 50,191\",\"chart1\"), Line(190,146,190,187,\"chart1\",2), Polygon(\"185,183 195,183 190,191\",\"chart1\")], null, ejection ? 1 : 0)\nheart = Svg([Rect(7,28,86,44,atrialColor,\"ink\",1,1,8), Rect(147,28,86,44,atrialColor,\"ink\",1,1,8), SvgText(\"Right atrium\",50,53,11,\"ink\",\"middle\"), SvgText(\"Left atrium\",190,53,11,\"ink\",\"middle\"), Rect(5,106,90,45,ventricularColor,\"ink\",1,1,8), Rect(145,106,90,45,ventricularColor,\"ink\",1,1,8), SvgText(\"Right ventricle\",50,133,11,\"ink\",\"middle\"), SvgText(\"Left ventricle\",190,133,11,\"ink\",\"middle\"), rightInlet, leftInlet, rightOutlet, leftOutlet, inflow, outflow, SvgText(\"Tricuspid\",63,87,9,\"ink\"), SvgText(filling ? \"open\" : \"closed\",63,98,9,inletColor), SvgText(\"Mitral\",203,87,9,\"ink\"), SvgText(filling ? \"open\" : \"closed\",203,98,9,inletColor), SvgText(\"Pulmonary\",63,167,9,\"ink\"), SvgText(ejection ? \"open\" : \"closed\",63,178,9,outletColor), SvgText(\"Aortic\",203,167,9,\"ink\"), SvgText(ejection ? \"open\" : \"closed\",203,178,9,outletColor), SvgText(\"Pulmonary artery\",50,208,10,\"ink\",\"middle\"), SvgText(\"Aorta\",190,208,10,\"ink\",\"middle\")], \"0 0 240 220\", \"Heart flow during \" + $stage + \". Highlighted chambers are contracting. Arrows show blood flow.\", \"100%\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching stages lets the reader follow the flow arrows and see which valves are open, including the brief pressure rise when all four valves are closed."
+   }
+  },
+  {
+   "id": "optics-refraction",
+   "expect": [
+    "view"
+   ],
+   "note": "optics: a ray bending at a boundary",
+   "question": "Why does light bend when it goes from air into glass, and by how much for a 45 degree angle?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 9
+  }
+ ]
+}

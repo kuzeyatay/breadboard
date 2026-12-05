@@ -13,7 +13,11 @@ const PROBE_TIMEOUT_MS = 90_000;
 const RECONSTRUCTION_TIMEOUT_MS = 2 * 60 * 60 * 1_000;
 const WINDOWS_TREE_KILL_TIMEOUT_MS = 10_000;
 const PROCESS_CLOSE_TIMEOUT_MS = 10_000;
-const STAGES = new Set(["prepare", "depth", "reconstruct"]);
+const STAGE_TRANSITIONS = [
+  "prepare:running", "prepare:completed",
+  "depth:running", "depth:completed",
+  "reconstruct:running", "reconstruct:completed",
+];
 
 class FormsmithExecutorError extends Error {
   constructor(code, message, stages = []) {
@@ -488,6 +492,13 @@ function runCapturedProcess({
         (terminationError) => finish(terminationError),
       );
     };
+    const onPipeError = () => stopWith(new FormsmithExecutorError(
+      stdin === undefined ? "formsmith_launch_failed" : "formsmith_reconstruction_failed",
+      "A pipe to the ShapeR process closed unexpectedly.",
+    ));
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) {
+      pipe?.on("error", onPipeError);
+    }
     const append = (target, chunk) => {
       outputBytes += chunk.byteLength;
       if (outputBytes > MAX_PROCESS_OUTPUT_BYTES) {
@@ -500,8 +511,9 @@ function runCapturedProcess({
       return Buffer.concat([target, chunk]);
     };
     child.stdout?.on("data", (chunk) => {
+      if (settled || stopping) return;
       stdout = append(stdout, chunk);
-      if (!onLine || settled) return;
+      if (!onLine || stopping) return;
       lineBuffer += chunk.toString("utf8");
       let newline = lineBuffer.indexOf("\n");
       while (newline >= 0) {
@@ -524,7 +536,9 @@ function runCapturedProcess({
         ));
       }
     });
-    child.stderr?.on("data", (chunk) => { stderr = append(stderr, chunk); });
+    child.stderr?.on("data", (chunk) => {
+      if (!settled && !stopping) stderr = append(stderr, chunk);
+    });
     child.once("error", () => {
       if (stopping) return;
       finish(new FormsmithExecutorError("formsmith_launch_failed", "ShapeR could not start."));
@@ -605,32 +619,36 @@ async function probeHealth(launch, signal, env) {
   if (!tools.stateRoot || !tools.toolPath) {
     return unavailableHealth(tools, "ShapeR's writable Runtime state or closed tool path is unavailable.");
   }
-  const script = [
-    "import importlib.util, json, torch",
-    "mods=['omegaconf','trimesh','cv2','PIL','numpy','depth_anything_3','fpsample','torchsparse','transformers','diffusers']",
-    "missing=[m for m in mods if importlib.util.find_spec(m) is None]",
-    "print(json.dumps({'missing':missing,'cuda':bool(torch.cuda.is_available())}))",
-  ].join("\n");
-  const result = await runCapturedProcess({
-    executable: tools.python,
-    args: ["-c", script],
-    cwd: tools.stateRoot,
-    env: childEnvironment(env, tools, launch.workspacePath),
-    terminationEnv: env,
-    signal,
-    timeoutMs: PROBE_TIMEOUT_MS,
-  });
+  let result;
+  try {
+    result = await runCapturedProcess({
+      executable: tools.python,
+      args: [tools.bridge, "--probe"],
+      cwd: tools.stateRoot,
+      env: childEnvironment(env, tools, launch.workspacePath),
+      terminationEnv: env,
+      signal,
+      timeoutMs: PROBE_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (signal.aborted || !(error instanceof FormsmithExecutorError) || error.code === "formsmith_termination_failed") {
+      throw error;
+    }
+    return unavailableHealth(tools, error.message);
+  }
   let report = null;
   try {
     report = JSON.parse(result.stdout.trim().split(/\r?\n/u).at(-1) ?? "");
   } catch {
     report = null;
   }
-  const missing = Array.isArray(report?.missing)
-    ? report.missing.filter((item) => boundedText(item, 256)).slice(0, 64)
-    : ["ShapeR environment probe"];
-  const cudaAvailable = report?.cuda === true;
-  const dependenciesInstalled = result.code === 0 && missing.length === 0;
+  if (result.code !== 0 || !Array.isArray(report?.missing) || report.missing.length > 64 ||
+      !report.missing.every((item) => boundedText(item, 256)) || typeof report.cuda !== "boolean") {
+    return unavailableHealth(tools, "The ShapeR Python environment check did not return a valid result.");
+  }
+  const missing = report.missing;
+  const cudaAvailable = report.cuda;
+  const dependenciesInstalled = missing.length === 0;
   return {
     available: dependenciesInstalled && cudaAvailable,
     cloned: true,
@@ -743,11 +761,12 @@ async function reconstruct(launch, signal, progress, inputPath, env) {
   let declaredSize = 0;
   let bridgeError = null;
   const publish = (stage, status) => {
-    if (!STAGES.has(stage) || !["running", "completed"].includes(status)) {
-      fail("formsmith_reconstruction_failed", "ShapeR emitted an invalid stage record.", stages);
-    }
     const prior = stages.at(-1);
-    if (!prior || prior.stage !== stage || prior.status !== status) stages.push({ stage, status });
+    if (prior && prior.stage === stage && prior.status === status) return;
+    if (typeof stage !== "string" || STAGE_TRANSITIONS[stages.length] !== `${stage}:${status}`) {
+      fail("formsmith_reconstruction_failed", "ShapeR emitted an out-of-order stage record.", stages);
+    }
+    stages.push({ stage, status });
     progress.checkpoint({ operation: "reconstruct", stages });
   };
   let result;
@@ -788,8 +807,10 @@ async function reconstruct(launch, signal, progress, inputPath, env) {
           mesh = event.mesh;
           declaredSize = event.sizeBytes;
         } else if (event.event === "error") {
-          bridgeError = boundedText(event.message, MAX_FAILURE_BYTES)
-            ? event.message
+          // The Python bridge follows its stage error with raw subprocess logs.
+          const summary = typeof event.message === "string" ? event.message.split(/\r?\n/u, 1)[0].trim() : "";
+          bridgeError = boundedText(summary, MAX_FAILURE_BYTES)
+            ? summary
             : "ShapeR could not reconstruct the picture.";
         } else {
           fail("formsmith_reconstruction_failed", "ShapeR emitted an unknown progress event.", stages);

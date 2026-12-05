@@ -35,6 +35,8 @@ import {
   SKILL_LESSON_TOOLS,
   BOT_MEMORY_TOOLS,
   MESSAGING_TOOLS,
+  FOLLOWUP_TOOLS,
+  CODING_SESSION_TOOLS,
   MANIM_TOOLS,
   TO_MARKDOWN_TOOLS,
   VIDEO_RENDER_TOOLS,
@@ -263,6 +265,8 @@ export const BROKERED_TOOLS: readonly string[] = [
       ...MULTISIM_TOOLS,
       ...OMH_TOOLS,
       ...MESSAGING_TOOLS,
+      ...FOLLOWUP_TOOLS,
+      ...CODING_SESSION_TOOLS,
       ...RECALL_TOOLS,
       ...WORLDMONITOR_TOOLS,
       ...IMAGE_SEARCH_TOOLS,
@@ -826,6 +830,17 @@ function buildToolMap(
   for (const tool of MESSAGING_TOOLS) {
     map[tool] = authenticated && (surface === "dashboard_terminal" || surface === "garden_chat");
   }
+  // Keeping an eye on something for the owner is the same kind of errand: it
+  // only ever writes Breadboard's own follow-up ledger for that account.
+  for (const tool of FOLLOWUP_TOOLS) {
+    map[tool] = authenticated && surface === "dashboard_terminal";
+  }
+  // Reaching the user's own Claude Code and Codex sessions is an errand of the
+  // same kind. The route additionally requires the codex or claude-code skill
+  // to be selected for the turn, so a page the assistant read cannot steer it.
+  for (const tool of CODING_SESSION_TOOLS) {
+    map[tool] = authenticated && (surface === "dashboard_terminal" || surface === "garden_chat");
+  }
   for (const tool of WATCH_TOOLS) {
     map[tool] =
       authenticated &&
@@ -1034,6 +1049,8 @@ function buildToolMap(
     for (const tool of AGENT_LOOP_TOOLS) map[tool] = false;
     for (const tool of OMH_TOOLS) map[tool] = false;
     for (const tool of MESSAGING_TOOLS) map[tool] = false;
+    for (const tool of FOLLOWUP_TOOLS) map[tool] = false;
+    for (const tool of CODING_SESSION_TOOLS) map[tool] = false;
     for (const tool of RECALL_TOOLS) map[tool] = false;
     // Quartz AI is the anonymous public surface: the calendar is one person's
     // schedule, and the monitor is a signed-in feature of the dashboard.

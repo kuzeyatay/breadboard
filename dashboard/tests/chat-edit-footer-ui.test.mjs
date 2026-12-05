@@ -6,30 +6,34 @@ import test from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import Database from "better-sqlite3";
-import { chatFilePatch, ensureChatEditsSchema, listChatFileChanges, recordChatFileChange } from "../src/lib/agent-edits/chat-edit-store.ts";
+import { chatEditUndoRows, chatFilePatch, ensureChatEditsSchema, listChatFileChanges, recordChatFileChange } from "../src/lib/agent-edits/chat-edit-store.ts";
+import { undoChatFileChanges } from "../src/lib/agent-edits/chat-edit-undo.ts";
 import { writeWorkspaceFile } from "../src/lib/hermes/workspace-files.ts";
 
-test("the Terminal, side chat and PDF transcript attach one review to the completed coding answer", { timeout: 90_000 }, async t => {
+test("the Interactive UI switch controls code reviews in Terminal, side chat and PDF replies", { timeout: 90_000 }, async t => {
   const root = path.resolve(import.meta.dirname, "..");
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(),"chat-review-browser-"));
   const db = new Database(":memory:");
   t.after(() => {db.close(); fs.rmSync(workspace,{recursive:true,force:true});});
   db.exec("CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, role TEXT); INSERT INTO conversation_messages VALUES(1,1,'workspace','assistant')");
   ensureChatEditsSchema(db);
-  writeWorkspaceFile(workspace,{path:"src/double.ts",content:"export const double = n => n * 2;\n"},change => recordChatFileChange(db,1,"workspace",change));
+  const savedContent = "export const double = n => n * 2;\n";
+  writeWorkspaceFile(workspace,{path:"src/double.ts",content:savedContent},
+    change => recordChatFileChange(db,1,"workspace",{...change,fileKey:path.join(workspace,change.path)}));
   const fixture = `
     import React, { useState } from "react";
     import {createRoot} from "react-dom/client";
     import AgentRuntimePanel from "./src/app/components/hermes/agent-runtime-panel";
     import {InlineSelectionAnswerPopover} from "./src/app/components/chat-text-selection-ui";
+    import SettingsInteractiveUi from "./src/app/components/settings-interactive-answers";
     function App() {
       const [state, set] = useState(window.initialChat);
       window.showChat = set;
       if (state.selectionAnswer) return <InlineSelectionAnswerPopover anchor={{left:10,top:10,width:100,height:15,right:110,bottom:25}}
         draftId="selection-review" persistDraft={false} pending={false} initialEditing={false} question={state.selectionAnswer.question}
         answer={state.selectionAnswer.answer} onClose={()=>{}} onDelete={()=>{}} />;
-      return <AgentRuntimePanel {...state} activities={[]} input="" onInputChange={()=>{}} onSubmit={()=>{}} onAbort={()=>{}}
-        pendingPermission={null} onPermissionDecision={()=>{}} error={null} model="test" models={[]} />;
+      return <><SettingsInteractiveUi /><AgentRuntimePanel {...state} activities={[]} input="" onInputChange={()=>{}} onSubmit={()=>{}} onAbort={()=>{}}
+        pendingPermission={null} onPermissionDecision={()=>{}} error={null} model="test" models={[]} /></>;
     }
     createRoot(document.getElementById("root")).render(<App/>);
   `;
@@ -55,15 +59,26 @@ test("the Terminal, side chat and PDF transcript attach one review to the comple
     const code = "Here is the implementation.\n\n~~~python\nprint(12)\n~~~";
     const chat = {sessionId:"conv_review", createdSessionId:"conv_review", connection:"idle", runState:"idle",
       messages:[...pair("a","Write a Python script.",code), ...pair("b","Explain this Python script.",code)]};
+    let switches = {};
+    let editReads = 0;
     await page.addInitScript(initial => { window.initialChat = initial; }, chat);
     await page.route("http://localhost:53148/**", route => {
       const url = new URL(route.request().url());
       if (url.pathname === "/") return route.fulfill({ contentType:"text/html; charset=utf-8", body:'<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/app.js"></script>' });
       if (url.pathname === "/app.js") return route.fulfill({contentType:"text/javascript; charset=utf-8",body:bundle.outputFiles.find(file => file.path.endsWith(".js")).text});
+      if (url.pathname === "/api/assistant-preferences") {
+        if (route.request().method() === "PATCH") switches = { ...switches, ...route.request().postDataJSON().switches };
+        return route.fulfill({json:{switches}});
+      }
       if (url.pathname === "/api/agent-edits") return route.fulfill({ json: url.searchParams.has("path") ? {patch:"+repository change"} :
         {files:[{path:"worker.ts",status:"modified",additions:1,deletions:0}]} });
       if (url.pathname === "/api/chat-edits" && url.searchParams.get("conversationId") === chat.sessionId) {
-        return route.fulfill({json:url.searchParams.has("edit") ? {patch:chatFilePatch(db,1,Number(url.searchParams.get("edit")))} : {files:listChatFileChanges(db,1)}});
+        if (route.request().method() === "POST") {
+          const {editIds} = route.request().postDataJSON();
+          return route.fulfill({ json: undoChatFileChanges([workspace], chatEditUndoRows(db,1,editIds)) });
+        }
+        editReads++;
+        return route.fulfill({json:url.searchParams.has("edit") ? {patch:chatFilePatch(db,1,Number(url.searchParams.get("edit")))} : {files:listChatFileChanges(db,1, key => key.startsWith(workspace))}});
       }
       return route.fulfill({json:{ files:[], settings:{}, models:[], sessions:[], messages:[], artifacts:[] }});
     });
@@ -71,7 +86,17 @@ test("the Terminal, side chat and PDF transcript attach one review to the comple
     assert.deepEqual(errors,[]);
     await page.waitForFunction(() => typeof window.showChat === "function", null, {timeout: 5000});
     const show = state => page.evaluate(s => window.showChat(s), state);
-    const reviews = page.getByRole("button",{name:"Review",exact:true});
+    const reviews = page.getByRole("button",{name:/^View (changes|code)$/});
+    const settings = page.getByRole("region", {name:"Interactive UI"});
+    const codeWidgets = settings.getByRole("switch", {name:"Code change widgets"});
+    await page.getByText("Here is the implementation.", {exact:true}).first().waitFor();
+    assert.equal(await codeWidgets.getAttribute("aria-checked"), "false");
+    assert.equal(await settings.getByRole("switch", {name:"Interactive answers"}).getAttribute("aria-checked"), "true");
+    assert.equal(await reviews.count(), 0);
+    assert.equal(editReads, 0);
+    await codeWidgets.click();
+    await reviews.waitFor();
+    assert.equal(switches.codeChangeWidgets, true);
     for (const props of [{}, {sideChat:true}, {compact:true,surface:"dashboard_terminal"}]) {
       await show({...chat,...props});
       await page.getByText("Code in this reply",{exact:true}).waitFor();
@@ -106,6 +131,26 @@ test("the Terminal, side chat and PDF transcript attach one review to the comple
     await show({...chat,messages:pair("workspace","Please do that.","The helper is ready.")});
     await page.getByRole("button",{name:/double.ts/}).click();
     await page.getByText("+export const double = n => n * 2;",{exact:true}).waitFor();
+    const savedFile = path.join(workspace,"src/double.ts");
+    fs.writeFileSync(savedFile, "later edit");
+    await page.getByRole("button",{name:"Undo",exact:true}).click();
+    const retryUndo = page.getByRole("button",{name:"Retry undo",exact:true});
+    await retryUndo.waitFor();
+    assert.equal(fs.readFileSync(savedFile,"utf8"), "later edit");
+    await page.getByText(/No files were reverted/).waitFor();
+    fs.writeFileSync(savedFile, savedContent);
+    await retryUndo.click();
+    await page.getByText("Reverted 1 file.",{exact:true}).waitFor();
+    assert.equal(fs.existsSync(savedFile), false);
+    await codeWidgets.click();
+    await reviews.waitFor({state:"detached"});
+    assert.equal(switches.codeChangeWidgets, false);
+    await page.reload();
+    await codeWidgets.waitFor();
+    assert.equal(await codeWidgets.getAttribute("aria-checked"), "false");
+    assert.equal(await reviews.count(), 0);
+    await codeWidgets.click();
+    await reviews.waitFor();
     await show({...chat,sessionId:"conv_other",messages:pair("handback","Read this file.",code)});
     await reviews.waitFor({state:"detached"});
     await show({selectionAnswer:{question:"Write a Python script.",answer:code}});

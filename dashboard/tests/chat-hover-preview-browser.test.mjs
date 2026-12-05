@@ -29,9 +29,11 @@ test("Terminal and Garden chat rows disclose fresh, chat-specific memory without
         updatedAt: new Date(Date.now() - (i ? 4320 : 18) * 60000).toISOString().slice(0, 19).replace("T", " "),
         active: false, pinned: !i, highlight: null, unread: false,
       }));
-      createRoot(document.querySelector("main")).render(<TerminalSidebar
-        surface={garden ? "tinted" : "paper"} chats={chats} loading={false} collapsed={false}
+      const root = createRoot(document.querySelector("main"));
+      window.showBotRows = (rows = []) => root.render(<TerminalSidebar
+        surface={garden ? "tinted" : "paper"} showBots={!garden} chats={[...chats, ...rows]} loading={false} collapsed={false}
         onOpenChat={chat => document.querySelector("output").textContent = chat.id} />);
+      window.showBotRows();
     ` },
   });
   const stylesheet = path.join(root, "src/app/globals.css");
@@ -87,6 +89,7 @@ test("Terminal and Garden chat rows disclose fresh, chat-specific memory without
     await expect(card).toHaveCount(0);
     memory = "The saved memory was updated.";
     await page.setViewportSize({ width: 390, height: 700 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await first.focus();
     await expect(card).toContainText(memory);
     await expect(first).toBeFocused();
@@ -100,6 +103,29 @@ test("Terminal and Garden chat rows disclose fresh, chat-specific memory without
     await page.getByRole("button", { name: "More actions for Match DM message button to channels" }).click();
     await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible();
     await expect(card).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    if (!garden) {
+      const rows = ["Bread", "Sage", "Nova"].map((title, i) => ({
+        title, id: "conv_bot" + i, titlePrefix: i ? "Bot" : "Primary", defaultBotId: title.toLowerCase(), defaultBotContacted: false,
+        updatedAt: new Date().toISOString(), active: false, pinned: false, highlight: null, unread: false,
+      }));
+      await page.evaluate(rows => window.showBotRows(rows), rows);
+      await expect(page.getByRole("button", { name: "Bread", exact: true })).toHaveCount(0);
+      rows[0].defaultBotContacted = rows[1].defaultBotContacted = true;
+      await page.evaluate(rows => window.showBotRows(rows), rows);
+      const toggle = page.getByRole("button", { name: "Bots 2", exact: true });
+      const group = toggle.locator("xpath=ancestor::section[1]");
+      await expect(group.getByRole("listitem")).toHaveCount(2);
+      await expect(group.getByRole("button", { name: "Sage", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Nova", exact: true })).toHaveCount(0);
+      await toggle.click();
+      await expect(group.getByRole("listitem")).toHaveCount(0);
+      await toggle.click();
+      await group.getByRole("button", { name: "Bread", exact: true }).click();
+      await expect(page.locator("output")).toHaveText("conv_bot0");
+      await page.evaluate(() => { window.showBotRows(); document.querySelector("output").textContent = ""; });
+      await expect(toggle).toHaveCount(0);
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }

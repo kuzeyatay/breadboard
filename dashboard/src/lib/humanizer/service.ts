@@ -66,6 +66,19 @@ export interface HumanizerRewrite {
   chunks: { total: number; rewritten: number; reverted: number };
   preservation: { passed: boolean; warnings: HumanizerWarning[] };
   timingMs: { load: number; inference: number; total: number };
+  /**
+   * The local AI-text detector's P(machine-written), 0..1, for both versions.
+   * Null while the detector is downloading or could not run; a side is null
+   * when the passage is too short to score.
+   */
+  detector: HumanizerDetectorReport | null;
+}
+
+export interface HumanizerDetectorReport {
+  model: string;
+  revision: string;
+  original: number | null;
+  rewrite: number | null;
 }
 
 /** The closed set of ways a rewrite can fail to happen. */
@@ -159,8 +172,10 @@ async function call(
       return { status: response.status, body: parsed };
     };
     if (controller.signal.aborted) return { aborted: true };
-    return route === "/humanize"
-      ? await withServiceLease("humanizer", "rewrite", perform, env)
+    // /check and /detect may need the on-demand service started; /health is
+    // a passive probe and must not wake it.
+    return route === "/check" || route === "/detect"
+      ? await withServiceLease("humanizer", "check", perform, env)
       : await perform();
   } catch (error) {
     if (error instanceof SupervisorResourceExhaustedError) throw error;
@@ -220,24 +235,6 @@ export async function humanizerHealth(
   };
 }
 
-function parseWarnings(value: unknown): HumanizerWarning[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): HumanizerWarning[] => {
-    if (!entry || typeof entry !== "object") return [];
-    const record = entry as Record<string, unknown>;
-    const code = String(record.code ?? "");
-    if (!code) return [];
-    return [
-      {
-        code,
-        chunkIndex: Number.isInteger(record.chunkIndex) ? (record.chunkIndex as number) : -1,
-        kinds: Array.isArray(record.kinds) ? record.kinds.map((kind) => String(kind)) : [],
-        count: Number.isFinite(Number(record.count)) ? Number(record.count) : 0,
-      },
-    ];
-  });
-}
-
 /**
  * Agent preflight for an explicit rewrite. Unlike the passive settings health
  * probe, this wakes the on-demand service before deciding whether it can run.
@@ -251,7 +248,7 @@ export async function humanizerToolStatus(env: NodeJS.ProcessEnv = process.env) 
       health = await withServiceLease("humanizer", "humanize-status", () => humanizerHealth(env), env);
     } catch (error) {
       if (error instanceof SupervisorResourceExhaustedError) throw error;
-      health = unreachable("The local rewriter could not be started. Try the rewrite again.");
+      health = unreachable("The humanizer service could not be started.");
     }
   }
   const state = disabled
@@ -274,186 +271,180 @@ export async function humanizerToolStatus(env: NodeJS.ProcessEnv = process.env) 
     modelInstalled: health.modelInstalled,
     summary: state === "ready"
       ? health.modelInstalled
-        ? `The local rewriter is ready (${health.modelId} on ${health.device}). Call humanize_text with the passage.`
-        : "The local rewriter is ready. Call humanize_text with the passage; it will download and load the model on first use."
+        ? `humanize_check is ready (AI-text detector on ${health.device || "first use"}). Write the rewrite yourself, then check it.`
+        : "humanize_check is ready; the AI-text detector (1.7 GB) downloads on first use, and its fact and meaning flags work meanwhile."
       : state === "disabled"
-        ? "Local rewriting is switched off in this installation's settings."
-        : state === "busy"
-          ? "The local rewriter is already rewriting something. Wait a moment and try once more."
-          : state === "error"
-            ? "The local rewriter could not load its model. Try the rewrite again."
-            : "The local rewriter could not be started. Try the rewrite again.",
+        ? "The humanizer checks are switched off in this installation's settings. Rewrite carefully without them."
+        : state === "error"
+          ? "The AI-text detector could not load. humanize_check still reports fact and meaning flags."
+          : "The humanizer service could not be started. Rewrite carefully and check facts yourself.",
   };
 }
 
-function terminalRewrittenText(value: unknown): boolean {
-  if (typeof value !== "string") return true;
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  const fenced = /^```(?:json|markdown|md)?[ \t]*\r?\n([\s\S]*?)\r?\n?```[ \t]*$/i.exec(
-    trimmed,
+/**
+ * Score passages with the local AI-text detector: P(machine-written) per text,
+ * null for a passage too short to score. Returns null when the detector cannot
+ * answer (service down, still downloading, disabled); callers then fall back.
+ */
+export async function humanizerDetect(
+  texts: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ model: string; revision: string; probabilities: (number | null)[] } | null> {
+  if (humanizerMode(env) === "disabled" || texts.length === 0) return null;
+  const result = await call(
+    "/detect",
+    { method: "POST", body: { texts }, timeoutMs: Math.min(humanizerTimeoutMs(env), 120_000) },
+    env,
   );
-  return (fenced?.[1] ?? trimmed).trim() === "null";
-}
-
-function invalidRewriteProtocol(detail: string): HumanizerFailure {
+  if (result === null || !isOutcome(result) || result.status !== 200 || !isRecord(result.body)) {
+    return null;
+  }
+  const scores = Array.isArray(result.body.scores) ? result.body.scores : [];
+  if (scores.length !== texts.length) return null;
   return {
-    ok: false,
-    reason: "inference_failed",
-    detail,
+    model: String(result.body.model ?? ""),
+    revision: String(result.body.revision ?? ""),
+    probabilities: scores.map((entry) => {
+      const value = isRecord(entry) ? entry.probability : null;
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    }),
   };
 }
 
+/**
+ * Rewrite text for the automatic paths ("Rewrite naturally", artifacts, garden
+ * notes, Learn). There is no local rewriting model since 2026-12-02: this runs
+ * the same loop as the /humanize skill (see loop.ts), with `model` (the
+ * user's chosen model, else the default) writing and humanize_check judging.
+ */
 export async function humanizerRewrite(
-  input: { requestId: string; text: string; maxChunkTokens?: number; signal?: AbortSignal },
+  input: {
+    requestId: string;
+    text: string;
+    model?: string | null;
+    signal?: AbortSignal;
+    /** Legacy recovery knob from the removed engine; ignored. */
+    maxChunkTokens?: number;
+  },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<HumanizerResult> {
   if (humanizerMode(env) === "disabled") {
     return { ok: false, reason: "disabled", detail: "The humanizer is turned off." };
   }
+  const { runHumanizeLoop } = await import("./loop.ts");
+  return runHumanizeLoop({
+    requestId: input.requestId,
+    text: input.text,
+    model: input.model ?? null,
+    env,
+    ...(input.signal ? { signal: input.signal } : {}),
+    check: (request) => humanizerCheckWhenReady(request, env),
+  });
+}
 
+export interface HumanizerCheckFlag {
+  severity: "fact" | "style" | "meaning" | "review" | "structure";
+  code: string;
+  message: string;
+  values: string[];
+}
+
+export interface HumanizerCheckReport {
+  detectorAvailable: boolean;
+  target: number;
+  overall: { original: number | null; rewrite: number | null };
+  paragraphs: {
+    index: number;
+    kind: string;
+    opening: string;
+    words: number;
+    aiLikelihood: { original: number | null; rewrite: number | null };
+    flags: HumanizerCheckFlag[];
+  }[];
+  documentFlags: HumanizerCheckFlag[];
+  revise: number[];
+  review: number[];
+  done: boolean;
+  detector: { model: string; revision: string; device: string; unavailable: { error: string; detail: string; retryAfterSeconds?: number } | null };
+}
+
+export type HumanizerCheckResult =
+  | { ok: true; report: HumanizerCheckReport }
+  | { ok: false; reason: "disabled" | "unavailable" | "timeout" | "invalid_input" | "failed"; detail: string };
+
+/**
+ * Compare the agent's rewrite with its original: per-paragraph AI likelihood
+ * from the local detector, and every fact, meaning and style flag. The heart
+ * of the /humanize loop.
+ */
+/**
+ * A check that waits while the detector is still downloading, instead of
+ * returning a blind report: the caller stays busy until the scores are real.
+ * Gives up after `maxWaitMs` (default 10 min) and returns the last report,
+ * which then says why it has no scores. Used by paths that are not behind the
+ * Hermes plugin (which does the same for every `pending` tool result).
+ */
+export async function humanizerCheckWhenReady(
+  input: { original: string; rewrite: string; signal?: AbortSignal },
+  env: NodeJS.ProcessEnv = process.env,
+  options: { maxWaitMs?: number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> } = {},
+): Promise<HumanizerCheckResult> {
+  const maxWaitMs = options.maxWaitMs ?? 10 * 60_000;
+  const sleep =
+    options.sleep ??
+    ((ms: number, signal?: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      }));
+  let waited = 0;
+  for (;;) {
+    const result = await humanizerCheck(input, env);
+    const installing = result.ok ? result.report.detector.unavailable : null;
+    if (!installing || installing.error !== "detector_installing" || input.signal?.aborted) return result;
+    const delay = Math.min(30, Math.max(1, installing.retryAfterSeconds ?? 15)) * 1000;
+    if (waited + delay > maxWaitMs) return result;
+    await sleep(delay, input.signal);
+    waited += delay;
+  }
+}
+
+export async function humanizerCheck(
+  input: { original: string; rewrite: string; signal?: AbortSignal },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<HumanizerCheckResult> {
+  if (humanizerMode(env) === "disabled") {
+    return { ok: false, reason: "disabled", detail: "The humanizer checks are turned off." };
+  }
   const result = await call(
-    "/humanize",
+    "/check",
     {
       method: "POST",
-      body: {
-        requestId: input.requestId,
-        text: input.text,
-        mode: "natural",
-        ...(input.maxChunkTokens ? { maxChunkTokens: input.maxChunkTokens } : {}),
-      },
+      body: { original: input.original, rewrite: input.rewrite },
       timeoutMs: humanizerTimeoutMs(env),
       ...(input.signal ? { signal: input.signal } : {}),
     },
     env,
   );
-
   if (result === null) {
-    return {
-      ok: false,
-      reason: "unavailable",
-      detail: "The humanizer service is not running on this machine.",
-    };
+    return { ok: false, reason: "unavailable", detail: "The humanizer service is not running on this machine." };
   }
   if (!isOutcome(result)) {
-    return result.aborted
-      ? { ok: false, reason: "cancelled", detail: "The rewrite was cancelled." }
-      : { ok: false, reason: "timeout", detail: "The rewrite took too long and was stopped." };
+    return { ok: false, reason: "timeout", detail: "The check took too long and was stopped." };
   }
-
-  if (result.status === 409) {
-    return {
-      ok: false,
-      reason: "not_installed",
-      detail: "The humanizer model has not been downloaded on this machine.",
-    };
-  }
-  const errorBody = isRecord(result.body) ? result.body : {};
-  if (result.status === 503) {
-    const error = String(errorBody.error ?? "");
-    return error === "humanizer_busy"
-      ? { ok: false, reason: "busy", detail: "The humanizer is already rewriting something." }
-      : {
-          ok: false,
-          reason: "inference_failed",
-          detail: String(errorBody.detail ?? "The model could not be loaded."),
-        };
-  }
-  if (result.status === 499) {
-    return { ok: false, reason: "cancelled", detail: "The rewrite was cancelled." };
-  }
+  const body = isRecord(result.body) ? result.body : {};
   if (result.status === 413 || result.status === 422 || result.status === 400) {
-    return {
-      ok: false,
-      reason: "invalid_input",
-      detail: String(errorBody.detail ?? errorBody.error ?? "The text could not be rewritten."),
-    };
+    return { ok: false, reason: "invalid_input", detail: String(body.detail ?? body.error ?? "The text could not be checked.") };
   }
-  if (result.status !== 200) {
-    return {
-      ok: false,
-      reason: "inference_failed",
-      detail: `The humanizer service answered ${result.status}.`,
-    };
+  if (result.status !== 200 || !Array.isArray(body.paragraphs)) {
+    return { ok: false, reason: "failed", detail: `The humanizer service answered ${result.status}.` };
   }
-
-  if (!isRecord(result.body)) {
-    return invalidRewriteProtocol(
-      "The humanizer service returned no structured rewrite candidate.",
-    );
-  }
-  const body = result.body;
-  if (body.status !== "complete" && body.status !== "preservation_failed") {
-    return invalidRewriteProtocol(
-      "The humanizer service returned a rewrite candidate without a valid status.",
-    );
-  }
-  if (terminalRewrittenText(body.rewrittenText)) {
-    return invalidRewriteProtocol(
-      "The humanizer service returned no substantive rewrite candidate.",
-    );
-  }
-  if (
-    !isRecord(body.preservation) ||
-    typeof body.preservation.passed !== "boolean"
-  ) {
-    return invalidRewriteProtocol(
-      "The humanizer service returned a rewrite candidate without a preservation verdict.",
-    );
-  }
-  const preservation = body.preservation;
-  const chunks = isRecord(body.chunks) ? body.chunks : {};
-  const timing = isRecord(body.timingMs) ? body.timingMs : {};
-  const rewrite: HumanizerRewrite = {
-    requestId: String(body.requestId ?? input.requestId),
-    status: body.status,
-    modelId: String(body.modelId ?? ""),
-    modelRevision: String(body.modelRevision ?? ""),
-    device: String(body.device ?? ""),
-    dtype: String(body.dtype ?? ""),
-    originalText: String(body.originalText ?? input.text),
-    rewrittenText: body.rewrittenText as string,
-    chunks: {
-      total: Number(chunks.total ?? 0),
-      rewritten: Number(chunks.rewritten ?? 0),
-      reverted: Number(chunks.reverted ?? 0),
-    },
-    preservation: {
-      passed: preservation.passed === true,
-      warnings: parseWarnings(preservation.warnings),
-    },
-    timingMs: {
-      load: Number(timing.load ?? 0),
-      inference: Number(timing.inference ?? 0),
-      total: Number(timing.total ?? 0),
-    },
-  };
-
-  if (rewrite.status === "preservation_failed" || !rewrite.preservation.passed) {
-    return {
-      ok: false,
-      reason: "preservation_failed",
-      detail:
-        "The rewrite did not preserve the document's structure or its facts, so it was discarded.",
-    };
-  }
-
-  return { ok: true, ...rewrite };
+  return { ok: true, report: body as unknown as HumanizerCheckReport };
 }
 
-/**
- * Tell the service to stop between chunks.
- *
- * Best effort by design: the browser has already gone, so there is nobody to
- * report a failed cancellation to. What matters is that a long multi-chunk job
- * does not keep the service busy after the caller stops waiting.
- */
-export async function humanizerCancel(
-  requestId: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
-  if (humanizerMode(env) === "disabled") return;
-  await call("/cancel", { method: "POST", body: { requestId }, timeoutMs: HEALTH_TIMEOUT_MS }, env);
+/** Nothing to cancel remotely: the loop stops when the caller's signal aborts. */
+export async function humanizerCancel(_requestId: string): Promise<void> {
+  void _requestId;
 }
 
 /** What the dashboard expects, for side-by-side comparison with health. */

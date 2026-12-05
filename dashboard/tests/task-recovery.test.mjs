@@ -319,3 +319,146 @@ test('an interrupted turn that saved nothing is not sent to inspect files, and k
     payload: { runId: s.run.id, exitCode: 0 } });
   assert.match(interruptedTurnNote(run, s.clientMessageId, s.conversation.id), /Inspect what it saved/);
 });
+
+test('a working turn whose answer gives up is continued; done, needs-user and lookup-only turns are not', async () => {
+  const {runCompletionAudit} = await import('../src/lib/hermes/task-recovery.ts');
+  const {taskNeedsCompletionAudit, incompleteTaskCheckpoint, MAX_INCOMPLETE_CONTINUATIONS} = await import('../src/lib/hermes/task-recovery-policy.ts');
+  const {parseCompletionVerdict} = await import('../src/lib/hermes/completion-audit.ts');
+  const giveUp = 'I confirmed the site processed the first section. The browser editing session expired before the remaining sections were submitted, and no new Word file was created.';
+  const working = [{toolName:'delegate_task',success:true},{toolName:'breadboard_use',success:true,summary:'snapshot'}];
+  const lookups = [{toolName:'web_search',success:true},{toolName:'terminal_execute_command',success:true,operation:'Get-Content notes.txt'}];
+  assert.equal(taskNeedsCompletionAudit({status:'completed',completedTextAnswer:true,tools:working}),true);
+  assert.equal(taskNeedsCompletionAudit({status:'completed',completedTextAnswer:true,tools:lookups}),false, 'Q&A and reads are never audited');
+  assert.equal(taskNeedsCompletionAudit({status:'failed',failure:{code:'x'},completedTextAnswer:false,tools:working}),false);
+
+  const runTurn = (answer, tools) => {
+    const conversation=createConversation({userId:1,surface:'dashboard_terminal'});
+    const session=createRuntimeSession({conversationId:conversation.id,surface:conversation.surface,userId:1,
+      chatSessionId:null,agentName:'breadboard-assistant',clusterId:null,gardenId:null,pageSlug:null,
+      workspaceKey:conversation.public_id,activeDirectory:directory,filesystemMode:'restricted'});
+    const id=`audit-${conversation.id}`;
+    const request='Paste each section of my Word document into the site and paste the outputs back into the document.';
+    reserveConversationTurn({conversation,clientMessageId:id,surface:conversation.surface,content:request});
+    const run=beginRuntimeRun({runtimeSessionId:session.id,instruction:request,dispatch:{clientMessageId:id,
+      taskRecovery:{request,rootClientMessageId:id,turn:0}}});
+    completeAssistantMessage({conversationId:conversation.id,clientMessageId:id,content:answer});
+    const outcome=recordTaskRecoveryOutcome({runId:run.id,status:'idle',tools});
+    finishRuntimeRun(run.id,'completed');
+    return {conversation,run,outcome};
+  };
+
+  let seen;
+  const incomplete = runTurn(giveUp, working);
+  assert.equal(incomplete.outcome.pending,false);
+  assert.equal(incomplete.outcome.completionAudit.state,'pending');
+  const verdict = await runCompletionAudit(incomplete.conversation.id, incomplete.run.id, async (_system, user) => {
+    seen = user;
+    return '{"status":"incomplete","remaining":"Submit the remaining sections and write the outputs into the Word file."}';
+  });
+  assert.equal(verdict.status,'incomplete');
+  assert.match(seen, /no new Word file was created/);
+  const queued = parseRuntimeRunDispatch(getRuntimeRun(incomplete.run.id)).taskRecovery;
+  assert.equal(queued.pending,true);
+  assert.equal(queued.checkpoint.code,'task_incomplete');
+  assert.equal(taskRecoveryCurrent(incomplete.conversation.id,incomplete.run.id),true);
+  assert.match(prepareTaskRecovery(incomplete.conversation.id,incomplete.run.id).surfaceContext.authorizedContext,/Submit the remaining sections/);
+  assert.equal(await runCompletionAudit(incomplete.conversation.id, incomplete.run.id, async () => { throw new Error('audited twice'); }), null);
+
+  for (const [reply, label] of [['{"status":"done"}','done'],['{"status":"needs_user","remaining":"Sign in"}','needs user'],
+    ['not json','unparseable'],[null,'empty']]) {
+    const turn = runTurn(giveUp, working);
+    await runCompletionAudit(turn.conversation.id, turn.run.id, async () => reply);
+    const state = parseRuntimeRunDispatch(getRuntimeRun(turn.run.id)).taskRecovery;
+    assert.equal(state.pending,false,label);
+    assert.equal(taskRecoveryCurrent(turn.conversation.id,turn.run.id),false,label);
+  }
+  const failingAudit = runTurn(giveUp, working);
+  await runCompletionAudit(failingAudit.conversation.id, failingAudit.run.id, async () => { throw new Error('provider down'); });
+  assert.equal(parseRuntimeRunDispatch(getRuntimeRun(failingAudit.run.id)).taskRecovery.pending,false, 'an audit error never loops the chat');
+
+  // Codex's rule: three consecutive incomplete turns, then the blocker stands.
+  let previous;
+  for (let i = 1; i <= MAX_INCOMPLETE_CONTINUATIONS; i++) {
+    const step = incompleteTaskCheckpoint({verdict:{status:'incomplete',remaining:'Finish it.'},turn:i,previous});
+    assert.equal(step.checkpoint.repeated,i);
+    previous = step.checkpoint;
+  }
+  assert.equal(incompleteTaskCheckpoint({verdict:{status:'incomplete'},turn:4,previous}).stopped,'incomplete_after_continuations');
+  assert.equal(incompleteTaskCheckpoint({verdict:{status:'incomplete'},turn:1,previous:{code:'task_tool_failed',repeated:2}}).checkpoint.repeated,1);
+  assert.deepEqual(parseCompletionVerdict('Sure: {"status":"weird"}'),{status:'done'});
+});
+
+test('a tool that is still downloading is retried after a real wait, not seconds later', () => {
+  const now = 1_000_000;
+  const tools = [{ toolName: 'humanize_text', success: false,
+    failure: { code: 'task_tool_failed', message: 'The local rewriting model is downloading (85% of 4.3 GB). Try again shortly.' } }];
+  const waiting = taskRecoveryCheckpoint({ status: 'completed', tools, turn: 0, now }).checkpoint;
+  assert.ok(waiting.notBefore - now >= 60_000, String(waiting.notBefore - now));
+  const ordinary = taskRecoveryCheckpoint({ status: 'completed', turn: 0, now,
+    tools: [{ toolName: 'office_export', success: false, failure: { code: 'task_tool_failed', message: 'Export failed: invalid path' } }] }).checkpoint;
+  assert.ok(ordinary.notBefore - now < 5_000, String(ordinary.notBefore - now));
+});
+
+test('the completion audit treats swapping out a named tool as unfinished and knows the app tools', async () => {
+  const { COMPLETION_AUDIT_SYSTEM } = await import('../src/lib/hermes/completion-audit.ts');
+  assert.match(COMPLETION_AUDIT_SYSTEM, /named a specific tool, website, app or method and the assistant swapped in a different one/);
+  assert.match(COMPLETION_AUDIT_SYSTEM, /breadboard_use drives the built-in browser/);
+});
+
+test('continuations that keep making progress are not stopped after three turns; a stuck one still is', async () => {
+  const { incompleteTaskCheckpoint, MAX_INCOMPLETE_CONTINUATIONS } = await import('../src/lib/hermes/task-recovery-policy.ts');
+  const verdict = { status: 'incomplete', remaining: 'Rewrite the section and test it until it passes.' };
+  let previous;
+  for (let turn = 0; turn < 6; turn++) {
+    const step = incompleteTaskCheckpoint({ verdict, turn, previous, madeProgress: true });
+    assert.ok(step.checkpoint, `productive turn ${turn} continues`);
+    assert.match(step.checkpoint.message, /do not stop after one step/);
+    previous = step.checkpoint;
+  }
+  previous = undefined;
+  let stopped;
+  for (let turn = 0; turn <= MAX_INCOMPLETE_CONTINUATIONS && !stopped; turn++) {
+    const step = incompleteTaskCheckpoint({ verdict, turn, previous, madeProgress: false });
+    previous = step.checkpoint; stopped = step.stopped;
+  }
+  assert.equal(stopped, 'incomplete_after_continuations');
+});
+
+test('the completion audit sees the start and end of a long answer, not only its tail', async () => {
+  const { completionAuditPrompt, COMPLETION_AUDIT_SYSTEM } = await import('../src/lib/hermes/completion-audit.ts');
+  const answer = `INTRO about sampling. ${'x'.repeat(30_000)} REFERENCES end.`;
+  const prompt = completionAuditPrompt({ request: 'write an essay', answer, tools: [], earlier: ['earlier ask'] });
+  assert.match(prompt, /INTRO about sampling/);
+  assert.match(prompt, /REFERENCES end\./);
+  assert.match(prompt, /characters of the answer omitted/);
+  assert.match(prompt, /earlier ask/);
+  assert.match(COMPLETION_AUDIT_SYSTEM, /middle omitted/);
+  assert.ok(prompt.length < 14_000);
+});
+
+test('the Stop hook decision blocks an unfinished working turn and skips questions, voice and errors', async () => {
+  const { completionStopDecision } = await import('../src/lib/hermes/completion-audit.ts');
+  const work = [{ toolName: 'terminal', success: true, operation: 'python humanize2.py paste 2', summary: 'Pasted section 2' }];
+  const incomplete = async () => '{"status":"incomplete","remaining":"Submit section 2 and save it to out.txt."}';
+  const blocked = await completionStopDecision({ userId: 1, request: 'paste section 2 again', answer: 'Pasted section 2.',
+    earlier: ['rewrite every section'], tools: work, call: incomplete });
+  assert.equal(blocked.decision, 'block');
+  assert.match(blocked.reason, /Submit section 2/);
+  assert.match(blocked.reason, /same turn/);
+  assert.match(blocked.reason, /clarify tool/);
+  const lookup = await completionStopDecision({ userId: 1, request: 'what is FIR', answer: 'A filter.', earlier: [],
+    tools: [{ toolName: 'web_search', success: true }], call: incomplete });
+  assert.equal(lookup.verdict, 'skipped');
+  const ack = await completionStopDecision({ userId: 1, request: 'here you go', answer: "Thanks, I've received the document again.",
+    earlier: ['humanize this report and send me the Word document'], tools: [], call: incomplete });
+  assert.equal(ack.decision, 'block', 'a short no-tool reply inside a task is checked');
+  const firstQuestion = await completionStopDecision({ userId: 1, request: 'hi', answer: 'Hello!', earlier: [], tools: [], call: incomplete });
+  assert.equal(firstQuestion.verdict, 'skipped');
+  assert.equal((await completionStopDecision({ userId: 1, request: 'x', answer: 'y', earlier: [], tools: work, skip: true, call: incomplete })).verdict, 'skipped');
+  const needsUser = await completionStopDecision({ userId: 1, request: 'x', answer: 'captcha', earlier: [], tools: work,
+    call: async () => '{"status":"needs_user"}' });
+  assert.equal(needsUser.decision, undefined);
+  const broken = await completionStopDecision({ userId: 1, request: 'x', answer: 'y', earlier: [], tools: work,
+    call: async () => { throw new Error('down'); } });
+  assert.equal(broken.decision, undefined);
+});

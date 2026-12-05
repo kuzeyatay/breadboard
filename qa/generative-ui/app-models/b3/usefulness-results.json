@@ -1,0 +1,106 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333831",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "says they do not understand; spatial topic",
+   "question": "dont understand this bit, and the covers theorem",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 11
+  },
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Compare a low-dimensional grid with a high-dimensional grid to see how quickly the number of cells grows."
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "buildSeconds": 34,
+   "build": {
+    "outcome": "invalid"
+   }
+  },
+  {
+   "id": "real-29333851",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question words answer",
+   "question": "why do we do that",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  },
+  {
+   "id": "real-29333861",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'",
+   "question": "so am i right",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate and inspect a 3D margin diagram, then adjust the separating plane to see how the margin changes.",
+    "figures": [
+     "3D margin"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 5,
+   "buildSeconds": 57,
+   "build": {
+    "outcome": "dropped",
+    "why": "not useful: confusing (second reader: At the default setting, the drawing shows a zero-length step instead of the answer's \\(1/\\sqrt{2}\\), and it never shows the blue step along \\(x_3=1\\) for comparison.)",
+    "review": "CONFUSING"
+   }
+  },
+  {
+   "id": "real-29333887",
+   "expect": [
+    "none"
+   ],
+   "note": "one computed number",
+   "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  }
+ ]
+}

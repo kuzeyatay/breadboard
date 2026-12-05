@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { ChildProcess, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -542,6 +542,86 @@ test("Formsmith executor keeps source immutable and returns only a private GLB p
   assert.equal(fs.existsSync(path.join(value.stateRoot, "worker-owned-state")), true);
   assert.deepEqual(fs.readdirSync(value.shaperRoot, { recursive: true }).sort(), sourceBefore);
   assert.doesNotMatch(JSON.stringify(result), /base64|data:image|SHAPER_ROOT|SHAPER_PYTHON/u);
+});
+
+test("Formsmith checkpoints each reported stage transition once", async (t) => {
+  const bridge = successBridge().replace(
+    "for (const [stage, status] of events)",
+    "events.unshift(...Array(100).fill(events[0])); for (const [stage, status] of events)",
+  );
+  const fixture = executorFixture(bridge);
+  t.after(() => fs.rmSync(fixture.dataRoot, { recursive: true, force: true }));
+  const emitted = [];
+  await executeFormsmith(fixture.launch, new AbortController().signal,
+    { checkpoint: ({ stages }) => emitted.push(stages.length) }, fixture.inputPath, { env: fixture.env });
+  assert.deepEqual(emitted, [1, 2, 3, 4, 5, 6]);
+});
+
+test("Formsmith rejects out-of-order progress before checkpointing it", async (t) => {
+  const fixture = executorFixture([
+    'console.log(JSON.stringify({ event: "stage.started", stage: "depth" }));',
+    "setTimeout(() => {}, 2500);",
+  ].join("\n"));
+  t.after(() => fs.rmSync(fixture.dataRoot, { recursive: true, force: true }));
+  const emitted = [];
+  await assert.rejects(executeFormsmith(fixture.launch, new AbortController().signal,
+    { checkpoint: (step) => emitted.push(step) }, fixture.inputPath, { env: fixture.env }),
+    (error) => error?.code === "formsmith_reconstruction_failed" && /out.of.order/iu.test(error.message));
+  assert.deepEqual(emitted, []);
+});
+
+test("Formsmith preserves the failing stage from a multiline ShapeR error", async (t) => {
+  const fixture = executorFixture('console.log(JSON.stringify({event:"error",message:"depth failed.\\nbackend diagnostic"})); process.exitCode = 1;');
+  t.after(() => fs.rmSync(fixture.dataRoot, { recursive: true, force: true }));
+  await assert.rejects(executeFormsmith(fixture.launch, new AbortController().signal,
+    { checkpoint() {} }, fixture.inputPath, { env: fixture.env }),
+    (error) => error?.code === "formsmith_reconstruction_failed" && error.message === "depth failed.");
+});
+
+test("Formsmith health rejects an invalid Python report and describes launch failures", async (t) => {
+  const fixture = executorFixture('console.log(JSON.stringify({ missing: [null], cuda: true }));');
+  t.after(() => fs.rmSync(fixture.dataRoot, { recursive: true, force: true }));
+  const probe = { ...fixture.launch, request: { protocolVersion: 1, operation: "probe" } };
+  const run = () => executeFormsmith(probe, new AbortController().signal, { checkpoint() {} }, null, { env: fixture.env });
+  const malformed = await run();
+  assert.equal(malformed.health.available, false);
+  assert.match(malformed.health.reason, /valid result/u);
+  t.mock.method(ChildProcess.prototype, "spawn", () => { throw new Error("Python is unavailable"); });
+  const stopped = await run();
+  assert.equal(stopped.operation, "probe");
+  assert.equal(stopped.health.available, false);
+  assert.match(stopped.health.reason, /could not start/u);
+});
+
+test("Formsmith reports broken process pipes and reaps the bridge", async (t) => {
+  for (const pipe of ["stdin", "stdout", "stderr"]) {
+    await t.test(pipe, async (t) => {
+      const fixture = executorFixture("setTimeout(() => {}, 2500);");
+      let bridgePid;
+      t.after(() => {
+        terminateFixtureProcessTree([bridgePid]);
+        fs.rmSync(fixture.dataRoot, { recursive: true, force: true });
+      });
+      const spawnProcess = ChildProcess.prototype.spawn;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawnProcess.call(this, options);
+        if (options.args.includes(fixture.env.SHAPER_BRIDGE)) {
+          bridgePid = this.pid;
+          // Keep the real process and pipes. Inject the asynchronous OS error
+          // before the small reconstruction request can flush into the pipe.
+          this[pipe].destroy(Object.assign(new Error("broken fixture pipe"), { code: "EPIPE" }));
+        }
+        return result;
+      });
+      await assert.rejects(
+        executeFormsmith(fixture.launch, new AbortController().signal, { checkpoint() {} },
+          fixture.inputPath, { env: fixture.env }),
+        (error) => error?.code === "formsmith_reconstruction_failed" && /pipe/iu.test(error.message),
+      );
+      assert.ok(bridgePid > 0);
+      assert.equal(processExists(bridgePid), false);
+    });
+  }
 });
 
 test("Formsmith executor cancellation terminates its Python process tree", async (t) => {

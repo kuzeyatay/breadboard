@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireUserId, routeErrorResponse } from "@/lib/server-auth";
 import { getSpeechSettings } from "@/lib/speech/settings";
 import { subscriptionStatus } from "@/lib/speech/subscription-server";
@@ -11,16 +12,30 @@ import {
 
 export const dynamic = "force-dynamic";
 
-type VoiceboxHealth = {
-  status: string;
-  model_loaded: boolean;
-  model_downloaded?: boolean | null;
-  model_size?: string | null;
-  gpu_available: boolean;
-  gpu_type?: string | null;
-  backend_type?: string | null;
-  backend_variant?: string | null;
-};
+const healthSchema = z.looseObject({
+  status: z.literal("healthy"), model_loaded: z.boolean(), gpu_available: z.boolean(),
+  gpu_type: z.string().nullish(), backend_variant: z.string().nullish(),
+});
+const profileSchema = z.looseObject({
+  id: z.string(), name: z.string(), language: z.string(), description: z.string().nullish(),
+  voice_type: z.string().default("cloned"), sample_count: z.number().default(0),
+  preset_engine: z.string().nullish(), preset_voice_id: z.string().nullish(), default_engine: z.string().nullish(),
+});
+const modelSchema = z.looseObject({
+  model_name: z.string(), display_name: z.string(), downloaded: z.boolean(),
+  downloading: z.boolean().default(false), loaded: z.boolean().default(false), size_mb: z.number().nullish(),
+});
+const presetSchema = z.looseObject({
+  voice_id: z.string(), name: z.string(), gender: z.string().nullish(), language: z.string().nullish(),
+});
+
+function inventory<T>(value: unknown, schema: z.ZodType<T>): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(entry => {
+    const result = schema.safeParse(entry);
+    return result.success ? [result.data] : [];
+  });
+}
 
 export async function GET() {
   try {
@@ -50,7 +65,8 @@ export async function GET() {
     // Local status must not wait for an unrelated cloud connection timeout.
     const cloud = { configured: false, source: 'subscription' as const };
     try {
-      const health = await voiceboxObservationJson<VoiceboxHealth>("/health");
+      const health = healthSchema.safeParse(await voiceboxObservationJson("/health"));
+      if (!health.success) throw new Error("Voicebox did not report a healthy speech service.");
       const [profiles, models, kokoro, qwen] = await Promise.all([
         voiceboxObservationJson<unknown[]>("/profiles"),
         voiceboxObservationJson<{ models: unknown[] }>("/models/status").catch(() => ({ models: [] })),
@@ -60,10 +76,10 @@ export async function GET() {
       return NextResponse.json({
         available: true,
         cloud,
-        health,
-        profiles,
-        models: models.models,
-        presets: { kokoro: kokoro.voices, qwen_custom_voice: qwen.voices },
+        health: health.data,
+        profiles: inventory(profiles, profileSchema),
+        models: inventory(models?.models, modelSchema),
+        presets: { kokoro: inventory(kokoro?.voices, presetSchema), qwen_custom_voice: inventory(qwen?.voices, presetSchema) },
         settings,
         startup: voiceboxStartupStatus(),
       });

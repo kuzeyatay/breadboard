@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   humanizerCancel,
   humanizerHealth,
+  humanizerCheck,
   humanizerRewrite,
   humanizerToolStatus,
 } from "../src/lib/humanizer/service.ts";
@@ -40,9 +41,11 @@ async function harness(t, { installed = true, startupDelay = 0, leaseFailure, he
       ? { status: "ok", modelState: installed ? "loaded" : "not_installed",
           modelId: "test-model", modelRevision: "test-revision", device: "cpu",
           modelInstalled: installed, modelLoaded: installed, busy: false, ...health }
-      : { requestId: body.requestId, status: "complete", originalText: body.text,
-          rewrittenText: rewrite, chunks: { total: 1, rewritten: 1, reverted: 0 },
-          preservation: { passed: true, warnings: [] } };
+      : { detectorAvailable: installed, target: 0.5, overall: { original: 0.9, rewrite: 0.2 },
+          paragraphs: [{ index: 0, kind: "prose", opening: body.rewrite, words: 6,
+            aiLikelihood: { original: null, rewrite: null }, flags: [] }],
+          documentFlags: [], revise: [], review: [], done: true,
+          detector: { model: "d", revision: "r", device: "cpu", unavailable: null } };
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(answer));
   });
@@ -88,28 +91,28 @@ async function harness(t, { installed = true, startupDelay = 0, leaseFailure, he
   };
 }
 
-test("an idle rewriter wakes for command preflight, then rewrites the exact passage", async t => {
+test("an idle service wakes for command preflight, then checks the exact passage", async t => {
   const { env, seen } = await harness(t);
   assert.equal((await humanizerHealth(env)).status, "unreachable");
   assert.deepEqual(seen, [], "passive settings health must not start the service");
   const status = await humanizerToolStatus(env);
   assert.equal(status.ready, true);
-  assert.match(status.summary, /humanize_text/);
+  assert.match(status.summary, /humanize_check/);
   assert.deepEqual(seen, [
     "/v1/services/humanizer/lease-contract", "/v1/services/humanizer/lease",
     "/health", "/v1/leases/test-lease/release",
   ]);
-  const result = await humanizerRewrite({ requestId: "cold-command", text: passage }, env);
+  const result = await humanizerCheck({ original: passage, rewrite }, env);
   assert.equal(result.ok, true);
-  assert.equal(result.originalText, passage);
-  assert.equal(result.rewrittenText, rewrite);
-  assert.equal(result.preservation.passed, true);
+  assert.equal(result.report.done, true);
+  assert.equal(result.report.paragraphs[0].opening, rewrite);
+  assert.equal(seen.at(-2), "/check");
   assert.equal(seen.at(-1), "/v1/leases/test-lease/release");
 });
 
-test("the command can rewrite directly without a status call or a downloaded checkpoint", async t => {
+test("the command can check directly without a status call or a downloaded detector", async t => {
   const { env, seen } = await harness(t, { installed: false });
-  const result = await humanizerRewrite({ requestId: "direct-command", text: passage }, env);
+  const result = await humanizerCheck({ original: passage, rewrite }, env);
   assert.equal(result.ok, true);
   assert.equal(seen.includes("/health"), false);
   const status = await humanizerToolStatus(env);
@@ -122,7 +125,7 @@ test("the command can rewrite directly without a status call or a downloaded che
 test("cold startup does not consume the health or inference request budget", async t => {
   const { env } = await harness(t, { startupDelay: 5_100 });
   assert.equal((await humanizerToolStatus(env)).ready, true);
-  const result = await humanizerRewrite({ requestId: "slow-start", text: passage }, {
+  const result = await humanizerCheck({ original: passage, rewrite }, {
     ...env, BREADBOARD_HUMANIZER_TIMEOUT_MS: "5000",
   });
   assert.equal(result.ok, true);
@@ -133,7 +136,9 @@ test("disabled commands and cancellation never wake a stopped service", async t 
   assert.equal((await humanizerToolStatus({ ...env, HUMANIZER_MODE: "disabled" })).state, "disabled");
   const controller = new AbortController();
   controller.abort();
-  assert.equal((await humanizerRewrite({ requestId: "stopped", text: passage, signal: controller.signal }, env)).reason, "cancelled");
+  assert.equal((await humanizerRewrite({ requestId: "stopped", text: `${passage} It also changes how every team works.`, signal: controller.signal }, env)).reason, "cancelled");
+  assert.equal((await humanizerRewrite({ requestId: "off", text: passage }, { ...env, HUMANIZER_MODE: "disabled" })).reason, "disabled");
+  assert.equal((await humanizerCheck({ original: passage, rewrite }, { ...env, HUMANIZER_MODE: "disabled" })).reason, "disabled");
   await humanizerCancel("stopped", env);
   assert.deepEqual(seen, []);
 });

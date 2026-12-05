@@ -241,6 +241,23 @@ test("native visibility follows selection and resizing without relaunching Code"
   assert.equal(f.launches.length, 1);
 });
 
+test("a broken docking pipe gives the helper EOF and keeps the editor parent until helper exit", async t => {
+  const f = fixture(t);
+  f.request("open"); f.sync(true);
+  await until(() => f.request("status").phase === "docked", "docked");
+  const helper = f.helpers[0]!;
+  try {
+    assert.doesNotThrow(() => helper.stderr.emit("error", new Error("diagnostics closed")));
+    assert.equal(f.request("status").phase, "docked");
+    assert.doesNotThrow(() => helper.stdout.emit("error", new Error("control pipe closed")));
+    assert.equal(helper.stdin.writableEnded, true);
+    f.window.close();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.window.destroyed, false);
+  } finally { helper.emit("exit", 0); helper.emit("close", 0); }
+  await until(() => f.window.destroyed, "parent close after helper exit");
+});
+
 test("closing the parent waits for native restoration acknowledgement", async t => {
   const f = fixture(t); f.request("open"); f.sync(true);
   await until(() => f.request("status").phase === "docked", "docked");

@@ -168,7 +168,7 @@ async function bundleRoute(relative, extraStubs = {}, testExports = [], testCode
           const logical = path.join(dashboard, "src", args.path.slice(2));
           for (const suffix of ["", ".ts", ".tsx", "/index.ts"]) {
             const target = logical + suffix;
-            if (fs.existsSync(target)) return { path: target };
+            if (fs.existsSync(target) && fs.statSync(target).isFile()) return { path: target };
           }
         }
       });

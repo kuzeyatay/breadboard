@@ -24,8 +24,10 @@ only wants chat. Absence is reported as a 503 naming the install command
 rather than a stack trace.
 """
 
+import gc
 import os
 import threading
+import time
 from typing import Any, Dict, List, Tuple
 
 import requests
@@ -61,6 +63,30 @@ INSTALL_HINT = (
 # of megabytes of resident memory, so it must not happen per call.
 _local_models: Dict[str, Any] = {}
 _local_lock = threading.Lock()
+
+# A loaded model holds ~400 MB of RAM (and more of ChatMock's commit limit).
+# Breadboard embeds in bursts — a chat's background backfill, a Garden index —
+# so an idle model is let go and reloaded (a second or two) on the next use.
+IDLE_UNLOAD_SECONDS = float(os.getenv("CHATMOCK_EMBEDDING_IDLE_SECONDS") or 600)
+_last_used = 0.0
+_reaper: threading.Thread | None = None
+
+
+def _reap_idle_models() -> None:
+    while True:
+        time.sleep(min(60.0, max(5.0, IDLE_UNLOAD_SECONDS / 4)))
+        with _local_lock:
+            if _local_models and time.monotonic() - _last_used >= IDLE_UNLOAD_SECONDS:
+                _local_models.clear()
+                gc.collect()
+
+
+def _touch() -> None:
+    global _last_used, _reaper
+    _last_used = time.monotonic()
+    if _reaper is None and IDLE_UNLOAD_SECONDS > 0:
+        _reaper = threading.Thread(target=_reap_idle_models, name="embedding-idle-unload", daemon=True)
+        _reaper.start()
 
 
 class EmbeddingError(RuntimeError):
@@ -171,14 +197,18 @@ def _load_local(name: str):
 def embed_local(model: str, texts: List[str]) -> Tuple[List[List[float]], str, int]:
     """Embed in-process. Returns (vectors, public model id, dimension)."""
     name = resolve_local_name(model) or DEFAULT_LOCAL_MODEL
+    _touch()
     engine = _load_local(name)
     try:
-        # batch_size=8: ONNX Runtime keeps its memory arena at the largest batch
-        # it has seen. A 32-text request held ~630 MB in one batch versus ~330 MB
-        # in eights, at the same ~30 chunks/s on the CPU (measured 2026-11-20).
-        vectors = [[float(value) for value in vector] for vector in engine.embed(texts, batch_size=8)]
+        # batch_size=2: ONNX Runtime keeps its memory arena at the largest batch
+        # it has seen. Sixteen 1,500-character texts committed ~950 MB in eights
+        # and ~745 MB in twos, and twos were faster (0.99 s vs 1.18 s; measured
+        # 2026-12-05). One at a time saved little more and was slower.
+        vectors = [[float(value) for value in vector] for vector in engine.embed(texts, batch_size=2)]
     except Exception as exc:
         raise EmbeddingError(500, f"Local embedding failed: {exc}") from exc
+    finally:
+        _touch()
     if len(vectors) != len(texts):
         raise EmbeddingError(500, "The local embedder returned the wrong number of vectors.")
     return vectors, f"{LOCAL_PROVIDER_ID}/{name}", LOCAL_MODELS[name][1]

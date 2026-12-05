@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
-import NavigationLink from "@/app/components/navigation-link";
+import NavbarPath from "@/app/components/navbar-path";
+import { SPACES } from "@/lib/navbar-path";
+import { OFFICE_KINDS } from "@/lib/office/types";
 import GardenAssistantSwitch from "@/app/components/hermes/garden-assistant-switch";
 import styles from "./spaces.module.css";
 
@@ -28,6 +29,11 @@ export default function SpacesShell({ showFlowers, trail, title, actions, garden
   children: ReactNode;
 }) {
   const [assistantWidth, setAssistantWidth] = useState(0);
+  const [kind, fileName] = trail;
+  const tab = kind === "Workflows" ? "workflows" : OFFICE_KINDS.find(info => info.label === kind)?.tab;
+  const path = [SPACES];
+  if (kind) path.push({ label: kind, href: tab ? `/spaces?tab=${tab}` : "/spaces" });
+  if (fileName) path.push({ label: fileName, href: "" });
   // Inside the Garden reader (`embed=1`) the reader already has the file's header and Bread: keep only this editor's own actions.
   if (useSearchParams().get("embed") === "1") return (
     <div className={`${styles.shell} ${styles.embedded}`}>
@@ -39,14 +45,8 @@ export default function SpacesShell({ showFlowers, trail, title, actions, garden
     <div className={styles.shell}>
       <header className={`breadboard-flower-navbar ${styles.navbar}`}>
         <NavbarFlowerWind showFlowers={showFlowers} />
-        <nav className={styles.crumbs} aria-label="Breadcrumb">
-          <NavigationLink href="/spaces" label="Spaces" prefetch={false} className={styles.crumbHome}><ArrowLeft size={15} aria-hidden="true" />Spaces</NavigationLink>
-          {trail.filter(Boolean).map((part, index, all) => <span key={index} className={styles.crumbPart}>
-            <span aria-hidden="true">/</span>
-            <span className={index === all.length - 1 && !title ? styles.crumbTitle : styles.crumbKind} title={part}>{part}</span>
-          </span>)}
-          {title && <span className={styles.crumbPart}><span aria-hidden="true">/</span>{title}</span>}
-        </nav>
+        <NavbarPath items={path} />
+        {title && <div className={styles.crumbs}>{title}</div>}
         <div className={styles.actions}>{actions}</div>
       </header>
       <div className={styles.body}>

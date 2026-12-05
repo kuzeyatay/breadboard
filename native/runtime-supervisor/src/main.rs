@@ -7,10 +7,10 @@ const MAX_TARGET_ARGUMENTS: usize = 4_096;
 const MAX_WINDOWS_COMMAND_LINE_UTF16: usize = 32_767;
 const MAX_ENVIRONMENT_NAME_BYTES: usize = 256;
 const MEBIBYTE_BYTES: u64 = 1024 * 1024;
-// Development system-commit reserve: max(2 GiB, 5% of the commit limit
+// Development system-commit reserve: max(1 GiB, 5% of the commit limit
 // bounded to 1-4 GiB) plus a 256 MiB guard band. Keep in sync with
 // `runtime-core/src/admission.rs` and `runtime-core/src/process_owner.rs`.
-const SYSTEM_COMMIT_RESERVE_FLOOR_BYTES: u64 = 2 * 1024 * MEBIBYTE_BYTES;
+const SYSTEM_COMMIT_RESERVE_FLOOR_BYTES: u64 = 1024 * MEBIBYTE_BYTES;
 const SYSTEM_COMMIT_DERIVED_RESERVE_MIN_BYTES: u64 = 1024 * MEBIBYTE_BYTES;
 const SYSTEM_COMMIT_DERIVED_RESERVE_MAX_BYTES: u64 = 4 * 1024 * MEBIBYTE_BYTES;
 const SYSTEM_COMMIT_DERIVED_RESERVE_DIVISOR: u64 = 20;
@@ -878,11 +878,13 @@ const CHATMOCK_ENVIRONMENT_NAMES: &[&str] = &[
     "CHATMOCK_DEFAULT_MODEL",
     "CHATMOCK_PROVIDERS_FILE",
     "CHATMOCK_ALLOW_ENV_PROVIDER_KEYS",
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "BREADBOARD_CODEX_BINARY",
 ];
 const COMFYUI_ENVIRONMENT_NAMES: &[&str] = &[
     "PYTHONUNBUFFERED",
     "PYTHONDONTWRITEBYTECODE",
+    "TORCHINDUCTOR_CACHE_DIR",
     "COMFYUI_ROOT",
     "COMFYUI_ENV_DIR",
     "COMFYUI_RUNTIME_DIR",
@@ -898,6 +900,7 @@ const HERMES_ENVIRONMENT_NAMES: &[&str] = &[
     "HERMES_HOME",
     "HERMES_CUA_DRIVER_CMD",
     "HERMES_DESKTOP",
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "HERMES_SERVE_HEADLESS",
     "HERMES_DASHBOARD_SESSION_TOKEN",
     "BREADBOARD_INTERNAL_URL",
@@ -1161,6 +1164,7 @@ const CLIPROXY_ENVIRONMENT_NAMES: &[&str] = &[
 const QUARTZ_ENVIRONMENT_NAMES: &[&str] =
     &["BREADBOARD_DASHBOARD_URL", "BREADBOARD_QUARTZ_PUBLIC_ROOT"];
 const UI_TARS_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "UI_TARS_ADAPTER_HOST",
     "UI_TARS_ADAPTER_PORT",
     "UI_TARS_ADAPTER_SECRET",
@@ -1170,6 +1174,7 @@ const UI_TARS_ENVIRONMENT_NAMES: &[&str] = &[
     "UI_TARS_SCREENSHOT_RETENTION_MS",
 ];
 const CAD_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "PYTHONUNBUFFERED",
     "PYTHONDONTWRITEBYTECODE",
     "BREADBOARD_CAD_SECRET",
@@ -1178,6 +1183,7 @@ const CAD_ENVIRONMENT_NAMES: &[&str] = &[
     "BREADBOARD_CAD_WORKSPACE",
 ];
 const COLPALI_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "PYTHONUNBUFFERED",
     "PYTHONDONTWRITEBYTECODE",
     "BREADBOARD_COLPALI_SECRET",
@@ -1185,12 +1191,15 @@ const COLPALI_ENVIRONMENT_NAMES: &[&str] = &[
     "BREADBOARD_COLPALI_HOME",
 ];
 const HUMANIZER_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "PYTHONUNBUFFERED",
     "PYTHONDONTWRITEBYTECODE",
     "BREADBOARD_HUMANIZER_SECRET",
     "BREADBOARD_HUMANIZER_PORT",
     "BREADBOARD_HUMANIZER_HOME",
     "BREADBOARD_HUMANIZER_DEVICE",
+    // Where the 1.7 GB detector lives: the large-files drive when configured.
+    "BREADBOARD_HUMANIZER_MODELS_DIR",
     "HF_HOME",
     "HF_HUB_DISABLE_TELEMETRY",
     "DISABLE_TELEMETRY",
@@ -1634,6 +1643,17 @@ enum EnvironmentProfile {
 }
 
 impl EnvironmentProfile {
+    #[cfg(any(windows, test))]
+    fn send_graceful_stop(self, stdin: impl FnOnce() -> bool, console: impl FnOnce() -> bool) -> bool {
+        // CLIProxyAPI consumes Windows console signals. A successful write to its
+        // inherited stdin pipe does not mean that it received a shutdown request.
+        if self == Self::Cliproxy {
+            console() || stdin()
+        } else {
+            stdin() || console()
+        }
+    }
+
     /// Whether the target's stdout is the runtime's fenced worker event
     /// stream (every worker profile) rather than persistent service logging.
     fn forwards_worker_events(self) -> bool {
@@ -5437,22 +5457,18 @@ mod windows_runtime {
                                         }
                                     }
                                 } else {
-                                    let cooperative_stop =
-                                        child_control.as_mut().is_some_and(|control| {
+                                    let delivered = options.environment_profile.send_graceful_stop(
+                                        || child_control.as_mut().is_some_and(|control| {
                                             control
                                                 .write_all(b"{\"type\":\"stop\",\"force\":false}\n")
                                                 .and_then(|_| control.flush())
                                                 .is_ok()
-                                        });
-                                    let console_stop = !cooperative_stop
-                                        && GenerateConsoleCtrlEvent(
-                                            CTRL_BREAK_EVENT,
-                                            process_info.dwProcessId,
-                                        ) != 0;
-                                    if cooperative_stop || console_stop {
+                                        }),
+                                        || GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_info.dwProcessId) != 0,
+                                    );
+                                    if delivered {
                                         stop_outcome = Some("graceful");
-                                    }
-                                    if !cooperative_stop && !console_stop {
+                                    } else {
                                         if let Err(error) = emit(
                                             &output,
                                             json!({
@@ -6099,6 +6115,10 @@ mod windows_runtime {
                     if let Some(launch) = service.launch_profiles.iter().find(|profile| profile.modes.contains(&mode)) {
                         let environment = services.prepare_for_launch_profile(&service.id, launch).unwrap();
                         let (profile, names) = environment.supervisor_contract_for_test();
+                        if matches!(service.id.as_str(), "cad" | "colpali" | "humanizer") {
+                            assert!(names.iter().any(|name| name == "BREADBOARD_RUNTIME_V2_ACTIVE"),
+                                "{} must listen to the native shutdown pipe", service.id);
+                        }
                         if matches!(service.id.as_str(), "openwork" | "openscience" | "wardrobe" | "inbox-zero-stack") {
                             assert!(names.iter().any(|name| name == "BREADBOARD_BULK_DATA_DIR"), "{} lacks sealed bulk root", service.id);
                         }
@@ -7386,6 +7406,25 @@ mod tests {
         assert_eq!(parse_options(arguments).unwrap().inherited_environment, names);
         for profile in [EnvironmentProfile::OuterOpenworkWorker, EnvironmentProfile::Openscience] {
             assert!(profile.canonical_environment_name("OPENCODE_BIN").is_none());
+        }
+    }
+
+    #[test]
+    fn cli_proxy_uses_its_console_handler_while_other_profiles_prefer_stdin() {
+        use std::cell::RefCell;
+        for (profile, stdin, console, order, delivered) in [
+            (EnvironmentProfile::Cliproxy, true, true, "c", true),
+            (EnvironmentProfile::Cliproxy, true, false, "cs", true),
+            (EnvironmentProfile::Cliproxy, false, false, "cs", false),
+            (EnvironmentProfile::Dashboard, true, true, "s", true),
+            (EnvironmentProfile::Worker, false, true, "sc", true),
+        ] {
+            let calls = RefCell::new(String::new());
+            assert_eq!(profile.send_graceful_stop(
+                || { calls.borrow_mut().push('s'); stdin },
+                || { calls.borrow_mut().push('c'); console },
+            ), delivered);
+            assert_eq!(*calls.borrow(), order);
         }
     }
 

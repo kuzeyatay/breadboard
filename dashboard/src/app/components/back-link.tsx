@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { backLabelFor, consumeBackTo, resolveBackHref, subscribeToTrail } from '@/lib/nav-history';
@@ -10,6 +11,7 @@ interface Props {
   fallbackHref: string;
   fallbackLabel: string;
   className?: string;
+  iconOnly?: boolean;
   /**
    * Ignore the trail and always go to `fallbackHref`. For a page that is a
    * destination rather than a step, reached from anywhere and sitting under one
@@ -31,6 +33,7 @@ export default function BackLink({
   fallbackHref,
   fallbackLabel,
   className,
+  iconOnly = false,
   fixed = false,
 }: Props) {
   const pathname = usePathname();
@@ -65,11 +68,14 @@ export default function BackLink({
         consumeBackTo(renderedHref);
       }}
       className={className ?? DEFAULT_CLASS}
+      aria-label={iconOnly ? label : undefined}
+      title={iconOnly ? label : undefined}
     >
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      {/* Icon-only, it stands in for the navigator's Back button and must look the same. */}
+      {iconOnly ? <ArrowLeft aria-hidden="true" /> : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-      </svg>
-      {label}
+      </svg>}
+      {!iconOnly && label}
     </Link>
   );
 }

@@ -2,9 +2,22 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { safeStorage, type Cookie, type CookiesSetDetails, type Session } from "electron";
 import { atomicWriteFile } from "./runtime-config";
+import { readBoundedFile } from "./settings-json";
 
 export const BROWSER_SESSION_COOKIES_FILE = "session-cookies.encrypted";
-const stores = new WeakMap<Session, BrowserSessionPersistence>();
+const MAX_COOKIE_FILE_BYTES = 32 * 1024 * 1024;
+const stores = new WeakMap<Session, { store: BrowserSessionPersistence; ready: Promise<void> }>();
+class CookieStoreTimeout extends Error {}
+
+async function waitForCookieStore<T>(operation: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new CookieStoreTimeout("Chromium cookie storage did not respond.")), 10_000);
+      timer.unref();
+    })]);
+  } finally { clearTimeout(timer); }
+}
 
 function encryptionAvailable(): boolean {
   return safeStorage.isEncryptionAvailable() &&
@@ -44,28 +57,46 @@ class BrowserSessionPersistence {
   constructor(private readonly session: Session, private readonly file: string,
     private readonly log: (message: string) => void) {}
 
+  private async restoreCheckpoint(): Promise<boolean> {
+    let saved: Cookie[];
+    try {
+      if (!encryptionAvailable()) {
+        fs.rmSync(this.file, { force: true });
+        this.log("[browser] Session-cookie restoration unavailable: OS encryption is unavailable.");
+        return false;
+      }
+      const bytes = readBoundedFile(this.file, MAX_COOKIE_FILE_BYTES);
+      const decoded = JSON.parse(safeStorage.decryptString(Buffer.from(bytes.toString("utf8"), "base64")));
+      if (decoded?.version !== 1 || !Array.isArray(decoded.cookies)) throw new Error("Invalid checkpoint");
+      saved = decoded.cookies;
+    } catch (error) {
+      // Decryption errors can include private details. Keep temporarily
+      // inaccessible files and replace malformed ones from the native jar.
+      this.log("[browser] Session-cookie checkpoint could not be read; using current site data.");
+      return !(error as NodeJS.ErrnoException)?.code;
+    }
+    try {
+      const existing = new Set((await waitForCookieStore(this.session.cookies.get({}))).map(cookieKey));
+      for (const cookie of saved) {
+        const details = cookieDetails(cookie);
+        if (!details || existing.has(cookieKey(cookie))) continue;
+        try { await waitForCookieStore(this.session.cookies.set(details)); }
+        catch (error) {
+          if (error instanceof CookieStoreTimeout) throw error;
+          this.log("[browser] A saved session cookie could not be restored.");
+        }
+      }
+      return true;
+    } catch {
+      // A partial native restore must not replace the readable checkpoint.
+      this.log("[browser] Chromium could not finish restoring session cookies.");
+      return false;
+    }
+  }
+
   async restore(): Promise<void> {
     const hadCheckpoint = fs.existsSync(this.file);
-    if (hadCheckpoint && !encryptionAvailable()) {
-      // Never fall back to plaintext, or leave a stale login available for a later run.
-      fs.rmSync(this.file, { force: true });
-      this.log("[browser] Session-cookie restoration unavailable: OS encryption is unavailable.");
-    } else if (hadCheckpoint) {
-      try {
-        const saved = JSON.parse(safeStorage.decryptString(Buffer.from(fs.readFileSync(this.file, "utf8"), "base64")));
-        if (saved?.version !== 1 || !Array.isArray(saved.cookies)) throw new Error("Invalid checkpoint");
-        const existing = new Set((await this.session.cookies.get({})).map(cookieKey));
-        for (const cookie of saved.cookies) {
-          const details = cookieDetails(cookie);
-          if (!details || existing.has(cookieKey(cookie))) continue;
-          try { await this.session.cookies.set(details); }
-          catch { this.log("[browser] A saved session cookie could not be restored."); }
-        }
-      } catch {
-        // Cookie values, domains and decryption errors must never reach logs.
-        this.log("[browser] Session-cookie checkpoint could not be read; using current site data.");
-      }
-    }
+    const rewrite = hadCheckpoint && await this.restoreCheckpoint();
     this.session.cookies.on("changed", (_event, _cookie, _cause, removed) => {
       // Persist deletions promptly so signing out cannot resurrect the previous login.
       if (removed) {
@@ -79,7 +110,7 @@ class BrowserSessionPersistence {
     });
     // A first launch has nothing to decrypt or checkpoint. Keep the listener
     // active before inspecting the jar so a concurrent change still gets saved.
-    if (hadCheckpoint || (await this.session.cookies.get({ session: true })).length > 0) {
+    if (rewrite || (!hadCheckpoint && (await waitForCookieStore(this.session.cookies.get({ session: true }))).length > 0)) {
       await this.flush();
     }
   }
@@ -97,15 +128,20 @@ class BrowserSessionPersistence {
   private async drain(): Promise<void> {
     while (this.dirty) {
       this.dirty = false;
-      const cookies = await this.session.cookies.get({ session: true });
+      const cookies = await waitForCookieStore(this.session.cookies.get({ session: true }));
       if (cookies.length === 0 || !encryptionAvailable()) {
         fs.rmSync(this.file, { force: true });
       } else {
         const encrypted = safeStorage.encryptString(JSON.stringify({ version: 1, cookies }));
-        atomicWriteFile(this.file, encrypted.toString("base64"));
+        if (4 * Math.ceil(encrypted.length / 3) <= MAX_COOKIE_FILE_BYTES) {
+          atomicWriteFile(this.file, encrypted.toString("base64"));
+        } else {
+          fs.rmSync(this.file, { force: true });
+          this.log("[browser] Session-cookie checkpoint exceeds its supported size.");
+        }
       }
       this.session.flushStorageData();
-      await this.session.cookies.flushStore();
+      await waitForCookieStore(this.session.cookies.flushStore());
     }
   }
 
@@ -117,19 +153,24 @@ class BrowserSessionPersistence {
 /** Await before creating browser views, agent pages, extensions or restored tabs. */
 export async function restoreBrowserSession(browserSession: Session,
   log: (message: string) => void = () => {}): Promise<void> {
-  if (!browserSession.isPersistent() || !browserSession.storagePath || stores.has(browserSession)) return;
+  if (!browserSession.isPersistent() || !browserSession.storagePath) return;
+  const previous = stores.get(browserSession);
+  if (previous) return previous.ready;
   const store = new BrowserSessionPersistence(browserSession,
     path.join(browserSession.storagePath, BROWSER_SESSION_COOKIES_FILE), log);
-  stores.set(browserSession, store);
-  try { await store.restore(); }
-  catch { log("[browser] Browser session persistence could not be initialized."); }
+  const ready = store.restore().catch(() => { log("[browser] Browser session persistence could not be initialized."); });
+  stores.set(browserSession, { store, ready });
+  return ready;
 }
 
 export async function flushBrowserSession(browserSession: Session): Promise<void> {
-  const store = stores.get(browserSession);
-  if (store) await store.flush();
+  const current = stores.get(browserSession);
+  if (current) {
+    await waitForCookieStore(current.ready);
+    await waitForCookieStore(current.store.flush());
+  }
   else {
     browserSession.flushStorageData();
-    await browserSession.cookies.flushStore();
+    await waitForCookieStore(browserSession.cookies.flushStore());
   }
 }

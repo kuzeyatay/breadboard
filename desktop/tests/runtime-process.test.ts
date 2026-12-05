@@ -68,6 +68,7 @@ function createHarness(
   onLog?: (source: "stdout" | "stderr", line: string) => void,
   hostEnvironment?: NodeJS.ProcessEnv,
   bulkRoot?: string,
+  startupTimeoutMs = 1_000,
 ): {
   readonly runtime: RuntimeProcess;
   readonly child: FakeRuntimeChild;
@@ -110,7 +111,7 @@ function createHarness(
         ...(bulkRoot ? {bulkRoot} : {}),
         configRoot: path.resolve("runtime-process-test", "config"),
       },
-      startupTimeoutMs: 1_000,
+      startupTimeoutMs,
       controlRequestTimeoutMs: 100,
       gracefulShutdownTimeoutMs: 100,
       forcedShutdownTimeoutMs: 100,
@@ -137,6 +138,18 @@ function readyRecord(overrides: Record<string, unknown> = {}): Record<string, un
 function sendReady(child: FakeRuntimeChild, overrides: Record<string, unknown> = {}): void {
   child.stdout.write(`${JSON.stringify(readyRecord(overrides))}\n`);
 }
+
+test("a startup budget above the Node timer maximum still waits for the runtime", async () => {
+  const harness = createHarness(undefined, undefined, undefined, undefined, 0x8000_ffff);
+  const started = harness.runtime.start();
+  const timer = setTimeout(() => sendReady(harness.child), 25);
+  try {
+    assert.equal((await started).dashboardUrl, "http://127.0.0.1:43122/");
+  } finally {
+    clearTimeout(timer);
+    harness.child.exit();
+  }
+});
 
 test("launches only the fixed Runtime V2 executable and keeps handshake authority private", async () => {
   const harness = createHarness();
@@ -346,7 +359,8 @@ test("preserves a native startup exit code when stdout closes before the exit ev
   const started = harness.runtime.start();
   harness.child.stderr.write("private-startup-secret\n");
   harness.child.stdout.end();
-  setImmediate(() => harness.child.exit(70));
+  // On Windows, the OS exit notification can follow pipe EOF by several turns.
+  setTimeout(() => harness.child.exit(70), 20);
 
   await assert.rejects(started, (error: unknown) =>
     error instanceof RuntimeProcessError &&
@@ -393,9 +407,9 @@ test("a late ready record cannot reopen a runtime that is stopping", async () =>
 test("an expired startup deadline does not write to a closed pipe or leak a rejected promise", async (t) => {
   const { runtime, child, bootstrapChunks } = createHarness();
   child.stdin.destroy();
-  const startTime = Date.now();
+  const startTime = performance.now();
   let first = true;
-  t.mock.method(Date, "now", () => {
+  t.mock.method(performance, "now", () => {
     if (!first) return startTime + 2_000;
     first = false;
     return startTime;
@@ -403,6 +417,19 @@ test("an expired startup deadline does not write to a closed pipe or leak a reje
   await assert.rejects(runtime.start(), { code: "STARTUP_TIMEOUT" });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(bootstrapChunks.length, 0);
+});
+
+test("correcting the system clock during launch preserves the configured readiness budget", async t => {
+  const { runtime, child } = createHarness();
+  let wallTime = Date.now();
+  t.mock.method(Date, "now", () => {
+    wallTime += 3_600_000;
+    return wallTime;
+  });
+  const started = runtime.start();
+  sendReady(child);
+  assert.equal((await started).dashboardUrl, "http://127.0.0.1:43122/");
+  child.exit();
 });
 
 test("a stop timeout can be retried after OS exit without accepting pipe or signal errors as proof", async (t) => {
@@ -740,6 +767,27 @@ test("service retry is lifecycle-authenticated, closed, and exact-response valid
       );
     }
   });
+});
+
+test("an acknowledged shutdown preserves a subsequent nonzero runtime exit", async (t) => {
+  for (const timing of ["during-ack", "during-wait", "before-stop"] as const) {
+    await t.test(timing, async () => {
+      const { runtime, child } = createHarness(async () => {
+        if (timing === "during-ack") child.exit(70);
+        if (timing === "during-wait") setImmediate(() => child.exit(70));
+        return Response.json({ ok: true });
+      });
+      const started = runtime.start();
+      sendReady(child);
+      await started;
+      if (timing === "before-stop") {
+        await runtime.beginShutdown();
+        child.exit(70);
+      }
+      assert.deepEqual(await runtime.stop(), { graceful: false, forced: false, exited: true });
+      assert.deepEqual(child.killSignals, []);
+    });
+  }
 });
 
 test("signals only the runtime root when authenticated shutdown cannot be requested", async () => {

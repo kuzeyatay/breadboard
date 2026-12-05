@@ -154,6 +154,14 @@ VALID_HOOKS: Set[str] = {
     # verification-stop nudge; this hook is for user/plugin policy and is
     # bounded by agent.max_verify_nudges.
     "pre_verify",
+    # Codex-style Stop hook. Fired every time the agent is about to end its
+    # turn with a final text answer. A callback keeps the SAME turn going by
+    # returning {"decision": "block", "reason": "<what is left>"} (or
+    # {"action": "continue", "message": ...}); the attempted answer is kept as
+    # an interim message. Kwargs: session_id, task_id, final_response,
+    # messages, attempt (blocks so far this turn). Bounded by
+    # agent.max_stop_hook_blocks.
+    "pre_stop",
     "pre_api_request",
     "post_api_request",
     "api_request_error",
@@ -2324,6 +2332,39 @@ def get_pre_verify_continue_message(
         if isinstance(message, str) and message.strip():
             return message.strip()
 
+    return None
+
+
+def get_pre_stop_continue_message(
+    *,
+    session_id: str = "",
+    task_id: str = "",
+    final_response: str = "",
+    messages: Optional[List[Any]] = None,
+    attempt: int = 0,
+) -> Optional[str]:
+    """Ask ``pre_stop`` hooks whether the turn may end (Codex Stop hook).
+
+    Returns the continuation message of the first hook that blocks the stop,
+    or None to let the turn finish. Hook errors never block.
+    """
+    hook_results = invoke_hook(
+        "pre_stop",
+        session_id=session_id,
+        task_id=task_id,
+        final_response=final_response,
+        messages=list(messages or []),
+        attempt=attempt,
+    )
+    for result in hook_results:
+        if not isinstance(result, dict):
+            continue
+        action = str(result.get("action") or result.get("decision") or "").strip().lower()
+        if action not in ("continue", "block"):
+            continue
+        message = result.get("message") or result.get("reason")
+        if isinstance(message, str) and message.strip():
+            return message.strip()
     return None
 
 

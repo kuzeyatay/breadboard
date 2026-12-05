@@ -468,6 +468,8 @@ export function presentHermesSessionDetail(conversation: ConversationRow) {
       ...(metadata.clarificationAnswer === true
         ? { clarificationAnswer: true }
         : {}),
+      ...(presented.role === "user" && typeof metadata.planMode === "boolean"
+        ? { planMode: metadata.planMode } : {}),
       ...(metadata.internalAgentContinuation === true
         ? { internalAgentContinuation: true }
         : {}),

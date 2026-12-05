@@ -11,6 +11,7 @@ import { createAssistantWidgetHost } from "./assistantWidgets"
 import { replyCodeFiles } from "../../../../dashboard/src/lib/agent-edits/turn-review"
 import { formatAssistantModelChangeName } from "../../../../dashboard/src/lib/ai-models"
 import { mountChatLensRail } from "../../../../dashboard/src/lib/chat-lens-rail"
+import { animateSentBubble } from "../../../../dashboard/src/lib/sent-message-entrance"
 
 interface SessionState {
   sessionId: string | number | null
@@ -18,6 +19,13 @@ interface SessionState {
   model: string | null
   effort: string | null
   modelChanges?: Record<string, string[]>
+}
+
+interface QuartzAssistantPreferences {
+  model?: unknown
+  reasoningEffort?: unknown
+  userPreference?: unknown
+  switches?: { codeChangeWidgets?: boolean }
 }
 
 interface QuartzSessionItem {
@@ -130,6 +138,8 @@ function setupPanel(root: HTMLElement) {
   let activeCommandIndex = 0
   let activeCommandTab: QuartzCommandItem["kind"] = "skill"
   let intelligenceLoaded = false
+  let codeChangeWidgets = false
+  let preferencesRequest: Promise<QuartzAssistantPreferences | null> | undefined
   let modelChangeWrites: Promise<unknown> = Promise.resolve()
   let activeTextSelection: QuartzTextSelection | null = null
   // Every async viewer belongs to the page/session selection that created it.
@@ -343,18 +353,26 @@ function setupPanel(root: HTMLElement) {
     return labels[effort] ?? effort
   }
 
+  function loadAssistantPreferences() {
+    preferencesRequest ??= fetch(`${dashboard}/api/assistant-preferences`, {
+      credentials: "include",
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    }).then(response => response.ok ? response.json() as Promise<QuartzAssistantPreferences> : null)
+      .catch(() => null)
+      .finally(() => { preferencesRequest = undefined })
+    return preferencesRequest
+  }
+
   // Populate the same intelligence picker (model + reasoning effort) the
   // dashboard terminal offers. If the runtime is off or unreachable the picker
   // stays hidden and the server's defaults apply.
   async function loadIntelligence() {
     if (!intelligence || !modelSelect || !effortSelect) return
     try {
-      const [response, preferenceResponse] = await Promise.all([
+      const [response, preference] = await Promise.all([
         fetch(`${dashboard}/api/quartz-ai/models`, { credentials: "include" }),
-        fetch(`${dashboard}/api/assistant-preferences`, {
-          credentials: "include",
-          cache: "no-store",
-        }).catch(() => null),
+        loadAssistantPreferences(),
       ])
       if (!response.ok) return
       const data = (await response.json()) as {
@@ -380,17 +398,10 @@ function setupPanel(root: HTMLElement) {
       let defaultModel = typeof data.defaultModel === "string" ? data.defaultModel : models[0]
       let defaultEffort =
         typeof data.defaultReasoningEffort === "string" ? data.defaultReasoningEffort : efforts[0]
-      if (preferenceResponse?.ok) {
-        const preference = (await preferenceResponse.json()) as {
-          model?: unknown
-          reasoningEffort?: unknown
-          userPreference?: unknown
-        }
-        if (preference.userPreference === true) {
-          if (typeof preference.model === "string") defaultModel = preference.model
-          if (typeof preference.reasoningEffort === "string") {
-            defaultEffort = preference.reasoningEffort
-          }
+      if (preference?.userPreference === true) {
+        if (typeof preference.model === "string") defaultModel = preference.model
+        if (typeof preference.reasoningEffort === "string") {
+          defaultEffort = preference.reasoningEffort
         }
       }
       // Provider models may be the profile fallback even when the static Quartz list omits them.
@@ -964,7 +975,7 @@ function setupPanel(root: HTMLElement) {
     if (
       widgetHost.render(el, {
         content: text,
-        codeRequest: completedRequest && replyCodeFiles(completedRequest, text).length ? completedRequest : undefined,
+        codeWidgetRequest: completedRequest && replyCodeFiles(completedRequest, text).length ? completedRequest : undefined,
         uiResources: messageResources.get(el) ?? [],
         conversationPublicId: typeof state.sessionId === "string" ? state.sessionId : null,
       })
@@ -1013,7 +1024,7 @@ function setupPanel(root: HTMLElement) {
         }
         if (role === "assistant" && (content || resources.length)) {
           renderAssistantContent(el, content, resources,
-            !pending && !["failed", "aborted", "interrupted"].includes(String(entry.status)) ? request : undefined)
+            codeChangeWidgets && !pending && !["failed", "aborted", "interrupted"].includes(String(entry.status)) ? request : undefined)
           renderAnswerAttribution(el, entry.verification ?? entry.metadata?.verification)
         }
       }
@@ -1033,9 +1044,11 @@ function setupPanel(root: HTMLElement) {
   }
 
   async function fetchSessions(): Promise<QuartzSessionItem[]> {
-    const response = await fetch(`${dashboard}/api/quartz-ai/sessions?${sessionQuery()}`, {
-      credentials: "include",
-    })
+    const [response, preference] = await Promise.all([
+      fetch(`${dashboard}/api/quartz-ai/sessions?${sessionQuery()}`, { credentials: "include" }),
+      loadAssistantPreferences(),
+    ])
+    codeChangeWidgets = preference?.switches?.codeChangeWidgets === true
     if (!response.ok) throw new Error("History is unavailable.")
     const data = (await response.json()) as { sessions?: unknown }
     return (Array.isArray(data.sessions) ? data.sessions : []).flatMap((item) => {
@@ -1419,6 +1432,7 @@ function setupPanel(root: HTMLElement) {
   ) {
     const controller = new AbortController()
     abortController = controller
+    const preference = loadAssistantPreferences()
     const params = new URLSearchParams({ sessionId: String(sessionId) })
     if (state.clientToken) params.set("clientToken", state.clientToken)
     const response = await fetch(`${dashboard}/api/quartz-ai/events?${params.toString()}`, {
@@ -1432,6 +1446,7 @@ function setupPanel(root: HTMLElement) {
     const decoder = new TextDecoder()
     let buffer = ""
     let text = ""
+    let completedRequest: string | undefined
     let dispatched = dispatch === undefined
     for (;;) {
       const { done, value } = await reader.read()
@@ -1488,7 +1503,9 @@ function setupPanel(root: HTMLElement) {
           if (typeof event.payload?.replacementText === "string") {
             text = event.payload.replacementText
           }
-          renderAssistantContent(assistantEl, text, undefined, request)
+          completedRequest = (await preference)?.switches?.codeChangeWidgets === true ? request : undefined
+          if (disposed || generation !== viewGeneration || controller.signal.aborted) return
+          renderAssistantContent(assistantEl, text, undefined, completedRequest)
           messages!.scrollTop = messages!.scrollHeight
           const usage = event.payload?.usage
           const total = Number(usage?.totalTokens ?? usage?.total_tokens)
@@ -1511,7 +1528,7 @@ function setupPanel(root: HTMLElement) {
             renderAssistantContent(assistantEl, text, [
               ...prior.filter((current) => !resources.some((next) => next.id === current.id)),
               ...resources,
-            ])
+            ], completedRequest)
           }
           const id = String(payload.toolCallId || payload.toolName || activityEntries.size)
           activityEntries.set(`tool-${id}`, {
@@ -1608,7 +1625,9 @@ function setupPanel(root: HTMLElement) {
     const selectedText = selectedTextOverride ?? activeTextSelection?.text
     if (activeTextSelection) clearSelectionQuestion()
     clearError()
-    addMessage("user", trimmed).dataset.clientMessageId = clientMessageId
+    const userEl = addMessage("user", trimmed)
+    userEl.dataset.clientMessageId = clientMessageId
+    if (!retry) animateSentBubble(userEl)
     const assistantEl = addMessage("assistant", "…")
     assistantEl.dataset.clientMessageId = clientMessageId
     assistantEl.dataset.modelChangeAnchor = `turn:${clientMessageId}`

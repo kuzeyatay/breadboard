@@ -11,14 +11,18 @@ async function withQueuePage(check) {
     stdin: {
       contents: `import React, {useState} from 'react'; import {createRoot} from 'react-dom/client';
         import {useQueuedFollowUps} from './src/app/components/hermes/queued-follow-ups';
-        window.steered = []; window.sent = []; window.restored = []; window.mode = 'accept';
+        window.steered = []; window.steerIds = []; window.sent = []; window.restored = []; window.mode = 'accept';
         function App() {
           const [busy, setBusy] = useState(true);
           const [chat, setChat] = useState('first');
+          const [steerable, setSteerable] = useState(!location.search.includes('unsteerable'));
+          const [external, setExternal] = useState(false);
+          window.steerable = setSteerable; window.external = setExternal;
           const queue = useQueuedFollowUps({
-            conversationKey: chat, runInFlight: busy, steerableRunActive: busy,
-            onSteer: async (text, attachments, textSelection) => {
+            conversationKey: chat, runInFlight: busy, steerableRunActive: busy && steerable && !external, externalRunActive: external,
+            onSteer: async (text, attachments, textSelection, requestId) => {
               window.steered.push({text, attachments, chat, ...(textSelection ? {textSelection} : {})});
+              window.steerIds.push(requestId);
               if (window.mode === 'defer') return new Promise(resolve => {window.resolveSteer = resolve});
               if (window.mode === 'error') throw new Error('Delivery failed');
               return window.mode === 'accept';
@@ -67,14 +71,18 @@ test("queued corrections steer once, retain rejected input, and keep attachments
 
     await page.evaluate(() => { window.mode = "reject"; window.queue("Include tests"); });
     await page.getByRole("button", { name: "Steer the active response with: Include tests", exact: true }).click();
-    await page.getByText("The answer moved on before the correction landed", { exact: false }).waitFor();
+    // A steer the turn did not take is not an error: the row simply stays
+    // queued, with nothing refused, and is sent when the turn ends.
+    await page.waitForFunction(() => window.steered.length === 2);
+    await page.getByRole("button", { name: "Steer the active response with: Include tests", exact: true }).waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /moved on|cannot|could not|failed/i);
     await page.evaluate(() => window.busy(false));
     await page.waitForFunction(() => window.sent.length === 1);
     assert.equal(await page.evaluate(() => window.sent[0].text), "Include tests");
 
     await page.evaluate(() => { window.mode = "accept"; window.queue("Inspect this", [{ type: "image", name: "image.png", dataUrl: "data:image/png;base64,AA==" }]); });
     const attachmentSteer = page.getByRole("button", { name: "Steer the active response with: Inspect this", exact: true });
-    assert.equal(await attachmentSteer.getAttribute("aria-disabled"), "false");
+    assert.equal(await attachmentSteer.isEnabled(), true);
     await attachmentSteer.click();
     await attachmentSteer.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => window.steered[2].attachments[0].name), "image.png");
@@ -84,9 +92,10 @@ test("queued corrections steer once, retain rejected input, and keep attachments
     // the turn completes before the runtime accepts the correction.
     await page.evaluate(() => { window.mode = "reject"; window.queue("", [{ type: "document", name: "blood results.pdf", blobId: "document-01", format: "pdf", text: "Lab results" }]); });
     const fileSteer = page.getByRole("button", { name: "Steer the active response with: blood results.pdf", exact: true });
-    assert.equal(await fileSteer.getAttribute("aria-disabled"), "false");
+    assert.equal(await fileSteer.isEnabled(), true);
     await fileSteer.click();
-    await page.getByText("The answer moved on before the correction landed", { exact: false }).waitFor();
+    await page.waitForFunction(() => window.steered.length === 4);
+    assert.doesNotMatch(await page.locator("body").innerText(), /moved on|cannot|could not|failed/i);
     await page.evaluate(() => window.busy(false));
     await page.waitForFunction(() => window.sent.length === 2);
     assert.equal(await page.evaluate(() => window.sent[1].attachments[0].name), "blood results.pdf");
@@ -216,12 +225,93 @@ test("queued quotes stay attached when edited, steered, rejected, or sent later"
     await page.evaluate(() => { window.mode = "error"; });
     await enqueue();
     await page.getByRole("button", { name: `Steer the active response with: ${text}`, exact: true }).click();
-    await page.getByText("Delivery failed", { exact: true }).waitFor();
+    // A delivery that throws is not shown as a failure either; the message is kept.
+    await page.waitForFunction(() => window.steered.length === 2);
+    await page.getByRole("button", { name: `Steer the active response with: ${text}`, exact: true }).waitFor();
+    assert.equal(await page.getByText("Delivery failed", { exact: true }).count(), 0);
     assert.ok((await row.innerText()).includes(quote));
     await page.evaluate(() => window.busy(false));
     await page.waitForFunction(() => window.sent.length === 1);
     assert.deepEqual(await page.evaluate(() => window.sent[0]), payload);
     await page.evaluate(() => window.queue("An unrelated follow-up"));
     assert.equal(await page.getByText(`“${quote}”`, { exact: false }).count(), 0);
+  });
+});
+
+test("Steer pressed before the turn can take it is held, shown as waiting, and never refused", { timeout: 45_000 }, async () => {
+  await withQueuePage(async (page) => {
+    // No steerable run yet (the first message is still being dispatched).
+    await page.evaluate(() => { window.steerable(false); window.queue("Second message"); window.queue("Third message"); });
+    await page.getByRole("button", { name: "Steer the active response with: Third message", exact: true }).click();
+    await page.getByRole("button", { name: "Steer the active response with: Second message", exact: true }).click();
+    await page.locator("[data-steer-held]").filter({ hasText: "Reading your message" }).first().waitFor();
+    assert.equal(await page.locator("[data-steer-held]").count(), 2);
+    assert.equal(await page.evaluate(() => window.steered.length), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /cannot|could not|moved on|failed/i);
+    // Pressing again takes a request that has not gone out back.
+    await page.getByRole("button", { name: "Reading your message: Second message", exact: true }).click();
+    assert.equal(await page.locator("[data-steer-held]").count(), 1);
+    await page.getByRole("button", { name: "Steer the active response with: Second message", exact: true }).click();
+    // The run registers: both go out, in the order Steer was pressed.
+    await page.evaluate(() => window.steerable(true));
+    await page.waitForFunction(() => window.steered.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.steered.map(item => item.text)), ["Third message", "Second message"]);
+    await page.waitForFunction(() => !document.querySelector("[data-queued-message]"));
+    assert.equal(await page.evaluate(() => window.sent.length), 0);
+
+    // The turn ends while a steer is still held: it is the next message sent,
+    // ahead of what was queued before it.
+    await page.evaluate(() => { window.steerable(false); window.queue("Earlier follow-up"); window.queue("Steered late"); });
+    await page.getByRole("button", { name: "Steer the active response with: Steered late", exact: true }).click();
+    await page.getByRole("button", { name: "Reading your message: Steered late", exact: true }).waitFor();
+    await page.evaluate(() => window.busy(false));
+    await page.waitForFunction(() => window.sent.length === 1);
+    assert.equal(await page.evaluate(() => window.sent[0].text), "Steered late");
+    assert.equal(await page.evaluate(() => window.steered.length), 2);
+
+    // An agent card owns its run: the row says what it is waiting for.
+    await page.evaluate(() => { window.external(true); window.queue("For after the run"); });
+    await page.getByRole("button", { name: "Steer the active response with: For after the run", exact: true }).click();
+    await page.getByRole("button", { name: "Waiting for the run to finish: For after the run", exact: true }).waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /cannot|could not|moved on|failed/i);
+  });
+});
+
+test("a message queued as a steer goes out by itself, and a held steer survives a page reload under one identity", { timeout: 45_000 }, async () => {
+  await withQueuePage(async (page) => {
+    // Steer on send: queueing with the option is the steer.
+    await page.evaluate(() => window.queue("Sent as a steer", [], undefined, { steer: true }));
+    await page.waitForFunction(() => window.steered.length === 1);
+    await page.waitForFunction(() => !document.querySelector("[data-queued-message]"));
+    assert.match(await page.evaluate(() => window.steerIds[0]), /^[0-9a-f-]{36}$/);
+
+    // Held: the turn cannot take it yet. The request is stored with the row.
+    await page.evaluate(() => { window.steerable(false); window.queue("Held across a reload"); });
+    await page.getByRole("button", { name: "Steer the active response with: Held across a reload", exact: true }).click();
+    await page.getByRole("button", { name: "Reading your message: Held across a reload", exact: true }).waitFor();
+    const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem("breadboard:queued-follow-ups:first"))[0].steerRequestId);
+    assert.match(stored, /^[0-9a-f-]{36}$/);
+
+    // The page reloads mid-hold; the turn is still not steerable.
+    await page.goto(page.url().split("?")[0] + "?unsteerable");
+    await page.waitForFunction(() => typeof window.queue === "function");
+    await page.getByRole("button", { name: "Reading your message: Held across a reload", exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.steered.length), 0);
+    // The turn opens up: the same steer goes out, under the same identity.
+    await page.evaluate(() => window.steerable(true));
+    await page.waitForFunction(() => window.steered.length === 1);
+    assert.equal(await page.evaluate(() => window.steerIds[0]), stored);
+    await page.waitForFunction(() => !document.querySelector("[data-queued-message]"));
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("breadboard:queued-follow-ups:first")), null);
+    assert.equal(await page.evaluate(() => window.sent.length), 0);
+
+    // A steer the turn did not take is an ordinary follow-up afterwards: no identity left on it.
+    await page.evaluate(() => { window.mode = "reject"; window.queue("Not taken"); });
+    await page.getByRole("button", { name: "Steer the active response with: Not taken", exact: true }).click();
+    await page.waitForFunction(() => window.steered.length === 2);
+    await page.getByRole("button", { name: "Steer the active response with: Not taken", exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("breadboard:queued-follow-ups:first"))[0].steerRequestId), undefined);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.steered.length), 2, "it is not offered again on its own");
   });
 });

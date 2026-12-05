@@ -2,7 +2,7 @@ import { explainFailure } from "../failure-explanations.ts";
 import { codeWithoutRepositoryDirective, codexDriveDirective, isCodeWritingRequest } from "./codex-drive.ts";
 import { gardenHasRepository } from "../code-index/create-repository.ts";
 import { modelLaunchableRuntimeAgents } from "./capability-combinations.ts";
-import { recallEarlierConversations } from "../conversations/earlier-chats.ts";
+import { earlierChatContext } from "../conversations/history-recall.ts";
 import { recentActivityContext } from "../conversations/recent-activity.ts";
 import { isBareProviderError } from "../provider-error.ts";
 import { voiceReplyWithOpener } from "../speech/voice-opener-context.ts";
@@ -49,6 +49,7 @@ import {
 import { ApiError } from "./route-core.ts";
 import type { NormalizedAgentEvent } from "./events.ts";
 import { resolveCommandMessage } from "./commands.ts";
+import { resolvePlanModeTurn } from "../conversations/plan-mode.ts";
 import {
   assessVerification,
   evidenceKindForTool,
@@ -61,6 +62,7 @@ import { GOAL_MODE_CONNECTION, GOAL_MODE_SKILL, accountGoalModeTurn, clearGoalCo
 import { scheduleGoalContinuation } from "../goal-continuation.ts";
 import { recordGoalUsageLimitWait } from "../goal-usage-limit.ts";
 import { recordTaskRecoveryOutcome, scheduleTaskRecovery } from "./task-recovery.ts";
+import { recoveryToolFailure, toolOperation, type RecoveryToolResult } from "./task-recovery-policy.ts";
 import { isUsageLimitFailure, planUsageLimitWait, usageLimitNotice, usageLimitProvider, type UsageLimitWait } from "./usage-limit-wait.ts";
 import { readUsageLimitMeter } from "./usage-limit-meter.ts";
 import { goalCommandText, shouldAutoSelectGoal } from "./goal-intent.ts";
@@ -157,6 +159,7 @@ import { PATENT_DISCLOSURE_SKILL } from "./patent-disclosure-source.ts";
 import { agentLoopCommandText } from "./agent-loop-intent.ts";
 import { videoCommandText } from "./video-intent.ts";
 import { messagingCommandText } from "./messaging-intent.ts";
+import { codingSessionCommandText } from "./coding-session-intent.ts";
 import { humanizeCommandText } from "./humanize-intent.ts";
 import {
   computerUseCommandText,
@@ -273,7 +276,7 @@ export async function openGardenAgentChat(
     );
 
   const messages = parseMessages(payload.messages);
-  const text = [...messages]
+  let text = [...messages]
     .reverse()
     .find((message) => message.role === "user")
     ?.content.trim();
@@ -330,6 +333,15 @@ export async function openGardenAgentChat(
     ) {
       throw new ApiError(409, "turn_cancelled", "This turn was stopped.");
     }
+    const planTurn = textSelection?.mode === "inline" || payload.internalAgentContinuation ? null
+      : resolvePlanModeTurn({ conversationId: conversation.id, clientMessageId: reservedClientMessageId,
+        orderIndex: reservedUserOrderIndex, text });
+    if (planTurn?.acknowledgement) {
+      completeAssistantMessage({ conversationId: conversation.id, clientMessageId: reservedClientMessageId,
+        content: planTurn.acknowledgement });
+      return smallTalkEventStream({ text: planTurn.acknowledgement });
+    }
+    if (planTurn) text = planTurn.commandText;
     const workflowContinuation = resolveUnifiedWorkflowContinuation({
       userId, conversationId: conversation.id, clientMessageId: reservedClientMessageId,
       continuationText: text, internalAgentContinuation: payload.internalAgentContinuation === true,
@@ -450,7 +462,7 @@ export async function openGardenAgentChat(
       surface: "garden_chat", superAgent,
       yoloMode: typeof payload.yoloMode === "boolean" ? payload.yoloMode : undefined,
     }).yoloMode;
-    let existingGoal = inlineTurnId ? null : readGoalModeState(conversation.public_id);
+    let existingGoal = inlineTurnId || planTurn?.active ? null : readGoalModeState(conversation.public_id);
     if (existingGoal?.continuation_deferred && !payload.internalAgentContinuation) {
       clearGoalContinuationDeferral(conversation.public_id);
       existingGoal = readGoalModeState(conversation.public_id);
@@ -466,6 +478,7 @@ export async function openGardenAgentChat(
     const preflight = prepareChatTurn({
       request: text,
       goalMode: goalTurn,
+      planMode: planTurn?.active,
       yoloMode,
       internalAgentContinuation: payload.internalAgentContinuation === true,
       priorRequests,
@@ -627,8 +640,15 @@ export async function openGardenAgentChat(
       authenticated: true,
       priorMessages: messages,
     });
-    const goalSelection = goalCommandText({ ...goalIntent, text: messagingSelection.text });
+    const codingSessionSelection = codingSessionCommandText({
+      text: messagingSelection.text,
+      surface: "garden_chat",
+      authenticated: true,
+      priorMessages: messages,
+    });
+    const goalSelection = goalCommandText({ ...goalIntent, text: codingSessionSelection.text });
     const commandContext = {
+      planMode: planTurn?.active,
       mode: decision.mode,
       surface: "garden_chat" as const,
       runtimeKind: session.runtimeKind,
@@ -659,6 +679,7 @@ export async function openGardenAgentChat(
         !humanizeSelection.automatic &&
         !computerUseSelection.automatic &&
         !breadboardUseSelection.automatic &&
+        !codingSessionSelection.automatic &&
         !goalSelection.automatic
       )
         throw error;
@@ -701,13 +722,13 @@ export async function openGardenAgentChat(
       .filter((item) => item.kind === "mcp")
       .map((item) => item.slug);
     const goalSkillSelected = !inlineTurnId && decision.selectedConditionalSkills.includes(GOAL_MODE_SKILL);
-    const goalEnabled = goalIntent.hasActiveGoal || goalSkillSelected;
+    const goalEnabled = !planTurn?.active && (goalIntent.hasActiveGoal || goalSkillSelected);
     if (goalEnabled) {
       decision.allowedTools = [...new Set([...decision.allowedTools, "mcp_call"])];
       decision.selectedConnections = [...new Set([...decision.selectedConnections, GOAL_MODE_CONNECTION])];
     }
     const parametricCadSelected = decision.selectedConditionalSkills.includes("cad");
-    const codingRequest = payload.internalAgentContinuation !== true && payload.voice !== true && isCodeWritingRequest(text);
+    const codingRequest = !planTurn?.active && payload.internalAgentContinuation !== true && payload.voice !== true && isCodeWritingRequest(text);
     const codexDrive = codingRequest && gardenHasRepository(userId, clusterSlug) &&
       modelLaunchableRuntimeAgents("garden_chat").some((agent) => agent.id === "codex");
     if (parametricCadSelected || resolved.workflowSelection || codexDrive) {
@@ -783,6 +804,10 @@ export async function openGardenAgentChat(
     // instruction from text the user pasted to be worked on. Fixed here, before
     // dispatch, so the finished answer is judged against a standard it could not
     // lower. See web-grounding-decider.ts.
+    // Started before the grounding decision so recall's model call (query
+    // expansion) overlaps it instead of adding to the turn's wait.
+    const earlierChats = earlierChatContext({ userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
+          surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false, internal: payload.internalAgentContinuation === true }).catch(() => "");
     const webGroundingVerdict = await adjudicateWebGrounding({ userId,
       request: resolved.userText || text,
       plannerRequired: prepared.plan.requiresWebEvidence,
@@ -937,6 +962,7 @@ export async function openGardenAgentChat(
     });
     const browserAccess = parseBrowserTerminalAccess(payload.browserAccess);
     if (browserAccess) runTools.browser_terminal = true;
+    if (planTurn?.active) runTools.request_user_input = true;
     // Documents the turn can see — files the user just attached and garden
     // sources they ticked in the sidebar — are preserved verbatim. Large documents get
     // an index into exact source chunks, without model summarization.
@@ -995,6 +1021,8 @@ export async function openGardenAgentChat(
       // What reads the same on every turn of this conversation stays in the
       // system message; the rest travels with the turn. See TURN_CONTEXT_MARKER.
       stableAdditional: [
+        planTurn?.directive,
+        resolved.planModeInstructions,
         agentPreferencesContext(userId),
         superAgentInventory ? renderSuperAgentDirective(superAgentInventory) : "",
         // The garden's own standing instructions, set from the workspace header's
@@ -1016,8 +1044,7 @@ export async function openGardenAgentChat(
         await personalTurnPrompt({userId,conversationId:conversation.id,query:text,gardenId:session.row.cluster_id,surface:"garden_chat",
           focus:page?.title,temporary:conversation.temporary,personalize:payload.personalize !== false,internal:payload.internalAgentContinuation === true}),
         // "We talked about X before": the earlier chat may be on any surface.
-        recallEarlierConversations({ userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
-          surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false, internal: payload.internalAgentContinuation === true }),
+        await earlierChats,
         // What the user was just doing in their other chats and PDFs.
         await recentActivityContext({ userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
           surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false,
@@ -1130,6 +1157,7 @@ export async function openGardenAgentChat(
           ? [{ slug: "bullshit-detector" }]
           : []),
         ...(messagingSelection.automatic ? [{ slug: "send-to-my-phone" }] : []),
+        ...(codingSessionSelection.automatic && codingSessionSelection.skill ? [{ slug: codingSessionSelection.skill }] : []),
         ...(agentLoopSelection.automatic
           ? [{ slug: "agent-loop-engineering" }]
           : []),
@@ -1220,7 +1248,7 @@ export async function openGardenAgentChat(
             personalize: payload.personalize !== false,
             adhdMode: payload.adhdMode === true,
             yoloMode,
-          } } : { taskRecovery: {
+          } } : planTurn?.active ? {} : { taskRecovery: {
             request: text,
             rootClientMessageId: reservedClientMessageId,
             turn: 0,
@@ -1920,7 +1948,9 @@ function legacyGardenEventStream(
               toolName: event.payload.toolName,
               success: event.payload.success,
               summary: event.payload.summary,
+              operation: toolOperation(event.payload.details),
               spotifyPlaybackPrepared: event.payload.spotifyPlaybackPrepared,
+              ...(event.payload.success ? {} : { failure: recoveryToolFailure(event.payload) }),
               completedAt: event.timestamp,
               ...(event.payload.uiResources?.length
                 ? { uiResources: event.payload.uiResources }
@@ -2162,6 +2192,23 @@ function legacyGardenEventStream(
         markStatus(session, "idle");
         finishRuntimeRun(runId, "completed");
         settleGoal("completed");
+        // Same recovery decision as a finished Terminal turn (event-stream.ts):
+        // unresolved tool failures and the completion audit can continue a
+        // Garden task too. Goal-mode turns are handled by settleGoal.
+        const finishedRun = getRuntimeRun(runId);
+        const finishedDispatch = finishedRun ? parseRuntimeRunDispatch(finishedRun) : null;
+        if (finishedDispatch?.taskRecovery && !finishedDispatch.goalMode?.enabled && session.row.conversation_id !== null) {
+          try {
+            const lineage = [runId, ...(finishedDispatch.taskRecovery.previousRunIds ?? [])];
+            const artifacts = [...new Set(lineage.flatMap(id => listArtifactEventsAfter({ runId: id, afterId: 0 }))
+              .filter(event => event.status === "ready")
+              .map(event => `${event.artifactId}:${event.version}`))].sort();
+            recordTaskRecoveryOutcome({ runId, status: "completed", tools: toolCalls as RecoveryToolResult[], artifacts });
+            scheduleTaskRecovery(session.row.conversation_id, runId);
+          } catch {
+            recordAuditEvent({ eventType: "task.recovery_accounting_failed", runtimeSessionId: session.row.id, payload: { runId } });
+          }
+        }
         // Same placement as the Terminal hook: after persistence, before the
         // decision is revoked. See lib/loopx/conversation-tick.ts.
         scheduleLoopxTickForConversation({

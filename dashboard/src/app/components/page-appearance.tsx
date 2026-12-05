@@ -67,7 +67,7 @@ export default function PageAppearance({ page, ownerKey, initialOpen = false, tr
   const TriggerIcon = triggerIcon === "palette" ? Palette : Pencil;
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <div className={styles.anchor} data-page={page} data-placement={placement}>
+      <div className={styles.anchor} data-page={page} data-placement={placement} data-dock-height-follower>
         <Dialog.Trigger asChild>
           <button type="button" className={styles.customizeButton} onPointerEnter={warmWallpaperPreviews} onFocus={warmWallpaperPreviews} onPointerDown={warmWallpaperPreviews} aria-label="Customize appearance" title="Customize appearance">
             <TriggerIcon size={22} strokeWidth={1.8} aria-hidden="true" />

@@ -50,6 +50,7 @@ const ACTIVE_SETUP_PHASES = new Set([
   "tooling",
   "acceleration",
   "dependencies",
+  "verifying",
 ]);
 
 function describe(state: ComfyUiState, config: ComfyUiConfig): string {
@@ -105,6 +106,7 @@ export async function comfyUiStatus(
     capabilities,
     setup,
   });
+  const installing = setup && ACTIVE_SETUP_PHASES.has(setup.phase) && !setup.stalled;
 
   if (!config.enabled) return answer("disabled");
 
@@ -127,12 +129,6 @@ export async function comfyUiStatus(
     try {
       const snapshot = await readSupervisedServiceSnapshot("comfyui");
       if (!snapshot) return answer("unavailable");
-      if (snapshot.state === "installation-unavailable") {
-        if (setup && ACTIVE_SETUP_PHASES.has(setup.phase) && !setup.stalled) {
-          return answer("installing");
-        }
-        return answer("not_installed");
-      }
       if (
         snapshot.state === "ready" ||
         snapshot.state === "busy" ||
@@ -146,6 +142,11 @@ export async function comfyUiStatus(
           return answer("stopped");
         }
       }
+      if (installing) return answer("installing");
+      // An idle service can be registered before its optional files have been installed.
+      if (snapshot.state === "installation-unavailable" || !cloneInstalled(config) || !environmentReady(config)) {
+        return answer("not_installed");
+      }
       if (snapshot.state === "resource-blocked" || snapshot.state === "failed") {
         return answer("unavailable");
       }
@@ -156,7 +157,7 @@ export async function comfyUiStatus(
   }
 
   if (config.managed && cloneInstalled(config)) {
-    if (setup && ACTIVE_SETUP_PHASES.has(setup.phase) && !setup.stalled) {
+    if (installing) {
       return answer("installing");
     }
     return environmentReady(config) ? answer("unavailable") : answer("not_installed");
@@ -238,7 +239,7 @@ export async function renderComfyUiImage(
     if (options.signal?.aborted) {
       throw new ComfyUiError(499, "comfyui_generation_cancelled", "The render was cancelled.");
     }
-    const running = await comfyUiReachable(config.baseUrl);
+    const running = await comfyUiReachable(config.baseUrl, options.signal);
     if (!running) {
       const status = await comfyUiStatus(config);
       throw new ComfyUiError(
@@ -248,7 +249,7 @@ export async function renderComfyUiImage(
       );
     }
 
-    const capabilities = await comfyUiCapabilities(config.baseUrl);
+    const capabilities = await comfyUiCapabilities(config.baseUrl, options.signal);
     if (!capabilities.checkpoints.length) {
       throw new ComfyUiError(409, "comfyui_no_models", describe("no_models", config));
     }
@@ -281,12 +282,14 @@ export async function renderComfyUiImage(
       config.baseUrl,
       buildTextToImageWorkflow(resolved),
       clientId,
+      options.signal,
     );
     const images = await awaitComfyUiImages(config.baseUrl, promptId, {
       timeoutMs: config.generateTimeoutMs,
       signal: options.signal,
+      cancelOnAbort: true,
     });
-    const buffer = await readComfyUiImage(config.baseUrl, images[0]);
+    const buffer = await readComfyUiImage(config.baseUrl, images[0], undefined, options.signal);
     return { buffer, options: resolved };
   } finally {
     await releaseSupervisorLease(lease);

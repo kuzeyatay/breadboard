@@ -20,7 +20,9 @@ export function startDashboardWatchdog({ port, intervalMs = 10_000, timeoutMs = 
     workerData: { port, intervalMs, timeoutMs, failureLimit, requests, statement, manifestPath, initialMemory: memorySample() },
     execArgv: [],
   });
-  const stopTracing = traceRequests(requests);
+  const observeListener = process.env.BREADBOARD_RUNTIME_V2_ACTIVE === "true" && !process.stdin.isTTY
+    ? watchDashboardStop(worker, port) : undefined;
+  const stopTracing = traceRequests(requests, observeListener);
   if (sqlite) {
     try { traceSqlite(statement, sqlite, slowSqliteMs); }
     catch (error) { console.error("[dashboard-watchdog] SQLite tracing unavailable:", error?.message ?? error); }
@@ -42,6 +44,61 @@ export function startDashboardWatchdog({ port, intervalMs = 10_000, timeoutMs = 
   worker.on("error", error => console.error("[dashboard-watchdog] Probe unavailable:", error.message));
   worker.unref();
   return worker;
+}
+
+// Runtime V2 sends a single JSON record over its private pipe. Next installs
+// signal handlers once its server is listening, including on Windows.
+function watchDashboardStop(worker, port) {
+  const input = process.stdin;
+  const activeResponses = new Map();
+  let stopping = false;
+  let record = "";
+  const detach = () => {
+    input.off("data", onData);
+    input.off("error", detach);
+    input.pause();
+  };
+  const onData = chunk => {
+    if (record.length + chunk.length > 1024) return detach();
+    record += chunk;
+    if (!record.includes("\n")) return;
+    detach();
+    let command;
+    try { command = JSON.parse(record); } catch { return; }
+    if (!command || command.type !== "stop" || command.force !== false || Object.keys(command).length !== 2) return;
+    // Once drain begins, failed health probes no longer indicate a stall.
+    stopping = true;
+    void worker.terminate().catch(() => {});
+    if (!process.emit("SIGTERM", "SIGTERM")) process.exit(0);
+    // Node's server.close() can wait indefinitely for a browser preconnect
+    // or partial request header. Only responses already in progress need time.
+    for (const [socket, count] of activeResponses) {
+      if (count === 0) socket.destroy();
+    }
+  };
+  input.setEncoding("utf8");
+  input.once("error", detach);
+  input.on("data", onData);
+  input.unref?.();
+  return server => {
+    if (server.address()?.port !== port) return;
+    server.on("connection", socket => {
+      if (stopping) { socket.destroy(); return; }
+      activeResponses.set(socket, 0);
+      socket.once("close", () => activeResponses.delete(socket));
+    });
+    server.prependListener("request", (request, response) => {
+      const socket = request.socket;
+      if (!activeResponses.has(socket)) return;
+      activeResponses.set(socket, activeResponses.get(socket) + 1);
+      response.once("close", () => {
+        if (!activeResponses.has(socket)) return;
+        const remaining = activeResponses.get(socket) - 1;
+        activeResponses.set(socket, remaining);
+        if (stopping && !remaining) socket.end();
+      });
+    });
+  };
 }
 
 // Every stall on record (2026-11-14..17) had no request in flight and a main
@@ -123,7 +180,7 @@ function runningStatement(shared) {
 // it is doing, so the server notes each request as it arrives in memory this
 // thread can read on its own. Arrival order gives context for concurrent work.
 const SLOTS = 24, SLOT_BYTES = 192;
-function traceRequests(shared) {
+function traceRequests(shared, observeListener) {
   const revisions = new Int32Array(shared, 0, SLOTS);
   const status = new Int32Array(shared, SLOTS * 4, SLOTS);
   const duration = new Int32Array(shared, SLOTS * 8, SLOTS);
@@ -132,6 +189,7 @@ function traceRequests(shared) {
   const encoder = new TextEncoder();
   const emit = http.Server.prototype.emit;
   const tracedEmit = function (event, request, response) {
+    if (event === "listening") observeListener?.(this);
     if (event === "request") {
       try {
         const pathname = String(request.url).slice(0, 180).split(/[?#]/, 1)[0];

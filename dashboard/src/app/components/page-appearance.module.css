@@ -16,7 +16,7 @@
   position: fixed;
   /* A parked tab can report a zero dock height. Keep the trigger clear of the
      resting terminal even before its next ResizeObserver measurement. */
-  inset: auto 0 calc(max(var(--bb-dock-height, 0px), var(--terminal-collapsed-height, 42px)) + 32px + env(safe-area-inset-bottom, 0px));
+  inset: auto 0 calc(max(var(--bb-dock-live-height, var(--bb-dock-height, 0px)), var(--terminal-collapsed-height, 42px)) + 32px + env(safe-area-inset-bottom, 0px));
 }
 .anchor[data-placement="terminal"] .customizeButton {
   top: auto;
@@ -225,8 +225,10 @@
 .spotifyButton strong { display: block; font-size: 12px; font-weight: 600; }
 .spotifyButton small { display: block; margin-top: 4px; color: var(--ink-muted); font-size: 11px; line-height: 1.5; }
 .spotifyPreview { position: relative; display: grid; flex: none; width: 68px; height: 60px; overflow: hidden; place-items: center; border-radius: 11px; }
-.spotifyPreview > svg { position: relative; width: 22px; height: 22px; color: #122019; }
-.spotifyPreview:has([data-theme="dark"]) > svg { color: #fbfcf9; }
+.spotifyPreview > svg { position: relative; width: 22px; height: 22px; color: var(--preview-glyph, #122019); }
+/* Set on the preview, read by its glyph: a :has() rule ending in a bare `svg`
+   made every element insertion restyle every <svg> on the page. */
+.spotifyPreview:has([data-theme="dark"]) { --preview-glyph: #fbfcf9; }
 .rainPreview {
   background:
     repeating-linear-gradient(104deg, transparent 0 12px, rgb(239 248 252 / 40%) 13px 14px, transparent 15px 25px),

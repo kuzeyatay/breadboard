@@ -66,7 +66,7 @@ export function stageGardenIndex(database: Database.Database, garden: string, fi
   };
 }
 
-export function* indexChunkBatches(chunks: IndexChunk[]) {
+export function* indexChunkBatches(chunks: Iterable<IndexChunk>) {
   let batch: IndexChunk[] = [];
   let characters = 0;
   for (const chunk of chunks) {

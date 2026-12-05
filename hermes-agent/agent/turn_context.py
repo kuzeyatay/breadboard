@@ -1147,6 +1147,7 @@ def build_turn_context(
     agent._turn_file_mutation_paths = set()
     agent._verification_stop_nudges = 0
     agent._pre_verify_nudges = 0
+    agent._pre_stop_blocks = 0
     agent._narrated_intent_nudges = 0
     agent._handback_nudges = 0
 

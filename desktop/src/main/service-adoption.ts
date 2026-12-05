@@ -1,4 +1,4 @@
-import { delay, runHealthProbe, type HealthCheckSpec } from "./health-checker";
+import { delay, pythonServiceReadiness, runHealthProbe, type HealthCheckSpec } from "./health-checker";
 import type { ResolvedPaths } from "./path-resolver";
 import type { PersistentDesktopConfig } from "./runtime-config";
 import { cliproxyApiKey, cliproxyHome } from "./cliproxy";
@@ -80,19 +80,9 @@ export function adoptionProbe(
         timeoutMs: 2_500,
       };
     case "cad":
-      return {
-        type: "http",
-        url: `${base}/health`,
-        headers: { Authorization: `Bearer ${persistent.cadServiceSecret}` },
-        timeoutMs: 2_500,
-      };
+      return pythonServiceReadiness(base, persistent.cadServiceSecret);
     case "colpali":
-      return {
-        type: "http",
-        url: `${base}/health`,
-        headers: { Authorization: `Bearer ${persistent.colpaliServiceSecret}` },
-        timeoutMs: 2_500,
-      };
+      return pythonServiceReadiness(base, persistent.colpaliServiceSecret);
     case "humanizer":
       return {
         type: "http",

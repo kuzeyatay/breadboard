@@ -33,7 +33,9 @@ public static class WorkspaceStorageNative {
  [StructLayout(LayoutKind.Sequential, Pack=4)] struct Info { public uint Attributes; public long Created,Accessed,Modified; public uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow; }
  static Exception Failure() { return new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
  static string Normalize(string p) { return Path.GetFullPath(p.Replace(@"\\?\", "")).TrimEnd('\\'); }
- static FileStream Open(string root,string path,bool remove,bool write,string identity) {
+ // 'shared' admits extra hard links for a read-only verification handle only:
+ // an archive object that is the same immutable bytes as an upload object.
+ static FileStream Open(string root,string path,bool remove,bool write,string identity,bool shared=false) {
   root=Normalize(root); path=Normalize(path);
   if(!path.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)) throw new IOException("Path escapes storage root");
   for(string p=path;p!=null;p=Path.GetDirectoryName(p)) {
@@ -46,7 +48,7 @@ public static class WorkspaceStorageNative {
    var name=new StringBuilder(32768); if(GetFinalPathNameByHandleW(h,name,32768,0)==0) throw Failure();
    if(!Normalize(name.ToString()).Equals(path,StringComparison.OrdinalIgnoreCase)) throw new IOException("Redirected file handle");
    Info info; if(!GetFileInformationByHandle(h,out info)) throw Failure();
-   if((info.Attributes & (0x400u|0x10u))!=0 || info.Links!=1) throw new IOException("Shared or redirected workspace file");
+   if((info.Attributes & (0x400u|0x10u))!=0 || (info.Links!=1 && !(shared && !remove && !write))) throw new IOException("Shared or redirected workspace file");
    string id=(((ulong)info.IndexHigh<<32)|info.IndexLow).ToString();
    if(identity!="" && id!=identity) throw new IOException("Workspace revision changed");
    StreamInfo stream; var search=FindFirstStreamW(path,0,out stream,0);
@@ -58,7 +60,7 @@ public static class WorkspaceStorageNative {
  }
  static string Hash(FileStream f) { f.Position=0; using(var h=SHA256.Create()) return BitConverter.ToString(h.ComputeHash(f)).Replace("-","").ToLowerInvariant(); }
  static long Allocated(string p) { uint hi; uint lo=GetCompressedFileSizeW(p,out hi); if(lo==uint.MaxValue && Marshal.GetLastWin32Error()!=0) throw Failure(); return (long)(((ulong)hi<<32)|lo); }
- public static long Apply(string root,string path,string obj,string sha,string identity,string action,bool newObject) {
+ public static long Apply(string root,string path,string obj,string sha,string identity,string action,bool newObject,bool sharedObject) {
   bool compress=action=="compress"||action=="wof";
   using(var source=Open(root,path,action=="deduplicate",compress,identity)) {
    long before=Allocated(path); if(action=="inspect")return before;
@@ -81,7 +83,7 @@ public static class WorkspaceStorageNative {
     source.Flush(true); if(Hash(source)!=original) throw new IOException("Compression verification failed");
     return Math.Max(0,before-Allocated(path));
    }
-   using(var saved=Open(root,obj,false,false,"")) {
+   using(var saved=Open(root,obj,false,false,"",sharedObject)) {
     if(source.Length!=saved.Length || Hash(saved)!=original) throw new IOException("Archive verification failed");
     if(newObject && Allocated(obj)>before+4096)throw new IOException("Archive would increase allocated storage");
     int dispose=1; if(!SetFileInformationByHandle(source.SafeFileHandle,4,ref dispose,4)) throw Failure();
@@ -92,14 +94,16 @@ public static class WorkspaceStorageNative {
 }
 '@
  $r = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:BREADBOARD_WORKSPACE_STORAGE_REQUEST)) | ConvertFrom-Json
- $released = [WorkspaceStorageNative]::Apply($r.root,$r.path,$r.object,$r.hash,$r.identity,$r.action,[bool]$r.newObject)
+ $released = [WorkspaceStorageNative]::Apply($r.root,$r.path,$r.object,$r.hash,$r.identity,$r.action,[bool]$r.newObject,[bool]$r.sharedObject)
  @{bytesReleased=$released} | ConvertTo-Json -Compress
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 `;
 
 export async function nativeWorkspaceFile(input: {
   root: string; path: string; object?: string; hash?: string; identity: string;
-  action: "deduplicate" | "compress" | "wof" | "inspect"; newObject?: boolean; signal?: AbortSignal;
+  action: "deduplicate" | "compress" | "wof" | "inspect"; newObject?: boolean;
+  /** The object is also a verified upload object (extra hard links, read-only use). */
+  sharedObject?: boolean; signal?: AbortSignal;
 }): Promise<number> {
   if (process.platform !== "win32") throw new Error("Workspace archival requires exclusive native file handles on this platform.");
   const { signal, ...request } = input;

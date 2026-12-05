@@ -478,7 +478,7 @@ test("Hermes is a hidden-loopback supervised runtime and its endpoint is not pub
   if (!hermes.healthCheck || hermes.healthCheck.type !== "http") {
     throw new Error("Hermes should use an HTTP readiness check");
   }
-  assert.equal(hermes.healthCheck.url, "http://127.0.0.1:4305/api/status");
+  assert.equal(hermes.healthCheck.url, "http://127.0.0.1:4305/api/status/ready");
   assert.equal(
     Object.prototype.hasOwnProperty.call(serviceUrls(config), "hermes"),
     false,

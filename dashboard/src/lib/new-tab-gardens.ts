@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { countClusterMarkdownAsync, gardenDirectory } from "./garden-directory.ts";
+import { isSpacesRootGarden } from "./spaces/root-garden.ts";
 import { cachedGardenNoteCountAsync, readCachedGardenNoteCount } from "./garden-note-count-cache.ts";
 
 export interface NewTabGarden {
@@ -20,7 +21,7 @@ export function readNewTabGardens(
     SELECT slug, name, last_viewed_at AS lastViewedAt, border_color AS borderColor
     FROM clusters WHERE user_id = ? ORDER BY created_at DESC
   `).all(userId) as Omit<NewTabGarden, "noteCount">[];
-  return rows.map(row => ({
+  return rows.filter(row => !isSpacesRootGarden(row)).map(row => ({
     ...row,
     borderColor: /^#[0-9a-fA-F]{6}$/.test(row.borderColor ?? "") ? row.borderColor : "#a9c1b1",
     noteCount: readCachedGardenNoteCount(contentPath, row.slug),

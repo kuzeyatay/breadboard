@@ -251,18 +251,20 @@ export function closeStagedImports({
 
 /**
  * Source modules that worker scripts load through computed paths, such as
- * path.join(layout.sourceRoot, "lib", "learn.ts"). Returned relative to the
+ * path.join(layout.sourceRoot, "lib", "learn.ts") or a gateway's
+ * moduleUrl(sourceRoot, "lib/whatsapp/status.ts"). Returned relative to the
  * source root ("lib/learn.ts"), for entryFiles under worker-src.
  */
 export function computedSourceEntries(scriptsDirectory) {
-  const JOIN = /path\.join\(\s*[\w.]*(?:sourceRoot|SourceRoot)[\w.]*\s*((?:,\s*["'][\w.-]+["']\s*)+)\)/gu;
+  const sourcePath = /\b(?:path\.join|moduleUrl|sourceUrl)\(\s*[\w.]*(?:sourceRoot|SourceRoot)[\w.]*\s*((?:,\s*["'][\w./-]+["']\s*)+)\)/gu;
   const entries = new Set();
   for (const name of fs.readdirSync(scriptsDirectory)) {
     if (!CODE.test(name)) continue;
     const text = fs.readFileSync(path.join(scriptsDirectory, name), "utf8");
-    for (const match of text.matchAll(JOIN)) {
-      const parts = [...match[1].matchAll(/["']([\w.-]+)["']/gu)].map((part) => part[1]);
-      if (parts.length && /\.tsx?$/u.test(parts.at(-1))) entries.add(parts.join("/"));
+    for (const match of text.matchAll(sourcePath)) {
+      const parts = [...match[1].matchAll(/["']([\w./-]+)["']/gu)].flatMap(part => part[1].split("/"));
+      if (parts.some(part => !part || part === "." || part === "..")) continue;
+      if (/\.tsx?$/u.test(parts.at(-1))) entries.add(parts.join("/"));
     }
   }
   return [...entries].sort();

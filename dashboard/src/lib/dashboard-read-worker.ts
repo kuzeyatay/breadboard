@@ -4,15 +4,18 @@ import { externalRuntimePath as path } from "./external-runtime-path.ts";
 import { externalRuntimeFork as fork } from "./external-runtime-process.ts";
 import { externalRuntimeFilesystem as fs } from "./external-runtime-filesystem.ts";
 
-// Packaged builds stage dashboard/src beside the standalone server as worker-src;
-// development runs the checkout's src. Keep both paths opaque to the tracer.
+// The lean desktop server runs from .next-desktop/standalone, but its
+// workers and their imports live in the supervisor-selected checkout.
 function workerEntryPath(entry: string): string {
+  const development = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR?.trim();
+  if (development) return path.join(development, entry);
   const root = Reflect.apply(process.cwd, process, []) as string;
   const staged = path.join(root, "worker-src", entry.replace(/^src[\/]/, ""));
   return fs.existsSync(staged) ? staged : path.join(root, entry);
 }
 
 type Reply<T> = { result: T } | { error: string; code?: string; status?: number };
+type BatchSource<T> = Iterator<unknown> | ((signal: AbortSignal) => Promise<Iterator<unknown> | { cached: T }>);
 
 /** One reusable, cancellable process per reader. A full queue or a blocked
  * native call cannot occupy the HTTP event loop or spawn unlimited workers. */
@@ -76,9 +79,14 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
       function abort() { fail(signal.reason); }
       function lost() { fail(unavailable(`${label} worker disconnected.`)); }
       function receive(reply: Reply<Result> | { nextBatch: true }) {
+        if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
+          return fail(unavailable(`${label} worker returned an invalid response.`));
+        }
         if ("nextBatch" in reply) {
+          if (reply.nextBatch !== true || !batches) {
+            return fail(unavailable(`${label} worker requested unexpected input.`));
+          }
           try {
-            if (!batches) throw new Error(`${label} requested unexpected input.`);
             // Only serialize another batch after the worker finishes the previous one.
             const batch = batches.next();
             signal.throwIfAborted();
@@ -86,9 +94,15 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
           } catch (error) { fail(error); }
           return;
         }
-        cleanup();
-        if ("error" in reply) reject(Object.assign(new Error(reply.error), { code: reply.code, status: reply.status }));
-        else resolve(reply.result);
+        if ("error" in reply && typeof reply.error === "string") {
+          cleanup();
+          reject(Object.assign(new Error(reply.error), { code: reply.code, status: reply.status }));
+        } else if ("result" in reply) {
+          cleanup();
+          resolve(reply.result);
+        } else {
+          fail(unavailable(`${label} worker returned an invalid response.`));
+        }
       }
       process.once("error", fail);
       process.once("exit", lost);
@@ -100,13 +114,17 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
     });
   }
 
-  return async (job: Job, requestSignal?: AbortSignal, batches?: Iterator<unknown>): Promise<Result> => {
+  return async (job: Job, requestSignal?: AbortSignal, source?: BatchSource<Result>): Promise<Result> => {
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = requestSignal ? AbortSignal.any([requestSignal, deadline]) : deadline;
     try {
       await acquire(signal);
       try {
         clearTimeout(idle);
+        // A queued index request must not load a Garden into memory while another one is being written.
+        const batches = typeof source === "function" ? await source(signal) : source;
+        signal.throwIfAborted();
+        if (batches && "cached" in batches) return batches.cached;
         if (child && !child.connected) retire(child);
         if (closing) await once(closing, "close", { signal });
         signal.throwIfAborted();

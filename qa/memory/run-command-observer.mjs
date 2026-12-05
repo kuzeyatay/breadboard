@@ -309,7 +309,8 @@ export class ExactProcessTracker {
         if (!key || discovered.has(key)) continue;
         const currentParent = byPid.get(processInfo.parentPid);
         const currentParentIdentity = processIdentity(currentParent);
-        if (currentParentIdentity && discovered.has(currentParentIdentity)) {
+        if (currentParentIdentity && discovered.has(currentParentIdentity) &&
+            BigInt(processInfo.creationTime) >= BigInt(currentParent.creationTime)) {
           discovered.add(key);
           changed = true;
           continue;
@@ -701,14 +702,22 @@ export class WindowsCommandObserverSampler {
         this.#stop("the Windows sampler returned an unexpected response.", { kill: true });
         return;
       }
+      let parsed;
       try {
-        const parsed = JSON.parse(line);
-        if (parsed?.error) throw new Error("the Windows sampler rejected the request.");
-        pending.resolve(parsed);
+        parsed = JSON.parse(line);
       } catch {
         pending.reject(new Error("the Windows sampler returned an invalid response."));
         this.#stop("the Windows sampler protocol failed.", { kill: true });
         return;
+      }
+      if (parsed?.error) {
+        // A valid error frame belongs to this request. Leave the channel in
+        // sync so independent reads or cleanup can still use the helper.
+        const code = ["sample_failed", "identity_failed", "termination_failed", "malformed_request"]
+          .includes(parsed.error) ? parsed.error : "unknown_error";
+        pending.reject(new Error(`the Windows sampler rejected the request (${code}).`));
+      } else {
+        pending.resolve(parsed);
       }
     }
   }
@@ -741,6 +750,10 @@ export class WindowsCommandObserverSampler {
 
   sample() {
     return this.#request("sample");
+  }
+
+  sampleWithListeners() {
+    return this.#request("sample-with-listeners");
   }
 
   async identityForPid(pid) {

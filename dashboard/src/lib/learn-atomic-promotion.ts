@@ -19,6 +19,7 @@ import { areGardenUserWritePaths, mergeCurrentGardenUserContent } from "./garden
 import { mergeConcurrentGardenChanges } from "./learn-concurrent-merge.ts";
 import { durableGardenFileDigests } from "./learn-build-workspace.ts";
 import { preserveLiveGardenPolicy } from "./learn-operator-policy.ts";
+import { withTransientFileOpenRetry } from "./resilient-fs.ts";
 
 export interface AtomicPromotionOptions {
   maxAttempts: number;
@@ -867,10 +868,12 @@ function writeGardenLearnLock(
       flag: "wx",
     });
     // Readers observe either the old complete JSON or the new complete JSON.
-    if (!ownsMutationGuard(gardenDir, mutationGuardToken)) {
-      throw new Error("Learn lock transition ownership was lost before commit");
-    }
-    fs.renameSync(temporary, abs);
+    withTransientFileOpenRetry(() => {
+      if (!ownsMutationGuard(gardenDir, mutationGuardToken)) {
+        throw new Error("Learn lock transition ownership was lost before commit");
+      }
+      fs.renameSync(temporary, abs);
+    }, { retryDelaysMs: [10, 25, 50] });
     // Upgrade a pre-hardening in-garden lock only after the stable sibling has
     // committed, so a crash can never leave ownership invisible.
     try {

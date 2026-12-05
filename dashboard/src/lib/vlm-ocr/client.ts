@@ -19,6 +19,9 @@ export interface VlmOcrPageResult {
 const REPETITION_FIRST_CHECK_CHARS = 4_000;
 const REPETITION_CHECK_STEP_CHARS = 1_000;
 const REPETITION_WINDOW_CHARS = 8_000;
+const MAX_MODEL_LIST_BYTES = 1024 * 1024;
+const MAX_PAGE_STREAM_BYTES = 64 * 1024 * 1024;
+const MAX_EVENT_CHARS = 1024 * 1024;
 
 let cachedModelId: { baseUrl: string; id: string } | null = null;
 
@@ -30,6 +33,7 @@ let cachedModelId: { baseUrl: string; id: string } | null = null;
  */
 function readWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
+    void operation.catch(() => {});
     return Promise.reject(
       signal.reason instanceof Error
         ? signal.reason
@@ -61,30 +65,69 @@ function readWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T
   });
 }
 
-/** Resolve the model id to send, falling back to whatever the server serves. */
-export async function resolveVlmOcrModelId(
-  config: VlmOcrConfig,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (config.model) return config.model;
-  if (cachedModelId?.baseUrl === config.baseUrl) return cachedModelId.id;
+async function readOcrText(response: Response, signal: AbortSignal, maxBytes: number, prefixOnly = false): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let remaining = maxBytes;
+  try {
+    while (true) {
+      const { done, value } = await readWithAbort(reader.read(), signal);
+      if (done) break;
+      if (value.byteLength > remaining && !prefixOnly) {
+        throw new VlmOcrRequestError("The OCR model listing is too large.");
+      }
+      const chunk = value.subarray(0, remaining);
+      chunks.push(decoder.decode(chunk, { stream: true }));
+      remaining -= chunk.byteLength;
+      if (prefixOnly && remaining === 0) break;
+    }
+    return chunks.join("") + decoder.decode();
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 
+export async function listVlmOcrModels(
+  config: VlmOcrConfig,
+  signal: AbortSignal,
+): Promise<string[]> {
   const response = await fetch(`${config.baseUrl}/models`, {
     method: "GET",
     headers: { Authorization: `Bearer ${config.apiKey}` },
     signal,
   });
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     throw new VlmOcrRequestError(
       `The OCR model server rejected the model listing (HTTP ${response.status}).`,
       response.status,
     );
   }
-  const payload = (await response.json()) as { data?: Array<{ id?: unknown }> };
-  const id = payload?.data?.find((entry) => typeof entry?.id === "string")?.id;
-  if (typeof id !== "string" || !id) {
+  const payload = JSON.parse(await readOcrText(response, signal, MAX_MODEL_LIST_BYTES));
+  const models: string[] = [];
+  if (Array.isArray(payload?.data)) {
+    for (const entry of payload.data) {
+      if (typeof entry?.id === "string" && entry.id.trim()) models.push(entry.id);
+    }
+  }
+  if (!models.length) {
     throw new VlmOcrRequestError("The OCR model server reported no models.");
   }
+  return models;
+}
+
+/** Resolve the model id to send, falling back to whatever the server serves. */
+export async function resolveVlmOcrModelId(
+  config: VlmOcrConfig,
+  signal: AbortSignal = AbortSignal.timeout(config.requestTimeoutMs),
+): Promise<string> {
+  signal.throwIfAborted();
+  if (config.model) return config.model;
+  if (cachedModelId?.baseUrl === config.baseUrl) return cachedModelId.id;
+  const [id] = await listVlmOcrModels(config, signal);
   cachedModelId = { baseUrl: config.baseUrl, id };
   return id;
 }
@@ -122,8 +165,7 @@ export async function runVlmOcrPage({
   prompt: string;
   signal?: AbortSignal;
 }): Promise<VlmOcrPageResult> {
-  const model = await resolveVlmOcrModelId(config, signal);
-
+  signal?.throwIfAborted();
   const controller = new AbortController();
   const abortOuter = () => controller.abort();
   signal?.addEventListener("abort", abortOuter, { once: true });
@@ -131,6 +173,8 @@ export async function runVlmOcrPage({
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   try {
+    const model = await resolveVlmOcrModelId(config, controller.signal);
+    controller.signal.throwIfAborted();
     const response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -165,9 +209,9 @@ export async function runVlmOcrPage({
     if (!response.ok || !response.body) {
       let detail = "";
       try {
-        detail = (await response.text()).slice(0, 400);
+        detail = (await readOcrText(response, controller.signal, 1_600, true)).slice(0, 400);
       } catch {
-        // Body already consumed or unavailable.
+        controller.signal.throwIfAborted();
       }
       throw new VlmOcrRequestError(
         `The OCR model server returned HTTP ${response.status}${detail ? `: ${detail}` : ""}.`,
@@ -179,44 +223,57 @@ export async function runVlmOcrPage({
     const decoder = new TextDecoder();
     const parts: string[] = [];
     let buffer = "";
+    let receivedBytes = 0;
+    let repetitionTail = "";
     let accumulated = 0;
     let nextCheckAt = REPETITION_FIRST_CHECK_CHARS;
     let earlyStopped = false;
 
     while (true) {
       const { done, value } = await readWithAbort(reader.read(), controller.signal);
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
+      receivedBytes += value?.byteLength ?? 0;
+      if (receivedBytes > MAX_PAGE_STREAM_BYTES) {
+        throw new VlmOcrRequestError("The OCR response is too large for one page.");
+      }
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
+      buffer = done ? "" : lines.pop() ?? "";
+      let completed = false;
       for (const line of lines) {
+        if (line.length > MAX_EVENT_CHARS) throw new VlmOcrRequestError("The OCR response contains an oversized event.");
         const trimmed = line.trim();
         if (!trimmed.startsWith("data:")) continue;
-        const piece = streamDeltaText(trimmed.slice(5).trim());
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") {
+          completed = true;
+          break;
+        }
+        const piece = streamDeltaText(payload);
         if (!piece) continue;
         parts.push(piece);
+        repetitionTail += piece;
         accumulated += piece.length;
+      }
+      if (!completed && buffer.length > MAX_EVENT_CHARS) {
+        throw new VlmOcrRequestError("The OCR response contains an oversized event.");
       }
 
       if (accumulated >= nextCheckAt) {
         nextCheckAt = accumulated + REPETITION_CHECK_STEP_CHARS;
-        const tail = parts.join("").slice(-REPETITION_WINDOW_CHARS);
-        if (hasTailRepetition(tail)) {
+        repetitionTail = repetitionTail.slice(-REPETITION_WINDOW_CHARS);
+        if (hasTailRepetition(repetitionTail)) {
           earlyStopped = true;
-          await reader.cancel().catch(() => {});
           break;
         }
       }
+      if (completed || done) break;
     }
 
     return { text: parts.join(""), earlyStopped };
   } catch (error) {
-    if (reader) void reader.cancel().catch(() => {});
+    signal?.throwIfAborted();
     if (error instanceof VlmOcrRequestError) throw error;
     if (error instanceof Error && error.name === "AbortError") {
-      if (signal?.aborted) throw error;
       throw new VlmOcrRequestError(
         `The OCR model did not answer within ${Math.round(config.requestTimeoutMs / 1000)}s.`,
       );
@@ -225,6 +282,10 @@ export async function runVlmOcrPage({
       error instanceof Error ? error.message : "The OCR request failed.",
     );
   } finally {
+    if (reader) {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
     clearTimeout(timer);
     signal?.removeEventListener("abort", abortOuter);
   }

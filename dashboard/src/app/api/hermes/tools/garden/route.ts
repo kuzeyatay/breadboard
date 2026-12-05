@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     if (!tool) throw new ApiError(400, "missing_tool", "A tool name is required.");
     const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
 
-    const result = await executeGardenTool({ rawToken: token, tool, args });
+    const result = await executeGardenTool({ rawToken: token, tool, args, signal: request.signal });
     // Return 200 even for tool-level failures so the model receives a structured
     // error it can react to, but 401 for token failures so callers don't retry.
     if (!result.ok && /token/i.test(result.error ?? "")) {

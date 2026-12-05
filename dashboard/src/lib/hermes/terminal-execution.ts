@@ -139,6 +139,8 @@ interface RunningCommand {
   id: string;
   command: string;
   runtimeSessionId: number;
+  /** Which agent in the session owns this command's slot (root or a delegated child). */
+  slotKey: string;
   authority: RuntimeJobAuthority;
   control: TerminalRuntimeControl;
   startedAt: number;
@@ -150,8 +152,17 @@ interface RunningCommand {
 
 /** Commands still collectable by id, whether running or recently finished. */
 const commandsById = new Map<string, RunningCommand>();
-/** The one Runtime-owned command each runtime session currently owns. */
-const activeCommands = new Map<number, RunningCommand>();
+/**
+ * The one Runtime-owned command each agent in a runtime session currently owns.
+ * Delegated subagents share the root's runtime session; keying by agent stops a
+ * child's command from cancelling the parent's (or a sibling's) running one.
+ */
+const activeCommands = new Map<string, RunningCommand>();
+
+function commandSlotKey(runtimeSessionId: number, agentKey?: string | null): string {
+  const agent = typeof agentKey === "string" ? agentKey.trim().slice(0, 200) : "";
+  return agent ? `${runtimeSessionId}:${agent}` : String(runtimeSessionId);
+}
 
 /**
  * Resolve PowerShell by absolute path instead of trusting PATH lookup.
@@ -200,8 +211,8 @@ function forget(record: RunningCommand): void {
   if (record.collectTimer) clearTimeout(record.collectTimer);
   record.collectTimer = null;
   commandsById.delete(record.id);
-  if (activeCommands.get(record.runtimeSessionId) === record) {
-    activeCommands.delete(record.runtimeSessionId);
+  if (activeCommands.get(record.slotKey) === record) {
+    activeCommands.delete(record.slotKey);
   }
 }
 
@@ -247,14 +258,19 @@ function isTerminalJob(
 export async function cancelAuthorizedTerminalCommand(
   runtimeSessionId: number,
 ): Promise<boolean> {
-  const record = activeCommands.get(runtimeSessionId);
-  if (!record || TERMINAL_JOB_STATES.has(record.latest.state)) return false;
-  const job = await record.control.cancel(record.authority, record.id);
-  if (!isTerminalJob(job, record.authority) || job.jobId !== record.id) {
-    throw new Error("Runtime returned a Terminal job outside its authority.");
+  // Stopping the session stops every agent's command in it, root and subagents.
+  const records = [...activeCommands.values()].filter((record) =>
+    record.runtimeSessionId === runtimeSessionId &&
+    !TERMINAL_JOB_STATES.has(record.latest.state)
+  );
+  for (const record of records) {
+    const job = await record.control.cancel(record.authority, record.id);
+    if (!isTerminalJob(job, record.authority) || job.jobId !== record.id) {
+      throw new Error("Runtime returned a Terminal job outside its authority.");
+    }
+    record.latest = job;
   }
-  record.latest = job;
-  return true;
+  return records.length > 0;
 }
 
 export interface TerminalAuthorization {
@@ -776,6 +792,8 @@ export interface TerminalCommandRuntimeOptions
   extends TerminalAuthorizationOptions {
   beginEdits?: () => (() => void) | undefined;
   runtimeSessionId: number;
+  /** Delegated subagent id; each agent gets its own one-running-command slot. */
+  agentKey?: string | null;
   runtimeAuthority: RuntimeJobAuthority;
   headless?: boolean;
   signal?: AbortSignal;
@@ -798,7 +816,8 @@ export async function runAuthorizedTerminalCommand(
   if (!authorization.allowed) throw new Error(authorization.reason);
   const maxRuntimeMs = resolveMaxRuntimeMs(options.maxRuntimeMs);
   const control = options.runtimeControl ?? DEFAULT_RUNTIME_CONTROL;
-  const previous = activeCommands.get(options.runtimeSessionId);
+  const slotKey = commandSlotKey(options.runtimeSessionId, options.agentKey);
+  const previous = activeCommands.get(slotKey);
   if (previous && !TERMINAL_JOB_STATES.has(previous.latest.state)) {
     const cancelled = await previous.control.cancel(previous.authority, previous.id);
     if (isTerminalJob(cancelled, previous.authority) && cancelled.jobId === previous.id) previous.latest = cancelled;
@@ -823,6 +842,7 @@ export async function runAuthorizedTerminalCommand(
     id: initial.jobId,
     command,
     runtimeSessionId: options.runtimeSessionId,
+    slotKey,
     authority: options.runtimeAuthority,
     control,
     startedAt: Date.now(),
@@ -832,7 +852,7 @@ export async function runAuthorizedTerminalCommand(
     collectTimer: null,
   };
   commandsById.set(record.id, record);
-  activeCommands.set(record.runtimeSessionId, record);
+  activeCommands.set(record.slotKey, record);
   await awaitSlice(record, options);
   return collect(record);
 }

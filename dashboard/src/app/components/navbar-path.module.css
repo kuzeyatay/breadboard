@@ -1,0 +1,91 @@
+.bar {
+  position: relative;
+  z-index: 11;
+  display: flex;
+  flex: 1 1 15rem;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  -webkit-app-region: no-drag;
+}
+.controls { display: flex; flex: none; align-items: center; gap: 2px; }
+.withActions { flex-wrap: wrap; }
+.trailingActions { display: flex; flex: none; align-items: center; gap: 7px; margin-inline-start: auto; }
+.withActions > :global(.browser-address-form) { flex: 1 1 16rem; max-width: none; }
+.controls > :is(a, button) {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.controls svg { width: 16px; height: 16px; stroke-width: 1.65; }
+.controls button:disabled { opacity: .35; cursor: default; }
+.controls :is(a, button:enabled):hover, .trail a:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-heading);
+}
+.controls :focus-visible, .trail :is(a, button):focus-visible { outline: 2px solid var(--botanical); outline-offset: -2px; }
+.input { position: absolute; inset: 0; width: 100%; height: 100%; padding-inline: inherit; border-radius: inherit; }
+.trail {
+  position: absolute; z-index: 1; inset: 2px auto 2px 8px; max-width: calc(100% - 28px);
+  display: flex; align-items: center; overflow-x: auto; scrollbar-width: none;
+  pointer-events: none;
+}
+.part { display: inline-flex; flex: none; align-items: center; }
+.menuTrigger {
+  display: inline-flex; flex: none; align-items: center; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--ink-muted);
+  cursor: pointer; pointer-events: auto;
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 6px; padding-inline: 3px 1px;
+  color: var(--ink-heading); font: 600 14px/1.2 var(--font-source-sans), sans-serif;
+}
+.arrowBox { display: grid; place-items: center; width: 23px; height: 26px; border-radius: 4px; }
+.menuTrigger:is(:hover, [data-state="open"]) .arrowBox {
+  color: var(--ink-heading); background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.chevron { width: 16px; height: 16px; stroke-width: 1.75; transition: transform 120ms ease-out; }
+.menuTrigger[data-state="open"] .chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
+.menu {
+  z-index: 10000; min-width: 10rem; max-width: min(24rem, calc(100vw - 16px));
+  max-height: min(24rem, var(--radix-dropdown-menu-content-available-height)); overflow-y: auto;
+  padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px;
+  color: var(--ink-heading); background: var(--paper-raised);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 20%); -webkit-app-region: no-drag;
+  font: 400 14px/1.3 var(--font-source-sans), sans-serif;
+}
+.menuItem, .menuStatus {
+  display: block; padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.menuItem { border-radius: 4px; color: inherit; text-decoration: none; cursor: pointer; }
+.menuItem[data-highlighted] { background: color-mix(in srgb, var(--ink) 10%, transparent); outline: none; }
+.menuItem[aria-current] { font-weight: 600; }
+.menuStatus { color: var(--ink-muted); }
+.part h1 { margin: 0; font: inherit; }
+.trail a {
+  display: block; max-width: 18rem; padding: 4px 6px; border-radius: 4px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none;
+  color: var(--ink-muted); font: 400 14px/1.2 var(--font-source-sans), sans-serif; pointer-events: auto;
+}
+.trail a[aria-current] { color: var(--ink-heading); font-weight: 600; }
+.error {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 1;
+  padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: var(--paper-raised); color: var(--ink); font-size: 12px;
+}
+:global(.breadboard-flower-navbar):has(> .bar) { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; }
+@media (max-width: 720px) {
+  .bar { order: 1; flex-basis: 100%; }
+}
+@media (max-width: 600px) {
+  .withActions > :global(.browser-address-form) { order: 1; flex-basis: 100%; }
+}

@@ -1390,7 +1390,7 @@ fn probe_loopback_http_readiness(
         .map(|value| format!("Authorization: {value}\r\n"))
         .unwrap_or_default();
     let request = format!(
-        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nAccept: text/plain, application/json\r\n{}\r\n",
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nAccept: text/plain, application/json\r\nX-Breadboard-Readiness: 1\r\n{}\r\n",
         readiness.path, port, authorization
     );
     write_http_request_until(&mut stream, request.as_bytes(), request_deadline)?;
@@ -1650,6 +1650,33 @@ mod tests {
             stream.flush().unwrap();
         });
         (port, server)
+    }
+
+    #[test]
+    fn authenticated_readiness_requests_the_lightweight_service_response() {
+        use std::io::{BufRead, BufReader};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let headers = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            assert!(headers.iter().any(|line| line == "Authorization: Bearer private-test"));
+            assert!(headers.iter().any(|line| line == "X-Breadboard-Readiness: 1"));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nready").unwrap();
+        });
+        let result = probe_loopback_http_readiness(
+            port,
+            &readiness(Some("ready")),
+            Some("Bearer private-test"),
+            Instant::now() + Duration::from_secs(2),
+        );
+        server.join().unwrap();
+        assert_eq!(result, Ok(()));
     }
 
     #[test]

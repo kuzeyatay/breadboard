@@ -17,11 +17,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { finished } from "node:stream/promises";
+import { createHash } from "node:crypto";
+import PDFDocument from "pdfkit";
 
 import { splitTextByPage, retrieveDocumentAttachments } from "../src/lib/colpali/retrieval.ts";
 import { indexIsUsable, readIndexStatus, writeIndexStatus } from "../src/lib/colpali/index-status.ts";
 import { colpaliMode, colpaliTopK } from "../src/lib/colpali/config.ts";
-import { colpaliHealth, colpaliSearch } from "../src/lib/colpali/service.ts";
+import { colpaliHealth, colpaliIndex, colpaliSearch } from "../src/lib/colpali/service.ts";
+import { indexDocument, pageCacheDirectory } from "../src/lib/colpali/indexer.ts";
+import { documentBlobPath } from "../src/lib/conversations/document-blob-store.ts";
 
 const MODEL = "vidore/colSmol-500M";
 
@@ -173,6 +178,127 @@ test("turning ColPali off short-circuits the client entirely", async () => {
   assert.equal(health.status, "unreachable");
   assert.equal(colpaliMode({ COLPALI_MODE: "disabled" }), "disabled");
   assert.equal(colpaliMode({}), "auto");
+});
+
+test("cached pages are uploaded on demand with the exact JSON content length", async (t) => {
+  const documentId = "doc_" + "1".repeat(32);
+  const read = [];
+  const pages = [1, 2, 3].map(pageNumber => ({
+    pageNumber,
+    sizeBytes: pageNumber,
+    async readBase64() {
+      read.push(pageNumber);
+      return Buffer.alloc(pageNumber, pageNumber).toString("base64");
+    },
+  }));
+  let wire;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    assert.deepEqual(read, []);
+    assert.ok(init.body instanceof ReadableStream);
+    const body = await new Response(init.body).text();
+    wire = { body, length: Number(new Headers(init.headers).get("content-length")) };
+    return Response.json({ pages: 3, dimensions: 8, modelId: MODEL, truncated: false });
+  });
+  assert.equal((await colpaliIndex(documentId, pages, offlineEnv())).ok, true);
+  assert.equal(wire.length, Buffer.byteLength(wire.body));
+  assert.deepEqual(JSON.parse(wire.body), { documentId, pages: pages.map(({ pageNumber }) => ({
+    pageNumber, imageBase64: Buffer.alloc(pageNumber, pageNumber).toString("base64"),
+  })) });
+  assert.deepEqual(read, [1, 2, 3]);
+});
+
+test("a PDF is cached in page order and retried without rewriting its rendered pages", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "colpali-pdf-cache-"));
+  const previous = process.env.BREADBOARD_CHAT_DOCUMENT_DIR;
+  process.env.BREADBOARD_CHAT_DOCUMENT_DIR = directory;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BREADBOARD_CHAT_DOCUMENT_DIR;
+    else process.env.BREADBOARD_CHAT_DOCUMENT_DIR = previous;
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const blobId = "doc_" + "2".repeat(32);
+  const input = { userId: 1, blobId, format: "pdf", env: offlineEnv() };
+  const blobPath = documentBlobPath(input);
+  const pdf = new PDFDocument({ autoFirstPage: false, size: [240, 180] });
+  const output = fs.createWriteStream(blobPath);
+  pdf.pipe(output);
+  for (let i = 1; i <= 5; i++) pdf.addPage().rect(i * 5, 10, 80, 60).fill("blue");
+  pdf.end();
+  await finished(output);
+
+  const attempts = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = await new Response(init.body).text();
+    assert.equal(Buffer.byteLength(body), Number(new Headers(init.headers).get("content-length")));
+    const payload = JSON.parse(body);
+    attempts.push(payload);
+    return attempts.length === 1 ? Response.json({ error: "busy" }, { status: 503 }) :
+      Response.json({ pages: payload.pages.length, modelId: MODEL, dimensions: 8, truncated: false });
+  });
+  await indexDocument({ ...input, blobPath });
+  assert.equal(readIndexStatus(blobPath)?.detail, "busy");
+  assert.deepEqual(attempts[0].pages.map(p => p.pageNumber), [1, 2, 3, 4, 5]);
+  assert.ok(attempts[0].pages.every(p => Buffer.from(p.imageBase64, "base64").subarray(1, 4).toString() === "PNG"));
+  const manifest = path.join(pageCacheDirectory(blobPath), "manifest.json");
+  fs.utimesSync(manifest, 1000000000, 1000000000);
+  const stamp = fs.statSync(manifest).mtimeMs;
+  await indexDocument({ ...input, blobPath });
+  assert.equal(readIndexStatus(blobPath)?.state, "ready");
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.equal(fs.statSync(manifest).mtimeMs, stamp);
+});
+
+test("deleting an attachment during indexing or while queued leaves it unindexed", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "colpali-delete-"));
+  const previous = process.env.BREADBOARD_CHAT_DOCUMENT_DIR;
+  process.env.BREADBOARD_CHAT_DOCUMENT_DIR = root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BREADBOARD_CHAT_DOCUMENT_DIR;
+    else process.env.BREADBOARD_CHAT_DOCUMENT_DIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const inputs = ["3", "4"].map(digit => {
+    const input = { userId: 1, blobId: "doc_" + digit.repeat(32), format: "pdf", env: offlineEnv() };
+    const blobPath = documentBlobPath(input);
+    fs.writeFileSync(blobPath, "cached fixture");
+    const cache = pageCacheDirectory(blobPath);
+    fs.mkdirSync(cache);
+    const bytes = Buffer.from([1]);
+    fs.writeFileSync(path.join(cache, "page-1.png"), bytes);
+    fs.writeFileSync(path.join(cache, "manifest.json"), JSON.stringify({
+      protocolVersion: 1, pages: [{ pageNumber: 1, sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }],
+    }));
+    return { ...input, blobPath };
+  });
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([init.method, new URL(url).pathname]);
+    if (init.method === "DELETE") return Response.json({ deleted: true });
+    await new Response(init.body).arrayBuffer();
+    started.resolve();
+    await resume.promise;
+    return Response.json({ pages: 1, dimensions: 8, modelId: MODEL, truncated: false });
+  });
+  const first = indexDocument(inputs[0]);
+  await started.promise;
+  const duplicate = indexDocument(inputs[0]);
+  const queued = indexDocument(inputs[1]);
+  let queuedStatus;
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    queuedStatus = readIndexStatus(inputs[1].blobPath);
+    for (const { blobPath } of inputs) {
+      fs.unlinkSync(blobPath);
+      fs.rmSync(pageCacheDirectory(blobPath), { recursive: true, force: true });
+      fs.rmSync(blobPath.replace(/\.pdf$/u, ".colpali.json"), { force: true });
+    }
+  } finally { resume.resolve(); }
+  await Promise.all([first, duplicate, queued]);
+  assert.equal(queuedStatus, null);
+  assert.deepEqual(calls, [["POST", "/index"], ["DELETE", "/index/" + inputs[0].blobId]]);
+  assert.ok(inputs.every(({ blobPath }) => readIndexStatus(blobPath) === null));
 });
 
 // ── Configuration ────────────────────────────────────────────────────

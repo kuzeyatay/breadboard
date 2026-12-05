@@ -7,6 +7,8 @@ import {
   packagedServiceEvidenceHeldServiceIds,
   packagedServiceEvidenceStatuses,
   PACKAGED_SERVICE_EVIDENCE_DEFINITIONS,
+  PACKAGED_PROTECTED_READINESS_IDS,
+  probePackagedServiceEvidenceReadiness,
   releasePackagedServiceEvidenceLease,
 } from "@/lib/runtime-v2/packaged-service-evidence.ts";
 import {
@@ -71,14 +73,14 @@ async function boundedBody(request: Request): Promise<unknown> {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 }
 
-function action(value: unknown): { action: "acquire" | "release"; serviceId: string } {
+function action(value: unknown): { action: "acquire" | "release" | "probe"; serviceId: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("The packaged service evidence request is invalid.");
   }
   const record = value as Record<string, unknown>;
   if (
     Object.keys(record).sort().join(",") !== "action,serviceId" ||
-    (record.action !== "acquire" && record.action !== "release") ||
+    (record.action !== "acquire" && record.action !== "release" && record.action !== "probe") ||
     typeof record.serviceId !== "string"
   ) {
     throw new TypeError("The packaged service evidence request is invalid.");
@@ -97,6 +99,7 @@ export async function GET(request: Request) {
         packaged: true,
         definitions: PACKAGED_SERVICE_EVIDENCE_DEFINITIONS,
         endpoints: packagedServiceEvidenceEndpoints(),
+        protectedReadinessServiceIds: PACKAGED_PROTECTED_READINESS_IDS,
         heldServiceIds: packagedServiceEvidenceHeldServiceIds(),
         services: await packagedServiceEvidenceStatuses(),
       },
@@ -130,6 +133,15 @@ export async function POST(request: Request) {
     );
   }
   try {
+    if (input.action === "probe") {
+      if (!PACKAGED_PROTECTED_READINESS_IDS.includes(definition.id)) {
+        return NextResponse.json({ ok: false, code: "UNSUPPORTED_PROBE" }, { status: 400, headers: headers() });
+      }
+      const result = await probePackagedServiceEvidenceReadiness(definition.id, request.signal);
+      return NextResponse.json(
+        { ok: true, action: input.action, serviceId: definition.id, ...result }, { headers: headers() },
+      );
+    }
     const result = input.action === "acquire"
       ? await acquirePackagedServiceEvidenceLease(definition.id, request.signal)
       : await releasePackagedServiceEvidenceLease(definition.id);

@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -20,6 +21,8 @@ import {
   resolveSeed,
 } from "../src/lib/comfyui/workflow.ts";
 import { resolveComfyUiConfig } from "../src/lib/comfyui/config.ts";
+import { beginSetup, readSetupStatus, recordSetupSubmissionFailure } from "../src/lib/comfyui/server.ts";
+import { markManagedPayloadReady } from "../scripts/runtime-v2-bulk-paths.mjs";
 
 const source = (relativePath) =>
   fs.readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8");
@@ -197,6 +200,63 @@ test("managed configuration is sealed by Runtime V2 while explicit external mode
       COMFYUI_RUNTIME_DIR: path.resolve(".runtime/comfyui"),
     }),
   );
+});
+
+test("ComfyUI retry keeps progress on the data drive and adopts verified tools in a running dashboard", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-comfyui-retry-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = path.join(root, "data");
+  const bulk = path.join(root, "bulk");
+  const source = path.join(root, "comfyui");
+  for (const dir of [data, bulk, source]) fs.mkdirSync(dir);
+  fs.mkdirSync(path.join(source, "comfy/ldm/models"), { recursive: true });
+  for (const name of ["main.py", "requirements.txt", "folder_paths.py", "server.py", "comfy/ldm/models/autoencoder.py"]) fs.writeFileSync(path.join(source, name), "");
+  const toolchain = "runtime-v2/toolchains/comfyui";
+  const environment = "runtime-v2/services/comfyui/.venv";
+  const serviceRoot = path.dirname(path.join(data, environment));
+  const env = {
+    BREADBOARD_REPO_ROOT: root, BREADBOARD_DATA_DIR: data, BREADBOARD_BULK_DATA_DIR: bulk,
+    BREADBOARD_SUPERVISOR_CONTROL_URL: "http://127.0.0.1:43001", BREADBOARD_SUPERVISOR_CONTROL_TOKEN: "x".repeat(32),
+    BREADBOARD_RUNTIME_V2_ACTIVE: "true", COMFYUI_MANAGED: "true",
+    COMFYUI_ROOT: path.join(data, toolchain), COMFYUI_ENV_DIR: path.join(data, environment),
+    COMFYUI_RUNTIME_DIR: serviceRoot, COMFYUI_PORT: "43002", COMFYUI_URL: "http://127.0.0.1:43002",
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const original = process.env[name];
+    t.after(() => { if (original === undefined) delete process.env[name]; else process.env[name] = original; });
+    process.env[name] = value;
+  }
+  assert.equal(resolveComfyUiConfig().cloneRoot, env.COMFYUI_ROOT);
+  const bulkClone = path.join(bulk, toolchain);
+  const bulkVenv = path.join(bulk, environment);
+  const python = path.join(bulkVenv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  fs.mkdirSync(bulkClone, { recursive: true });
+  fs.writeFileSync(path.join(bulkClone, "main.py"), "");
+  fs.mkdirSync(path.dirname(python), { recursive: true });
+  fs.writeFileSync(python, "");
+  for (const relative of [toolchain, environment]) markManagedPayloadReady(data, relative, env);
+  const config = resolveComfyUiConfig();
+  const queued = beginSetup({ ...config, cloneRoot: bulkClone, envDir: bulkVenv });
+  assert.equal(queued.started, true);
+  assert.equal(JSON.parse(fs.readFileSync(config.statusFile)).phase, "queued");
+  assert.equal(fs.existsSync(path.join(path.dirname(bulkVenv), "startup-status.json")), false);
+  assert.equal(config.cloneRoot, bulkClone);
+  assert.equal(config.envDir, bulkVenv);
+
+  recordSetupSubmissionFailure(config, queued.submissionId, new Error("Runtime unavailable"));
+  assert.equal(readSetupStatus(config).phase, "error");
+  assert.match(readSetupStatus(config).message, /Runtime unavailable/);
+  const retry = beginSetup(config);
+  assert.equal(retry.started, true);
+  recordSetupSubmissionFailure(config, queued.submissionId, new Error("late rejection"));
+  assert.equal(readSetupStatus(config).phase, "queued");
+  const workerProgress = JSON.stringify({ phase: "dependencies", message: "Installing", updatedAt: new Date().toISOString() });
+  fs.writeFileSync(config.statusFile, workerProgress);
+  recordSetupSubmissionFailure(config, retry.submissionId, new Error("response lost"));
+  assert.equal(fs.readFileSync(config.statusFile, "utf8"), workerProgress);
+  assert.equal(readSetupStatus(config).phase, "dependencies");
+  fs.appendFileSync(config.statusFile, " ".repeat(512 * 1024));
+  assert.equal(readSetupStatus(config), null);
 });
 
 test("Advanced is a fourth image mode in the post studio, not a separate window", () => {

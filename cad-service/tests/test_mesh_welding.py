@@ -1,15 +1,31 @@
 """Topology regression: nearby fillet edges must not become one mesh edge."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
-
-import cadquery as cq
-from breadboard_cad.cadquery_engine import CadQueryModel
 
 TETRA_FACES = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
 TETRA_POINTS = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
 
 
 def measure(points, triangles):
+    child = subprocess.run(
+        [sys.executable, "-s", "-B", str(Path(__file__).resolve()), "--measure"],
+        input=json.dumps([points, triangles]), text=True, capture_output=True, timeout=60,
+        check=True,
+    )
+    return SimpleNamespace(**json.loads(child.stdout))
+
+
+def measure_in_worker(points, triangles):
+    # Keep OpenCascade in a one-shot child, as in the production CAD worker.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import cadquery as cq
+    from breadboard_cad.cadquery_engine import CadQueryModel
+
     shape = SimpleNamespace(tessellate=lambda *_: ([cq.Vector(*p) for p in points], triangles))
     model = SimpleNamespace(_named=[("mesh_fixture", shape)])
     return CadQueryModel.tessellate(model, 0.05, 0.1)
@@ -55,4 +71,8 @@ class MeshWeldingTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--measure"]:
+        result = measure_in_worker(*json.load(sys.stdin))
+        print(result.model_dump_json(by_alias=False), flush=True)
+        os._exit(0)
     unittest.main()

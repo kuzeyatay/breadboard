@@ -34,6 +34,7 @@ export function genericVisualCaption(caption: string): boolean {
 }
 
 function isTrackingPixel(imagePath: string): boolean {
+  if (!imagePath.toLowerCase().includes("pixel.wp.com")) return false;
   try {
     const url = new URL(imagePath);
     return url.hostname === "pixel.wp.com" && url.pathname === "/g.gif";
@@ -72,10 +73,29 @@ export function sourceImageReferences(content: string, sourceImages: readonly st
     }
   }
   sections.push(current);
+  const byPage = new Map<number, Section[]>();
+  for (const section of sections) {
+    if (section.pageNumber === undefined) continue;
+    const group = byPage.get(section.pageNumber);
+    if (group) group.push(section);
+    else byPage.set(section.pageNumber, [section]);
+  }
+  const contexts = new Map<number, string>();
+  const pageContext = (page: number) => {
+    let text = contexts.get(page);
+    if (text === undefined) {
+      text = compactVisualText((byPage.get(page) ?? []).map(section => `${section.heading}\n${section.text}`).join("\n"));
+      contexts.set(page, text);
+    }
+    return text;
+  };
   const images: SourceImageReference[] = [];
+  // The AST visits images in source order, including multiple images in one HTML block.
+  let sectionIndex = 0;
   const add = (imagePath: string, caption: string, offset: number, extra = "") => {
     if (isTrackingPixel(imagePath)) return;
-    const section = sections.find(item => offset >= item.start && offset < item.end) ?? sections.at(-1)!;
+    while (sectionIndex + 1 < sections.length && offset >= sections[sectionIndex].end) sectionIndex++;
+    const section = sections[sectionIndex];
     // A short section is useful in full; long OCR pages use the image's local text.
     const local = section.text.length <= 2400 ? section.text
       : words(fromMarkdown(content.slice(Math.max(section.start, offset - 1000), Math.min(section.end, offset + 1400))));
@@ -106,21 +126,21 @@ export function sourceImageReferences(content: string, sourceImages: readonly st
     if (node.type === "image" || node.type === "imageReference") {
       const url = node.type === "image" ? node.url : definitions.get(node.identifier);
       if (url) add(url, node.alt ?? "", offset);
-    } else if (node.type === "html") htmlImages(node.value, offset);
+    } else if (node.type === "html" && /<img[\s/>]/i.test(node.value)) htmlImages(node.value, offset);
     if ("children" in node) for (const child of node.children) walk(child);
   };
   walk(tree);
+  const seen = new Set(images.map(image => image.imagePath));
   for (const imagePath of sourceImages) {
     if (isTrackingPixel(imagePath)) continue;
-    if (images.some(image => image.imagePath === imagePath)) continue;
+    if (seen.has(imagePath)) continue;
+    seen.add(imagePath);
     const page = /-page-(\d+)(?:[-.]|$)/i.exec(imagePath)?.[1];
-    const matching = page ? sections.filter(section => section.pageNumber === Number(page)) : [];
     images.push({ imagePath, caption: page ? `Page ${Number(page)} snapshot` : "Source image",
-      pageNumber: page ? Number(page) : undefined, timestamp: matching[0]?.timestamp,
-      context: compactVisualText(matching.map(section => `${section.heading}\n${section.text}`).join("\n")) });
+      pageNumber: page ? Number(page) : undefined, timestamp: page ? byPage.get(Number(page))?.[0]?.timestamp : undefined,
+      context: page ? pageContext(Number(page)) : "" });
   }
-  return { images, pageContext: (page: number) => compactVisualText(sections
-    .filter(section => section.pageNumber === page).map(section => `${section.heading}\n${section.text}`).join("\n")) };
+  return { images, pageContext };
 }
 
 export function visualSearchTerms(query: string): string[] {
@@ -130,5 +150,9 @@ export function visualSearchTerms(query: string): string[] {
 }
 
 export function normalizeVisualSearchText(text: string): string {
-  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ");
+  const folded = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  // Retain both spellings: a source may call a multilayer perceptron "multi-layer".
+  const compounds = folded.match(/[\p{L}\p{N}]+(?:[-‐‑][\p{L}\p{N}]+)+/gu);
+  const words = folded.replace(/[^\p{L}\p{N}]+/gu, " ");
+  return compounds ? words + " " + compounds.map(word => word.replace(/[-‐‑]/g, "")).join(" ") : words;
 }

@@ -202,6 +202,7 @@ async function handleUpload(request: Request, userId: number): Promise<NextRespo
 async function handleComfyUiGeneration(
   body: Record<string, unknown>,
   userId: number,
+  signal: AbortSignal,
 ): Promise<NextResponse> {
   const conversationPublicId = requiredString(body.conversationId, "conversationId", 200);
   const settings = (
@@ -219,7 +220,7 @@ async function handleComfyUiGeneration(
   let context: ArtifactContext | null = null;
   try {
     context = openContextOrThrow({ userId, conversationPublicId, brief: prompt });
-    const rendered = await renderComfyUiImage({ ...settings, prompt });
+    const rendered = await renderComfyUiImage({ ...settings, prompt }, { signal });
     const artifact = await importArtifactImage({
       context,
       buffer: rendered.buffer,
@@ -239,14 +240,14 @@ async function handleComfyUiGeneration(
     closeArtifactContext(context, "completed");
     return NextResponse.json({ artifact: presentArtifact(artifact) }, { status: 201 });
   } catch (error) {
-    closeArtifactContext(context, "failed");
+    closeArtifactContext(context, signal.aborted ? "aborted" : "failed");
     throw error;
   }
 }
 
 async function handleGeneration(request: Request, userId: number): Promise<NextResponse> {
   const body = await readJsonBody(request);
-  if (body.operation === "comfyui") return handleComfyUiGeneration(body, userId);
+  if (body.operation === "comfyui") return handleComfyUiGeneration(body, userId, request.signal);
   const operation = body.operation === "edit" ? "edit" : "generate";
   const conversationPublicId = requiredString(body.conversationId, "conversationId", 200);
   const prompt = requiredString(body.prompt, "prompt", MAX_PROMPT_LENGTH);

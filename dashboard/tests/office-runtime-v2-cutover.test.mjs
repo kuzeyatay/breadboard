@@ -163,7 +163,7 @@ async function loadColpaliIndexerModule() {
           }));
           build.onLoad({ filter: /service/, namespace: "colpali-indexer-stub" }, () => ({
             loader: "js",
-            contents: "export async function colpaliIndex() { throw new Error('not used'); }",
+            contents: "export async function colpaliIndex() { throw new Error('not used'); } export async function colpaliForget() { throw new Error('not used'); }",
           }));
           build.onLoad({ filter: /document-blob-store/, namespace: "colpali-indexer-stub" }, () => ({
             loader: "js",
@@ -643,7 +643,8 @@ test("all Next Office-family callers have no direct process or heavy renderer fa
   assert.match(skillService, /extractDocumentSkillViaRuntime/u);
   assert.match(skillValidation, /validateDocumentSkillViaRuntime/u);
   assert.match(skillBuildRoute, /const origin: DocumentSkillOrigin = garden/u);
-  assert.match(skillBuildRoute, /gardenId: garden\?\.clusterSlug \?\? null/u);
+  assert.match(skillBuildRoute, /kind: 'garden', clusterSlug: garden\.clusterSlug, documentSlug, fileName/u);
+  assert.match(skillBuildRoute, /ensureDocumentSource\(\{ userId, text, title, origin \}\)/u);
   for (const source of [skillBuilder, skillService, skillValidation]) {
     assert.doesNotMatch(source, /from\s+["']\.\/(?:bridge|validate-worker)\.ts["']/u);
   }

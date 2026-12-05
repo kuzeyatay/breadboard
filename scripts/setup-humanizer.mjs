@@ -4,14 +4,7 @@
 // Two separate opt-ins, and the second one does not happen unless you ask:
 //
 //   npm run setup:humanizer                    the environment (~2.5 GB)
-//   npm run setup:humanizer -- --download-model  the checkpoint (~1.6 GB)
-//
-// The split is not tidiness. The model card for
-// cive202/humanize-ai-text-bart-large carries an MIT designation and says the
-// designation is a placeholder, so Breadboard treats the weights as an optional
-// third-party download of unresolved licence status: never vendored, never
-// bundled, never fetched because somebody launched the application. See
-// humanizer-service/THIRD_PARTY_NOTICES.md.
+//   npm run setup:humanizer -- --download-model  the AI-text detector (~1.7 GB)
 //
 // The environment gets its own pinned interpreter rather than sharing one. This
 // repository's default Python is 3.14, for which PyTorch publishes no Windows
@@ -29,12 +22,6 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const venvDir =
   process.env.HUMANIZER_VENV?.trim() || path.join(repoRoot, ".runtime", "humanizer-venv");
 const requirements = path.join(repoRoot, "humanizer-service", "requirements.txt");
-
-/** Matches DEFAULT_MODEL_ID / DEFAULT_MODEL_REVISION in the service package. */
-const MODEL_ID = process.env.BREADBOARD_HUMANIZER_MODEL?.trim() || "cive202/humanize-ai-text-bart-large";
-const MODEL_REVISION =
-  process.env.BREADBOARD_HUMANIZER_REVISION?.trim() ||
-  "c74c28e03d3e306c8717d9f85cc18edb7d493299";
 
 /** CUDA 12.4 wheels. A machine without an NVIDIA card falls back below. */
 const TORCH_INDEX = "https://download.pytorch.org/whl/cu124";
@@ -55,6 +42,9 @@ export function humanizerPythonPath(root = repoRoot) {
  * program, not this.
  */
 export function humanizerModelCache(env = process.env) {
+  if (env.BREADBOARD_HUMANIZER_MODELS_DIR?.trim()) {
+    return path.resolve(env.BREADBOARD_HUMANIZER_MODELS_DIR.trim());
+  }
   const home =
     env.BREADBOARD_HUMANIZER_HOME?.trim() ||
     path.join(
@@ -96,45 +86,11 @@ function haveNvidia() {
 function downloadModel(python) {
   const cache = humanizerModelCache();
   fs.mkdirSync(cache, { recursive: true });
-  process.stdout.write(
-    [
-      `[humanizer] downloading ${MODEL_ID} at revision ${MODEL_REVISION} (~1.6 GB)`,
-      `[humanizer]   into ${cache}`,
-      "[humanizer]   This is a third-party model. Breadboard does not redistribute it,",
-      "[humanizer]   and its upstream licence designation is an unresolved placeholder —",
-      "[humanizer]   see humanizer-service/THIRD_PARTY_NOTICES.md.",
-      "",
-    ].join("\n"),
-  );
-  const fetched = spawnSync(
-    python,
-    [
-      "-c",
-      "from transformers import AutoModelForSeq2SeqLM, AutoTokenizer;" +
-        `kw = dict(revision=${JSON.stringify(MODEL_REVISION)}, trust_remote_code=False);` +
-        `AutoTokenizer.from_pretrained(${JSON.stringify(MODEL_ID)}, **kw);` +
-        `AutoModelForSeq2SeqLM.from_pretrained(${JSON.stringify(MODEL_ID)}, **kw);` +
-        "print('model ready')",
-    ],
-    {
-      cwd: repoRoot,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        HF_HOME: cache,
-        HF_HUB_DISABLE_TELEMETRY: "1",
-        DISABLE_TELEMETRY: "1",
-        // Explicitly online: this is the one command allowed to reach the hub.
-        HF_HUB_OFFLINE: "0",
-      },
-    },
-  );
-  if (fetched.status !== 0) {
-    process.stderr.write(
-      "[humanizer] the model could not be downloaded. Check network access to huggingface.co.\n",
-    );
-    process.exit(1);
-  }
+  process.stdout.write(`[humanizer] installing the pinned AI-text detector (~1.7 GB) under ${cache}\n`);
+  run(python, ["-m", "breadboard_humanizer", "install-detector"], {
+    cwd: path.join(repoRoot, "humanizer-service"),
+    env: { ...process.env, BREADBOARD_HUMANIZER_MODELS_DIR: cache, HF_HOME: cache },
+  });
 }
 
 function main(argv) {

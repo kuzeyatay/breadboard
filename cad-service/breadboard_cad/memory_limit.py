@@ -5,6 +5,14 @@ import sys
 
 WORKER_MEMORY_BYTES = 2 * 1024**3
 _job_handle = None
+_service_job_handle = None
+
+
+def own_service_children() -> None:
+    """Keep probes and geometry workers inside the Windows service lifetime."""
+    global _service_job_handle
+    if sys.platform == "win32" and _service_job_handle is None:
+        _service_job_handle = _attach_windows_job(limit_bytes=None)
 
 
 def apply_worker_memory_limit(limit_bytes: int = WORKER_MEMORY_BYTES) -> None:
@@ -15,11 +23,11 @@ def apply_worker_memory_limit(limit_bytes: int = WORKER_MEMORY_BYTES) -> None:
     deployments retain their existing supervisor/container resource policy.
     """
     global _job_handle
-    if sys.platform != "win32":
-        return
-    if _job_handle is not None:
-        return
+    if sys.platform == "win32" and _job_handle is None:
+        _job_handle = _attach_windows_job(limit_bytes)
 
+
+def _attach_windows_job(limit_bytes: int | None) -> int:
     import ctypes
     from ctypes import wintypes
 
@@ -60,11 +68,13 @@ def apply_worker_memory_limit(limit_bytes: int = WORKER_MEMORY_BYTES) -> None:
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
     info = ExtendedLimits()
-    # KILL_ON_JOB_CLOSE | PROCESS_MEMORY | JOB_MEMORY
-    info.BasicLimitInformation.LimitFlags = 0x2000 | 0x100 | 0x200
-    info.ProcessMemoryLimit = info.JobMemoryLimit = limit_bytes
+    # The handle is private to this process. Windows closes it on every exit.
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if limit_bytes is not None:
+        info.BasicLimitInformation.LimitFlags |= 0x100 | 0x200  # PROCESS_MEMORY | JOB_MEMORY
+        info.ProcessMemoryLimit = info.JobMemoryLimit = limit_bytes
     if not kernel.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)) or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
         error = ctypes.get_last_error()
         kernel.CloseHandle(job)
         raise ctypes.WinError(error)
-    _job_handle = job
+    return job

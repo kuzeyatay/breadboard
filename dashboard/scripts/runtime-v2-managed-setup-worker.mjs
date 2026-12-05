@@ -1,4 +1,6 @@
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
+import { renameRuntimeFileSync } from "./runtime-v2-atomic-file.mjs";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -255,18 +257,16 @@ function writeResultOnce(resultPath, value) {
     fail("The managed setup result exceeded its bound.");
   }
   if (fs.existsSync(resultPath)) fail("The durable managed setup result already exists.");
-  const temporary = `${resultPath}.pending.${process.pid}`;
-  let descriptor;
+  const temporary = `${resultPath}.pending.${randomUUID()}`;
+  const descriptor = fs.openSync(temporary, "wx", 0o600);
   try {
-    descriptor = fs.openSync(temporary, "wx", 0o600);
-    fs.writeFileSync(descriptor, bytes);
-    fs.fsyncSync(descriptor);
-    fs.closeSync(descriptor);
-    descriptor = undefined;
-    fs.renameSync(temporary, resultPath);
+    try {
+      fs.writeFileSync(descriptor, bytes);
+      fs.fsyncSync(descriptor);
+    } finally { fs.closeSync(descriptor); }
+    renameRuntimeFileSync(temporary, resultPath);
   } catch (error) {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
-    fs.rmSync(temporary, { force: true });
+    try { fs.rmSync(temporary, { force: true }); } catch { /* Preserve the publication error. */ }
     throw error;
   }
 }

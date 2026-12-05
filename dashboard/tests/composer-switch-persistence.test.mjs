@@ -98,6 +98,12 @@ test("the account stores a partial switch record with the browser's coupling app
   // Choosing a model must not disturb the switches.
   setHermesUserSettings(1, { defaultModel: "gpt-5.6-terra" });
   assert.equal(getHermesUserSettings(1).composerSwitches.yoloMode, true);
+
+  setHermesUserSettings(1, { composerSwitches: pickComposerSwitches({ codeChangeWidgets: true }) });
+  assert.equal(getHermesUserSettings(1).composerSwitches.codeChangeWidgets, true);
+  assert.equal(getHermesUserSettings(1).composerSwitches.personalize, false);
+  setHermesUserSettings(1, { composerSwitches: pickComposerSwitches({ codeChangeWidgets: false }) });
+  assert.equal(getHermesUserSettings(1).composerSwitches.codeChangeWidgets, false);
 });
 
 test("unknown keys and non-boolean values are refused, and a corrupt column reads as empty", () => {

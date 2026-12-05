@@ -256,7 +256,7 @@ test.describe("fault category J: invalid or non-isolated run-root configuration"
         cliproxyMode: config["cliproxyMode"],
         scriberrEnabled: config["scriberrEnabled"],
       }).toEqual({
-        gbrainMode: "required",
+        gbrainMode: "disabled",
         comfyUiMode: "managed",
         uiTarsMode: "required",
         cadMode: "optional",
@@ -315,9 +315,9 @@ test.describe("fault category J: invalid or non-isolated run-root configuration"
           runtimeRoot,
           runId: "downgraded-production-profile",
           desktopConfigProfile: "production-required",
-          gbrainMode: "disabled",
+          gbrainMode: "required",
         }),
-      ).toThrow(/cannot disable GBrain/);
+      ).toThrow(/cannot enable the retired GBrain/);
       expect(() =>
         createQaEnvironment({
           repoRoot: REPO_ROOT,

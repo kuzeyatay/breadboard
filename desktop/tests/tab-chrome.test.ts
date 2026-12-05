@@ -45,6 +45,29 @@ test("a page that never mounts its strip stops holding the outgoing page after t
   assert.ok(page.frameCalls.length >= 1);
 });
 
+test("repeated incomplete tab probes let a queued window close run", async () => {
+  const page = streamingPage(false);
+  let pending = true;
+  const waiting = waitForTabChrome(page, () => pending, 200);
+  setImmediate(() => { pending = false; });
+  await waiting;
+  assert.equal(pending, false);
+  assert.equal(page.frameCalls.length, 1);
+});
+
+test("moving the wall clock back during a probe cannot extend the tab activation budget", async t => {
+  let probes = 0;
+  const wallStart = Date.now();
+  t.mock.method(Date, "now", () => wallStart - (probes ? 60_000 : 0));
+  t.mock.method(performance, "now", () => probes * 250);
+  const page = {
+    isDestroyed: () => false,
+    executeJavaScript: async () => { probes++; return false; },
+  };
+  await waitForTabChrome(page, () => probes < 3, 200);
+  assert.equal(probes, 1);
+});
+
 test("a cancelled reveal ends the tab-chrome wait immediately", async () => {
   const page = streamingPage(false);
   let pending = true;

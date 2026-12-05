@@ -8,6 +8,8 @@ import {
 import SettingsOpenaiWeb from "@/app/components/settings-openai-web";
 import { useOptionalComponentInstall } from "@/app/components/use-optional-component-install";
 import type { CliproxyStatus } from "@/lib/cliproxy/management";
+import { CLAUDE_PROVIDER } from "@/lib/cliproxy/claude-provider";
+import { readTerminalData } from "@/lib/terminal-data-client";
 import {
   fetchCachedSettings,
   invalidateSettingsCache,
@@ -92,6 +94,17 @@ interface AccountPayload {
 }
 
 const POLL_INTERVAL_MS = 2000;
+
+async function subscriptionStatus(response: Response): Promise<CliproxyStatus> {
+  if (!response.ok) throw new Error("Subscription accounts could not be checked.");
+  const status: CliproxyStatus = await response.json();
+  if (!Array.isArray(status.accounts) || !Array.isArray(status.models) ||
+      !status.providers?.some(provider => provider.id === CLAUDE_PROVIDER.id) ||
+      typeof status.claudeInstalled !== "boolean") {
+    throw new Error("Incomplete subscription account status.");
+  }
+  return status;
+}
 
 /**
  * Connectedness as a dot rather than a word. The row already names the account
@@ -180,6 +193,8 @@ export default function SettingsAccounts() {
   const [account, setAccount] = useState<ChatmockAccount | null>(null);
   const [login, setLogin] = useState<ChatmockLoginState | null>(null);
   const [subscriptions, setSubscriptions] = useState<CliproxyStatus | null>(null);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
+  const subscriptionRead = useRef(0);
   const [chatgptAccounts, setChatgptAccounts] = useState<ChatgptAccountRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<
@@ -267,21 +282,41 @@ export default function SettingsAccounts() {
     [],
   );
 
-  const refreshSubscriptions = useCallback(async (force = false): Promise<CliproxyStatus | null> => {
-    try {
-      const response = await fetchCachedSettings("/api/cliproxy/status", { force });
-      if (!response.ok) return null;
-      const payload = (await response.json()) as CliproxyStatus;
-      setSubscriptions(payload);
-      return payload;
-    } catch {
-      // Optional service: its rows simply do not appear.
-      return null;
+  const refreshSubscriptions = useCallback(async (force = false, afterInstall = false): Promise<CliproxyStatus | null> => {
+    const read = ++subscriptionRead.current;
+    let status: CliproxyStatus | null = null;
+    let failure: string | null = null;
+    setSubscriptionError(null);
+    if (afterInstall) {
+      setSubscriptions(null);
+      invalidateSettingsCache("/api/cliproxy/status");
     }
+    try {
+      const response = afterInstall
+        ? await fetchCachedSettings("/api/cliproxy/status?refresh=1", { force: true })
+        : await fetchCachedSettings("/api/cliproxy/status", { force });
+      status = await subscriptionStatus(response);
+    } catch {
+      // The CLI owns its own accounts. A failed proxy overview must not take
+      // away Claude sign-in or the first-use installer.
+      if (read !== subscriptionRead.current) return null;
+      try {
+        const url = "/api/cliproxy/status?provider=claude" + (afterInstall ? "&refresh=1" : "");
+        status = await subscriptionStatus(await readTerminalData(url, AbortSignal.timeout(35_000)));
+        failure = "Other subscription accounts could not be checked.";
+      } catch {
+        failure = "Subscription accounts could not be checked.";
+      }
+    }
+    if (read === subscriptionRead.current) {
+      setSubscriptions(status);
+      setSubscriptionError(failure);
+    }
+    return status;
   }, []);
 
   // Claude sign-in drives the official Claude Code CLI; Optional components installs it.
-  const recheckClaude = useCallback(() => { void refreshSubscriptions(true); }, [refreshSubscriptions]);
+  const recheckClaude = useCallback(() => { void refreshSubscriptions(true, true); }, [refreshSubscriptions]);
   const claudeInstall = useOptionalComponentInstall("claude-code", recheckClaude);
 
   useEffect(() => {
@@ -737,7 +772,7 @@ export default function SettingsAccounts() {
 
   const awaiting = login?.status === "awaiting_authorization";
   const subscriptionAccounts = subscriptions?.accounts ?? [];
-  const providers = subscriptions?.providers ?? [];
+  const providers = subscriptions?.providers ?? [{ ...CLAUDE_PROVIDER, connected: false }];
   const proxyRunning = subscriptions?.running === true;
   const pendingSignIn = awaiting || subscriptionLogin !== null;
   /**
@@ -774,10 +809,6 @@ export default function SettingsAccounts() {
       ),
     }))
     .filter((group) => group.accounts.length > 0);
-
-  if (loading) {
-    return <p className="text-sm text-[var(--ink-muted)]">Reading your accounts.</p>;
-  }
 
   return (
     <div className="space-y-3">
@@ -887,7 +918,9 @@ export default function SettingsAccounts() {
 
         {/* Nothing signed in at OpenAI. Still a row rather than an absence: it
             is the one account Breadboard cannot reach GPT models without. */}
-        {chatgptRows.length === 0 ? (
+        {loading && chatgptRows.length === 0 ? (
+          <li className="text-sm text-[var(--ink-muted)]">Checking OpenAI accounts.</li>
+        ) : chatgptRows.length === 0 ? (
           <li className="neu-surface-subtle flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-surface)] p-4">
             <div className="min-w-0">
               <p className="text-sm font-medium text-[var(--ink-heading)]">OpenAI</p>
@@ -1071,46 +1104,50 @@ export default function SettingsAccounts() {
                 <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
                   {provider.description}
                 </p>
+                {provider.id === "claude" && claudeInstall.message && !subscriptions?.claudeInstalled ? (
+                  <p role="status" className={`mt-1 text-xs ${claudeInstall.failed ? "text-[var(--danger)]" : "text-[var(--ink-muted)]"}`}>
+                    {claudeInstall.message}
+                  </p>
+                ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <ConnectionDot state="off" />
-                <button
-                  type="button"
-                  onClick={() =>
-                    void startSubscriptionLogin(provider.id, provider.vendorLabel, null)
-                  }
-                  disabled={!(provider.id === "claude" ? subscriptions?.claudeInstalled : proxyRunning) || busy !== null || pendingSignIn}
-                  className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
-                >
-                  {busy === "login" ? "Starting." : "Connect"}
-                </button>
+                {provider.id === "claude" && (!subscriptions || subscriptions.claudeStatusError) ? (
+                  <span className="text-xs text-[var(--ink-muted)]">
+                    {subscriptions?.claudeStatusError || subscriptionError ? "Status unavailable" : "Checking Claude Code…"}
+                  </span>
+                ) : provider.id === "claude" && !subscriptions?.claudeInstalled ? (
+                  <button
+                    type="button"
+                    onClick={() => void claudeInstall.start()}
+                    disabled={claudeInstall.busy}
+                    className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:opacity-55"
+                  >
+                    {claudeInstall.busy ? "Installing Claude Code…" : "Install Claude Code"}
+                  </button>
+                ) : (
+                  <>
+                    <ConnectionDot state="off" />
+                    <button
+                      type="button"
+                      onClick={() => void startSubscriptionLogin(provider.id, provider.vendorLabel, null)}
+                      disabled={(provider.id !== "claude" && !proxyRunning) || busy !== null || pendingSignIn}
+                      className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
+                    >
+                      {busy === "login" ? "Starting." : "Connect"}
+                    </button>
+                  </>
+                )}
               </div>
             </li>
           ))}
       </ul>
 
-      {subscriptions?.claudeStatusError && providers.some((provider) => provider.id === "claude" && !provider.connected) ? (
-        <p className="text-[11px] leading-5 text-[var(--ink-muted)]">
-          Claude Code could not be checked: {subscriptions.claudeStatusError}
-        </p>
-      ) : null}
-
-      {subscriptions && !subscriptions.claudeInstalled && !subscriptions.claudeStatusError && providers.some((provider) => provider.id === "claude" && !provider.connected) ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[11px] leading-5 text-[var(--ink-muted)]">
-            Connecting Claude needs Claude Code on this PC.
-          </p>
-          <button
-            type="button"
-            onClick={() => void claudeInstall.start()}
-            disabled={claudeInstall.busy}
-            className="neu-button rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] transition hover:bg-[var(--paper-strong)] disabled:cursor-not-allowed disabled:opacity-55"
-          >
-            {claudeInstall.busy ? "Installing Claude Code." : "Install Claude Code"}
+      {subscriptionError || subscriptions?.claudeStatusError ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
+          <span role="alert">{[subscriptions?.claudeStatusError, subscriptionError].filter(Boolean).join(" ")}</span>
+          <button type="button" className="neu-button rounded-lg px-3 py-1.5" onClick={() => void refreshSubscriptions(true)}>
+            Retry account check
           </button>
-          {claudeInstall.message ? (
-            <span className={`text-[11px] ${claudeInstall.failed ? "text-red-400" : "text-[var(--ink-muted)]"}`}>{claudeInstall.message}</span>
-          ) : null}
         </div>
       ) : null}
 

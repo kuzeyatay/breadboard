@@ -6,6 +6,8 @@ import { spotifyHistoryTracks } from '@/lib/spotify/history';
 import { BrowserSpotifyProgress } from './browser-spotify-progress';
 import { BrowserSpotifyArtistProfile } from './browser-spotify-artist-profile';
 import { BrowserSpotifyDevices } from './browser-spotify-devices';
+import { useSpotifyTrackHearts } from './browser-spotify-track-hearts';
+import { likedSongsCollection } from '@/lib/spotify/liked-songs';
 import type { SpotifyConnectDevice } from '@/lib/spotify/devices';
 import { ForegroundEventSource } from '@/lib/foreground-event-source';
 import { spotifyControlRequest, spotifyPlayerRequest, usesNativeSpotifyControl } from '@/lib/spotify/control-request';
@@ -677,7 +679,7 @@ interface SpotifyDockPlaylist {
   name: string;
   description: string;
   imageUrl: string | null;
-  trackCount: number;
+  trackCount: number | null;
   owner: string;
   canAddTracks: boolean;
   canRemoveTracks: boolean;
@@ -693,7 +695,7 @@ interface SpotifyDockState {
   status: "connected" | "needs_reauth" | "not_connected";
   playlistAccess: boolean;
   playlistWriteAccess: boolean;
-  savedTrack: boolean;
+  savedTrack: boolean | null;
   history: SpotifyDockTrack[];
   selectedDevice?: Pick<SpotifyConnectDevice, "id" | "name"> | null;
   engine: {
@@ -738,6 +740,10 @@ function spotifyResponseMessage(payload: unknown, fallback: string): string {
   return typeof record.error === "string" ? record.error : fallback;
 }
 
+function unknownPlayback(code?: string) {
+  return code === "provider_unavailable" || code === "spotify_status_unavailable" || code === "spotify_rate_limited";
+}
+
 function useSpotifyDock(active: boolean) {
   const activeRef = useRef(active);
   const eventsRef = useRef<ForegroundEventSource | null>(null);
@@ -752,6 +758,7 @@ function useSpotifyDock(active: boolean) {
   const [queuedTrack, setQueuedTrack] = useState<SpotifyDockTrack | null>(null);
   const streamSuspendedRef = useRef(false);
   const playbackRevisionRef = useRef(0);
+  const savedRevisionRef = useRef(0);
   const expectedPlaybackRef = useRef<{ trackUri: string; isPlaying: boolean; positionMs: number; sampledAtMs: number; until: number } | null>(null);
   const playbackDeviceRef = useRef<string | null>(null);
   const expectedDeviceRef = useRef<{ id: string; until: number } | null>(null);
@@ -840,12 +847,12 @@ function useSpotifyDock(active: boolean) {
           }
         }
         const observedAt = Date.now();
+        const savedRevision = savedRevisionRef.current;
         const statusResponse = await spotifyPlayerRequest();
         if (!statusResponse.ok) throw new Error("Spotify status unavailable");
         let next = (await statusResponse.json()) as SpotifyDockState;
         if (cancelled) return;
-        const transientFailure = next.playbackErrorCode === "provider_unavailable" ||
-          next.playbackErrorCode === "spotify_status_unavailable";
+        const transientFailure = unknownPlayback(next.playbackErrorCode);
         if (next.playback) {
           next = { ...next, playback: { ...next.playback, sampledAtMs: performance.now() } };
         }
@@ -858,7 +865,7 @@ function useSpotifyDock(active: boolean) {
           const sampledAtMs = performance.now();
           next = { ...next, playback: { ...localPlayback, sampledAtMs,
             positionMs: Math.min(localPlayback.track.durationMs, localPlayback.positionMs + (localPlayback.isPlaying ? sampledAtMs - localSampledAt : 0)) },
-            savedTrack: next.playback?.track.uri === localPlayback.track.uri && next.savedTrack,
+            savedTrack: next.playback?.track.uri === localPlayback.track.uri ? next.savedTrack : null,
             playbackError: undefined, playbackErrorCode: undefined };
         }
         const wasConnected = connectedRef.current;
@@ -892,7 +899,9 @@ function useSpotifyDock(active: boolean) {
           }
           setSpotify(current => {
             const selectedDevice = next.connected && (!next.playback || deviceSettling) ? current?.selectedDevice : null;
-            const state = { ...next, selectedDevice, observedAt };
+            const state = { ...next, selectedDevice, observedAt,
+              savedTrack: current && (savedRevision !== savedRevisionRef.current || next.savedTrack === null) && next.playback?.track.uri === current.playback?.track.uri
+                ? current.savedTrack : next.savedTrack };
             return recovering && current ? {
               ...state, playback: current.playback, savedTrack: current.savedTrack,
               playbackError: undefined, playbackErrorCode: undefined,
@@ -913,7 +922,7 @@ function useSpotifyDock(active: boolean) {
       } catch {
         if (!cancelled && activeRef.current && revision === playbackRevisionRef.current && !hasRecentPlayback()) {
           setError("Spotify is unavailable.");
-          setSpotify(current => current ? { ...current, playback: null } : current);
+          setSpotify(current => current ? { ...current, playback: null, playbackError: "Spotify is unavailable.", playbackErrorCode: "spotify_status_unavailable" } : current);
         }
       } finally {
         running = false;
@@ -958,7 +967,7 @@ function useSpotifyDock(active: boolean) {
         const observedAt = Date.now();
         setSpotify(current => current?.connected ? { ...current, playback, observedAt,
           playbackError: undefined, playbackErrorCode: undefined,
-          savedTrack: current.playback?.track.uri === playback.track.uri && current.savedTrack,
+          savedTrack: current.playback?.track.uri === playback.track.uri ? current.savedTrack : null,
           history: playback.isPlaying ? [playback.track, ...current.history.filter(track => track.uri !== playback.track.uri)].slice(0, 50) : current.history,
         } : current);
         if (connectedRef.current) setError("");
@@ -992,6 +1001,20 @@ function useSpotifyDock(active: boolean) {
     action: SpotifyDockAction,
     extra?: Record<string, unknown>,
   ): Promise<boolean> => {
+    if (action === "save-track" || action === "remove-saved-track") {
+      try {
+        const response = await spotifyControlRequest({ action, trackUri: extra?.trackUri });
+        if (!response.ok) throw new Error(spotifyResponseMessage(await response.json(), "Could not update Liked Songs."));
+        savedRevisionRef.current++;
+        setSpotify(current => current?.playback && current.playback.track.uri === extra?.trackUri
+          ? { ...current, savedTrack: action === "save-track" } : current);
+        setError("");
+        return true;
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Could not update Liked Songs.");
+        return false;
+      }
+    }
     if (controlPendingRef.current) {
       if (!extra?.previewTrack || (busyAction !== "play-track" && busyAction !== "play-playlist")) return false;
       const track = extra.previewTrack as SpotifyDockTrack;
@@ -1033,7 +1056,7 @@ function useSpotifyDock(active: boolean) {
         : null;
     const observedAt = Date.now();
     if (optimisticPlayback) setSpotify(current => current ? { ...current, playback: optimisticPlayback, observedAt,
-      savedTrack: current.playback?.track.uri === optimisticPlayback.track.uri && current.savedTrack } : current);
+      savedTrack: current.playback?.track.uri === optimisticPlayback.track.uri ? current.savedTrack : null } : current);
     if (optimisticPlayback) expectedPlaybackRef.current = {
       trackUri: optimisticPlayback.track.uri, isPlaying: optimisticPlayback.isPlaying,
       // Until the command is acknowledged, an old SDK heartbeat is not a
@@ -1075,11 +1098,13 @@ function useSpotifyDock(active: boolean) {
       const sampledPlayback = payload.playback
         ? { ...payload.playback, sampledAtMs: performance.now() }
         : payload.playback;
+      const acknowledgedAt = Date.now();
       setSpotify((current) => current ? {
         ...current,
         engine: payload.engine ?? current.engine,
-        playback: sampledPlayback === undefined || controlRevision !== playbackRevisionRef.current ? current.playback : sampledPlayback,
-        savedTrack: payload.savedTrack ?? current.savedTrack,
+        ...(sampledPlayback !== undefined && controlRevision === playbackRevisionRef.current ? { playback: sampledPlayback, observedAt: acknowledgedAt } : {}),
+        savedTrack: sampledPlayback && sampledPlayback.track.uri !== current.playback?.track.uri ? null
+          : current.playback?.track.uri === requestExtra.trackUri ? payload.savedTrack ?? current.savedTrack : current.savedTrack,
         history: controlRevision === playbackRevisionRef.current ? payload.history ?? current.history : current.history,
       } : current);
       if (payload.localPlayback && action !== "next" && action !== "previous" && controlRevision === playbackRevisionRef.current) {
@@ -1087,7 +1112,7 @@ function useSpotifyDock(active: boolean) {
         const sampledAtMs = performance.now();
         expectedPlaybackRef.current = { ...localPlayback, sampledAtMs, until: sampledAtMs + 5_000 };
         setSpotify(current => current?.playback?.track.uri === localPlayback.trackUri ? {
-          ...current, playback: { ...current.playback, positionMs: localPlayback.positionMs, isPlaying: localPlayback.isPlaying, sampledAtMs },
+          ...current, observedAt: acknowledgedAt, playback: { ...current.playback, positionMs: localPlayback.positionMs, isPlaying: localPlayback.isPlaying, sampledAtMs },
         } : current);
       }
       if (optimisticPlayback && !payload.localPlayback && controlRevision === playbackRevisionRef.current) {
@@ -1145,7 +1170,7 @@ function useSpotifyDock(active: boolean) {
   }, [busy, control, spotify?.connected, spotify?.playback?.deviceId]);
 
   const displayedSpotify = queuedTrack && spotify?.playback ? {
-    ...spotify, savedTrack: false,
+    ...spotify, savedTrack: null,
     playback: { ...spotify.playback, track: queuedTrack, positionMs: 0, sampledAtMs: undefined, isPlaying: true },
   } : spotify;
   return { spotify: displayedSpotify, initializing, busy, busyAction, error, control };
@@ -1170,6 +1195,11 @@ function SpotifyArtwork({
       {!imageUrl ? <Music2 aria-hidden="true" /> : null}
     </span>
   );
+}
+
+function playlistSubtitle(playlist: SpotifyDockPlaylist) {
+  const count = playlist.trackCount;
+  return count == null ? "Your library" : `${count} ${count === 1 ? "song" : "songs"} · ${playlist.owner}`;
 }
 
 function SpotifyPlaylistArtwork({
@@ -1214,8 +1244,11 @@ function BrowserSpotifyDock({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const shared = useSpotifyAmbientSource();
-  const pausedPreview = shared?.playing === false && (initializing ||
-    (spotify?.connected && (shared.observedAt ?? 0) > (spotify.observedAt ?? 0))) ? shared : null;
+  const pausedPreview = shared?.playing === false && (initializing || !spotify || (spotify.connected &&
+    (unknownPlayback(spotify.playbackErrorCode) || (shared.observedAt ?? 0) > (spotify.observedAt ?? 0)))) ? shared : null;
+  const liveTrack = spotify?.playback?.track;
+  const awaitingPlayback = initializing || Boolean(pausedPreview && (!liveTrack || spotify?.playback?.isPlaying ||
+    liveTrack.name !== pausedPreview.name || liveTrack.artist !== pausedPreview.artist || liveTrack.imageUrl !== pausedPreview.imageUrl));
   const loadingSummary = initializing && !pausedPreview;
   useStartupLoading(preparingDisplay && loadingSummary);
   const trackReveal = useLoadingTextReveal(loadingSummary);
@@ -1229,13 +1262,15 @@ function BrowserSpotifyDock({
   const searchScrollRef = useRef(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const history = spotify?.history ?? [];
-  const [playlists, setPlaylists] = useState<SpotifyDockPlaylist[]>([]);
+  const [playlists, setPlaylists] = useState<SpotifyDockPlaylist[]>([likedSongsCollection]);
   const [selectedPlaylist, setSelectedPlaylist] = useState<SpotifyDockPlaylist | null>(null);
   const [playlistTracks, setPlaylistTracks] = useState<SpotifyDockTrack[]>([]);
   const [trackToAdd, setTrackToAdd] = useState<SpotifyDockTrack | null>(null);
   const [playlistForm, setPlaylistForm] = useState<"create" | "rename" | null>(null);
   const [playlistName, setPlaylistName] = useState("");
   const [libraryRevision, setLibraryRevision] = useState(0);
+  const [detailRetry, setDetailRetry] = useState(0);
+  const likedSongsRevision = selectedPlaylist?.kind === "liked-songs" ? libraryRevision : 0;
   const [libraryNotice, setLibraryNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const emptyLibraryView = view === "search"
@@ -1246,6 +1281,8 @@ function BrowserSpotifyDock({
   const [playlistReconnectRequired, setPlaylistReconnectRequired] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState("");
+  const savingLike = useRef(false);
+  const [likePending, setLikePending] = useState(false);
   const [sampledPalette, setSampledPalette] = useState({
     source: null as string | null,
     palette: DEFAULT_PLAYER_PALETTE,
@@ -1421,12 +1458,15 @@ function BrowserSpotifyDock({
           message?: string;
           playlists?: SpotifyDockPlaylist[];
         };
+        if (controller.signal.aborted) return;
         if (payload.code === "spotify_playlist_permission_required") {
           setPlaylistReconnectRequired(true);
         }
         if (!response.ok) throw new Error(spotifyResponseMessage(payload, "Your playlists are unavailable."));
         setPlaylistReconnectRequired(false);
-        setPlaylists(payload.playlists ?? []);
+        const items = payload.playlists ?? [];
+        setPlaylists([items.find(item => item.id === likedSongsCollection.id) ?? likedSongsCollection,
+          ...items.filter(item => item.id !== likedSongsCollection.id)]);
       })
       .catch((reason) => {
         if (reason instanceof DOMException && reason.name === "AbortError") return;
@@ -1451,9 +1491,11 @@ function BrowserSpotifyDock({
           playlist?: SpotifyDockPlaylist;
           tracks?: SpotifyDockTrack[];
         };
+        if (controller.signal.aborted) return;
         if (!response.ok) throw new Error(spotifyResponseMessage(payload, "That playlist is unavailable."));
         if (payload.playlist) setSelectedPlaylist(payload.playlist);
         setPlaylistTracks(payload.tracks ?? []);
+        setLibraryError("");
       })
       .catch((reason) => {
         if (reason instanceof DOMException && reason.name === "AbortError") return;
@@ -1463,7 +1505,7 @@ function BrowserSpotifyDock({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, selectedPlaylist?.id, view]);
+  }, [detailRetry, likedSongsRevision, open, selectedPlaylist?.id, view]);
 
   // Start Spotify sign-in straight from the dock, the same way Settings →
   // Connections does; the dock's status stream picks up the new connection.
@@ -1509,9 +1551,33 @@ function BrowserSpotifyDock({
     return control("play-track", {
       trackUri: nextTrack.uri,
       previewTrack: nextTrack,
-      ...(!queue.length && nextTrack.albumUri ? { albumUri: nextTrack.albumUri } : {}),
       queueUris: queue.map((item) => item.uri),
     });
+  };
+  const changeTrackLike = async (item: SpotifyDockTrack, saved: boolean) => {
+    if (savingLike.current) return false;
+    savingLike.current = true;
+    setLikePending(true);
+    try {
+      const success = await control(saved ? "save-track" : "remove-saved-track", { trackUri: item.uri });
+      if (success) setLibraryRevision(value => value + 1);
+      return success;
+    } finally {
+      savingLike.current = false;
+      setLikePending(false);
+    }
+  };
+  const likes = { current: track && typeof spotify?.savedTrack === "boolean" ? { uri: track.uri, saved: spotify.savedTrack } : null,
+    saving: likePending, change: changeTrackLike };
+  const visibleTracks = view === "search" ? (query.trim() ? searchResults : history) : selectedPlaylist ? playlistTracks : [];
+  const trackHeart = useSpotifyTrackHearts(visibleTracks, open && !devicesOpen && !selectedArtist, likes, selectedPlaylist?.kind === "liked-songs");
+  const openPlaylist = (playlist: SpotifyDockPlaylist) => {
+    setPlaylistTracks([]);
+    setLibraryError("");
+    setLibraryNotice("");
+    setLoading(true);
+    setSelectedPlaylist(playlist);
+    if (libraryRef.current) libraryRef.current.scrollTop = 0;
   };
   const beginAddToPlaylist = (nextTrack: SpotifyDockTrack) => {
     setSelectedArtist(null);
@@ -1533,7 +1599,7 @@ function BrowserSpotifyDock({
     });
     if (!added) return;
     setPlaylists((current) => current.map((item) => item.id === playlist.id
-      ? { ...item, trackCount: item.trackCount + 1 }
+      ? { ...item, trackCount: item.trackCount === null ? null : item.trackCount + 1 }
       : item));
     setLibraryNotice(`Added “${trackToAdd.name}” to ${playlist.name}.`);
     setTrackToAdd(null);
@@ -1550,10 +1616,10 @@ function BrowserSpotifyDock({
     setPlaylistTracks((current) => current.filter((item) => item.uri !== nextTrack.uri));
     setSelectedPlaylist((current) => current ? {
       ...current,
-      trackCount: Math.max(0, current.trackCount - 1),
+      trackCount: current.trackCount === null ? null : Math.max(0, current.trackCount - 1),
     } : current);
     setPlaylists((current) => current.map((item) => item.id === selectedPlaylist.id
-      ? { ...item, trackCount: Math.max(0, item.trackCount - 1) }
+      ? { ...item, trackCount: item.trackCount === null ? null : Math.max(0, item.trackCount - 1) }
       : item));
     setLibraryNotice(`Removed “${nextTrack.name}”.`);
   };
@@ -1657,12 +1723,12 @@ function BrowserSpotifyDock({
           }
           openPlayer();
         }}
-        disabled={initializing}
-        aria-busy={initializing || undefined}
+        disabled={awaitingPlayback && !open}
+        aria-busy={awaitingPlayback || undefined}
         aria-haspopup={spotify?.connected ? "dialog" : undefined}
         aria-expanded={spotify?.connected ? open : undefined}
         aria-controls={spotify?.connected ? "browser-spotify-player" : undefined}
-        aria-label={initializing ? "Loading Spotify connection" : spotify?.connected ? "Open Spotify player" : spotify ? "Connect Spotify" : "Spotify unavailable"}
+        aria-label={awaitingPlayback ? "Loading Spotify connection" : spotify?.connected ? "Open Spotify player" : spotify ? "Connect Spotify" : "Spotify unavailable"}
       />
         {loadingSummary ? (
           <span className="browser-spotify-cover browser-spotify-cover-loading" aria-hidden="true"><LoaderCircle {...loadingIconMotion} /></span>
@@ -1672,11 +1738,11 @@ function BrowserSpotifyDock({
         <span ref={trackReveal} className="browser-spotify-copy">
           <strong>{loadingSummary ? "Loading Spotify." : summaryTrack?.name ?? (spotify?.connected ? "Spotify is ready" : spotify ? "Connect Spotify" : "Spotify unavailable")}</strong>
           <small>{loadingSummary ? "Checking your connection" : error || summaryTrack?.artist || (spotify?.connected ? (spotify.engine.ready ? "Search music or browse playlists" : "Starting player.") : spotify ? (connectError || (connecting ? "Opening Spotify sign-in." : "Sign in to play music here")) : "Trying again shortly")}</small>
-          {spotify?.connected ? <button type="button" className="browser-spotify-device" title="Choose a Spotify device" aria-haspopup="dialog" aria-expanded={open && devicesOpen} aria-controls="browser-spotify-player" onClick={openDevices}>{playbackDeviceLabel}<ChevronUp aria-hidden="true" /></button> : null}
+          {spotify?.connected && !awaitingPlayback ? <button type="button" className="browser-spotify-device" title="Choose a Spotify device" aria-haspopup="dialog" aria-expanded={open && devicesOpen} aria-controls="browser-spotify-player" onClick={openDevices}>{playbackDeviceLabel}<ChevronUp aria-hidden="true" /></button> : null}
         </span>
         {spotify?.connected ? <span className="browser-spotify-open-cue" aria-hidden="true"><ChevronUp /></span> : null}
       </div>
-      {initializing ? null : spotify?.connected ? (
+      {awaitingPlayback ? null : spotify?.connected ? (
         <span className="browser-spotify-controls">
           <button type="button" aria-label="Previous track" disabled={busy || !track} onClick={() => void control("previous")}><SkipBack aria-hidden="true" /></button>
           <button type="button" className="browser-spotify-play" aria-label={isPlaying ? "Pause Spotify" : playLabel} disabled={busy || !track || (!isPlaying && !canPlay)} onClick={() => void control(isPlaying ? "pause" : "resume")}>{isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}</button>
@@ -1697,7 +1763,7 @@ function BrowserSpotifyDock({
           data-open={open}
           data-artist-profile={Boolean(selectedArtist)}
           data-devices={devicesOpen}
-          inert={!open ? true : undefined}
+          inert={!open || awaitingPlayback ? true : undefined}
         >
           {track?.imageUrl ? (
             <span className="browser-spotify-popover-ambient" aria-hidden="true" style={{ backgroundImage: `url("${track.imageUrl.replace(/"/gu, "%22")}")` }} />
@@ -1716,7 +1782,7 @@ function BrowserSpotifyDock({
               playTrack={(item, queue) => { void playTrack(item, queue); }}
               playRelease={release => { void control("play-album", {albumUri: release.uri}); }}
               playPlaylist={uri => { void control("play-playlist", {playlistUri: uri}); }}
-              addToPlaylist={beginAddToPlaylist}
+              addToPlaylist={beginAddToPlaylist} likes={likes}
             />
           ) : (
           <>
@@ -1742,9 +1808,9 @@ function BrowserSpotifyDock({
               className="browser-spotify-library-control"
               data-active={spotify.savedTrack}
               aria-label={spotify.savedTrack ? "Remove from Liked Songs" : "Add to Liked Songs"}
-              aria-pressed={spotify.savedTrack}
-              disabled={busy || !track}
-              onClick={() => track && void control(spotify.savedTrack ? "remove-saved-track" : "save-track", { trackUri: track.uri })}
+              aria-pressed={spotify.savedTrack ?? "mixed"}
+              disabled={likePending || !track}
+              onClick={() => track && void changeTrackLike(track, !spotify.savedTrack)}
             ><Heart aria-hidden="true" /></button>
             <button type="button" aria-label="Previous track" disabled={busy || !track} onClick={() => void control("previous")}><SkipBack aria-hidden="true" /></button>
             <button type="button" className="browser-spotify-popover-play" aria-label={isPlaying ? "Pause Spotify" : playLabel} disabled={busy || !track || (!isPlaying && !canPlay)} onClick={() => void control(isPlaying ? "pause" : "resume")}>{isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}</button>
@@ -1806,6 +1872,7 @@ function BrowserSpotifyDock({
                         <span><strong>{item.name}</strong><small>{item.artist} · {item.album}</small></span>
                         <Play aria-hidden="true" />
                       </button>
+                      {trackHeart(item)}
                       <button type="button" className="browser-spotify-track-action" disabled={busy} onClick={() => beginAddToPlaylist(item)} aria-label={`Add ${item.name} to a playlist`}><ListPlus aria-hidden="true" /></button>
                     </div>
                   ))}
@@ -1816,7 +1883,7 @@ function BrowserSpotifyDock({
                 <div className="browser-spotify-playlist-heading">
                   <button type="button" className="browser-spotify-back" onClick={() => { setSelectedPlaylist(null); setPlaylistTracks([]); setLibraryError(""); setLoading(true); }} aria-label="Back to playlists"><ChevronLeft aria-hidden="true" /></button>
                   <SpotifyPlaylistArtwork playlist={selectedPlaylist} className="browser-spotify-playlist-art" />
-                  <span><strong>{selectedPlaylist.name}</strong><small>{selectedPlaylist.trackCount} songs · {selectedPlaylist.owner}</small></span>
+                  <span><strong>{selectedPlaylist.name}</strong><small>{playlistSubtitle(selectedPlaylist)}</small></span>
                   <span className="browser-spotify-playlist-actions">
                     <button type="button" className="browser-spotify-playlist-play" disabled={busy || !canPlay || (selectedPlaylist.kind === "liked-songs" && !playlistTracks.length)} onClick={() => { if (selectedPlaylist.kind === "liked-songs") { const firstTrack = playlistTracks[0]; if (firstTrack) void playTrack(firstTrack, playlistTracks); } else { void control("play-playlist", { playlistUri: selectedPlaylist.uri }); } }}><Play aria-hidden="true" /><span>Play</span></button>
                     {selectedPlaylist.canEditDetails ? <button type="button" className="browser-spotify-playlist-icon-action" disabled={busy} onClick={() => { setPlaylistForm("rename"); setPlaylistName(selectedPlaylist.name); setLibraryNotice(""); }} aria-label={`Rename ${selectedPlaylist.name}`}><Pencil aria-hidden="true" /></button> : null}
@@ -1841,11 +1908,12 @@ function BrowserSpotifyDock({
                         <span><strong>{item.name}</strong><small>{item.artist} · {item.album}</small></span>
                         <Play aria-hidden="true" />
                       </button>
-                      {selectedPlaylist.canRemoveTracks ? <button type="button" className="browser-spotify-track-action browser-spotify-destructive" disabled={busy} onClick={() => void removeTrackFromPlaylist(item)} aria-label={`Remove ${item.name} from ${selectedPlaylist.name}`}><Trash2 aria-hidden="true" /></button> : null}
+                      {trackHeart(item)}
+                      {selectedPlaylist.canRemoveTracks && selectedPlaylist.kind !== "liked-songs" ? <button type="button" className="browser-spotify-track-action browser-spotify-destructive" disabled={busy} onClick={() => void removeTrackFromPlaylist(item)} aria-label={`Remove ${item.name} from ${selectedPlaylist.name}`}><Trash2 aria-hidden="true" /></button> : null}
                     </div>
                   ))}
                 </div>
-                {!loading && !playlistTracks.length ? <p ref={libraryReveal} className="browser-spotify-empty">This playlist is empty.</p> : null}
+                {!loading && !libraryError && !playlistTracks.length ? <p ref={libraryReveal} className="browser-spotify-empty">This playlist is empty.</p> : null}
               </>
             ) : (
               <>
@@ -1865,9 +1933,9 @@ function BrowserSpotifyDock({
                 ) : null}
                 <div ref={libraryReveal} className="browser-spotify-playlist-grid">
                   {playlists.map((playlist) => (
-                    <button key={playlist.uri} type="button" className="browser-spotify-playlist" disabled={busy || Boolean(trackToAdd && !playlist.canAddTracks)} onClick={() => { if (trackToAdd) { void addTrackToPlaylist(playlist); } else { setSelectedPlaylist(playlist); setLibraryError(""); setLibraryNotice(""); setLoading(true); } }}>
+                    <button key={playlist.uri} type="button" className="browser-spotify-playlist" disabled={busy || Boolean(trackToAdd && !playlist.canAddTracks)} onClick={() => { if (trackToAdd) { void addTrackToPlaylist(playlist); } else { openPlaylist(playlist); } }}>
                       <SpotifyPlaylistArtwork playlist={playlist} className="browser-spotify-playlist-cover" />
-                      <span><strong>{playlist.name}</strong><small>{playlist.trackCount} songs · {playlist.owner}</small></span>
+                      <span><strong>{playlist.name}</strong><small>{playlistSubtitle(playlist)}</small></span>
                     </button>
                   ))}
                 </div>
@@ -1879,6 +1947,7 @@ function BrowserSpotifyDock({
               <div className="browser-spotify-error" role="alert">
                 <p ref={libraryReveal}>{displayedLibraryError}</p>
                 {playlistPermissionMissing || playlistReconnectRequired || /Reconnect Spotify/u.test(displayedLibraryError) ? <button type="button" disabled={connecting} onClick={() => void connectSpotify()}>Reconnect Spotify</button> : null}
+                {libraryError && selectedPlaylist && !loading ? <button type="button" onClick={() => { setLibraryError(""); setLoading(true); setDetailRetry(current => current + 1); }}>Try again</button> : null}
               </div>
             ) : null}
           </div>
@@ -1911,12 +1980,16 @@ export function BrowserDock({
   const readWidgets = active || preparing;
   const { weather, status: weatherStatus, retry: retryLocalWeather } = useDockWeather(readWidgets);
   const { spotify, initializing: spotifyInitializing, busy: spotifyBusy, busyAction: spotifyAction, error: spotifyError, control: controlSpotify } = useSpotifyDock(readWidgets);
+  // Only the shown dock publishes lighting. A prepared spare tab has no local
+  // player stream, so a song paused on Breadboard reads as "nothing playing"
+  // from Spotify's cloud status; publishing that would fight the shown dock's
+  // sample every poll and flicker the background between album and default.
   usePublishSpotifyAmbient(spotify?.connected && spotify.playback ? {
     imageUrl: spotify.playback.track.imageUrl,
     name: spotify.playback.track.name,
     artist: spotify.playback.track.artist,
     playing: spotify.playback.isPlaying,
-  } : null, readWidgets && spotify !== null && (!spotify.connected || !spotify.playbackError), spotify?.playback?.sampledAtMs, spotify?.observedAt);
+  } : null, active && spotify !== null && (!spotify.connected || !unknownPlayback(spotify.playbackErrorCode)), spotify?.playback?.sampledAtMs, spotify?.observedAt);
 
   useEffect(() => {
     if (!readWidgets) return;

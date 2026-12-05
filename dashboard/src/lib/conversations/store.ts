@@ -3,6 +3,11 @@ import { externalizePdfViewCaptures } from "./pdf-view-captures.ts";
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import { isChatHighlight } from "./highlights.ts";
+import { PRIMARY_ORIGIN_LABEL } from "./origin-label.ts";
+import { queuePrimaryTurn } from "./primary-mirror.ts";
+import { primaryAcknowledgment } from "./primary-acknowledgment.ts";
+import { recordBotMentions } from "../bots/mention-context.ts";
+import { isDefaultBotChat } from "../bots/server.ts";
 import { removeConversationModelBlobs } from "./model-uploads.ts";
 import { removeConversationVideoBlobs } from "./video-uploads.ts";
 import { removeConversationAudioBlobs } from "./audio-uploads.ts";
@@ -114,6 +119,13 @@ export interface CreateConversationInput {
   temporary?: boolean;
 }
 
+function assertOrdinaryConversation(conversation: ConversationRow, database: Database.Database): void {
+  if (conversation.origin_label === PRIMARY_ORIGIN_LABEL ||
+      database.prepare("SELECT 1 FROM conversations WHERE id = ? AND origin_label = 'Primary'").get(conversation.id)) {
+    throw new ConversationStoreError(409, "primary_chat", "Bread is your permanent primary chat.");
+  }
+}
+
 export function createConversation(
   input: CreateConversationInput,
   database: Database.Database = db,
@@ -190,6 +202,7 @@ export function moveConversationToGarden(
     // Re-read inside the write transaction so a retry or simultaneous move
     // always follows the current mirror, even with a stale caller snapshot.
     conversation = getConversationForUser(conversation.public_id, conversation.user_id, database);
+    assertOrdinaryConversation(conversation, database);
     if (conversation.surface === "garden_chat" && conversation.legacy_chat_session_id !== null) {
       const moved = database.prepare(`
         UPDATE chat_sessions SET cluster_id = ?, updated_at = datetime('now')
@@ -404,6 +417,7 @@ export function renameConversation(
   database: Database.Database = db,
 ): ConversationRow {
   const next = normalizeTitle(title);
+  assertOrdinaryConversation(conversation, database);
   database.prepare("UPDATE conversations SET title = ? WHERE id = ?")
     .run(next, conversation.id);
   if (conversation.legacy_chat_session_id !== null) {
@@ -418,6 +432,7 @@ export function setConversationPinned(
   pinned: boolean,
   database: Database.Database = db,
 ): ConversationRow {
+  assertOrdinaryConversation(conversation, database);
   database.prepare(`
     UPDATE conversations
     SET pinned_at = CASE WHEN ? = 1 THEN COALESCE(pinned_at, datetime('now')) ELSE NULL END
@@ -458,6 +473,7 @@ export function updateConversation(
   // the live row rather than the snapshot: this writes only what the caller
   // means to change instead of quietly restoring what it happened to see.
   const current = getConversationById(conversation.id, database) ?? conversation;
+  if (input.title !== undefined && input.title !== current.title) assertOrdinaryConversation(current, database);
   const title =
     input.title === undefined ? current.title : normalizeTitle(input.title);
   database.prepare(`
@@ -488,6 +504,7 @@ export function deleteConversation(
   conversation: ConversationRow,
   database: Database.Database = db,
 ): void {
+  assertOrdinaryConversation(conversation, database);
   assertConversationSwarmStopped(database, conversation.id);
   const workerConversations = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='swarm_worker_chats'").get()
     ? database.prepare(`SELECT w.conversation_id FROM swarm_worker_chats w JOIN swarm_attempts a ON a.id=w.attempt_id
@@ -524,6 +541,29 @@ export function listConversationMessages(
     ORDER BY order_index ASC
     LIMIT ?
   `).all(conversationId, after, limit) as ConversationMessageRow[];
+}
+
+/**
+ * The newest rows of a conversation, oldest first.
+ *
+ * `listConversationMessages` pages from the start, so in a chat longer than
+ * its cap it never reaches the rows a caller is usually waiting on. Anything
+ * that follows a live turn, or replays recent history, reads the tail.
+ */
+export function listConversationMessagesTail(
+  conversationId: number,
+  options: { limit?: number; includePending?: boolean } = {},
+  database: Database.Database = db,
+): ConversationMessageRow[] {
+  const limit = Math.max(1, Math.min(500, options.limit ?? 200));
+  const pendingClause = options.includePending === false ? "AND status <> 'pending'" : "";
+  const rows = database.prepare(`
+    SELECT * FROM conversation_message_reads
+    WHERE conversation_id = ? ${pendingClause}
+    ORDER BY order_index DESC
+    LIMIT ?
+  `).all(conversationId, limit) as ConversationMessageRow[];
+  return rows.reverse();
 }
 
 export function listConversationTranscript(conversationId: number, database: Database.Database = db): ConversationMessageRow[] {
@@ -743,7 +783,7 @@ export function isPreDispatchReservedAssistant(
 }
 
 /**
- * Reserve deterministic adjacent transcript slots under an IMMEDIATE SQLite
+ * Reserve ordered transcript slots under an IMMEDIATE SQLite
  * transaction. A retry returns the original rows; a different simultaneous
  * turn receives 409 until the pending assistant row reaches a terminal state.
  */
@@ -770,6 +810,9 @@ export function reserveConversationTurn(input: {
   const clientMessageId = normalizeClientMessageId(input.clientMessageId);
   const content = normalizeMessageContent(input.content);
   const reserve = database.transaction((): ReservedConversationTurn => {
+    if (clientMessageId.startsWith("primary-ack:")) {
+      throw new ConversationStoreError(400, "invalid_client_message_id", "This identifier is reserved for a Bread acknowledgment.");
+    }
     const existingUser = getMessageByClientRole(
       input.conversation.id,
       clientMessageId,
@@ -819,7 +862,9 @@ export function reserveConversationTurn(input: {
     const current = getConversationById(input.conversation.id, database);
     if (!current) throw new ConversationStoreError(404, "conversation_not_found", "Conversation not found.");
     const userOrder = current.next_order_index;
-    const assistantOrder = userOrder + 1;
+    const acknowledgment = !input.allowActiveTurnWithinTransaction && isDefaultBotChat(current, database)
+      ? primaryAcknowledgment(content, clientMessageId, input.metadata) : null;
+    const assistantOrder = userOrder + (acknowledgment ? 2 : 1);
     // PDF screenshots are stored once, outside the row (pdf-view-captures.ts):
     // this metadata is written to both the question and its pending reply.
     const serializedMetadata = input.metadata
@@ -838,6 +883,12 @@ export function reserveConversationTurn(input: {
       userOrder,
       serializedMetadata,
     );
+    const ackId = acknowledgment ? Number(database.prepare(`
+      INSERT INTO conversation_messages
+        (conversation_id, client_message_id, role, surface, content, status, order_index, metadata)
+      VALUES (?, ?, 'assistant', ?, ?, 'complete', ?, ?)
+    `).run(current.id, `primary-ack:${userResult.lastInsertRowid}`, input.surface, acknowledgment, userOrder + 1,
+      JSON.stringify({ primaryAcknowledgment: true, sourceClientMessageId: clientMessageId })).lastInsertRowid) : null;
     const assistantResult = database.prepare(`
       INSERT INTO conversation_messages
         (conversation_id, client_message_id, role, surface, content, status,
@@ -858,6 +909,10 @@ export function reserveConversationTurn(input: {
 
     const userMessage = getConversationMessageById(Number(userResult.lastInsertRowid), database)!;
     const assistantMessage = getConversationMessageById(Number(assistantResult.lastInsertRowid), database)!;
+    recordBotMentions(database, current, userMessage, input.metadata);
+    if (current.origin_label === PRIMARY_ORIGIN_LABEL) {
+      queuePrimaryTurn(database, current.user_id, clientMessageId, input.metadata, userMessage.id, assistantMessage.id, ackId);
+    }
     dualWriteUserMessage(current, userMessage, database);
     // Garden Chat still has two readers while the canonical migration is in
     // flight. Persist the empty answer beside the user row in the legacy
@@ -931,6 +986,7 @@ export function reserveLegacyGardenAssistantTurn(input: {
       );
     }
 
+    recordBotMentions(database, input.conversation, user, parseObject(user.metadata));
     const existing = getMessageByClientRole(
       input.conversation.id,
       user.client_message_id,
@@ -1234,6 +1290,7 @@ export function setConversationArchived(
   archived: boolean,
   database: Database.Database = db,
 ): ConversationRow {
+  assertOrdinaryConversation(conversation, database);
   database.prepare(`
     UPDATE conversations
     SET archived_at = CASE WHEN ? = 1 THEN COALESCE(archived_at, datetime('now')) ELSE NULL END

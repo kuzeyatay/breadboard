@@ -85,6 +85,11 @@ test("browser debugging skips occupied loopback, wildcard and IPv6 TCP ports", (
 test("the desktop publishes one bounded receipt beneath its data root", () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-agent-receipt-"));
   try {
+    // A prior interrupted publisher can leave its old PID-based temporary file.
+    const receiptPath = browserAgentReceiptPath(fixture, runId);
+    fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+    const interrupted = `${receiptPath}.pending.${process.pid}`;
+    fs.writeFileSync(interrupted, "interrupted");
     writeBrowserAgentSessionReceipt(fixture, {
       protocolVersion: 1,
       runId,
@@ -92,7 +97,8 @@ test("the desktop publishes one bounded receipt beneath its data root", () => {
       targetUrl: browserAgentBootstrapUrl(runId),
       createdAt: "2026-09-04T10:00:00.000Z",
     });
-    assert.deepEqual(JSON.parse(fs.readFileSync(browserAgentReceiptPath(fixture, runId), "utf8")), {
+    assert.equal(fs.readFileSync(interrupted, "utf8"), "interrupted");
+    assert.deepEqual(JSON.parse(fs.readFileSync(receiptPath, "utf8")), {
       protocolVersion: 1,
       runId,
       cdpPort: 9_333,

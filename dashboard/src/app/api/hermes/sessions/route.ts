@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { ensurePrimaryConversation } from "@/lib/conversations/primary.ts";
+import { botsStore } from "@/lib/bots/server.ts";
 import { CODE_ORIGIN_LABEL } from "@/lib/conversations/origin-label.ts";
 import db from "@/lib/db";
 import { isPdfAssistantPageContext, isVideoAssistantPageContext } from "@/lib/pdf-assistant-scope.ts";
@@ -122,17 +124,17 @@ export async function GET(request: Request) {
     const userId = await requireUserId();
     requireEnabled();
     const surface = parseSurface(new URL(request.url).searchParams.get("surface"));
+    const botChats = surface === "dashboard_terminal"
+      ? botsStore().defaultChatSummaries(userId, ensurePrimaryConversation(userId).id) : null;
     const conversations = listConversationsForUser(userId)
       .filter((conversation) => surface === "dashboard_terminal" || conversation.surface === surface);
     const messageSummaries = summarizeConversationMessages(
       conversations.map((conversation) => conversation.id),
     );
-    const sessions = conversations.map((conversation) =>
-      presentHermesSessionSummary(
-        conversation,
-        messageSummaries.get(conversation.id),
-      ),
-    );
+    const sessions = conversations.map((conversation) => ({
+      ...presentHermesSessionSummary(conversation, messageSummaries.get(conversation.id)),
+      ...botChats?.get(conversation.id),
+    }));
     return NextResponse.json({ sessions });
   } catch (error) {
     return apiErrorResponse(error);

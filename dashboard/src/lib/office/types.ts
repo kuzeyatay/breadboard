@@ -1,3 +1,5 @@
+import { SPACES_ROOT_NAME } from "../spaces/root-garden.ts";
+
 /** Client-safe registry of the files the Spaces page creates and lists (Office documents, AFFiNE pages, designs, videos). */
 export type OfficeKind = "docx" | "xlsx" | "pptx" | "md" | "html" | "pdf" | "affine" | "png" | "mp4";
 export type OfficeTab = "docs" | "sheets" | "slides" | "pdf" | "markdown" | "html" | "pages" | "designs" | "videos";
@@ -78,9 +80,11 @@ export const spacesStudio = (path: string): "design" | "video" | null => {
   return info?.tab === "designs" ? "design" : info?.tab === "videos" ? "video" : null;
 };
 
-/**
- * Every Spaces file opens in its Garden's Quartz reader, in the file view (its viewer and editor),
- * with the Garden's Assistant; `ask` hands it to that Assistant with the instruction ready.
- */
-export const spacesEditHref = (file: { id: string; gardenId: string }, ask?: string) =>
-  `/garden/${encodeURIComponent(file.gardenId)}?${new URLSearchParams({ file: file.id, fileGarden: file.gardenId, ...(ask ? { ask } : {}) })}`;
+/** Unassigned files open under the Spaces navbar. Workspace files open in their Garden's reader. */
+export function spacesEditHref(file: Pick<OfficeFile, "id" | "gardenId" | "gardenName">, ask?: string) {
+  const prompt = ask ? { ask } : undefined;
+  if (file.gardenName === SPACES_ROOT_NAME) {
+    return `/spaces/edit?${new URLSearchParams({ garden: file.gardenId, file: file.id, ...prompt })}`;
+  }
+  return `/garden/${encodeURIComponent(file.gardenId)}?${new URLSearchParams({ file: file.id, fileGarden: file.gardenId, ...prompt })}`;
+}

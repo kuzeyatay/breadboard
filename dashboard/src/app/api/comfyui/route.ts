@@ -43,7 +43,6 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let setupConfig: ReturnType<typeof resolveComfyUiConfig> | null = null;
   try {
     const userId = await requireUserId();
     requireEnabled();
@@ -58,13 +57,14 @@ export async function POST(request: Request) {
           { status: 409 },
         );
       }
-      setupConfig = config;
-      await submitManagedSetupJob({
-        userId,
-        serviceId: "comfyui",
-        action: "install",
-        signal: request.signal,
-      });
+      try {
+        await submitManagedSetupJob({
+          userId, serviceId: "comfyui", action: "install", signal: request.signal,
+        });
+      } catch (error) {
+        recordSetupSubmissionFailure(config, outcome.submissionId, error);
+        throw error;
+      }
       return NextResponse.json({ ok: true, comfyui: await comfyUiStatus(config) });
     }
 
@@ -79,7 +79,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: false, error: "Unknown action." }, { status: 400 });
   } catch (error) {
-    if (setupConfig) recordSetupSubmissionFailure(setupConfig, error);
     const runtimeResponse = runtimeAuthorityErrorResponse(error);
     if (runtimeResponse) return runtimeResponse;
     if (error instanceof SupervisorResourceExhaustedError) {

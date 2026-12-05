@@ -238,7 +238,7 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
         attachments: reusableChatAttachments(session.messages[messageIndex]?.attachments?.filter(item => item.context || !detached.includes(item.name))),
         textSelection: session.messages[messageIndex]?.textSelection,
       })}
-      onSteer={async (text, attachments, textSelection) => session.steer(text, await withWorkspaceView(attachments), textSelection)}
+      onSteer={async (text, attachments, textSelection, requestId) => session.steer(text, await withWorkspaceView(attachments), textSelection, requestId)}
       steerableRun={Boolean(session.activeRunId)}
       onAbort={() => void session.abort()} onPermissionDecision={(decision) => void session.respondToPermission(decision)}
       onClarificationAnswer={(answer) => void session.respondToClarification(answer)}

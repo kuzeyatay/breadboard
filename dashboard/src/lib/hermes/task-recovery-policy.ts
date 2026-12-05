@@ -58,8 +58,34 @@ export function recoveryToolFailure(tool: RecoveryToolResult & { details?: Recor
 // 2026-11-26: one failed `Get-Content` among 84 tool calls).
 const READ_ONLY_TOOLS = new Set(['skill_open', 'skill_search', 'skill_list', 'tool_describe']);
 const READ_ONLY_COMPUTER_USE = /^(?:list_windows|list_apps|capture|screenshot|get_[a-z_]+|read_[a-z_]+|find_[a-z_]+)\b/i;
-const READ_ONLY_COMMAND = /^(?:Get-Content|gc|cat|type|more|head|tail|Get-ChildItem|gci|ls|dir|Get-Item|gi|Test-Path|Resolve-Path|Select-String|sls|findstr|grep|rg|find|where(?:\.exe)?|which|wc|Measure-Object|Get-Location|pwd|echo|Write-Output|Get-Date|Get-Process|Get-Command|git (?:status|log|diff|show|branch|rev-parse|ls-files))\b/i;
-const COMMAND_SIDE_EFFECT = /[>]|\b(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Start-Process|Invoke-WebRequest|Invoke-RestMethod|Stop-Process|rm|del|mv|cp|mkdir|curl|wget)\b/i;
+// PowerShell's Get-* verbs only read by convention, so any of them counts.
+const READ_ONLY_COMMAND = /^(?:Get-[A-Za-z]+|gc|cat|type|more|head|tail|gci|ls|dir|gi|Test-Path|Resolve-Path|Select-String|sls|findstr|grep|rg|find|where(?:\.exe)?|which|wc|Measure-Object|pwd|echo|Write-Output|Write-Host|Select-Object|select|Where-Object|\?|Sort-Object|Format-(?:Table|List|Wide)|ft|fl|Out-String|ConvertTo-Json|ConvertFrom-Json|uname|whoami|hostname|printenv|git (?:status|log|diff|show|branch|rev-parse|ls-files)|(?:python3?|py)(?:\.exe)? -m pip (?:show|list|freeze)|pip3? (?:show|list|freeze)|npm (?:ls|list|view)|[\w.-]+ (?:--version|-V)$)(?=\s|$)/i;
+const COMMAND_SIDE_EFFECT = /[>]|\b(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Start-Process|Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression|iex|Stop-Process|rm|del|mv|cp|mkdir|curl|wget)\b/i;
+// Output thrown away (`2>$null`, `> /dev/null`) is not a write.
+const DISCARDED_OUTPUT = /\d?>\s*(?:\$null|\/dev\/null|NUL)\b/gi;
+
+/**
+ * A probe such as `$c = Get-Command python; $c | Select-Object Name;
+ * pip show pypdf` only reads, but its first word is an assignment. Judge each
+ * statement and pipeline stage, so every one must be a read (2026-12-04: that
+ * failed probe re-ran a delivered PDF answer as a second, unrequested turn).
+ * Splitting inside a quoted string only makes a stage look unknown, which
+ * keeps recovery, so the split never turns a write into a read.
+ */
+function readOnlyCommand(command: string): boolean {
+  const text = command.replace(DISCARDED_OUTPUT, ' ');
+  if (!text.trim() || text.includes('>')) return false;
+  return text.split(/\r?\n|;|&&|\|\|?/).every((part) => {
+    const stage = part.trim().replace(/^\$[\w:]+\s*=\s*/, '').trim();
+    // An empty statement, or a stage that only reads a variable back.
+    if (!stage || /^\$[\w:.]+$/.test(stage)) return true;
+    if (!READ_ONLY_COMMAND.test(stage)) return false;
+    // `Get-Command curl.exe` looks a name up; it does not run it.
+    return NAME_LOOKUP.test(stage) || !COMMAND_SIDE_EFFECT.test(stage);
+  });
+}
+
+const NAME_LOOKUP = /^(?:Get-Command|gcm|Get-Help|where(?:\.exe)?|which)(?=\s|$)/i;
 
 export function readOnlyTaskTool(tool: RecoveryToolResult): boolean {
   const name = String(tool.toolName ?? '');
@@ -71,7 +97,7 @@ export function readOnlyTaskTool(tool: RecoveryToolResult): boolean {
     .find(Boolean) ?? '';
   if (name === 'computer_use') return READ_ONLY_COMPUTER_USE.test(operation);
   if (name === 'terminal_execute_command') {
-    return READ_ONLY_COMMAND.test(operation) && !COMMAND_SIDE_EFFECT.test(operation);
+    return readOnlyCommand(operation);
   }
   return false;
 }
@@ -189,8 +215,67 @@ export function taskRecoveryCheckpoint(input: {
   const repeated = input.previous?.fingerprint === fingerprint && input.previous.progress === progress
     ? input.previous.repeated + 1 : 1;
   if (repeated >= MAX_IDENTICAL_TASK_FAILURES) return { stopped: "repeated_failure_without_progress" };
+  // A tool that is still downloading or starting needs time, not a new turn
+  // seconds later (local rewriter at 85% of 4.3 GB, 2026-12-02: three retries in
+  // 35 s each answered "not ready yet").
+  const backoff = Math.min(30_000, 1_000 * 2 ** Math.min(input.turn, 5));
   return { checkpoint: { code, message, fingerprint, progress, repeated,
-    notBefore: (input.now ?? Date.now()) + Math.min(30_000, 1_000 * 2 ** Math.min(input.turn, 5)) } };
+    notBefore: (input.now ?? Date.now()) + (STILL_PREPARING.test(message) ? Math.max(60_000, backoff) : backoff) } };
+}
+
+const STILL_PREPARING = /\b(?:still )?(?:downloading|installing|starting up|warming up|loading (?:the |its )?model)\b|\bnot ready\b|\bin progress\b|\btry again (?:in|later|shortly)\b/i;
+
+/**
+ * Consecutive "the answer stopped before the work was done" continuations.
+ * Matches Codex's goal rule: a blocker is accepted only after it holds for
+ * three turns in a row, so one or two failures never end the task.
+ */
+export const MAX_INCOMPLETE_CONTINUATIONS = 3;
+
+/**
+ * A finished text answer to a turn that did real work (anything beyond reads
+ * and lookups) gets one completion audit. Recovery otherwise only sees failed
+ * tools, and a model that gives up, hands the job to a subagent that quits, or
+ * did only part of the work leaves no failed tool behind (CleverHumanizer turn,
+ * 2026-12-02). Pure Q&A and lookup turns are never audited or re-run.
+ */
+export function taskNeedsCompletionAudit(input: {
+  status: string; failure?: RecoveryFailure; completedTextAnswer?: boolean;
+  tools: readonly RecoveryToolResult[];
+}): boolean {
+  return input.completedTextAnswer === true && !input.failure &&
+    (input.status === "idle" || input.status === "completed") &&
+    input.tools.some(tool => !readOnlyTaskTool(tool));
+}
+
+export type CompletionVerdict = { status: "done" | "needs_user" | "incomplete"; remaining?: string };
+
+/** Turn an audit verdict into the next recovery step, with the same caps as any failure. */
+export function incompleteTaskCheckpoint(input: {
+  verdict: CompletionVerdict; turn: number; previous?: TaskRecoveryCheckpoint;
+  artifacts?: unknown[]; now?: number;
+  /** The audited turn did real work (a successful non-read-only tool). */
+  madeProgress?: boolean;
+}): { checkpoint?: TaskRecoveryCheckpoint; stopped?: string } {
+  if (input.verdict.status !== "incomplete") return {};
+  if (input.turn >= MAX_TASK_RECOVERY_TURNS) return { stopped: "recovery_budget_exhausted" };
+  // Like Codex, only a blocker that holds turn after turn ends the task: a turn
+  // that did real work resets the count (CleverHumanizer chat, 2026-12-03: three
+  // productive continuations were stopped as if they had been stuck).
+  const repeated = input.previous?.code === "task_incomplete" && !input.madeProgress ? input.previous.repeated + 1 : 1;
+  if (repeated > MAX_INCOMPLETE_CONTINUATIONS) return { stopped: "incomplete_after_continuations" };
+  const remaining = (input.verdict.remaining ?? "").trim().slice(0, 1_500) ||
+    "The answer ended before the requested result existed.";
+  return { checkpoint: {
+    code: "task_incomplete",
+    message: `The previous turn ended before the user's request was done. Still to do: ${remaining} ` +
+      "Continue the work yourself with your own tools now. Fix the cause of any earlier error instead of reporting it again. " +
+      "Keep going in this turn until the requested result exists; do not stop after one step to write a progress report.",
+    fingerprint: recoveryFingerprint(["task_incomplete", remaining]),
+    progress: recoveryFingerprint(input.artifacts ?? []),
+    repeated,
+    notBefore: (input.now ?? Date.now()) + 1_000,
+  } };
 }
 
 export const TASK_RECOVERY_INSTRUCTIONS = [

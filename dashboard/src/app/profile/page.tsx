@@ -87,6 +87,7 @@ export default async function ProfilePage({
       initialWebPdfCleanup={webPdfCleanupEnabled(userId)}
       initialIntermediateResponses={intermediateResponsesEnabled(userId)}
       initialHeadlessTerminals={getHermesUserSettings(userId).composerSwitches.headlessTerminals !== false}
+      initialSteerOnSend={getHermesUserSettings(userId).composerSwitches.steerOnSend === true}
       initialAskPasswordAtStartup={askPasswordAtStartup(userId)}
       initialClapAction={readClapAction(db, userId)}
       initialSnapAction={readClapAction(db, userId, 'snap')}

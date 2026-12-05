@@ -16,6 +16,14 @@ const schedule=[
   event(5,'Signals workshop','14:00','15:00'),
 ];
 
+test('parallel room listings preserve one actual clash and leave room for an unrelated conflict', () => {
+  const parallel = [1,2,3].map(id => event(id, 'Robotics tutorial', '11:00', '13:00', {location: 'Room ' + id}));
+  const inputs = [...parallel, event(4, 'Appointment', '11:30','12:00'),
+    event(5, 'Circuits lab', '14:00','16:00'),event(6, 'Design review','15:00','16:00')];
+  const conflicts = calendarRecommendationEvidence(inputs, context, true).filter(x=>x.calendar.kind==='overlap');
+  assert.deepEqual(conflicts.map(x=>x.title), ['Robotics tutorial / Appointment', 'Circuits lab / Design review']);
+});
+
 test('Calendar distinguishes preparation, recent follow-up, overlaps and real focus windows',()=>{
   const evidence=calendarRecommendationEvidence(schedule,context,true);
   assert.equal(evidence.some(item=>item.title==='Old breakfast'),false);

@@ -20,3 +20,20 @@ test("Bread registers once beside the user's extensions and hides Copilot chat o
   assert.match(withVSCodeTheme("{}", "light"), /"chat\.disableAIFeatures": true/);
   assert.doesNotMatch(withVSCodeTheme('{"chat.disableAIFeatures": false}', "light"), /"chat\.disableAIFeatures": true/);
 });
+
+test("Bread preserves an unreadable or unfamiliar VS Code registry and can register after recovery", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-bread-registry-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const registry = path.join(dir, "extensions.json");
+  for (const contents of ['[{"identifier":', '{"version":2,"extensions":[]}']) {
+    fs.writeFileSync(registry, contents);
+    assert.throws(() => installBreadExtension(dir));
+    assert.equal(fs.readFileSync(registry, "utf8"), contents);
+  }
+  const existing = { identifier: { id: "fixture.editor" } };
+  fs.writeFileSync(registry, "\ufeff" + JSON.stringify([existing]));
+  installBreadExtension(dir);
+  const entries = JSON.parse(fs.readFileSync(registry, "utf8"));
+  assert.deepEqual(entries[0], existing);
+  assert.equal(entries[1].identifier.id, BREAD_EXTENSION_ID);
+});

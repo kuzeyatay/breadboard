@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto";
-import * as fs from "node:fs";
 import * as path from "node:path";
+import { readSettingsJson } from "./settings-json";
+import { atomicWriteFile } from "./atomic-file";
+export { atomicWriteFile } from "./atomic-file";
 
 /**
  * Typed desktop runtime configuration.
@@ -147,6 +149,8 @@ export interface DesktopRuntimeConfig {
 }
 
 const CONFIG_FILE = "desktop-config.json";
+// Runtime V2 reads at most 64 KiB of plain UTF-8 from this file.
+const MAX_DESKTOP_CONFIG_BYTES = 64 * 1024;
 
 function randomSecret(bytes = 32): string {
   return crypto.randomBytes(bytes).toString("base64url");
@@ -189,21 +193,24 @@ export function validatePersistentConfig(
     throw new Error("desktop-config.json is not an object");
   }
   const record = value as Record<string, unknown>;
-  const requireString = (key: string): string => {
-    const raw = record[key];
-    if (typeof raw !== "string" || raw.length === 0) {
-      throw new Error(`desktop-config.json: missing or empty "${key}"`);
-    }
-    return raw;
-  };
   if (record["version"] !== 1 && record["version"] !== 2) {
-    throw new Error(
-      `desktop-config.json: unsupported version ${String(record["version"])}`,
-    );
+    throw new Error("desktop-config.json: unsupported settings version");
   }
   const legacyPrefix = ["open", "harness"].join("");
-  const legacyToolSecret = record[`${legacyPrefix}ToolSecret`];
-  const legacyCapabilitySecret = record[`${legacyPrefix}CapabilitySecret`];
+  // The native reader accepts 32–1024 printable ASCII bytes. Preserve an
+  // existing credential on validation failure so the owner can repair it.
+  const nativeSecret = (key: string, value: unknown): string => {
+    if (typeof value !== "string" || value.length < 32 || value.length > 1024 || /[^!-~]/u.test(value)) {
+      throw new Error(`desktop-config.json: "${key}" must contain 32 to 1024 printable ASCII characters without spaces.`);
+    }
+    return value;
+  };
+  const backfillSecret = (key: string, legacyKey?: string): string => {
+    const current = record[key];
+    if (current !== undefined && current !== null && current !== "") return nativeSecret(key, current);
+    const legacy = legacyKey ? record[legacyKey] : undefined;
+    return legacy === undefined || legacy === null || legacy === "" ? randomSecret() : nativeSecret(key, legacy);
+  };
   const rawComfyUiMode = record["comfyUiMode"];
   let comfyUiMode: PersistentDesktopConfig["comfyUiMode"];
   if (rawComfyUiMode === undefined) comfyUiMode = "managed";
@@ -224,39 +231,26 @@ export function validatePersistentConfig(
       'desktop-config.json: "comfyUiExternalUrl" is required in external mode',
     );
   }
+  const scriberrEnabled = record["scriberrEnabled"] === true;
+  const scriberrBaseUrl = typeof record["scriberrBaseUrl"] === "string" && record["scriberrBaseUrl"] ? record["scriberrBaseUrl"] : null;
+  const localScriberr = scriberrEnabled && scriberrBaseUrl === null;
+  const username = record["scriberrUsername"];
+  if (localScriberr && username !== undefined && username !== null && username !== "" &&
+      (typeof username !== "string" || Buffer.byteLength(username) < 3 || Buffer.byteLength(username) > 256 || /\p{Cc}/u.test(username))) {
+    throw new Error('desktop-config.json: "scriberrUsername" must contain 3 to 256 bytes without control characters.');
+  }
   return {
     version: 2,
-    nextAuthSecret: requireString("nextAuthSecret"),
+    nextAuthSecret: nativeSecret("nextAuthSecret", record["nextAuthSecret"]),
     // Backfill high-entropy secrets for installations created before Hermes
     // became a managed runtime. loadOrCreatePersistentConfig persists the
     // normalized object below.
-    hermesSessionToken:
-      typeof record["hermesSessionToken"] === "string" &&
-      record["hermesSessionToken"].length >= 32
-        ? (record["hermesSessionToken"] as string)
-        : randomSecret(),
-    hermesToolSecret:
-      typeof record["hermesToolSecret"] === "string" &&
-      record["hermesToolSecret"].length >= 32
-        ? (record["hermesToolSecret"] as string)
-        : typeof legacyToolSecret === "string" && legacyToolSecret.length >= 32
-          ? legacyToolSecret
-          : randomSecret(),
-    hermesCapabilitySecret:
-      typeof record["hermesCapabilitySecret"] === "string" &&
-      record["hermesCapabilitySecret"].length >= 32
-        ? (record["hermesCapabilitySecret"] as string)
-        : typeof legacyCapabilitySecret === "string" &&
-            legacyCapabilitySecret.length >= 32
-          ? legacyCapabilitySecret
-          : randomSecret(),
+    hermesSessionToken: backfillSecret("hermesSessionToken"),
+    hermesToolSecret: backfillSecret("hermesToolSecret", `${legacyPrefix}ToolSecret`),
+    hermesCapabilitySecret: backfillSecret("hermesCapabilitySecret", `${legacyPrefix}CapabilitySecret`),
     // GBrain was removed: every config, whatever it said, is rewritten off.
     gbrainMode: "disabled",
-    gbrainAdapterSecret:
-      typeof record["gbrainAdapterSecret"] === "string" &&
-      record["gbrainAdapterSecret"].length > 0
-        ? (record["gbrainAdapterSecret"] as string)
-        : randomSecret(24),
+    gbrainAdapterSecret: backfillSecret("gbrainAdapterSecret"),
     comfyUiMode,
     comfyUiExternalUrl,
     // UI-TARS fields backfilled for configs written before they existed.
@@ -305,21 +299,16 @@ export function validatePersistentConfig(
       record["cliproxyMode"] === "required"
         ? (record["cliproxyMode"] as "disabled" | "required")
         : "optional",
-    scriberrEnabled: record["scriberrEnabled"] === true,
-    scriberrBaseUrl:
-      typeof record["scriberrBaseUrl"] === "string" &&
-      record["scriberrBaseUrl"].length > 0
-        ? (record["scriberrBaseUrl"] as string)
-        : null,
+    scriberrEnabled,
+    scriberrBaseUrl,
     // Backfill a stable, private account for installations created before the
     // native Scriberr sidecar existed. The dashboard registers it only when
     // the dedicated local database contains no users yet.
     scriberrUsername:
-      typeof record["scriberrUsername"] === "string" &&
-      record["scriberrUsername"].length >= 3
-        ? (record["scriberrUsername"] as string)
+      typeof username === "string" && Buffer.byteLength(username) >= 3
+        ? username
         : "breadboard",
-    scriberrPassword:
+    scriberrPassword: localScriberr ? backfillSecret("scriberrPassword") :
       typeof record["scriberrPassword"] === "string" &&
       record["scriberrPassword"].length >= 24
         ? (record["scriberrPassword"] as string)
@@ -336,55 +325,35 @@ export function validatePersistentConfig(
   };
 }
 
-/** Atomic write: temp file in the same directory, then rename. */
-export function atomicWriteFile(filePath: string, contents: string): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(
-    dir,
-    `.${path.basename(filePath)}.${crypto.randomUUID()}.tmp`,
-  );
-  const fd = fs.openSync(tmp, "wx", 0o600);
-  try {
-    try {
-      fs.writeFileSync(fd, contents, "utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, filePath);
-  } catch (error) {
-    fs.rmSync(tmp, { force: true });
-    throw error;
-  }
-}
-
 export function loadOrCreatePersistentConfig(
   configDir: string,
 ): PersistentDesktopConfig {
   const file = path.join(configDir, CONFIG_FILE);
-  if (fs.existsSync(file)) {
-    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-    const normalized = validatePersistentConfig(parsed);
-    // Persist additive defaults and the v1 -> v2 Hermes migration so generated
-    // secrets remain stable across launches.
-    if (JSON.stringify(parsed) !== JSON.stringify(normalized)) {
-      atomicWriteFile(file, JSON.stringify(normalized, null, 2));
-    }
-    return normalized;
+  let document: ReturnType<typeof readSettingsJson>;
+  try {
+    document = readSettingsJson(file, MAX_DESKTOP_CONFIG_BYTES * 2 + 2);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const created = defaultPersistentConfig();
+    savePersistentConfig(configDir, created);
+    return created;
   }
-  const created = defaultPersistentConfig();
-  atomicWriteFile(file, JSON.stringify(created, null, 2));
-  return created;
+  const normalized = validatePersistentConfig(document.value);
+  if (document.hasByteOrderMark || document.byteLength > MAX_DESKTOP_CONFIG_BYTES ||
+      JSON.stringify(document.value) !== JSON.stringify(normalized)) {
+    savePersistentConfig(configDir, normalized);
+  }
+  return normalized;
 }
 
 export function savePersistentConfig(
   configDir: string,
   config: PersistentDesktopConfig,
 ): void {
-  atomicWriteFile(
-    path.join(configDir, CONFIG_FILE),
-    JSON.stringify(config, null, 2),
-  );
+  let text = JSON.stringify(config, null, 2);
+  if (Buffer.byteLength(text) > MAX_DESKTOP_CONFIG_BYTES) text = JSON.stringify(config);
+  if (Buffer.byteLength(text) > MAX_DESKTOP_CONFIG_BYTES) throw new Error("desktop-config.json exceeds the native runtime size limit.");
+  atomicWriteFile(path.join(configDir, CONFIG_FILE), text);
 }
 
 /** Persisted values safe to include in logs/diagnostics — no secrets. */
@@ -433,7 +402,7 @@ function normalizeExternalComfyUiUrl(value: unknown): string | null {
   if (
     typeof value !== "string" ||
     value.length > 2_048 ||
-    /[\u0000-\u0020\u007f]/u.test(value)
+    /[\s\p{Cc}@?#]/u.test(value)
   ) {
     throw new Error('desktop-config.json: invalid "comfyUiExternalUrl"');
   }
@@ -453,7 +422,11 @@ function normalizeExternalComfyUiUrl(value: unknown): string | null {
   ) {
     throw new Error('desktop-config.json: invalid "comfyUiExternalUrl"');
   }
-  return value.replace(/\/+$/u, "");
+  const normalized = parsed.href.replace(/\/+$/u, "");
+  if (Buffer.byteLength(normalized) > 2_048) {
+    throw new Error('desktop-config.json: invalid "comfyUiExternalUrl"');
+  }
+  return normalized;
 }
 
 /**

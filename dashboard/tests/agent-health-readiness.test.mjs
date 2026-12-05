@@ -26,7 +26,9 @@ async function load(relative) {
           export const readSupervisedServiceSnapshot = async id => ({ id, state: state().lifecycle });
           export class SupervisorResourceExhaustedError extends Error {}
           export const withServiceLease = async (id, reason, fn) => {
-            state().leases.push({id, reason}); return fn();
+            state().leases.push({id, reason});
+            await state().beforeLease?.();
+            return fn();
           };
         `,
         "managed-service-endpoint.ts": `
@@ -168,4 +170,62 @@ test("CAD status aborts a listening service that never answers within five secon
     assert.ok(Date.now() - started < 7_000);
     assert.deepEqual(state().leases, []);
   } finally { globalThis.fetch = previousFetch; }
+});
+
+test("a reachable CAD server with a broken kernel cannot pass design preflight", async (t) => {
+  reset({lifecycle: "ready"});
+  const runtime = await load("src/lib/cad/service.ts");
+  const env = {CAD_SERVICE_URL: "http://127.0.0.1:1", CAD_SERVICE_SECRET: "fixture"};
+  const detail = "CadQuery failed to load its kernel.";
+  t.mock.method(globalThis, "fetch", async () => Response.json({status: "degraded", engines: [], detail}));
+  assert.equal((await runtime.cadServiceHealth(env)).status, "degraded");
+  assert.deepEqual(state().leases, []);
+  await assert.rejects(runtime.ensureCadServiceReady(env), {code: "engine_unavailable", message: detail});
+  assert.deepEqual(state().leases, [{id: "cad", reason: "cad-preflight"}]);
+});
+
+test("cold service startup preserves the HTTP budget for document and CAD work", async (t) => {
+  const colpali = await load("src/lib/colpali/service.ts");
+  const cad = await load("src/lib/cad/service.ts");
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  reset({beforeLease: () => t.mock.timers.tick(85_000)});
+  const env = {COLPALI_SERVICE_SECRET: "fixture", CAD_SERVICE_SECRET: "fixture"};
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (url, {signal}) => {
+    paths.push(new URL(url).pathname);
+    if (paths.at(-1) === "/convert") t.mock.timers.tick(120_000);
+    signal.throwIfAborted();
+    return Response.json({deleted: true, pages: [{pageNumber: 1, score: 2}], ok: true});
+  });
+  assert.equal((await colpali.colpaliSearch("doc", "diagram", env)).ok, true);
+  assert.equal(await colpali.colpaliForget("doc", env), true);
+  assert.equal((await cad.cadServiceConvert({
+    format: "step", contentBase64: "", timeoutMs: 1_000, exports: [],
+  }, {env})).ok, true);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(colpali.colpaliForget("doc", env, controller.signal), {name: "AbortError"});
+  assert.deepEqual(paths, ["/search", "/index/doc", "/convert"]);
+  assert.equal(state().leases.length, 3);
+});
+
+test("passive diagnostics check the listener, then allow time for a cold kernel import", async (t) => {
+  const cad = await load("src/lib/cad/service.ts");
+  const colpali = await load("src/lib/colpali/service.ts");
+  reset({lifecycle: "healthy"});
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const probes = [];
+  t.mock.method(globalThis, "fetch", async (url, {headers, signal}) => {
+    const readiness = new Headers(headers).get("X-Breadboard-Readiness") === "1";
+    probes.push(readiness);
+    if (readiness) return Response.json({status: "ok"});
+    t.mock.timers.tick(new URL(url).port === "7731" ? 170_000 : 109_000);
+    signal.throwIfAborted();
+    return Response.json({status: "ok", torchVersion: "fixture-torch", cadqueryVersion: "fixture-cad"});
+  });
+  const env = {COLPALI_SERVICE_SECRET: "fixture", CAD_SERVICE_SECRET: "fixture"};
+  assert.equal((await colpali.colpaliHealth(env)).torchVersion, "fixture-torch");
+  assert.equal((await cad.cadServiceHealth(env)).cadqueryVersion, "fixture-cad");
+  assert.deepEqual(probes, [true, false, true, false]);
+  assert.deepEqual(state().leases, []);
 });

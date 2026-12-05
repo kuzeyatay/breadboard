@@ -24,7 +24,7 @@ import * as path from "node:path";
 test(
   "a reconnect survives the retired window's renderer going away",
   { skip: process.platform !== "win32" },
-  () => {
+  t => {
     const desktopRoot = path.resolve(__dirname, "..", "..");
     const electron = path.join(desktopRoot, "node_modules", "electron", "dist", "electron.exe");
     const windowManager = path.join(desktopRoot, "dist", "main", "window-manager.js");
@@ -34,6 +34,7 @@ test(
     }
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-window-recovery-"));
+    t.after(() => fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
     const resultFile = path.join(fixture, "result.json");
     // Written as the fixture goes, so a run that hangs instead of failing still
     // says where it stopped. A hung Electron writes no result at all.
@@ -218,7 +219,7 @@ app.whenReady().then(async () => {
       ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
     };
     delete electronEnv["ELECTRON_RUN_AS_NODE"];
-    const run = spawnSync(electron, [fixture], {
+    const run = spawnSync(electron, [`--user-data-dir=${path.join(fixture, "profile")}`, fixture], {
       cwd: fixture,
       encoding: "utf8",
       timeout: 90_000,

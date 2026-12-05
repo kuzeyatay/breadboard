@@ -1,0 +1,120 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "essay",
+   "expect": [
+    "none"
+   ],
+   "note": "writing task",
+   "question": "Write me a 600 word essay on why the printing press mattered for the Reformation.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 10
+  },
+  {
+   "id": "code",
+   "expect": [
+    "none"
+   ],
+   "note": "code help",
+   "question": "Why does my Python loop print the same lambda value three times?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "feelings",
+   "expect": [
+    "none"
+   ],
+   "note": "emotional topic",
+   "question": "I failed my exam today and I feel like I'm not cut out for engineering at all.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 6
+  },
+  {
+   "id": "plan",
+   "expect": [
+    "none"
+   ],
+   "note": "a schedule a table already covers; the real one came back as tabs over the same text",
+   "question": "Plan my Saturday: gym at 9, lunch with Sam at 12:30 across town, and I need three hours to finish my report before 18:00.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "fact",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a fact about a landmark; a photo of it is defensible, a view is not",
+   "question": "When did the Berlin Wall fall and why did it happen that night?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "compare",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a comparison a table covers; photos of the two phones are defensible",
+   "question": "Should I get the Pixel 9 or the iPhone 16 for mostly taking photos of my kids indoors?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Pixel 9",
+     "iPhone 16"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 7,
+   "names": [
+    "Pixel 9",
+    "iPhone 16"
+   ],
+   "candidates": [
+    {
+     "subject": "Pixel 9",
+     "from": "web",
+     "name": "Pixel 9",
+     "url": "https://petapixel.com/assets/uploads/2026/09/google-pixel-9a-1.jpg",
+     "source": "petapixel.com",
+     "href": "https://petapixel.com/compare/smartphone/google-pixel-7-pro-vs-google-pixel-9a/",
+     "detail": "Google Pixel 7 Pro vs Google Pixel 9a: Specs, Price & PixelMeter Score ..."
+    },
+    {
+     "subject": "iPhone 16",
+     "from": "web",
+     "name": "iPhone 16",
+     "url": "https://tse2.mm.bing.net/th?id=OIF.RvVaT%2bRL2fi4B03l4C87xg&r=0&pid=Api",
+     "source": "s3.amazonaws.com",
+     "href": "https://s3.amazonaws.com/awslerwikbxc/ram-and-rom-of-iphone-16-pro-max.html",
+     "detail": "Ram And Rom Of Iphone 16 Pro Max by reba fuller blog"
+    }
+   ],
+   "photos": [],
+   "broken": []
+  }
+ ]
+}

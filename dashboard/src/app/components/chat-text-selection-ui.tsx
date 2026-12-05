@@ -17,6 +17,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import katex from "katex";
+import { proposedPlan } from "@/lib/proposed-plan";
 import { registerInlineSelectionNotificationView } from "@/lib/notification-view-presence";
 import { placeNestedInlineAnswer } from "@/lib/inline-answer-placement";
 import { useInlineQuestionDraft } from "./use-inline-question-draft";
@@ -231,6 +232,7 @@ export const SelectableAssistantMarkdown = memo(
     onSelection,
     onOpenAnnotation,
     selectionScopeRef,
+    onImplementPlan,
   }: {
     content: string;
     sourceMessageId: string;
@@ -239,8 +241,10 @@ export const SelectableAssistantMarkdown = memo(
     onOpenAnnotation: (annotationId: string, anchor: FloatingAnchorRect) => void;
     /** Segments of a steered response share one message-relative text map. */
     selectionScopeRef?: RefObject<HTMLDivElement | null>;
+    onImplementPlan?: () => void;
   }) {
     const rootRef = useRef<HTMLDivElement>(null);
+    const plan = proposedPlan(content);
 
     function readSelection() {
       window.requestAnimationFrame(() => {
@@ -261,6 +265,8 @@ export const SelectableAssistantMarkdown = memo(
       [onOpenAnnotation],
     );
 
+    const markdown = <ChatMarkdown content={plan?.markdown ?? content} compact
+      textAnnotations={annotations} onTextAnnotationClick={openAnnotation} />;
     return (
       <div
         ref={rootRef}
@@ -269,12 +275,14 @@ export const SelectableAssistantMarkdown = memo(
         data-chat-selectable-message={sourceMessageId}
         className="select-text [-webkit-app-region:no-drag]"
       >
-        <ChatMarkdown
-          content={content}
-          compact
-          textAnnotations={annotations}
-          onTextAnnotationClick={openAnnotation}
-        />
+        {plan ? <>
+          {plan.preface && <ChatMarkdown content={plan.preface} compact />}
+          <div className="rounded-2xl border border-[var(--line)] px-4 py-3">
+            {markdown}
+            {onImplementPlan && <button type="button" className="neu-button mt-3 rounded-full px-4 py-2 text-sm"
+              onClick={onImplementPlan}>Implement this plan</button>}
+          </div>
+        </> : markdown}
       </div>
     );
   },
@@ -284,6 +292,7 @@ export const SelectableAssistantMarkdown = memo(
     prev.onSelection === next.onSelection &&
     prev.onOpenAnnotation === next.onOpenAnnotation &&
     prev.selectionScopeRef === next.selectionScopeRef &&
+    prev.onImplementPlan === next.onImplementPlan &&
     chatTextAnnotationsEqual(prev.annotations, next.annotations),
 );
 

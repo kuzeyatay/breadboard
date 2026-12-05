@@ -132,9 +132,14 @@ fn required_files(namespace: &str) -> &[&str] {
         "runtime-v2/toolchains/vlm-ocr-models" => &["HunyuanOCR-Q8_0.gguf", "mmproj-HunyuanOCR-Q8_0.gguf"],
         "runtime-v2/toolchains/voicebox" => &["voicebox-server.exe"],
         "runtime-v2/toolchains/claude-code" => &["claude.exe"],
-        "runtime-v2/toolchains/codex" => &["codex.exe"],
+        "runtime-v2/toolchains/codex" => &[
+            "codex.exe", "codex-code-mode-host.exe", "codex-command-runner.exe",
+            "codex-windows-sandbox-setup.exe", "rg.exe",
+        ],
         "runtime-v2/toolchains/resource2skill-frames" => {
-            &[".breadboard-resource2skill-frames-ready"]
+            &[".breadboard-resource2skill-frames-ready",
+              "skills_library/blender/animation/basic_looping_transform_animation_bf599794/frame_00_stage_20pct.jpg",
+              "skills_library/web/typography/responsive_art_direction_resolution_swit_cecc4118/thumbnail.jpg"]
         }
         "hyperframes-cli" => &["node_modules/hyperframes/bin/hyperframes.mjs"],
         "openscience-cli" => &["node_modules/@synsci/openscience/bin/openscience"],
@@ -580,6 +585,20 @@ mod tests {
             .unwrap()
             .absolute()
             .starts_with(paths.data_root()));
+    }
+
+    #[test]
+    fn incomplete_optional_releases_do_not_replace_the_working_install() {
+        let (_temp, paths, bulk) = fixture();
+        for (namespace, missing) in [
+            ("runtime-v2/toolchains/codex", "codex-command-runner.exe"),
+            ("runtime-v2/toolchains/resource2skill-frames", "skills_library/web/typography/responsive_art_direction_resolution_swit_cecc4118/thumbnail.jpg"),
+        ] {
+            ready(&bulk, namespace);
+            assert!(paths.managed_payload_path(namespace).starts_with(paths.bulk_root().unwrap()));
+            fs::remove_file(bulk.join(namespace).join(missing)).unwrap();
+            assert!(paths.managed_payload_path(namespace).starts_with(paths.data_root()));
+        }
     }
 
     #[test]

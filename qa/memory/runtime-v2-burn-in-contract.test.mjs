@@ -50,7 +50,7 @@ function operation(kind, ordinal, phase = "sequential") {
     classification: "PASS",
     exitLatencyMs: 250,
     idleStopLatencyMs: null,
-    serviceIds: ["gbrain"],
+    serviceIds: ["humanizer"],
     duplicateServiceIds: [],
     evidence: {
       electron: true,
@@ -150,8 +150,8 @@ function validReceipt() {
       finishedAt: "2026-08-25T23:30:00.000Z",
       validatedAt: "2026-08-25T23:45:00.000Z",
       maximumAgeMs: 21_600_000,
-      serviceCount: 34,
-      gbrainIncluded: true,
+      serviceCount: 33,
+      mandatoryServiceIds: [...RUNTIME_V2_BURN_IN.mandatoryServiceIds],
       executable: {
         path: "C:\\breadboard\\release\\win-unpacked\\Breadboard.exe",
         bytes: 188_000_000,
@@ -176,7 +176,7 @@ function validReceipt() {
         observedPids: [9_101 + index],
       })),
       missingObservedServiceIds: [],
-      gbrainBackend: "gbrain",
+      humanizerBackend: "humanizer",
     },
     sequential,
     mixedCycles,
@@ -219,7 +219,7 @@ function validReceipt() {
     },
     idleStop: {
       classification: "PASS",
-      serviceId: "gbrain",
+      serviceId: "humanizer",
       servicePid: 60_001,
       lifecycleState: "available-but-stopped",
       configuredIdleTtlMs: 600_000,
@@ -572,7 +572,7 @@ test("requires a measured six-hour minimum instead of treating six hours as a ti
   );
 });
 
-test("requires lean Rust ownership, the manifest-wide mandate, and observed real GBrain and Quartz", () => {
+test("requires lean Rust ownership, the manifest-wide mandate, and observed real Humanizer and Quartz", () => {
   assert.match(
     errorsFor((receipt) => { receipt.stackEvidence.runtimeOwner = "next-server"; }),
     /rust-runtime-v2/,
@@ -580,13 +580,13 @@ test("requires lean Rust ownership, the manifest-wide mandate, and observed real
   assert.match(
     errorsFor((receipt) => {
       receipt.serviceCoverage.services
-        .find(({ serviceId }) => serviceId === "gbrain").observedPids = [];
+        .find(({ serviceId }) => serviceId === "humanizer").observedPids = [];
     }),
     /no observed listener owner/,
   );
   assert.match(
-    errorsFor((receipt) => { receipt.serviceCoverage.gbrainBackend = "fallback"; }),
-    /real GBrain backend/,
+    errorsFor((receipt) => { receipt.serviceCoverage.humanizerBackend = "fallback"; }),
+    /real Humanizer backend/,
   );
   assert.match(
     errorsFor((receipt) => { receipt.serviceCoverage.manifestWideEvidenceAuthority = "burn-only"; }),
@@ -594,7 +594,7 @@ test("requires lean Rust ownership, the manifest-wide mandate, and observed real
   );
 });
 
-test("requires a fresh cryptographic packaged all-service/GBrain receipt binding", () => {
+test("requires a fresh cryptographic packaged all-service receipt binding", () => {
   assert.match(
     errorsFor((receipt) => { delete receipt.serviceEvidence; }),
     /all-service receipt binding is missing/i,
@@ -609,7 +609,7 @@ test("requires a fresh cryptographic packaged all-service/GBrain receipt binding
   );
   assert.match(
     errorsFor((receipt) => { receipt.serviceEvidence.serviceCount = 31; }),
-    /all 34 mandatory services including GBrain/i,
+    /the exact mandatory service set/i,
   );
   assert.match(
     errorsFor((receipt) => {
@@ -744,7 +744,7 @@ test("enforces free-commit and exact zero-orphan thresholds", () => {
   assert.match(errorsFor((receipt) => { receipt.mixedCycles[0].minimumFreeCommitMb = 8_192; }), /above 8192/);
   assert.match(errorsFor((receipt) => { receipt.restart.minimumFreeCommitMb = 8_192; }), /above 8192/);
   assert.match(errorsFor((receipt) => { receipt.mixedCycles[2].orphanCount = 1; }), /exactly zero/);
-  assert.match(errorsFor((receipt) => { receipt.duplicateServiceIds = ["gbrain"]; }), /duplicate services/);
+  assert.match(errorsFor((receipt) => { receipt.duplicateServiceIds = ["humanizer"]; }), /duplicate services/);
 });
 
 test("enforces sequential and mixed settled-baseline growth limits", () => {
@@ -824,11 +824,11 @@ test("exports the exact objective thresholds", () => {
     sampleGapOverheadMs: 20_000,
     mandatoryServiceIds: expectedMandatoryServiceIds,
     eagerRequiredServiceIds: expectedEagerRequiredServiceIds,
-    observedServiceIds: ["chatmock", "dashboard", "gbrain", "quartz"],
+    observedServiceIds: ["chatmock", "dashboard", "humanizer", "quartz"],
     manifestWideEvidenceAuthority: "runtime-v2-services-receipt",
   });
-  assert.equal(RUNTIME_V2_BURN_IN.mandatoryServiceIds.length, 34);
-  assert.equal(RUNTIME_V2_BURN_IN.mandatoryServiceIds.includes("gbrain"), true);
+  assert.equal(RUNTIME_V2_BURN_IN.mandatoryServiceIds.length, 33);
+  assert.equal(RUNTIME_V2_BURN_IN.mandatoryServiceIds.includes("humanizer"), true);
 });
 
 test("the documented burn-in command resolves a settle window without external environment", () => {

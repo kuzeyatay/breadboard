@@ -2,6 +2,11 @@
 // Its bridge handles web notices and the restored page's media interaction.
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
+// Websites with desktop layouts can mark their headers as window drag regions.
+// Clear those rules once per document. Marking every element "no-drag" makes
+// Chromium collect exclusion rectangles across a long page during layout.
+webFrame.insertCSS("*, *::before, *::after { app-region: initial !important; }", { cssOrigin: "user" });
+
 /** Chromium's autoplay policy still permits muted video. Restored documents
  * must leave those players paused too until the person interacts with them. */
 function installRestoredMediaPolicy() {

@@ -370,7 +370,8 @@ test("legacy service adapters retain leases through work, preserve cancellation,
   assert.match(retrieval, /colpaliSearch\(attachment\.blobId, query, env, topK, signal\)/);
 
   const humanizer = source("src", "lib", "humanizer", "service.ts");
-  assert.match(humanizer, /withServiceLease\("humanizer", "rewrite", perform, env\)/);
+  // The local rewriter is gone; /check and /detect take the lease (2026-12-02).
+  assert.match(humanizer, /withServiceLease\("humanizer", "check", perform, env\)/);
 
   const voiceboxStatus = source("src", "app", "api", "speech", "status", "route.ts");
   const voiceboxClient = source("src", "lib", "speech", "voicebox-client.ts");

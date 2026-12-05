@@ -1,0 +1,235 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333831",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "says they do not understand; spatial topic",
+   "question": "dont understand this bit, and the covers theorem",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Switch square-corner labels and move a line to see why opposite diagonals cannot be separated."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 46,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Can one line separate the corners?\", \"lg\"), presets, plane, corners, angle, shift, feedback, explanation])\n$positive = [0, 1]\n$angle = 90\n$shift = 0\npresets = Row([Button(\"Top vs. bottom\", @Set($positive, [0, 1]), \"outline\"), Button(\"Opposite diagonals\", @Set($positive, [0, 2]), \"outline\")], 2, null, null, true)\npoints = [{id: 0, name: \"Top left\", x: -1, y: 1}, {id: 1, name: \"Top right\", x: 1, y: 1}, {id: 2, name: \"Bottom right\", x: 1, y: -1}, {id: 3, name: \"Bottom left\", x: -1, y: -1}]\na = @Cos(@Rad($angle))\nb = @Sin(@Rad($angle))\nrows = @Each(points, \"p\", {id: p.id, name: p.name, x: p.x, y: p.y, plus: @Includes($positive, p.id), side: a * p.x + b * p.y - $shift})\ncorners = Col([Caption(\"Tap a corner's label to flip it.\"), Grid(@Each(rows, \"p\", Button(p.name + (p.plus ? \" +\" : \" −\"), @Set($positive, @Toggle($positive, p.id)), \"outline\")), 2, 120, 2)], 1)\nangle = Slider($angle, 0, 359, 1, \"Turn the line\", \"°\")\nshift = Slider($shift, -2, 2, 0.05, \"Slide the line\")\ndiagonal = @Count($positive) == 2 && ((@Includes($positive, 0) && @Includes($positive, 2)) || (@Includes($positive, 1) && @Includes($positive, 3)))\ndiagonals = diagonal ? [PlotSegment(-1, 1, 1, -1, null, rows[0].plus ? \"chart1\" : \"chart4\"), PlotSegment(1, 1, -1, -1, null, rows[1].plus ? \"chart1\" : \"chart4\"), PlotPoint(0, 0, \"center\", \"ink\")] : []\ndots = @Each(rows, \"p\", PlotPoint(p.x, p.y, p.plus ? \"+\" : \"−\", p.plus ? \"chart1\" : \"chart4\"))\nplane = Plot(@Concat(@Concat([PlotLine(a, b, -$shift, \"boundary\", \"ink\")], diagonals), dots), -2.15, 2.15, -2.15, 2.15, \"x\", \"y\", \"A movable line and four labeled square corners\")\nonLine = @Count(@Between(rows, \"side\", -0.000000001, 0.000000001))\ncorrect = @Sum(@Each(rows, \"p\", (p.plus && p.side > 0.000000001) || (!p.plus && p.side < -0.000000001) ? 1 : 0))\nfits = onLine == 0 && (correct == @Count(rows) || correct == 0)\nfeedback = fits ? Badge(\"This line separates the labels\", \"success\") : (onLine > 0 ? Badge(\"A corner on the line doesn't count as separated\", \"warning\") : Badge(\"This line doesn't separate the labels\", \"neutral\"))\nexplanation = diagonal ? Text(\"Follow each colored segment. If its two corners were on one side of the line, the whole segment would stay on that side. But the two segments share the same center, so they can't lie on opposite sides.\", \"sm\") : Text(\"Try putting all the + corners on one side and all the − corners on the other. Either side can hold the + labels.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can flip the square's corner labels, move the separating line, and see why the two diagonals' shared center makes those labelings impossible to separate."
+   }
+  },
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the dimension and see how quickly the fraction of space near the center shrinks."
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "buildSeconds": 65,
+   "build": {
+    "outcome": "dropped",
+    "why": "not useful: confusing (reader of the corrected page: The slider shows how a newly defined center shrinks, rather than showing how the number of bins grows and leaves the same 100 data points spread thin.)",
+    "review": "CONFUSING"
+   }
+  },
+  {
+   "id": "real-29333851",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question words answer",
+   "question": "why do we do that",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333861",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'",
+   "question": "so am i right",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate a 3D decision plane and move a point to see how the margin formula measures perpendicular distance.",
+    "figures": [
+     "SVM margin planes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 27,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"From the point to the plane\", \"lg\"), view, controls, readout])\n$angle = -45\n$x1 = 2\n$x3 = 1\nn1 = @Cos(@Rad($angle))\nn3 = @Sin(@Rad($angle))\nscore = n1 * $x1 + n3 * $x3\ndistance = @Abs(score)\nfoot1 = $x1 - score * n1\nfoot3 = $x3 - score * n3\nview = Plot([PlotLine(n1, n3, 0, \"Plane at x₂ = 0\", \"chart1\"), PlotSegment($x1, $x3, foot1, foot3, \"\", \"chart4\", true), PlotPoint(foot1, foot3, \"Nearest point\", \"chart4\", true), PlotPoint($x1, $x3, \"a\", \"ink\"), PlotVector(n1, n3, \"u\", \"chart2\")], -4.5, 4.5, -4.5, 4.5, \"x₁\", \"x₃\", \"Slice at x₂ = 0 showing the decision plane, its unit normal, and the perpendicular step from a\")\ncontrols = Col([Slider($angle, -90, 90, 1, \"Rotate plane: angle of u\", \"°\"), Slider($x1, -3, 3, 0.1, \"Point coordinate x₁\"), Slider($x3, -3, 3, 0.1, \"Point coordinate x₃\"), Button(\"Reset to the worked example\", @Reset($angle, $x1, $x3), \"outline\")], 2)\nreadout = Col([Row([Badge(\"Score u · a = \" + @Round(score, 4), \"info\"), Badge(\"Dashed length |u · a| = \" + @Round(distance, 4), \"purple\")], 2, null, null, true), Text(distance < 0.00005 ? \"The point is on the plane to the precision shown.\" : score > 0 ? \"The dashed step goes opposite u.\" : \"The dashed step goes along u.\"), Caption(\"This slice keeps x₂ = 0, not x₃ = 1. Drag the point across the line: the score changes sign, while the dashed length shrinks to zero and grows again. The margin is the smallest such length across all training points.\")], 2)"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the point in the worked example shows how the dashed perpendicular step changes and why its length is the absolute value of the score."
+   }
+  },
+  {
+   "id": "real-29333887",
+   "expect": [
+    "none"
+   ],
+   "note": "one computed number",
+   "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "decision plane margin"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 7,
+   "names": [
+    "decision plane margin"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333889",
+   "expect": [
+    "none"
+   ],
+   "note": "one-word follow-up; the real view was a slider over a made-up score",
+   "question": "how",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333891",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a number means",
+   "question": "so what does that number tell us",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333897",
+   "expect": [
+    "none"
+   ],
+   "note": "asks whether another formula would help",
+   "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333912",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "a formula derivation; a picture is defensible but not needed",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "point-to-plane distance"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "point-to-plane distance"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333921",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what to do with a value",
+   "question": "okay so? what do i do with that value? what does that value tell me?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "vector projection"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "vector projection"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333927",
+   "expect": [
+    "none"
+   ],
+   "note": "a proof; math-heavy text reads best as text",
+   "question": "explain and derive the perceptron convergence theorem, with proof",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  }
+ ]
+}

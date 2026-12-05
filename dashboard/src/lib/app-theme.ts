@@ -1,4 +1,5 @@
 // Relative, with extensions: the node tests import this module directly.
+import { paintDocumentTheme } from "./document-theme.ts";
 import {
   persistComposerSwitch,
   registerComposerSwitch,
@@ -360,10 +361,7 @@ export function rememberEffectiveAppTheme(
 ): void {
   if (options.persist !== false) writeStorage(APP_THEME_STORAGE_KEY, theme);
 
-  const root = document.documentElement;
-  if (root.dataset.theme === theme) return;
-  delete root.dataset.themeTransition;
-  root.dataset.theme = theme;
+  paintDocumentTheme(theme);
 }
 
 /**

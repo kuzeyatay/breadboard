@@ -4,8 +4,9 @@
  * refused: an older app running over databases a newer one migrated is how
  * workspaces get corrupted, and the person can simply install the newer app.
  */
-import * as fs from "node:fs";
 import * as path from "node:path";
+import { atomicWriteFile } from "./atomic-file";
+import { readSettingsJson } from "./settings-json";
 
 export const DATA_ROOT_VERSION_FILE = "breadboard-version.json";
 
@@ -34,13 +35,12 @@ export function compareVersions(a: string, b: string): number {
 
 export function readDataRootVersion(dataRoot: string): DataRootVersionRecord | null {
   try {
-    const parsed = JSON.parse(
-      fs.readFileSync(path.join(dataRoot, DATA_ROOT_VERSION_FILE), "utf8"),
-    ) as Partial<DataRootVersionRecord>;
-    if (typeof parsed.version !== "string" || !/^\d+\.\d+/u.test(parsed.version)) return null;
+    const parsed = readSettingsJson(path.join(dataRoot, DATA_ROOT_VERSION_FILE), 16_384).value as Partial<DataRootVersionRecord> | null;
+    if (typeof parsed?.version !== "string" || !/^\d+\.\d+/u.test(parsed.version)) return null;
     return { version: parsed.version, writtenAt: String(parsed.writtenAt ?? "") };
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
 }
 
@@ -58,7 +58,7 @@ export function recordDataRootVersion(dataRoot: string, appVersion: string): voi
     version: appVersion,
     writtenAt: new Date().toISOString(),
   };
-  fs.writeFileSync(
+  atomicWriteFile(
     path.join(dataRoot, DATA_ROOT_VERSION_FILE),
     `${JSON.stringify(record, null, 2)}\n`,
   );

@@ -38,6 +38,7 @@ export interface TelegramStatus {
   allowedUsers: string[];
   autostart: boolean;
   attentionAlerts: boolean;
+  fullAuthority: boolean;
   /** True when another Breadboard account owns the linked bot. */
   managedByAnotherUser: boolean;
   /** Senders the allowlist turned away, newest first. */
@@ -90,6 +91,7 @@ export function telegramStatus(
     allowedUsers: owned ? settings.allowedUsers : [],
     autostart: settings.autostart,
     attentionAlerts: settings.attentionAlerts,
+    fullAuthority: settings.fullAuthority,
     managedByAnotherUser: !owned,
     blocked: owned ? snapshot.blocked : [],
     chats: owned ? store.listChats(userId).map(presentChat) : [],

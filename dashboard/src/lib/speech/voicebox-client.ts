@@ -10,6 +10,7 @@ import {
   type SupervisorLease,
 } from "@/lib/supervisor-control";
 import { parseStartupStatus, type VoiceboxStartupStatus } from "./startup-status";
+import { readVoiceboxBody } from "./voicebox-response.ts";
 
 const DEFAULT_VOICEBOX_URL = "http://127.0.0.1:17493";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -56,6 +57,19 @@ function startupFailureMessage(): string | null {
   return startup.message.trim() || null;
 }
 
+function acquireVoiceboxLease(signal: AbortSignal): Promise<SupervisorLease | null> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    void acquireServiceLease("voicebox", "speech-operation").then(lease => {
+      // Runtime can finish a cold start after the HTTP caller has gone away.
+      if (signal.aborted) return releaseSupervisorLease(lease);
+      resolve(lease);
+    }, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 async function fetchVoicebox(
   pathname: string,
   init: RequestInit = {},
@@ -65,50 +79,62 @@ async function fetchVoicebox(
   if (!pathname.startsWith("/")) throw new RouteError(500, "Invalid Voicebox request path.");
   const controller = new AbortController();
   const callerSignal = init.signal;
-  const abortFromCaller = () => controller.abort(callerSignal?.reason);
-  if (callerSignal?.aborted) controller.abort(callerSignal.reason);
+  const abortFromCaller = () => controller.abort(new RouteError(499, "The speech request was cancelled."));
+  if (callerSignal?.aborted) abortFromCaller();
   else callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let lease: SupervisorLease | null = null;
-  let cleanedUp = false;
-  const cleanup = () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
+  let abortBody: (() => void) | undefined;
+  let releasing: Promise<void> | undefined;
+  const release = () => {
     clearTimeout(timer);
     callerSignal?.removeEventListener("abort", abortFromCaller);
+    if (abortBody) controller.signal.removeEventListener("abort", abortBody);
+    return releasing ??= releaseSupervisorLease(lease);
   };
   try {
+    controller.signal.throwIfAborted();
     if (!observational && pathname !== "/health") {
-      lease = await acquireServiceLease("voicebox", "speech-operation");
+      lease = await acquireVoiceboxLease(controller.signal);
     }
+    controller.signal.throwIfAborted();
+    timer = setTimeout(() => controller.abort(new RouteError(
+      503, "Voicebox took too long to respond. It may still be loading a speech model.",
+    )), timeoutMs);
     const response = await fetch(`${voiceboxBaseUrl()}${pathname}`, {
       ...init,
       cache: "no-store",
       signal: controller.signal,
     });
     if (!response.body) {
-      await releaseSupervisorLease(lease);
-      lease = null;
-      cleanup();
+      await release();
       return response;
     }
-    const heldLease = lease;
-    lease = null;
     const reader = response.body.getReader();
-    let released = false;
-    const release = async () => {
-      if (released) return;
-      released = true;
-      await releaseSupervisorLease(heldLease);
-      cleanup();
-    };
+    let abandoned = false;
     const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        const fail = (reason: unknown) => {
+          abandoned = true;
+          stream.error(reason);
+          void release();
+        };
+        abortBody = () => {
+          fail(controller.signal.reason);
+          void reader.cancel(controller.signal.reason).catch(() => {});
+        };
+        // A peer can disconnect while backpressure prevents another pull.
+        void reader.closed.catch(fail);
+        controller.signal.addEventListener("abort", abortBody, { once: true });
+        if (controller.signal.aborted) abortBody();
+      },
       async pull(stream) {
         try {
           const next = await reader.read();
+          if (abandoned) return;
           if (next.done) {
             await release();
-            stream.close();
+            if (!abandoned) stream.close();
           } else {
             stream.enqueue(next.value);
           }
@@ -118,11 +144,8 @@ async function fetchVoicebox(
         }
       },
       async cancel(reason) {
-        try {
-          await reader.cancel(reason);
-        } finally {
-          await release();
-        }
+        abandoned = true;
+        await Promise.all([reader.cancel(reason), release()]);
       },
     });
     return new Response(body, {
@@ -131,19 +154,14 @@ async function fetchVoicebox(
       headers: response.headers,
     });
   } catch (error) {
-    await releaseSupervisorLease(lease);
-    lease = null;
-    cleanup();
+    await release();
     if (error instanceof SupervisorResourceExhaustedError) throw error;
+    controller.signal.throwIfAborted();
     if (error instanceof RouteError) throw error;
-    const timedOut =
-      error instanceof Error && error.name === "AbortError" && !callerSignal?.aborted;
     throw new RouteError(
       503,
-      timedOut
-        ? "Voicebox took too long to respond. It may still be loading a speech model."
-        : startupFailureMessage() ||
-          "Voicebox could not be started automatically. Try again, or open Voice settings for its startup status.",
+      startupFailureMessage() ||
+        "Voicebox could not be started automatically. Try again, or open Voice settings for its startup status.",
     );
   }
 }
@@ -165,13 +183,8 @@ export function voiceboxObservationFetch(
   return fetchVoicebox(pathname, init, timeoutMs, true);
 }
 
-export async function voiceboxJson<T>(
-  pathname: string,
-  init: RequestInit = {},
-  timeoutMs = 30_000,
-): Promise<T> {
-  const response = await voiceboxFetch(pathname, init, timeoutMs);
-  const body = await response.json().catch(() => null);
+async function readVoiceboxJson<T>(response: Response): Promise<T> {
+  const body = await readVoiceboxBody(response);
   if (!response.ok) {
     throw new RouteError(
       response.status >= 400 && response.status < 500 ? response.status : 502,
@@ -181,20 +194,20 @@ export async function voiceboxJson<T>(
   return body as T;
 }
 
+export async function voiceboxJson<T>(
+  pathname: string,
+  init: RequestInit = {},
+  timeoutMs = 30_000,
+): Promise<T> {
+  return readVoiceboxJson<T>(await voiceboxFetch(pathname, init, timeoutMs));
+}
+
 export async function voiceboxObservationJson<T>(
   pathname: string,
   init: RequestInit = {},
   timeoutMs = 5_000,
 ): Promise<T> {
-  const response = await voiceboxObservationFetch(pathname, init, timeoutMs);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new RouteError(
-      response.status >= 400 && response.status < 500 ? response.status : 502,
-      detailMessage(body) || `Voicebox returned ${response.status}.`,
-    );
-  }
-  return body as T;
+  return readVoiceboxJson<T>(await voiceboxObservationFetch(pathname, init, timeoutMs));
 }
 
 export function voiceboxResponseError(body: unknown, fallback: string): string {

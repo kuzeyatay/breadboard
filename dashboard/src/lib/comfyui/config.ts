@@ -11,7 +11,11 @@
 // only path that adopts an independently managed HTTP endpoint.
 
 import path from "node:path";
+import { configuredManagedPayloadRoot } from "../../../scripts/runtime-v2-bulk-paths.mjs";
 import { repositoryRoot } from "../runtime-paths.ts";
+
+export const COMFYUI_TOOLCHAIN = "runtime-v2/toolchains/comfyui";
+export const COMFYUI_VENV = "runtime-v2/services/comfyui/.venv";
 
 export interface ComfyUiConfig {
   /** Off entirely: the Advanced tab does not appear. */
@@ -113,12 +117,13 @@ export function resolveComfyUiConfig(env: NodeJS.ProcessEnv = process.env): Comf
     throw new Error("External ComfyUI requires a credential-free HTTP(S) base URL.");
   }
 
+  const dataRoot = runtimeManaged && env.BREADBOARD_DATA_DIR?.trim();
   return {
     enabled: flag(env.COMFYUI_ENABLED, true),
     baseUrl,
     managed,
-    cloneRoot,
-    envDir,
+    cloneRoot: dataRoot ? configuredManagedPayloadRoot(dataRoot, COMFYUI_TOOLCHAIN, cloneRoot, env) : cloneRoot,
+    envDir: dataRoot ? configuredManagedPayloadRoot(dataRoot, COMFYUI_VENV, envDir, env) : envDir,
     statusFile: path.join(runtimeDir, "startup-status.json"),
     logFile: path.join(runtimeDir, "comfyui.log"),
     port,

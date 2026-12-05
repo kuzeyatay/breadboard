@@ -197,7 +197,7 @@
         "validatedAt",
         "maximumAgeMs",
         "serviceCount",
-        "gbrainIncluded",
+        "mandatoryServiceIds",
         "executable",
         "sourceIdentity"
       ],
@@ -215,8 +215,8 @@
         "finishedAt": { "type": "string", "format": "date-time" },
         "validatedAt": { "type": "string", "format": "date-time" },
         "maximumAgeMs": { "const": 21600000 },
-        "serviceCount": { "const": 34 },
-        "gbrainIncluded": { "const": true },
+        "serviceCount": { "const": 33 },
+        "mandatoryServiceIds": { "$ref": "#/$defs/serviceCoverage/properties/mandatoryServiceIds" },
         "executable": { "$ref": "#/$defs/serviceEvidenceArtifact" },
         "sourceIdentity": { "$ref": "#/$defs/serviceEvidenceSourceIdentity" }
       }
@@ -226,7 +226,7 @@
       "additionalProperties": false,
       "required": ["serviceId", "observedPids"],
       "properties": {
-        "serviceId": { "enum": ["chatmock", "dashboard", "gbrain", "quartz"] },
+        "serviceId": { "enum": ["chatmock", "dashboard", "humanizer", "quartz"] },
         "observedPids": {
           "type": "array",
           "minItems": 1,
@@ -238,13 +238,13 @@
     "serviceCoverage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["classification", "mandatoryServiceIds", "eagerRequiredServiceIds", "observedServiceIds", "manifestWideEvidenceAuthority", "services", "missingObservedServiceIds", "gbrainBackend"],
+      "required": ["classification", "mandatoryServiceIds", "eagerRequiredServiceIds", "observedServiceIds", "manifestWideEvidenceAuthority", "services", "missingObservedServiceIds", "humanizerBackend"],
       "properties": {
         "classification": { "$ref": "#/$defs/pass" },
         "mandatoryServiceIds": {
           "type": "array",
-          "minItems": 34,
-          "maxItems": 34,
+          "minItems": 33,
+          "maxItems": 33,
           "uniqueItems": true,
           "prefixItems": [
             { "const": "acestep" },
@@ -257,7 +257,6 @@
             { "const": "dashboard" },
             { "const": "deep-research" },
             { "const": "deer-flow" },
-            { "const": "gbrain" },
             { "const": "hermes" },
             { "const": "humanizer" },
             { "const": "inbox-zero-stack" },
@@ -298,7 +297,7 @@
           "prefixItems": [
             { "const": "chatmock" },
             { "const": "dashboard" },
-            { "const": "gbrain" },
+            { "const": "humanizer" },
             { "const": "quartz" }
           ],
           "items": false
@@ -311,7 +310,7 @@
           "items": { "$ref": "#/$defs/observedService" }
         },
         "missingObservedServiceIds": { "type": "array", "maxItems": 0 },
-        "gbrainBackend": { "const": "gbrain" }
+        "humanizerBackend": { "const": "humanizer" }
       }
     },
     "peakPrivateMb": {

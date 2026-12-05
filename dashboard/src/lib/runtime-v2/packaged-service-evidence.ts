@@ -65,6 +65,16 @@ const DEFINITION_BY_ID = new Map<
   PackagedServiceEvidenceDefinition
 >(PACKAGED_SERVICE_EVIDENCE_DEFINITIONS.map((definition) => [definition.id, definition]));
 
+// These manifest paths require the service's own bearer. Only Dashboard has
+// the four launch credentials. The QA client receives status and byte count.
+const protectedReadiness = new Map<SupervisedServiceId, { path: string; key: string; timeoutMs: number }>([
+  ["cliproxy", { path: "/v1/models", key: "CLIPROXY_API_KEY", timeoutMs: 2_500 }],
+  ["cad", { path: "/health", key: "CAD_SERVICE_SECRET", timeoutMs: 10_000 }],
+  ["colpali", { path: "/health", key: "COLPALI_SERVICE_SECRET", timeoutMs: 5_000 }],
+  ["humanizer", { path: "/health", key: "HUMANIZER_SERVICE_SECRET", timeoutMs: 5_000 }],
+]);
+export const PACKAGED_PROTECTED_READINESS_IDS = Object.freeze([...protectedReadiness.keys()]);
+
 interface EvidenceLeaseState {
   readonly leases: Map<SupervisedServiceId, SupervisorLease>;
   readonly operations: Map<SupervisedServiceId, Promise<unknown>>;
@@ -188,6 +198,41 @@ export function packagedServiceEvidenceEndpoints(
   return result;
 }
 
+export async function probePackagedServiceEvidenceReadiness(serviceId: SupervisedServiceId, signal: AbortSignal) {
+  const probe = protectedReadiness.get(serviceId);
+  if (!probe) throw new TypeError("This service does not use a protected evidence probe.");
+  return serialize(serviceId, async () => {
+    signal.throwIfAborted();
+    if (!state().leases.has(serviceId)) throw new Error("The evidence lease is not held.");
+    const secret = process.env[probe.key];
+    if (!secret) throw new Error("The protected readiness credential is unavailable.");
+    const url = new URL(probe.path, packagedServiceEvidenceEndpoints()[serviceId]);
+    const response = await fetch(url, {
+      headers: { authorization: `Bearer ${secret}`, "X-Breadboard-Readiness": "1" },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(probe.timeoutMs)]),
+    });
+    if (!response.body) throw new Error("The readiness response has no body.");
+    const reader = response.body.getReader();
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 64 * 1024) {
+          await reader.cancel();
+          throw new Error("The readiness response exceeds its evidence bound.");
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return { httpStatus: response.status, path: probe.path, bytes };
+  });
+}
+
 export async function acquirePackagedServiceEvidenceLease(
   serviceId: SupervisedServiceId,
   signal?: AbortSignal,
@@ -199,12 +244,13 @@ export async function acquirePackagedServiceEvidenceLease(
   return serialize(serviceId, async () => {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const leaseState = state();
+    const alreadyHeld = definition.policy === "recall-reconcile"
+      ? leaseState.recallActive
+      : leaseState.leases.has(serviceId);
+    if (alreadyHeld) {
+      return { acquired: false, snapshot: await evidenceSnapshot(serviceId) };
+    }
     if (definition.policy === "recall-reconcile") {
-      if (leaseState.recallActive) {
-        const snapshot = await readSupervisedServiceSnapshot(serviceId);
-        if (!snapshot) throw new Error("Runtime V2 service status authority is unavailable.");
-        return { acquired: false, snapshot };
-      }
       await reconcileRecallRuntime(
         2_147_483_646,
         "running",
@@ -216,42 +262,43 @@ export async function acquirePackagedServiceEvidenceLease(
         },
       );
       leaseState.recallActive = true;
-      if (signal?.aborted) {
-        await reconcileRecallRuntime(2_147_483_646, "stopped", null);
-        leaseState.recallActive = false;
-        throw new DOMException("Aborted", "AbortError");
-      }
-      const snapshot = await readSupervisedServiceSnapshot(serviceId);
-      if (!snapshot) {
-        await reconcileRecallRuntime(2_147_483_646, "stopped", null);
-        leaseState.recallActive = false;
-        throw new Error("Runtime V2 service status authority is unavailable.");
-      }
+    } else {
+      const lease = await acquireServiceLease(serviceId, "packaged-service-evidence");
+      if (!lease) throw new Error("Runtime V2 service lease authority is unavailable.");
+      leaseState.leases.set(serviceId, lease);
+    }
+    try {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const snapshot = await evidenceSnapshot(serviceId);
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       return { acquired: true, snapshot };
+    } catch (error) {
+      await releaseEvidenceActivation(definition);
+      throw error;
     }
-    const previous = leaseState.leases.get(serviceId);
-    if (previous) {
-      const snapshot = await readSupervisedServiceSnapshot(serviceId);
-      if (!snapshot) throw new Error("Runtime V2 service status authority is unavailable.");
-      return { acquired: false, snapshot };
-    }
-
-    const lease = await acquireServiceLease(serviceId, "packaged-service-evidence");
-    if (!lease) throw new Error("Runtime V2 service lease authority is unavailable.");
-    leaseState.leases.set(serviceId, lease);
-    if (signal?.aborted) {
-      await releaseSupervisorLeaseStrict(lease);
-      leaseState.leases.delete(serviceId);
-      throw new DOMException("Aborted", "AbortError");
-    }
-    const snapshot = await readSupervisedServiceSnapshot(serviceId);
-    if (!snapshot) {
-      await releaseSupervisorLeaseStrict(lease);
-      leaseState.leases.delete(serviceId);
-      throw new Error("Runtime V2 service status authority is unavailable.");
-    }
-    return { acquired: true, snapshot };
   });
+}
+
+async function evidenceSnapshot(serviceId: SupervisedServiceId): Promise<SupervisedServiceSnapshot> {
+  const snapshot = await readSupervisedServiceSnapshot(serviceId);
+  if (!snapshot) throw new Error("Runtime V2 service status authority is unavailable.");
+  return snapshot;
+}
+
+async function releaseEvidenceActivation(definition: PackagedServiceEvidenceDefinition): Promise<boolean> {
+  const held = state();
+  if (definition.policy === "recall-reconcile") {
+    const active = held.recallActive;
+    // An idempotent stop also settles a start whose acknowledgement was lost.
+    await reconcileRecallRuntime(2_147_483_646, "stopped", null);
+    held.recallActive = false;
+    return active;
+  }
+  const lease = held.leases.get(definition.id);
+  if (!lease) return false;
+  await releaseSupervisorLeaseStrict(lease);
+  held.leases.delete(definition.id);
+  return true;
 }
 
 export async function releasePackagedServiceEvidenceLease(
@@ -262,24 +309,7 @@ export async function releasePackagedServiceEvidenceLease(
     throw new TypeError("The service is not registered for packaged evidence.");
   }
   return serialize(serviceId, async () => {
-    if (definition.policy === "recall-reconcile") {
-      const active = state().recallActive;
-      // Stop is intentionally idempotent for the fixed QA owner. This also
-      // recovers a start whose HTTP acknowledgement was lost before local
-      // recallActive state could be recorded.
-      await reconcileRecallRuntime(2_147_483_646, "stopped", null);
-      state().recallActive = false;
-      const snapshot = await readSupervisedServiceSnapshot(serviceId);
-      if (!snapshot) throw new Error("Runtime V2 service status authority is unavailable.");
-      return { released: active, snapshot };
-    }
-    const lease = state().leases.get(serviceId);
-    if (lease) {
-      await releaseSupervisorLeaseStrict(lease);
-      state().leases.delete(serviceId);
-    }
-    const snapshot = await readSupervisedServiceSnapshot(serviceId);
-    if (!snapshot) throw new Error("Runtime V2 service status authority is unavailable.");
-    return { released: Boolean(lease), snapshot };
+    const released = await releaseEvidenceActivation(definition);
+    return { released, snapshot: await evidenceSnapshot(serviceId) };
   });
 }

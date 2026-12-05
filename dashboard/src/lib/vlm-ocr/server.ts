@@ -12,7 +12,8 @@ import {
   type VlmOcrConfig,
   type VlmOcrEnv,
 } from "./config.ts";
-import { VlmOcrDisabledError, VlmOcrUnavailableError } from "./errors.ts";
+import { listVlmOcrModels } from "./client.ts";
+import { VlmOcrDisabledError, VlmOcrRequestError, VlmOcrUnavailableError } from "./errors.ts";
 
 export interface VlmOcrProbe {
   ok: boolean;
@@ -35,53 +36,18 @@ export interface VlmOcrStatus extends VlmOcrProbe {
 const PROBE_TIMEOUT_MS = 2_500;
 const RUNTIME_READY_POLL_MS = 500;
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const signal = init.signal;
-  const abortOuter = () => controller.abort();
-  signal?.addEventListener("abort", abortOuter, { once: true });
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", abortOuter);
-  }
-}
-
 /** Ask /v1/models whether a server is listening. Never throws. */
 export async function probeVlmOcrServer(
   config: VlmOcrConfig,
   timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<VlmOcrProbe> {
   try {
-    const response = await fetchWithTimeout(
-      `${config.baseUrl}/models`,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${config.apiKey}` },
-      },
-      timeoutMs,
-    );
-    if (!response.ok) {
-      return { ok: false, models: [], detail: `HTTP ${response.status}` };
-    }
-    const payload = (await response.json()) as {
-      data?: Array<{ id?: unknown }>;
-    };
-    const models = (payload?.data ?? [])
-      .map((entry) => (typeof entry?.id === "string" ? entry.id : ""))
-      .filter(Boolean);
+    const models = await listVlmOcrModels(config, AbortSignal.timeout(timeoutMs));
     return { ok: true, models };
   } catch (error) {
-    const detail =
-      error instanceof Error && error.name === "AbortError"
-        ? "no response"
-        : "not reachable";
+    let detail = "not reachable";
+    if (error instanceof VlmOcrRequestError) detail = error.status ? `HTTP ${error.status}` : error.message;
+    if (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name)) detail = "no response";
     return { ok: false, models: [], detail };
   }
 }

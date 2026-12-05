@@ -87,7 +87,23 @@ export type ResearchResult = {
   warnings: ResearchWarning[];
   coverage: ResearchCoverage;
   budget: ResearchBudgetUsage;
+  /**
+   * The investigator's closing reasoning: the candidate answer it settled on,
+   * which constraints its evidence confirms, and what stayed open. Reasoning,
+   * not evidence — writers may use it to choose what to say, never as a source.
+   */
+  analysis?: string;
 };
+
+/**
+ * How the engine searches.
+ *
+ * `investigate` is one agent that keeps the whole question and everything found
+ * so far in view, and decides each next search, page read and piece of evidence
+ * itself. `breadth` is the original planner: a fixed fan-out of queries whose
+ * follow-ups are chosen by branches that each see only their own result.
+ */
+export type ResearchStrategy = 'investigate' | 'breadth';
 
 export type CitationValidation = {
   citedSourceIds: string[];

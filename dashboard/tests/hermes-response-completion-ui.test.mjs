@@ -109,7 +109,7 @@ test("a finished Hermes response reveals its artifact and actions while transpor
     } }],
   });
   const server = createServer((request, response) => {
-    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript" : "text/html");
+    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
     response.end(request.url === "/bundle.js" ? bundle.outputFiles[0].text : '<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));

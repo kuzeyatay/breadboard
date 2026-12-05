@@ -40,8 +40,14 @@ const HUMANIZE_VERB =
 const REWRITE_VERB =
   "(?:rewrite|rework|redo|reword|rephrase|revise|edit|clean\\s+up|touch\\s+up|polish|fix|make|help\\s+me\\s+make|can\\s+you\\s+make)";
 
+// A person who wrote it: "a human", "a normal student", "a real person".
+// 2026-12-02: "so it looks like a normal student wrote it" and "student made"
+// matched nothing, and the turn rewrote a document by hand.
+const HUMAN_AUTHOR =
+  "(?:(?:normal|real|actual|regular|ordinary|average|typical)\\s+)?(?:human|person|people|student|undergrad|pupil|writer)";
+
 const MACHINE_TONE =
-  "(?:(?:sound|read|feel|look)s?\\s+(?:more\\s+)?(?:human|natural|less\\s+(?:ai|robotic|artificial|generic|formulaic|stiff)|like\\s+(?:a|an)\\s+(?:human|person|real\\s+person)\\s+wrote|like\\s+(?:ai|chatgpt|a\\s+(?:robot|bot|machine)|a\\s+language\\s+model))|less\\s+(?:like\\s+)?(?:ai|a\\s+robot|chatgpt|a\\s+language\\s+model|machine[\\s-]written)|(?:'t|not)\\s+sound\\s+like\\s+(?:ai|chatgpt|a\\s+robot|a\\s+bot|a\\s+machine)|more\\s+human|human[\\s-]sounding|less\\s+ai[\\s-]sounding|less\\s+robotic|less\\s+slop|ai[\\s-]slop)";
+  "(?:(?:sound|read|feel|look)s?\\s+(?:more\\s+)?(?:human|natural|less\\s+(?:ai|robotic|artificial|generic|formulaic|stiff)|like\\s+(?:a|an)\\s+" + HUMAN_AUTHOR + "\\s+(?:wrote|made|did|typed)|like\\s+(?:an?\\s+)?(?:ai|chatgpt|robot|bot|machine|language\\s+model))|less\\s+(?:like\\s+)?(?:an?\\s+)?(?:ai|robot|chatgpt|language\\s+model|machine[\\s-]written)|(?:'t|not)\\s+sound\\s+like\\s+(?:an?\\s+)?(?:ai|chatgpt|robot|bot|machine)|(?:written|made)\\s+by\\s+(?:a|an)\\s+" + HUMAN_AUTHOR + "|(?:human|student|person)[\\s-](?:made|written)|more\\s+human|human[\\s-]sounding|ai[\\s-](?:sounding|written)|less\\s+robotic|less\\s+slop|ai[\\s-]slop)";
 
 const VERB_THEN_TONE = new RegExp(
   `\\b${REWRITE_VERB}\\b[^.!?]{0,80}\\b${MACHINE_TONE}`,

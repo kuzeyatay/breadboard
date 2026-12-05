@@ -101,7 +101,7 @@ test("double texting feels like texting a person", { timeout: 30_000 }, async ()
   // A turn that throws gets an apology, and the chat keeps working after it.
   inbox.push(text("boom"));
   await until(() => sent.length === 3);
-  assert.match(sent[2], /could not answer that/);
+  assert.match(sent[2], /couldn't answer that/);
   inbox.push(text("still there?"));
   await until(() => routed.length === 4);
   finishTurn();

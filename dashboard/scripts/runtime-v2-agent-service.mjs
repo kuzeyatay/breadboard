@@ -200,10 +200,6 @@ async function loadAgent(agent, sourceRoot) {
     ]);
     return { service, setup, runtime, credentials, configFile };
   }
-  if (agent === "wardrobe") {
-    const bridge = await import(moduleUrl(sourceRoot, "lib/wardrobe/bridge.ts"));
-    return { service, setup, runtime, bridge };
-  }
   return { service, setup, runtime };
 }
 
@@ -334,7 +330,6 @@ async function main() {
       scope(body.scope);
       await modules.service.stopService();
       if (agent === "money-printer") modules.runtime.invalidateHealth();
-      if (agent === "wardrobe") modules.bridge.closeImagesBridge();
       return { stopped: true };
     }
     if (routePath === "/v1/setup") return await setupFor(agent, modules, body);
@@ -347,7 +342,6 @@ async function main() {
     argv: ["--port", String(port)],
     onStop: async () => {
       await modules.service.stopService();
-      if (agent === "wardrobe") modules.bridge.closeImagesBridge();
       // Some imported agent modules retain durable database handles. Once the
       // owned child tree and bridge are closed, do not let those handles turn a
       // graceful Runtime stop into a supervisor timeout and forced kill.

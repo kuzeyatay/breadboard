@@ -21,4 +21,5 @@ export interface ReviewFile {
 export interface ChatEditFile extends ReviewFile {
   id: number;
   clientMessageId: string;
+  canUndo?: boolean;
 }

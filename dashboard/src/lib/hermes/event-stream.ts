@@ -1,5 +1,6 @@
 import { explainFailure } from "../failure-explanations.ts";
 import { appendWeatherToolDisplays } from "../weather/tool-display.ts";
+import { toolResultNotices, withToolNotices } from "./tool-notices.ts";
 import { readerClarityTurn, reviseForReader } from "../conversations/reader-clarity.ts";
 import { tidyAnswerOpening } from "../conversations/answer-opening.ts";
 import { isBareProviderError } from "../provider-error.ts";
@@ -267,6 +268,8 @@ function driveSessionEventPump(
   };
 
   let assistantText = "";
+  // What tools said the person must hear (tool-notices.ts), for this turn.
+  const toolNotices: string[] = [];
   // Live drafts follow the user's Settings switch, read once per turn. Each
   // forwarded delta carries a sequence number so the client's replay
   // de-duplication (byte-identical frames) never drops a repeated token.
@@ -627,6 +630,10 @@ function driveSessionEventPump(
       // bolded headline sentence, no lone heading on a short answer. Applied
       // here so every surface and every terminal path saves the same text.
       assistantText = tidyAnswerOpening(assistantText);
+      // A tool that finished with a limitation (a checker without its model, a
+      // fallback source) must not leave the person in the dark: anything the
+      // answer did not already say is added as a closing line.
+      assistantText = withToolNotices(assistantText, toolNotices);
       // Publish delegation provenance before the text, so a final hand-off
       // sentence enters Thinking immediately instead of flashing as an answer.
       const externalAgents = externalAgentsForTurn();
@@ -1525,6 +1532,9 @@ function driveSessionEventPump(
               },
             });
           } else if (event.type === "tool.completed") {
+            for (const notice of toolResultNotices(event.payload.details?.result)) {
+              if (!toolNotices.includes(notice)) toolNotices.push(notice);
+            }
             event.payload.uiResources = uiResourcesForUserRequest(
               event.payload.uiResources,
               streamRun.instruction,

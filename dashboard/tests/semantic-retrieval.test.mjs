@@ -176,6 +176,60 @@ function makeRetrievalGarden() {
 }
 
 describe("semantic retrieval", () => {
+  test("a warm search opens the claim store only when it has concepts to expand", async t => {
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(":memory:");
+    t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    await indexRetrievalGarden({ garden: { ...garden, fingerprint: "ready" }, database });
+    const snapshot = { slug: garden.slug, name: garden.name, rootPath: root, fingerprint: "ready" };
+    const search = query => retrieveGraphRag({ database, gardens: [snapshot], query, embeddingProvider: null });
+    const read = t.mock.method(fs, "readFileSync");
+    const claimReads = () => read.mock.calls.filter(({ arguments: [file] }) => String(file).endsWith("claims.json")).length;
+    assert.equal((await search("zzyzzxfoobar")).chunks.length, 0);
+    assert.equal(claimReads(), 0);
+    assert.ok((await search("LIF threshold")).chunks.length > 0);
+    assert.equal(claimReads(), 1);
+  });
+
+  test("a cached search that overlaps a completed refresh cannot erase the newer index", async t => {
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(path.join(root, "refreshed.sqlite"));
+    t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    const snapshot = { slug: garden.slug, name: garden.name, rootPath: root, fingerprint: "old" };
+    await indexRetrievalGarden({ garden: { ...garden, fingerprint: "old" }, database });
+    const latest = await indexRetrievalGarden({ garden: { ...garden, fingerprint: "new" }, database });
+    const result = await retrieveGraphRag({ database, gardens: [snapshot], query: "LIF threshold", embeddingProvider: null });
+    assert.ok(result.chunks.length > 0);
+    assert.equal(result.indexedChunks, latest.indexedChunks);
+    assert.equal(database.prepare("SELECT fingerprint FROM semantic_garden_fingerprints WHERE garden_slug = ?").pluck().get(garden.slug), "new");
+  });
+
+  test("overlapping cold searches read a changed Garden once and both receive its committed count", async (t) => {
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(path.join(root, "overlap.sqlite"));
+    t.after(() => { database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    const firstRead = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let reads = 0;
+    const lazy = {
+      ...garden, fingerprint: "same-input", knowledge: undefined,
+      async loadNodes() {
+        reads++;
+        firstRead.resolve();
+        await resume.promise;
+        return garden.knowledge.nodes;
+      },
+    };
+    const first = indexRetrievalGarden({ garden: lazy, database, embeddingProvider: null });
+    await firstRead.promise;
+    const second = indexRetrievalGarden({ garden: lazy, database, embeddingProvider: null });
+    resume.resolve();
+    const [indexed, reused] = await Promise.all([first, second]);
+    assert.equal(reads, 1);
+    assert.ok(indexed.changedPages > 0);
+    assert.deepEqual(reused, { changedPages: 0, indexedChunks: indexed.indexedChunks });
+  });
+
   test("idle vector maintenance resumes a bounded cache pass across restarts and revisits earlier writes", async t => {
     const { root, garden } = makeRetrievalGarden();
     const file = path.join(root, "maintenance.sqlite");

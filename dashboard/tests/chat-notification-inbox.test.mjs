@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import Database from "better-sqlite3";
+import { compressMessageField, ensureChatPayloadSchema, flushConversationReads } from "../src/lib/storage/chat-payloads.ts";
 
 import {
   chatNotificationHref,
@@ -17,11 +18,13 @@ import { resolveNotificationReply } from "../src/lib/chat-notifications/reply.ts
 import { assistantHandoffContent } from "../src/lib/hermes/assistant-visible-content.ts";
 import {
   chatNotificationMessageId,
+  chatNotificationDeliveryId,
   dismissChatNotifications,
   dismissChatNotificationsForTarget,
   ensureChatNotificationBaseline,
   ensureChatNotificationSchema,
   listPendingChatNotifications,
+  listRecentChatNotifications,
   MAX_PENDING_CHAT_NOTIFICATIONS,
   listUnreadChatMessages,
   markUnreadChatMessagesSeen,
@@ -288,6 +291,45 @@ function addAnswer(
     ).lastInsertRowid,
   );
 }
+
+test("notification polling and dismissal read identities without decoding stored tool results", (t) => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  db.exec("DROP VIEW conversation_message_reads; ALTER TABLE conversation_messages ADD COLUMN sources TEXT");
+  ensureChatPayloadSchema(db);
+  ensureChatNotificationBaseline(db, 1);
+  listUnreadChatMessages(db, 1);
+  const toolResults = ["notification-fixture:" + "x".repeat(128 * 1024)];
+  const ids = [];
+  for (let i = 0; i < 8; i++) {
+    const binding = { requestId: "  request-" + i + "  " };
+    const metadata = { toolResults, documentAssistant: { entryId: "entry-" + i },
+      ...(i % 2 ? { toolCalls: { inlineSelection: binding } } : { inlineSelection: binding }) };
+    ids.push(addAnswer(db, 11, "Answer " + i, "2026-09-01 09:00:00", "complete", JSON.stringify(metadata)));
+  }
+  // Packed metadata keeps these identity fields in the base row. Restoring
+  // the full transcript payload to look up an id costs a decompression too.
+  for (const id of ids.filter((_, index) => index % 2 === 1)) assert.ok(compressMessageField(db, id, "metadata") > 0);
+  const parse = JSON.parse;
+  let bytesParsed = 0;
+  t.mock.method(JSON, "parse", (text, ...args) => {
+    if (typeof text === "string" && text.includes("notification-fixture:")) bytesParsed += Buffer.byteLength(text);
+    return parse(text, ...args);
+  });
+  assert.equal(listPendingChatNotifications(db, 1).length, ids.length);
+  assert.equal(listRecentChatNotifications(db, 1).length, ids.length);
+  assert.equal(listUnreadChatMessages(db, 1).length, ids.length);
+  assert.deepEqual(resolveViewedChatMessages(db, 1, gardenTarget, ["entry:entry-1"]).ids, [ids[1]]);
+  assert.equal(chatNotificationDeliveryId(db, 1, "msg_" + ids[1]), "conv_garden:inline-selection:request-1");
+  assert.equal(dismissChatNotifications(db, 1, [ids[1]]), 1);
+  assert.equal(bytesParsed, 0, "Bytes of unrelated tool results submitted to JSON.parse");
+  flushConversationReads(db);
+  assert.equal(db.prepare("SELECT count(*) FROM storage_conversation_activity").pluck().get(), 0);
+  const restored = db.prepare("SELECT metadata FROM conversation_message_reads WHERE id = ?").pluck().get(ids[1]);
+  assert.equal(parse(restored).toolResults[0], toolResults[0]);
+  flushConversationReads(db);
+  assert.equal(db.prepare("SELECT count(*) FROM storage_conversation_activity").pluck().get(), 1);
+});
 
 test("unread dots share canonical and Garden identities, survive reloads, and reset for a new answer", () => {
   const db = notificationDatabase();
@@ -863,6 +905,8 @@ test("a retried failure is not news, and a retry after a delivered answer is a f
     addAnswer(db, 10, "", "2026-11-26 09:00:05", "failed", null, "next");
     ask("recovery:r4", true, "2026-11-26 09:00:06");
     const failedRetry = addAnswer(db, 10, "", "2026-11-26 09:00:09", "failed", null, "recovery:r4");
+    assert.equal(listPendingChatNotifications(db, 1).find(item => item.id === `msg_${failedRetry}`).title, "Response failed");
+    db.prepare("UPDATE conversation_messages SET metadata = ? WHERE role='user' AND client_message_id='next'").run("{");
     assert.equal(listPendingChatNotifications(db, 1).find(item => item.id === `msg_${failedRetry}`).title, "Response failed");
   } finally {
     db.close();

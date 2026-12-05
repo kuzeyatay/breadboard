@@ -1,6 +1,7 @@
 'use client';
 
 import { notifyBotsChanged } from '@/lib/bots/client-cache';
+import { IMPLEMENT_PLAN_COMMAND } from '@/lib/proposed-plan';
 
 import { useStarredMessageJump, type StarredMessageTarget } from '@/app/components/use-starred-message-jump';
 import { publicPageTurn, restorePublishedChat, type PublishedPage } from '@/lib/published-page-chat';
@@ -67,10 +68,11 @@ import { useAssistantIntelligence } from '@/app/components/use-assistant-intelli
 import { isSuperAgentEnabled } from '@/app/components/use-agent-mode';
 import { isYoloModeEnabled } from '@/app/components/use-yolo-mode';
 import ActivityPanel, { ClarificationCard } from '@/app/components/hermes/activity-panel';
-import { IntermediateTurn, isLiveConnection } from '@/app/components/hermes/inline-progress-notes';
+import InlineProgressNotes, { IntermediateTurn, isLiveConnection } from '@/app/components/hermes/inline-progress-notes';
 import { applyAutoHumanizeOutcome, useAutoHumanize, type NaturalRewriteActivity } from '@/app/components/humanizer/use-auto-humanize';
 import { UserMessageText } from '@/app/components/hermes/command-text';
 import CollapsibleUserMessage from '@/app/components/chat/collapsible-user-message';
+import { markMessageSent, sentBubbleRef } from '@/lib/sent-message-entrance';
 import { useLegacyAgentActivity } from '@/app/components/hermes/use-legacy-agent-activity';
 import type { ChatRuntimeControl } from '@/lib/hermes/chat-runtime-control.ts';
 import { restoreQueuedFollowUpDraft, useQueuedFollowUps } from '@/app/components/hermes/queued-follow-ups';
@@ -101,6 +103,7 @@ import { useAttachmentPreparation } from '@/app/components/use-attachment-prepar
 import { type ChatTokenUsage, normalizeChatTokenUsage } from '@/lib/chat-token-usage';
 import { chatTimeSeparatorLabels } from '@/lib/chat-time-separators';
 import { isClarificationAnswerMessage } from '@/lib/steered-response';
+import { useSteerOnSend } from '@/app/components/hermes/use-steer-on-send';
 import { trimVerificationForTransport, type VerificationSummary } from '@/lib/hermes/evidence';
 import { applyGardenStableTextEvent } from '@/lib/hermes/garden-stable-stream';
 import { assistantVisibleContent } from '@/lib/hermes/assistant-visible-content';
@@ -130,6 +133,8 @@ interface ChatMessage {
   clientMessageId?: string;
   branchGroupId?: string;
   clarificationAnswer?: boolean;
+  /** A steer drawn at once that the runtime has not taken yet. */
+  steerPending?: boolean;
   role: 'user' | 'assistant';
   content: string;
   createdAt?: string;
@@ -596,6 +601,7 @@ type TranscriptRowProps = {
   conversationId?: string;
   canStar: boolean;
   onSend: (text: string) => void;
+  onImplementPlan?: () => void;
   /** Row identity, so a folded long message stays folded across remounts. */
   messageKey: string;
   /** The separator that belongs above this message, if any. */
@@ -646,6 +652,7 @@ const TranscriptRow = memo(function TranscriptRow({
   conversationId,
   canStar,
   onSend,
+  onImplementPlan,
   messageKey,
   separatorLabel,
   activities,
@@ -676,7 +683,8 @@ const TranscriptRow = memo(function TranscriptRow({
       data-notification-message={!message.pending && message.role === 'assistant' && visibleAssistantContent.trim()
         ? JSON.stringify(notificationMessageKeys(message)) : undefined}>
       {separatorLabel ? <ChatTimeSeparator label={separatorLabel} dateTime={message.createdAt} /> : null}
-      <div className={message.role === 'user' ? 'ml-auto flex w-fit min-w-0 max-w-[75%] flex-col items-end gap-1 has-[[data-editing=true]]:w-full has-[[data-editing=true]]:max-w-none' : 'group/assistant-message w-full'}>
+      <div ref={message.role === 'user' ? sentBubbleRef(message) : undefined}
+        className={message.role === 'user' ? 'ml-auto flex w-fit min-w-0 max-w-[75%] flex-col items-end gap-1 has-[[data-editing=true]]:w-full has-[[data-editing=true]]:max-w-none' : 'group/assistant-message w-full'}>
         {message.role === 'user' ? (
           <>
             <ChatMessageAttachments attachments={message.attachments} attachmentNames={message.attachmentNames} />
@@ -732,6 +740,7 @@ const TranscriptRow = memo(function TranscriptRow({
                   <AssistantResponseEditor content={message.content} onSave={onEditAssistant}
                     onCancel={() => setEditingAssistant(false)} />
                 ) : <SelectableAssistantMarkdown content={visibleAssistantContent}
+                  onImplementPlan={onImplementPlan}
                   sourceMessageId={sourceMessageId} annotations={annotations}
                   onSelection={onTextSelection} onOpenAnnotation={onOpenAnnotation} />}
               />
@@ -762,6 +771,10 @@ const TranscriptRow = memo(function TranscriptRow({
           </MessageActionsSlot>
         ) : null}
       </div>
+      {/* A steer the turn has not taken yet reads as waiting, never as refused. */}
+      {message.role === 'user' && message.steerPending ? (
+        <InlineProgressNotes timeline={[]} live waiting />
+      ) : null}
     </div>
   );
 });
@@ -987,10 +1000,14 @@ export default function GardenAssistant({
   // Messages typed while a turn is streaming queue above the composer instead
   // of being dropped; each can steer the active response, and whatever is
   // still queued when the turn settles is sent as an ordinary follow-up.
+  const steerOnSend = useSteerOnSend();
   const { queueFollowUp, headerContent: queuedFollowUpsHeader } = useQueuedFollowUps({
     conversationKey: activeChatId === null ? null : String(activeChatId),
     runInFlight: chatIsStreaming,
     steerableRunActive: Boolean(agentActivity.activeRunId) && activeChat?.isOwn !== false,
+    // While this view streams the turn, a steer is drawn in the transcript
+    // the moment it goes out, so its queued row steps aside.
+    steerHolds: isStreaming,
     onSteer: steerActiveResponse,
     onRestoreDraft: (text, attachments, selection) => {
       restoreQueuedFollowUpDraft(text, setInput, composerTextareaRef);
@@ -1838,6 +1855,8 @@ export default function GardenAssistant({
     text: string,
     attachments: readonly ChatAttachment[],
     selection?: ChatTextSelectionReference,
+    // The queue's identity for this steer; a retry after a reload reuses it.
+    requestId?: string,
   ): Promise<boolean> {
     const correction = text.trim() || attachmentOnlyMessageText(attachments);
     const context = activeSteerContextRef.current;
@@ -1846,38 +1865,57 @@ export default function GardenAssistant({
       return agentActivity.respondToClarification(correction);
     }
 
+    // While this view streams the turn, the steer is drawn at once and reads
+    // as waiting until the runtime takes it; one that is not applied is
+    // withdrawn, and the queue sends it as the next turn instead.
+    const correctionMessage: ChatMessage | null = context
+      ? {
+          role: 'user',
+          content: correction,
+          steerPending: true,
+          ...(selection ? { textSelection: selection } : {}),
+          createdAt: new Date().toISOString(),
+          ...(attachments.length > 0
+            ? {
+                attachmentNames: attachments.map((attachment) => attachment.name),
+                attachments: chatMessageAttachments(attachments),
+              }
+            : {}),
+        }
+      : null;
+    if (context && correctionMessage) {
+      markMessageSent(correctionMessage);
+      context.messages.push(correctionMessage);
+      setMessages((current) => {
+        if (current.includes(correctionMessage)) return current;
+        let pendingAssistantIndex = current.length - 1;
+        while (pendingAssistantIndex >= 0 && current[pendingAssistantIndex]?.role !== 'assistant') {
+          pendingAssistantIndex -= 1;
+        }
+        if (pendingAssistantIndex < 0) return [...current, correctionMessage];
+        return [...current.slice(0, pendingAssistantIndex), correctionMessage, ...current.slice(pendingAssistantIndex)];
+      });
+    }
+    const settleSteerMessage = (accepted: boolean) => {
+      if (!context || !correctionMessage) return;
+      const taken: ChatMessage = { ...correctionMessage };
+      delete taken.steerPending;
+      const index = context.messages.indexOf(correctionMessage);
+      if (index >= 0) context.messages.splice(index, 1, ...(accepted ? [taken] : []));
+      setMessages((current) => current.flatMap((message) =>
+        message === correctionMessage ? (accepted ? [taken] : []) : [message]));
+    };
+
     let accepted = false;
     try {
-      accepted = await agentActivity.steer(correction, attachments, selection);
+      accepted = await agentActivity.steer(correction, attachments, selection, requestId);
     } catch {
-      return false;
+      // Not an error for the person: the message stays queued.
     }
-    if (!accepted) return false;
-    // The server persists a restored turn's correction; the history poll brings it in.
-    if (!context || activeSteerContextRef.current !== context) return true;
-
-    const correctionMessage: ChatMessage = {
-      role: 'user',
-      content: correction,
-      ...(selection ? { textSelection: selection } : {}),
-      createdAt: new Date().toISOString(),
-      ...(attachments.length > 0
-        ? {
-            attachmentNames: attachments.map((attachment) => attachment.name),
-            attachments: chatMessageAttachments(attachments),
-          }
-        : {}),
-    };
-    context.messages.push(correctionMessage);
-    setMessages((current) => {
-      let pendingAssistantIndex = current.length - 1;
-      while (pendingAssistantIndex >= 0 && current[pendingAssistantIndex]?.role !== 'assistant') {
-        pendingAssistantIndex -= 1;
-      }
-      if (pendingAssistantIndex < 0) return [...current, correctionMessage];
-      return [...current.slice(0, pendingAssistantIndex), correctionMessage, ...current.slice(pendingAssistantIndex)];
-    });
-    return true;
+    settleSteerMessage(accepted);
+    // Without a local stream the server persists the correction and the
+    // history poll brings it in.
+    return accepted;
   }
 
   async function sendMessage(
@@ -1975,6 +2013,7 @@ export default function GardenAssistant({
       ...(selectedText ? { selectedText } : {}),
       ...(chatSelection ? { textSelection: chatSelection } : {}),
     };
+    if (!branchSource || branchSource.content !== displayText) markMessageSent(userMessage);
     const nextMessages = [...history, userMessage];
     // Corrections steered into this turn land here, between the turn's user
     // message and its pending assistant answer, so every transcript assembly
@@ -2651,6 +2690,7 @@ export default function GardenAssistant({
   const widgetSendRef = useRef(sendMessage);
   useEffect(() => { widgetSendRef.current = sendMessage; });
   const sendWidgetMessage = useCallback((text: string) => { void widgetSendRef.current(text); }, []);
+  const implementPlan = useCallback(() => sendWidgetMessage(IMPLEMENT_PLAN_COMMAND), [sendWidgetMessage]);
   const userMessageActionsRef = useRef({ editUserMessage, deleteUserMessage, replaceAssistantContent, regenerateInPlace });
   useEffect(() => { userMessageActionsRef.current = { editUserMessage, deleteUserMessage, replaceAssistantContent, regenerateInPlace }; });
   const handleEditUserMessage = useCallback((message: ChatMessage, text: string) => {
@@ -2686,6 +2726,7 @@ export default function GardenAssistant({
           onTextSelection={textSelection.receiveSelection}
           onOpenAnnotation={textSelection.openAnnotation}
           onSend={sendWidgetMessage}
+          onImplementPlan={isNewest && !chatIsStreaming && activeChat?.isOwn !== false ? implementPlan : undefined}
           messageKey={chatRowKey(message, index)}
           separatorLabel={timeSeparators[index] ?? null}
           activities={isNewest ? agentActivity.activities : NO_ACTIVITIES}
@@ -2735,6 +2776,7 @@ export default function GardenAssistant({
       handleEditUserMessage,
       handleDeleteUserMessage,
       sendWidgetMessage,
+      implementPlan,
       timeSeparators,
       agentActivity.activities,
       visibleAgentConnection,
@@ -3133,7 +3175,7 @@ export default function GardenAssistant({
                   : 'running'
           }
           onQueueSteer={(text, attachments) => {
-            queueFollowUp(text, attachments, textSelection.composerSelection ?? undefined);
+            queueFollowUp(text, attachments, textSelection.composerSelection ?? undefined, { steer: steerOnSend });
             textSelection.clearComposerSelection();
           }}
           headerContent={queuedFollowUpsHeader || textSelection.composerSelection ? (

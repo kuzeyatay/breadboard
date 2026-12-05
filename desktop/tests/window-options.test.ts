@@ -252,6 +252,35 @@ test("only a deliberate close of the current main window requests application ex
   );
 });
 
+test("main window teardown waits for the lifecycle owner and a declined close leaves the session live", () => {
+  let allowed = false;
+  let stopping = false;
+  let requests = 0;
+  const manager = new WindowManager({
+    browserExtensionsConfigDir: fixtureConfigDir, allowed:{origins:new Set()},
+    startupHtmlPath:"startup.html", preloadPath:"preload.js",
+    confirmMainWindowClose:() => allowed,
+    onMainWindowCloseRequested:() => { requests++; return stopping; },
+  });
+  const window = fakeWindow("about:blank");
+  const internals = manager as unknown as { mainWindow: unknown; installMainWindowLifetime(w: unknown): void };
+  internals.mainWindow = window;
+  let committed = 0;
+  window.on("close", event => { if (!event.defaultPrevented) committed++; });
+  internals.installMainWindowLifetime(window);
+  const close = () => window.emit("close", {defaultPrevented:false, preventDefault() { this.defaultPrevented = true; }});
+  close();
+  assert.deepEqual([requests,committed],[0,0]);
+  assert.equal(manager.consumeMainWindowCloseRequest(),false);
+  allowed = true;
+  stopping = true;
+  close();
+  assert.deepEqual([requests,committed],[1,0]);
+  stopping = false;
+  close();
+  assert.deepEqual([requests,committed],[2,1]);
+});
+
 test("a tab destroyed during reconnect cannot escape as an unhandled rejection", async () => {
   let destroyed = false;
   const contents = {
@@ -329,7 +358,7 @@ test("showing the recovery screen cancels a previous dashboard waiting for welco
   const manager = Object.assign(Object.create(WindowManager.prototype), {
     tabs: { setNotificationsVisible() {}, prepareStartupWindow() {} },
     options: { minimumStartupVisibleMs: 0, startupHtmlPath: "startup.html" },
-    mainWindow: window, startupShownAt: Date.now(),
+    mainWindow: window, startupShownAt: performance.now(),
     createMainWindow: () => window, page: () => window.webContents,
     discardDashboardPreload() {}, installLocalPageRecovery() {}, restoreTabSession() {},
     beginDashboardPreload: () => ({ settled: Promise.resolve("failed") }),
@@ -704,7 +733,7 @@ function startupSoundFixture(outcome: Promise<"loaded" | "failed"> = Promise.res
     startupContinued: boolean;
     dashboardPreload: typeof preload | null;
   };
-  Object.assign(state, { mainWindow: window, startupShownAt: Date.now(), dashboardPreload: preload });
+  Object.assign(state, { mainWindow: window, startupShownAt: performance.now(), dashboardPreload: preload });
   return { manager, window, preload, state };
 }
 

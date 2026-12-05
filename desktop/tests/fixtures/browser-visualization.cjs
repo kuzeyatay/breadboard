@@ -18,8 +18,9 @@ const until = async (probe, label) => {
 };
 
 app.whenReady().then(async () => {
-  let origin, redirectRequests = 0, scriptRequests = 0;
+  let origin, redirectRequests = 0, scriptRequests = 0, lateFrame;
   const server = http.createServer((req, res) => {
+    if (req.url === '/late-frame') { lateFrame = res; return; }
     if (req.url === '/visualizer.js') {
       redirectRequests++;
       res.writeHead(302, { location: '/visualizer-v1.js' }); res.end(); return;
@@ -52,6 +53,14 @@ app.whenReady().then(async () => {
         window.visualizationReady=false;addEventListener('message',event=>{
           if(event.data?.visualizationReady)window.visualizationReady=true;
         });</script><iframe sandbox="allow-scripts allow-same-origin" src="http://localhost:${server.address().port}/runner"></iframe>`);
+    } else if (req.url === '/busy') {
+      res.end(`<!doctype html><body>Preparing a visualization<script>
+        window.missedFrames=0;
+        const requestFrame=window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame=()=>{missedFrames++;return 0};
+        window.startFrames=()=>{window.requestAnimationFrame=requestFrame};
+        window.hideCount=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hideCount++});
+      </script>`);
     } else res.end('<!doctype html><title>Browser fixture</title><body>Terminal</body>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -77,14 +86,42 @@ app.whenReady().then(async () => {
   await until(() => page.mainFrame.executeJavaScript('window.visualizationReady'), 'redirected visualization script');
   const frame = page.mainFrame.framesInSubtree.find(frame => frame.name === 'visualization-preview');
   assert.ok(frame);
+  const evaluate = script => page.mainFrame.executeJavaScript(script);
+  await evaluate(`document.body.style.height='6000px';scrollTo(0,320);
+    window.visibilityEvents=[];document.addEventListener('visibilitychange',()=>visibilityEvents.push(document.visibilityState));`);
   await frame.executeJavaScript(`(() => {const slider=document.querySelector('#travel');slider.value='42';slider.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   assert.equal(await frame.executeJavaScript('document.querySelector("output").textContent'), '42');
   for (let i = 0; i < 3; i++) {
     command({ type: 'activate', id: host.base.id }); await until(() => !host.pending, 'leave website');
-    command({ type: 'activate', id: tab.id }); await until(() => !host.pending, 'return to website');
+    await until(() => evaluate('document.hidden'), 'background website hidden');
+    await evaluate('window.visibilityEvents.length=0;window.originalFrame=requestAnimationFrame;window.requestAnimationFrame=()=>0');
+    command({ type: 'activate', id: tab.id });
+    assert.equal(host.presentedId, tab.id, 'returning to a live website does not wait for third-party JavaScript');
+    assert.equal(tabs.stateFor(base).navigationPending, false, 'switching does not advertise a new navigation');
+    await evaluate('window.requestAnimationFrame=originalFrame');
+    await until(() => evaluate('visibilityEvents.includes("visible")'), 'website visible');
+    assert.deepEqual(await evaluate('visibilityEvents'), ['visible'], 'returning wakes the page only once');
   }
   assert.equal(tab.browser.contents, page);
   assert.equal(await frame.executeJavaScript('document.querySelector("output").textContent'), '42');
+  assert.equal(await evaluate('scrollY'), 320);
+  await evaluate(`const lazy=document.createElement('iframe');lazy.src='/late-frame';document.body.append(lazy)`);
+  await until(() => lateFrame, 'late iframe request');
+  assert.equal(tab.loading, false, 'a lazy visualizer is not a new top-level page load');
+  command({ type: 'activate', id: host.base.id });
+  await until(() => !host.pending, 'leave during iframe navigation');
+  lateFrame.end('<!doctype html><body>Loaded</body>');
+  command({ type: 'activate', id: tab.id });
+  await until(() => evaluate("lazy.contentDocument?.body?.textContent === 'Loaded'"), 'lazy visualizer rendered');
+  command({type:'browser', url:origin+'/busy'});
+  const busy = host.tabs.find(candidate => candidate.id === host.activeId);
+  const busyPage = busy.browser.contents;
+  await until(() => busyPage.mainFrame.executeJavaScript('window.missedFrames >= 1'), 'cold document awaiting frames');
+  await sleep(4200);
+  assert.ok(await busyPage.mainFrame.executeJavaScript('hideCount <= 1'),
+    'a busy foreground document does not repeatedly receive artificial background events');
+  await busyPage.mainFrame.executeJavaScript('startFrames()');
+  await until(() => busy.browser.ready && !host.pending, 'busy document presents when frames resume');
   assert.equal(redirectRequests, 1); assert.equal(scriptRequests, 1);
   window.destroy(); server.closeAllConnections(); server.close();
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({ passed: true }));

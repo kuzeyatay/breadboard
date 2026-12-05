@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { authOptions } from "@/lib/auth-options";
 import BackLink from "@/app/components/back-link";
+import NavbarPath from "@/app/components/navbar-path";
+import { GARDENS } from "@/lib/navbar-path";
 import NewNoteButton from "@/app/components/new-note-button";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import LinkContextMenu from "@/app/components/link-context-menu";
@@ -114,13 +116,8 @@ export default async function GardenHomePage({
     <div className="h-screen bg-gray-950 text-white flex flex-col overflow-hidden">
       <header className="breadboard-flower-navbar relative flex items-center justify-between gap-4 px-6 py-3.5 border-b border-gray-800 shrink-0">
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-        <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <BackLink fallbackHref="/new-tab" fallbackLabel="Back to home" />
-          <span className="text-gray-700">/</span>
-          <h1 className="text-sm font-semibold text-white truncate max-w-xs">
-            {viewTitle}
-          </h1>
-        </div>
+        <NavbarPath heading items={[GARDENS, { label: viewTitle, href: "" }]}
+          backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
         <div className="relative z-10 flex items-center gap-2">
           {view === "private" && <NewNoteButton />}
           <GardenSettingsButton quartzOrigin={new URL(quartzUrl()).origin} />

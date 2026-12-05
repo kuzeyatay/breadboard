@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isolatedServiceEvidenceEnvironment } from "./service-evidence-environment.mjs";
+import { peakServiceMeasurement, runtimeFromReceipt, serviceMeasurement, treeMeasurement } from "./service-evidence-process.mjs";
+import { readServiceStatusUntil } from "./service-evidence-status.mjs";
+import { freshServiceSetupSession, installEvidenceService, serviceNeedsSetup } from "./service-evidence-setup.mjs";
+import { ExactProcessTracker, processIdentity, WindowsCommandObserverSampler } from "./run-command-observer.mjs";
+import { validateMandatoryRuntimeServices } from "../runtime-v2/mandatory-runtime-services.mjs";
 
 import {
   SERVICE_EVIDENCE_GATES,
@@ -23,6 +29,8 @@ const qaDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(qaDir, "..", "..");
 const manifest = readJson(path.join(repoRoot, "desktop", "runtime-v2", "manifests", "services.json"));
 const executionInventory = readJson(path.join(repoRoot, "qa", "runtime-v2", "execution-inventory.json"));
+const manifestErrors = validateMandatoryRuntimeServices(manifest.services);
+if (manifestErrors.length) throw new Error(manifestErrors.join("\n"));
 const definitions = manifestEvidenceDefinitions(manifest);
 const manifestById = new Map(manifest.services.map((service) => [service.id, service]));
 const argumentEntries = process.argv.slice(2).map((argument) => {
@@ -31,7 +39,7 @@ const argumentEntries = process.argv.slice(2).map((argument) => {
 });
 const args = new Map(argumentEntries);
 if (args.size !== argumentEntries.length) throw new Error("Duplicate service evidence argument.");
-const allowedArguments = new Set(["--help", "--suite", "--executable"]);
+const allowedArguments = new Set(["--help", "--suite", "--executable", "--install-components"]);
 for (const name of args.keys()) {
   if (!allowedArguments.has(name)) throw new Error(`Unknown service evidence argument ${name}.`);
 }
@@ -39,12 +47,15 @@ for (const name of args.keys()) {
 if (args.has("--help")) {
   console.log(
     "Usage: node qa/memory/run-service-evidence.mjs " +
-    "--suite=smoke|burn|cancel|restart|all --executable=<absolute Breadboard.exe>",
+    "--suite=smoke|burn|cancel|restart|all --executable=<absolute Breadboard.exe> [--install-components]\n" +
+    "Install optional services through the private profile's Settings APIs. A full Recall run needs a dedicated test display.",
   );
   process.exit(0);
 }
 
 const suite = args.get("--suite") ?? "all";
+const installComponents = args.has("--install-components");
+if (installComponents && args.get("--install-components") !== "true") throw new Error("--install-components takes no value.");
 const suiteProfiles = Object.freeze({
   smoke: { requestIterations: 4, requestWindowMs: 2_000, steadyMs: 2_000, sampleIntervalMs: 500 },
   burn: { requestIterations: 120, requestWindowMs: 15_000, steadyMs: 15_000, sampleIntervalMs: 500 },
@@ -98,179 +109,6 @@ function strictInteger(raw, fallback, label, minimum, maximum) {
   return value;
 }
 
-class WindowsSampler {
-  child = null;
-  pending = [];
-  stdout = "";
-
-  start() {
-    if (this.child) return;
-    this.child = spawn(
-      "powershell.exe",
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", path.join(qaDir, "windows-sampler.ps1")],
-      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-    );
-    this.child.stdout.setEncoding("utf8");
-    this.child.stdout.on("data", (chunk) => this.consume(chunk));
-    this.child.stderr.resume();
-    this.child.once("exit", () => {
-      for (const pending of this.pending.splice(0)) {
-        pending.reject(new Error("Windows memory sampler exited."));
-      }
-      this.child = null;
-    });
-  }
-
-  consume(chunk) {
-    this.stdout += chunk;
-    for (;;) {
-      const newline = this.stdout.indexOf("\n");
-      if (newline < 0) return;
-      const line = this.stdout.slice(0, newline).trim();
-      this.stdout = this.stdout.slice(newline + 1);
-      if (!line) continue;
-      const pending = this.pending.shift();
-      if (!pending) continue;
-      try {
-        const value = JSON.parse(line);
-        if (value.error) throw new Error(value.error);
-        pending.resolve(value);
-      } catch (error) {
-        pending.reject(error);
-      }
-    }
-  }
-
-  sample() {
-    this.start();
-    return new Promise((resolve, reject) => {
-      const pending = {
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      };
-      const timer = setTimeout(() => {
-        const index = this.pending.indexOf(pending);
-        if (index >= 0) this.pending.splice(index, 1);
-        reject(new Error("Windows memory sample timed out."));
-      }, 20_000);
-      this.pending.push(pending);
-      this.child.stdin.write("sample-with-listeners\n");
-    });
-  }
-
-  stop() {
-    this.child?.stdin.end();
-    this.child = null;
-  }
-}
-
-function processMap(sample) {
-  return new Map((sample.processes ?? []).map((processInfo) => [processInfo.pid, processInfo]));
-}
-
-function descendantIds(rootPid, sample) {
-  const ids = new Set([rootPid]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const processInfo of sample.processes ?? []) {
-      if (!ids.has(processInfo.pid) && ids.has(processInfo.parentPid)) {
-        ids.add(processInfo.pid);
-        changed = true;
-      }
-    }
-  }
-  return ids;
-}
-
-function processDescendsFrom(childPid, ancestorPid, sample) {
-  const processes = processMap(sample);
-  let current = processes.get(childPid);
-  const visited = new Set();
-  while (current && current.pid !== ancestorPid) {
-    if (visited.has(current.pid)) return false;
-    visited.add(current.pid);
-    current = processes.get(current.parentPid);
-  }
-  return current?.pid === ancestorPid;
-}
-
-function rootForPort(sample, port, runtimePid) {
-  const listeners = (sample.listeningPorts ?? []).filter(
-    (listener) => listener.port === port && listener.localAddress === "127.0.0.1",
-  );
-  if (listeners.length !== 1) {
-    throw new Error(
-      listeners.length === 0
-        ? `NO_RUNTIME_LISTENER: port ${port} has no listener.`
-        : `AMBIGUOUS_RUNTIME_LISTENER: port ${port} has ${listeners.length} listeners.`,
-    );
-  }
-  const processes = processMap(sample);
-  let current = processes.get(listeners[0].ownerPid);
-  const visited = new Set();
-  while (current && current.parentPid !== runtimePid) {
-    if (visited.has(current.pid)) throw new Error("PROCESS_TREE_CYCLE: listener ancestry is cyclic.");
-    visited.add(current.pid);
-    current = processes.get(current.parentPid);
-  }
-  if (!current) {
-    throw new Error(
-      `EXTERNAL_PROCESS_NOT_RUNTIME_OWNED: listener ${listeners[0].ownerPid} is not a Runtime descendant.`,
-    );
-  }
-  return current.pid;
-}
-
-function measurementForIds(sample, ids, rootPid = null) {
-  const selected = (sample.processes ?? []).filter((processInfo) => ids.has(processInfo.pid));
-  const rootPresent = rootPid !== null && selected.some((processInfo) => processInfo.pid === rootPid);
-  return {
-    sampledAt: sample.sampledAt,
-    commitTotalMb: sample.commitTotalMb,
-    commitLimitMb: sample.commitLimitMb,
-    freeCommitMb: sample.commitLimitMb - sample.commitTotalMb,
-    privateBytes: selected.reduce((total, processInfo) => total + processInfo.privateBytes, 0),
-    workingSetBytes: selected.reduce((total, processInfo) => total + processInfo.workingSetBytes, 0),
-    processCount: selected.length,
-    descendantCount: Math.max(0, selected.length - (rootPresent ? 1 : 0)),
-    ...(rootPid === null ? {} : { rootPid }),
-  };
-}
-
-function serviceMeasurement(sample, port, runtimePid) {
-  const rootPid = rootForPort(sample, port, runtimePid);
-  return {
-    measurement: measurementForIds(sample, descendantIds(rootPid, sample), rootPid),
-    rootPid,
-    treeIds: descendantIds(rootPid, sample),
-  };
-}
-
-function peakServiceMeasurement(samples, port, runtimePid) {
-  const candidates = [];
-  const reasons = [];
-  for (const sample of samples) {
-    try {
-      candidates.push(serviceMeasurement(sample, port, runtimePid));
-    } catch (error) {
-      reasons.push(error instanceof Error ? error.message : String(error));
-    }
-  }
-  if (candidates.length === 0) {
-    throw new Error(reasons.at(-1) ?? "NO_SERVICE_MEASUREMENT: no attributable process sample.");
-  }
-  return candidates.reduce((peak, candidate) =>
-    candidate.measurement.privateBytes > peak.measurement.privateBytes ? candidate : peak,
-  );
-}
-
 function packagedProfile(service) {
   return service.launchProfiles?.find((candidate) => candidate.modes?.includes("packaged")) ?? null;
 }
@@ -311,10 +149,12 @@ function failureReason(error) {
   return message.replace(/[\r\n]+/gu, " ").slice(0, 1_024) || "UNKNOWN_SERVICE_EVIDENCE_FAILURE";
 }
 
-const sampler = new WindowsSampler();
+const sampler = new WindowsCommandObserverSampler();
 const abortController = new AbortController();
 let app = null;
-let runtimePid = null;
+let processObserver = null;
+let ownedTree = null;
+let runtimeIdentity = null;
 let dashboardBaseUrl = null;
 let minimumStartedAt = 0;
 let interrupted = false;
@@ -335,7 +175,7 @@ async function sampleWindow(operation) {
   const loop = (async () => {
     while (sampling) {
       try {
-        samples.push(await sampler.sample());
+        samples.push(await sampler.sampleWithListeners());
       } catch (error) {
         samplingError = error;
         sampling = false;
@@ -351,29 +191,29 @@ async function sampleWindow(operation) {
     sampling = false;
     await loop;
     if (samplingError) throw samplingError;
-    samples.push(await sampler.sample());
+    samples.push(await sampler.sampleWithListeners());
   }
   return { value, samples };
 }
 
 function appEnvironment() {
-  const environment = { ...process.env };
-  for (const name of Object.keys(environment)) {
-    if (name.startsWith("BREADBOARD_QA_")) delete environment[name];
-  }
-  delete environment.ELECTRON_RUN_AS_NODE;
-  environment.BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN = token;
-  return environment;
+  return {
+    ...isolatedServiceEvidenceEnvironment(temporaryRoot),
+    BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN: token,
+  };
 }
 
 async function launchApp() {
+  processObserver ??= new WindowsCommandObserverSampler();
+  ownedTree = null;
+  runtimeIdentity = null;
+  dashboardBaseUrl = null;
   minimumStartedAt = Date.now();
   app = spawn(executable, [`--breadboard-user-data-dir=${userData}`], {
     env: appEnvironment(),
     stdio: "ignore",
     windowsHide: true,
   });
-  if (!Number.isSafeInteger(app.pid) || app.pid <= 0) throw new Error("Packaged app returned no PID.");
   const launchPid = app.pid;
   let launchFailure = null;
   app.once("error", (error) => {
@@ -382,11 +222,22 @@ async function launchApp() {
   app.once("exit", (code, signal) => {
     launchFailure = `Packaged app exited before evidence readiness (${code ?? signal ?? "unknown"}).`;
   });
+  if (!Number.isSafeInteger(launchPid) || launchPid <= 0) throw new Error("Packaged app returned no PID.");
+  const identity = await processObserver.identityForPid(launchPid);
+  if (!identity || launchFailure || app.exitCode !== null || app.signalCode !== null) {
+    throw new Error(launchFailure ?? "Could not confirm the packaged app process identity.");
+  }
+  ownedTree = new ExactProcessTracker({
+    rootPid: launchPid, rootIdentity: processIdentity(identity), rootCreationTime: identity.creationTime,
+    candidateRoots: [],
+  });
   const deadline = Date.now() + 5 * 60_000;
+  let waitingFor = "Runtime endpoint receipt";
   for (;;) {
     if (interrupted) throw new Error("QA run interrupted.");
     if (launchFailure) throw new Error(launchFailure);
-    if (Date.now() >= deadline) throw new Error("Packaged Runtime endpoint receipt timed out.");
+    if (Date.now() >= deadline) throw new Error(`Packaged desktop startup timed out waiting for ${waitingFor}.`);
+    let stage = "Runtime endpoint receipt";
     try {
       const receipt = readJson(endpointReceiptPath);
       const startedAt = Date.parse(receipt.startedAt);
@@ -397,15 +248,20 @@ async function launchApp() {
         startedAt >= minimumStartedAt - 2_000 &&
         typeof receipt.urls?.dashboard === "string"
       ) {
-        runtimePid = receipt.pid;
+        stage = "Runtime process ownership";
+        const runtime = runtimeFromReceipt(await processObserver.sample(), ownedTree, receipt.pid);
+        // The desktop can restart its Runtime before the new process publishes
+        // its receipt. Re-sample within the existing deadline while the old PID
+        // is absent. Only an observed descendant can supply a dashboard URL.
+        if (!runtime) throw new Error("RUNTIME_PID_NOT_PRESENT");
         dashboardBaseUrl = new URL(receipt.urls.dashboard).origin;
-        const ownershipSample = await sampler.sample();
-        if (!processDescendsFrom(runtimePid, launchPid, ownershipSample)) {
-          throw new Error("Runtime endpoint receipt PID is not owned by the isolated packaged launch.");
-        }
-        const status = await evidenceRequest("GET");
+        runtimeIdentity = processIdentity(runtime);
+        stage = "Dashboard service status";
+        const status = await evidenceRequest("GET", null, Math.max(1, Math.min(10_000, deadline - Date.now())));
         validateDiagnosticStatus(status);
-        return { launchPid, runtimePid, status };
+        return { launchPid, runtimePid: receipt.pid, status };
+      } else {
+        stage = "a current Runtime endpoint receipt";
       }
     } catch (error) {
       if (
@@ -419,7 +275,13 @@ async function launchApp() {
       ) {
         throw error;
       }
-      // The receipt is atomic but may not exist yet; bounded polling continues.
+      // Keep diagnostic output to error codes. A file exception can contain a private path.
+      const code = error?.code ?? error?.cause?.code ?? error?.message;
+      if (typeof code === "string" && /^[A-Z][A-Z0-9_]{0,80}$/u.test(code)) stage += ` (${code})`;
+    }
+    if (stage !== waitingFor) {
+      waitingFor = stage;
+      console.log(`[service-evidence] Waiting for ${waitingFor}.`);
     }
     await delay(500);
   }
@@ -427,6 +289,7 @@ async function launchApp() {
 
 async function evidenceRequest(method, body = null, timeoutMs = 5 * 60_000) {
   if (!dashboardBaseUrl) throw new Error("Packaged Dashboard endpoint is unavailable.");
+  const signal = AbortSignal.any([abortController.signal, AbortSignal.timeout(timeoutMs)]);
   const response = await fetch(`${dashboardBaseUrl}/api/internal/runtime-service-evidence`, {
     method,
     headers: {
@@ -437,11 +300,15 @@ async function evidenceRequest(method, body = null, timeoutMs = 5 * 60_000) {
     ...(body === null ? {} : { body: JSON.stringify(body) }),
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(timeoutMs)]),
+    signal,
   });
-  const value = await boundedResponseText(response, 256 * 1024)
-    .then((text) => JSON.parse(text))
-    .catch(() => null);
+  let value = null;
+  try {
+    value = JSON.parse(await boundedResponseText(response, 256 * 1024));
+  } catch (error) {
+    signal.throwIfAborted();
+    if (response.ok) throw error;
+  }
   if (!response.ok || value?.ok !== true) {
     const code = typeof value?.code === "string" ? value.code : `HTTP_${response.status}`;
     const detail = [
@@ -470,13 +337,14 @@ function validateDiagnosticStatus(status) {
   ) {
     throw new Error("Packaged service evidence route omitted a trusted service endpoint.");
   }
-  if (!definitions.some(({ id }) => id === "gbrain")) {
-    throw new Error("GBrain is absent from the mandatory packaged service set.");
-  }
 }
 
-async function serviceStatus(serviceId) {
-  const payload = await evidenceRequest("GET", null, 10_000);
+async function serviceStatus(serviceId, deadline = Date.now() + 30_000) {
+  const payload = await readServiceStatusUntil(
+    (timeoutMs) => evidenceRequest("GET", null, timeoutMs),
+    deadline,
+    abortController.signal,
+  );
   validateDiagnosticStatus(payload);
   return { payload, snapshot: statusFor(payload, serviceId) };
 }
@@ -485,7 +353,7 @@ async function waitForState(service, predicate, label, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let latest = null;
   while (Date.now() < deadline) {
-    const status = await serviceStatus(service.id);
+    const status = await serviceStatus(service.id, deadline);
     latest = status.snapshot;
     if (predicate(latest.state)) return status;
     if (latest.state === "installation-unavailable" || latest.state === "resource-blocked" || latest.state === "failed") {
@@ -526,8 +394,20 @@ async function boundedResponseText(response, maximumBytes = 64 * 1024) {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-async function probeReadiness(service, baseUrl) {
-  const response = await fetch(readinessUrl(baseUrl, service), {
+async function probeReadiness(service, payload) {
+  if (payload.protectedReadinessServiceIds?.includes(service.id)) {
+    const result = await evidenceRequest("POST", { action: "probe", serviceId: service.id }, service.readiness.requestTimeoutMs + 2_000);
+    if (result.action !== "probe" || result.serviceId !== service.id || result.path !== service.readiness.path ||
+        !Number.isInteger(result.httpStatus) || !Number.isInteger(result.bytes) || result.bytes < 0 ||
+        result.bytes > 64 * 1024 || service.readiness.expectedBodyContains !== null) {
+      throw new Error(`READINESS_EVIDENCE_MISMATCH: ${service.id} returned invalid probe evidence.`);
+    }
+    if (result.httpStatus < 200 || result.httpStatus >= 300) {
+      throw new Error(`READINESS_HTTP_${result.httpStatus}: ${service.id} request failed.`);
+    }
+    return;
+  }
+  const response = await fetch(readinessUrl(payload.endpoints[service.id], service), {
     method: "GET",
     cache: "no-store",
     redirect: "error",
@@ -544,7 +424,10 @@ async function probeReadiness(service, baseUrl) {
 }
 
 async function activate(serviceId) {
-  const result = await evidenceRequest("POST", { action: "acquire", serviceId });
+  const service = manifestById.get(serviceId);
+  // An idle stop can finish before the cold start begins on the same lease.
+  const timeoutMs = Math.max(5 * 60_000, service.readiness.startupTimeoutMs + service.gracefulShutdownMs + 30_000);
+  const result = await evidenceRequest("POST", { action: "acquire", serviceId }, timeoutMs);
   if (result.serviceId !== serviceId || result.action !== "acquire" || result.acquired !== true) {
     throw new Error(`${serviceId}: activation response escaped its service binding.`);
   }
@@ -563,11 +446,11 @@ async function deactivate(serviceId) {
   return result;
 }
 
-async function requestPeak(service, baseUrl) {
+async function requestPeak(service, payload) {
   const deadline = Date.now() + profile.requestWindowMs;
   let index = 0;
   while (index < profile.requestIterations || Date.now() < deadline) {
-    await probeReadiness(service, baseUrl);
+    await probeReadiness(service, payload);
     index += 1;
     await delay(25);
   }
@@ -612,13 +495,13 @@ function fail(gates, gate, error) {
   gates.set(gate, { gate, status: "fail", reason: failureReason(error) });
 }
 
-async function waitForTreeExit(service, treeIds) {
+async function waitForTreeExit(service, tracker) {
   const timeoutMs = (service.idleTtlMs ?? 0) + service.gracefulShutdownMs + 30_000;
   await waitForState(service, isStoppedState, "stopped", Math.max(30_000, timeoutMs));
   const deadline = Date.now() + Math.max(30_000, service.gracefulShutdownMs + 15_000);
   while (Date.now() < deadline) {
     const sample = await sampler.sample();
-    const measurement = measurementForIds(sample, treeIds);
+    const measurement = treeMeasurement(sample, tracker);
     if (measurement.processCount === 0) return measurement;
     await delay(500);
   }
@@ -636,7 +519,7 @@ async function exerciseOnDemandService(service, definition, initialStatus) {
     const cold = await sampleWindow(() => activate(service.id));
     activated = true;
     await waitForState(service, isReadyState, "ready", service.readiness.startupTimeoutMs + 15_000);
-    const coldPeak = peakServiceMeasurement(cold.samples, port, runtimePid);
+    const coldPeak = peakServiceMeasurement(cold.samples, port, runtimeIdentity);
     firstTree = coldPeak;
     if (isStoppedState(initialStatus.state)) {
       pass(gates, "cold-start", coldPeak.measurement);
@@ -648,27 +531,27 @@ async function exerciseOnDemandService(service, definition, initialStatus) {
       );
     }
 
-    const startup = serviceMeasurement(await sampler.sample(), port, runtimePid);
+    const startup = serviceMeasurement(await sampler.sampleWithListeners(), port, runtimeIdentity, firstTree.tracker);
     firstTree = startup;
     pass(gates, "startup-ready", startup.measurement);
 
     try {
       const steady = await sampleWindow(() => delay(profile.steadyMs));
-      pass(gates, "steady", peakServiceMeasurement(steady.samples, port, runtimePid).measurement);
+      pass(gates, "steady", peakServiceMeasurement(steady.samples, port, runtimeIdentity, firstTree.tracker).measurement);
     } catch (error) {
       fail(gates, "steady", error);
     }
 
     try {
-      const baseUrl = (await serviceStatus(service.id)).payload.endpoints[service.id];
-      const requests = await sampleWindow(() => requestPeak(service, baseUrl));
-      pass(gates, "request-peak", peakServiceMeasurement(requests.samples, port, runtimePid).measurement);
+      const { payload } = await serviceStatus(service.id);
+      const requests = await sampleWindow(() => requestPeak(service, payload));
+      pass(gates, "request-peak", peakServiceMeasurement(requests.samples, port, runtimeIdentity, firstTree.tracker).measurement);
     } catch (error) {
       fail(gates, "request-peak", error);
     }
 
     try {
-      const descendants = serviceMeasurement(await sampler.sample(), port, runtimePid);
+      const descendants = serviceMeasurement(await sampler.sampleWithListeners(), port, runtimeIdentity, firstTree.tracker);
       firstTree = descendants;
       pass(gates, "descendants", descendants.measurement);
     } catch (error) {
@@ -678,7 +561,7 @@ async function exerciseOnDemandService(service, definition, initialStatus) {
     try {
       const cancelled = await sampleWindow(() => deactivate(service.id));
       activated = false;
-      pass(gates, "cancel", peakServiceMeasurement(cancelled.samples, port, runtimePid).measurement);
+      pass(gates, "cancel", peakServiceMeasurement(cancelled.samples, port, runtimeIdentity, firstTree.tracker).measurement);
     } catch (error) {
       fail(gates, "cancel", error);
       await deactivate(service.id).then(() => {
@@ -687,15 +570,15 @@ async function exerciseOnDemandService(service, definition, initialStatus) {
     }
 
     if (!firstTree) throw new Error(`${service.id}: no Runtime-owned process tree was attributable.`);
-    await waitForTreeExit(service, firstTree.treeIds);
+    await waitForTreeExit(service, firstTree.tracker);
 
     try {
       await assertServiceHeadroom(service);
       const restarted = await sampleWindow(() => activate(service.id));
       activated = true;
       await waitForState(service, isReadyState, "ready after restart", service.readiness.startupTimeoutMs + 15_000);
-      const restartPeak = peakServiceMeasurement(restarted.samples, port, runtimePid);
-      if (restartPeak.rootPid === firstTree.rootPid) {
+      const restartPeak = peakServiceMeasurement(restarted.samples, port, runtimeIdentity);
+      if (restartPeak.tracker.rootIdentity === firstTree.tracker.rootIdentity) {
         throw new Error(`${service.id}: restart reused the prior process root.`);
       }
       pass(gates, "restart", restartPeak.measurement);
@@ -713,10 +596,10 @@ async function exerciseOnDemandService(service, definition, initialStatus) {
     }
     if (firstTree) {
       try {
-        const shutdown = await waitForTreeExit(service, firstTree.treeIds);
+        const shutdown = await waitForTreeExit(service, firstTree.tracker);
         pass(gates, "shutdown", shutdown);
         await delay(Math.max(2_000, service.readiness.pollIntervalMs * 2));
-        const idle = measurementForIds(await sampler.sample(), firstTree.treeIds);
+        const idle = treeMeasurement(await sampler.sample(), firstTree.tracker);
         if (idle.processCount !== 0) throw new Error(`${service.id}: process tree returned after idle shutdown.`);
         pass(gates, "post-idle", idle);
       } catch (error) {
@@ -749,23 +632,23 @@ async function exerciseEagerService(service, definition, initialStatus, coldSamp
   const port = Number(new URL((await serviceStatus(service.id)).payload.endpoints[service.id]).port);
   try {
     await waitForState(service, isReadyState, "ready", service.readiness.startupTimeoutMs + 15_000);
-    const cold = peakServiceMeasurement(coldSamples, port, runtimePid);
+    const cold = peakServiceMeasurement(coldSamples, port, runtimeIdentity);
     firstTree = cold;
     pass(gates, "cold-start", cold.measurement, "Captured from the isolated packaged cold generation.");
-    const startup = serviceMeasurement(await sampler.sample(), port, runtimePid);
+    const startup = serviceMeasurement(await sampler.sampleWithListeners(), port, runtimeIdentity, firstTree.tracker);
     firstTree = startup;
     pass(gates, "startup-ready", startup.measurement);
     const steady = await sampleWindow(() => delay(profile.steadyMs));
-    pass(gates, "steady", peakServiceMeasurement(steady.samples, port, runtimePid).measurement);
-    const baseUrl = (await serviceStatus(service.id)).payload.endpoints[service.id];
-    const requests = await sampleWindow(() => requestPeak(service, baseUrl));
-    pass(gates, "request-peak", peakServiceMeasurement(requests.samples, port, runtimePid).measurement);
-    const descendants = serviceMeasurement(await sampler.sample(), port, runtimePid);
+    pass(gates, "steady", peakServiceMeasurement(steady.samples, port, runtimeIdentity, firstTree.tracker).measurement);
+    const { payload } = await serviceStatus(service.id);
+    const requests = await sampleWindow(() => requestPeak(service, payload));
+    pass(gates, "request-peak", peakServiceMeasurement(requests.samples, port, runtimeIdentity, firstTree.tracker).measurement);
+    const descendants = serviceMeasurement(await sampler.sampleWithListeners(), port, runtimeIdentity, firstTree.tracker);
     firstTree = descendants;
     pass(gates, "descendants", descendants.measurement);
     await activate(service.id);
     const cancelled = await sampleWindow(() => deactivate(service.id));
-    pass(gates, "cancel", peakServiceMeasurement(cancelled.samples, port, runtimePid).measurement);
+    pass(gates, "cancel", peakServiceMeasurement(cancelled.samples, port, runtimeIdentity, firstTree.tracker).measurement);
   } catch (error) {
     fillFailure(gates, failureReason(error));
   }
@@ -776,56 +659,40 @@ async function exerciseEagerService(service, definition, initialStatus, coldSamp
     finalState: initialStatus.state,
     gates,
     firstTree,
-    port,
   };
-}
-
-function descendantsAreGone(sample, treeIds) {
-  const live = new Set((sample.processes ?? []).map(({ pid }) => pid));
-  return [...treeIds].every((pid) => !live.has(pid));
 }
 
 async function closeOwnedApp() {
   if (!app?.pid) return;
-  const exactPid = app.pid;
-  const exactRuntimePid = runtimePid;
-  if (!Number.isSafeInteger(exactPid) || exactPid <= 0) throw new Error("Invalid owned app PID.");
-  app.kill();
+  // Capture helpers while their parent is still present. The Node child handle
+  // and the sampled Windows creation times remain specific to this launch.
+  try {
+    if (ownedTree) ownedTree.observe(await processObserver.sample());
+  } finally {
+    if (app.exitCode === null && app.signalCode === null) app.kill();
+  }
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const sample = await sampler.sample();
-    if (!(sample.processes ?? []).some(({ pid }) => pid === exactPid || pid === runtimePid)) {
+    const live = ownedTree ? ownedTree.observe(await processObserver.sample()).liveCaptured : [];
+    if (live.length === 0 && (app.exitCode !== null || app.signalCode !== null)) {
       app = null;
       return;
     }
     await delay(500);
   }
-  spawnSync("taskkill.exe", ["/F", "/T", "/PID", String(exactPid)], {
-    windowsHide: true,
-    encoding: "utf8",
-  });
-  if (Number.isSafeInteger(exactRuntimePid) && exactRuntimePid > 0) {
-    spawnSync("taskkill.exe", ["/F", "/T", "/PID", String(exactRuntimePid)], {
-      windowsHide: true,
-      encoding: "utf8",
-    });
-  }
-  await delay(1_000);
-  const finalSample = await sampler.sample();
-  if ((finalSample.processes ?? []).some(({ pid }) => pid === exactPid || pid === exactRuntimePid)) {
-    throw new Error("Exact packaged app or Runtime PID survived forced cleanup.");
-  }
+  if (!ownedTree) throw new Error("Packaged app did not exit after its child handle was signalled.");
+  await processObserver.terminateExactIdentities(ownedTree.terminationIdentities());
   app = null;
 }
 
 async function completeEagerLifecycle(eagerResults) {
   if (eagerResults.length === 0) return;
-  const oldRuntimePid = runtimePid;
+  const oldRuntimeIdentity = runtimeIdentity;
   await closeOwnedApp();
   const shutdownSample = await sampler.sample();
   for (const result of eagerResults) {
     if (!result.firstTree) continue;
-    const measurement = measurementForIds(shutdownSample, result.firstTree.treeIds);
+    const measurement = treeMeasurement(shutdownSample, result.firstTree.tracker);
     if (measurement.processCount === 0) pass(result.gates, "shutdown", measurement);
     else fail(result.gates, "shutdown", new Error(`${result.serviceId}: tree survived packaged shutdown.`));
   }
@@ -833,19 +700,20 @@ async function completeEagerLifecycle(eagerResults) {
   const idleSample = await sampler.sample();
   for (const result of eagerResults) {
     if (!result.firstTree) continue;
-    const measurement = measurementForIds(idleSample, result.firstTree.treeIds);
+    const measurement = treeMeasurement(idleSample, result.firstTree.tracker);
     if (measurement.processCount === 0) pass(result.gates, "post-idle", measurement);
     else fail(result.gates, "post-idle", new Error(`${result.serviceId}: tree survived packaged post-idle.`));
   }
 
   const restartLaunch = await sampleWindow(() => launchApp());
-  if (runtimePid === oldRuntimePid) throw new Error("Packaged restart reused the prior Runtime PID.");
+  if (runtimeIdentity === oldRuntimeIdentity) throw new Error("Packaged restart did not create a new Runtime process.");
   for (const result of eagerResults) {
     const service = manifestById.get(result.serviceId);
     try {
-      await waitForState(service, isReadyState, "ready after packaged restart", service.readiness.startupTimeoutMs + 15_000);
-      const restarted = peakServiceMeasurement(restartLaunch.samples, result.port, runtimePid);
-      if (result.firstTree && restarted.rootPid === result.firstTree.rootPid) {
+      const { payload } = await waitForState(service, isReadyState, "ready after packaged restart", service.readiness.startupTimeoutMs + 15_000);
+      const restartedPort = Number(new URL(payload.endpoints[service.id]).port);
+      const restarted = peakServiceMeasurement(restartLaunch.samples, restartedPort, runtimeIdentity);
+      if (result.firstTree && restarted.tracker.rootIdentity === result.firstTree.tracker.rootIdentity) {
         throw new Error(`${result.serviceId}: packaged restart reused the prior service root.`);
       }
       pass(result.gates, "restart", restarted.measurement);
@@ -861,7 +729,7 @@ async function completeEagerLifecycle(eagerResults) {
   const finalSample = await sampler.sample();
   for (const result of eagerResults) {
     result.finalState = "stopped";
-    if (result.restartTree && !descendantsAreGone(finalSample, result.restartTree.treeIds)) {
+    if (result.restartTree && treeMeasurement(finalSample, result.restartTree.tracker).processCount !== 0) {
       fail(result.gates, "post-idle", new Error(`${result.serviceId}: restarted tree survived final shutdown.`));
     }
   }
@@ -871,9 +739,9 @@ const startedAt = new Date().toISOString();
 const results = [];
 let outcome = "FAIL";
 let appCleanupFailure = null;
+let setupSession;
 
 try {
-  sampler.start();
   const initial = await sampler.sample();
   const initialFreeCommitMb = initial.commitLimitMb - initial.commitTotalMb;
   const requiredCoreEstimateMb = manifest.services
@@ -891,6 +759,20 @@ try {
   for (const definition of definitions) {
     if (interrupted) throw new Error("QA run interrupted.");
     const service = manifestById.get(definition.id);
+    if (installComponents && serviceNeedsSetup(service.id)) {
+      try {
+        console.log(`[service-evidence] Installing ${service.id} in the private QA profile.`);
+        setupSession ??= freshServiceSetupSession(dashboardBaseUrl, abortController.signal);
+        const { send } = await setupSession;
+        await installEvidenceService(service.id, send, abortController.signal);
+      } catch (error) {
+        const gates = new Map();
+        fillFailure(gates, `SETUP_FAILED: ${failureReason(error)}`);
+        const { snapshot } = await serviceStatus(service.id);
+        results.push({ serviceId: service.id, policy: definition.policy, initialState: snapshot.state, finalState: snapshot.state, gates });
+        continue;
+      }
+    }
     const initialStatus = (await serviceStatus(service.id)).snapshot;
     console.log(`[service-evidence] ${service.id}: ${service.startupPolicy}`);
     const result = service.startupPolicy === "eager"
@@ -917,10 +799,12 @@ try {
     });
   }
 } finally {
+  if (setupSession) await setupSession.then(session => session.close(), () => undefined).catch(() => undefined);
   await closeOwnedApp().catch((error) => {
     appCleanupFailure = failureReason(error);
   });
-  sampler.stop();
+  await sampler.close();
+  await processObserver?.close();
 }
 
 const receipt = {
@@ -928,6 +812,7 @@ const receipt = {
   runId,
   runtimeMode: "packaged",
   suite,
+  installComponents,
   startedAt,
   finishedAt: new Date().toISOString(),
   outcome,

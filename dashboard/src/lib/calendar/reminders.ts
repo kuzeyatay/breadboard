@@ -191,6 +191,60 @@ export function formatReminderMessage(
   return [...new Set(blocks)].join("\n\n");
 }
 
+/**
+ * The same reminders as plain sentences, with no labels or symbols.
+ *
+ * Telegram's reminders are worded by the background model in Breadboard's own
+ * voice (see `compose` below). This is what goes out instead when that model
+ * is slow or unavailable: a reminder is sent on time either way.
+ */
+export function formatReminderSentences(
+  reminders: readonly DueReminder[],
+  now: string,
+): string {
+  const sentences = reminders.map((reminder) => {
+    const title = reminder.occurrence.title.trim().replace(/[.!]+$/, "") || "Your calendar event";
+    if (reminder.occurrence.allDay) return `${title} is today.`;
+    const minutes = minutesBetween(now, reminder.occurrence.start);
+    const when = minutes > 0 ? `in ${minutes} minute${minutes === 1 ? "" : "s"}` : "now";
+    const location = reminder.occurrence.location?.trim();
+    const notes = reminder.kind === "lead" && reminder.occurrence.description?.trim();
+    const phrase = title.replace(/^phone away\b/i, "Put your phone away");
+    const action = /^(?:watch|read|call|send|pick up|take|bring|start|finish|review|put|go|get|check|leave|pay|book)\s/i.test(phrase)
+      ? phrase[0].toLowerCase() + phrase.slice(1) : null;
+    const timing = minutes < 0 ? `was scheduled for ${timeOf(reminder.occurrence.start)}` : `starts ${when}`;
+    const sentence = action && minutes >= 0
+      ? minutes === 0 ? `Time to ${action}` : `You wanted to ${action} ${when}`
+      : `${title} ${timing}`;
+    return [`${sentence}${location ? ` at ${location}` : ""}.`, notes].filter(Boolean).join(" ");
+  });
+  return [...new Set(sentences)].join("\n\n");
+}
+
+/** The facts a reminder message is written from. */
+export function reminderFacts(
+  reminders: readonly DueReminder[],
+  now: string,
+): { events: Array<Record<string, string>>; titles: string[] } {
+  const events = reminders.map((reminder) => ({
+    title: reminder.occurrence.title.trim() || "Untitled event",
+    moment:
+      reminder.kind === "lead"
+        ? `starts in ${minutesBetween(now, reminder.occurrence.start)} minutes`
+        : reminder.occurrence.allDay
+          ? "is today (all day)"
+          : minutesBetween(now, reminder.occurrence.start) < 0
+            ? `was scheduled for ${timeOf(reminder.occurrence.start)}` : "starts now",
+    ...(reminder.occurrence.location?.trim()
+      ? { location: reminder.occurrence.location.trim() }
+      : {}),
+    ...(reminder.kind === "lead" && reminder.occurrence.description?.trim()
+      ? { notes: reminder.occurrence.description.trim().slice(0, 600) }
+      : {}),
+  }));
+  return { events, titles: [...new Set(events.map((event) => event.title))] };
+}
+
 // ---------------------------------------------------------------- the ledger
 
 export function ensureCalendarReminderSchema(db: Db): void {
@@ -317,7 +371,16 @@ export interface CalendarReminderDeps {
   recipients: () => Promise<ReminderRecipient[]>;
   occurrences: (userId: number, from: string, to: string) => CalendarOccurrence[];
   ledger: Pick<CalendarReminderLedger, "claim" | "release" | "markSent" | "prune">;
-  send: (recipient: ReminderRecipient, text: string) => Promise<void>;
+  send: (recipient: ReminderRecipient, text: string, reminders: readonly DueReminder[]) => Promise<void>;
+  /**
+   * Word the reminders for this recipient. Optional, and it may not fail a
+   * delivery: when it is absent, slow or throws, the plain text goes out.
+   */
+  compose?: (
+    recipient: ReminderRecipient,
+    reminders: readonly DueReminder[],
+    now: string,
+  ) => Promise<string>;
 }
 
 export interface CalendarReminderTickResult {
@@ -380,15 +443,52 @@ async function realDeps(): Promise<CalendarReminderDeps> {
     },
     occurrences: (userId, from, to) => store.occurrencesInRange(userId, from, to),
     ledger,
-    send: async (recipient, text) => {
+    compose: async (recipient, reminders, now) => {
+      const { writeForOwner } = await import("../telegram/owner-thread.ts");
+      const facts = reminderFacts(reminders, now);
+      const written = await writeForOwner(recipient.userId, {
+        event:
+          "Text them the reminder they set. For a personal routine, speak to them directly, using natural verbs. For an appointment, name it and say how soon it starts. Keep distinctive names and any useful location. Omit the block duration. If it already started, use the supplied start time.",
+        facts: { events: facts.events },
+        mustInclude: facts.events.flatMap(event => {
+          const words = event.title.match(/[\p{L}\p{N}]+/gu) ?? [];
+          const names = words.slice(1).filter(word => /^[A-Z][\p{L}\p{N}]+$/u.test(word));
+          // Keep the subject even for one-word appointments and short routines.
+          const anchors = names.length ? names : words.filter(word => word.length > 2).slice(-1);
+          return [...anchors, event.moment.replace(/^(?:is |starts |was scheduled for )/, "").replace(" (all day)", "")];
+        }),
+        fallback: formatReminderSentences(reminders, now),
+        // Well inside one tick; the reminder is still on the minute.
+        deadlineMs: 8_000,
+      });
+      return written.text;
+    },
+    send: async (recipient, text, reminders) => {
       await sendOwnerText({
         channel: recipient.channel,
         userId: recipient.userId,
         text,
         kind: "reminder",
+        metadata: { phoneEventKey: "calendar:" + JSON.stringify(reminders.map(r => [r.occurrence.key, r.kind]).sort()) },
       });
     },
   };
+}
+
+/** The message for one recipient; the wording step can never cost the send. */
+async function reminderText(
+  deps: CalendarReminderDeps,
+  recipient: ReminderRecipient,
+  owed: readonly DueReminder[],
+  now: string,
+): Promise<string> {
+  const plain = formatReminderMessage(owed, now);
+  if (!deps.compose) return plain;
+  try {
+    return (await deps.compose(recipient, owed, now)).trim() || formatReminderSentences(owed, now);
+  } catch {
+    return formatReminderSentences(owed, now);
+  }
 }
 
 /**
@@ -450,7 +550,7 @@ export async function runCalendarReminders(
     );
     if (owed.length === 0) continue;
     try {
-      await deps.send(recipient, formatReminderMessage(owed, now));
+      await deps.send(recipient, await reminderText(deps, recipient, owed, now), owed);
     } catch (error) {
       deps.ledger.release(recipient.userId, recipient.channel, owed);
       // Not marked: the next tick tries again while the moment is still

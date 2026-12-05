@@ -639,7 +639,7 @@ def _preserve_parent_mcp_toolsets(
     return preserved
 
 
-DEFAULT_MAX_ITERATIONS = 50
+DEFAULT_MAX_ITERATIONS = 250  # upstream 0.21 default
 # Hard per-summary character ceiling layered on top of the dynamic
 # headroom budget (see _apply_summary_budget). Belt-and-suspenders for
 # models that ignore the "be concise" instruction. 0 disables the ceiling.
@@ -1304,7 +1304,7 @@ def _build_child_agent(
     )
 
     # Each subagent gets its own iteration budget capped at max_iterations
-    # (configurable via delegation.max_iterations, default 50).  This means
+    # (configurable via delegation.max_iterations, default 250).  This means
     # total iterations across parent + subagents can exceed the parent's
     # max_iterations.  The user controls the per-subagent cap in config.yaml.
 
@@ -3150,16 +3150,25 @@ def delegate_task(
         if dispatch.get("status") == "dispatched":
             n = len(_goals)
             note = (
-                "Subagent is running in the background. You and the user can "
-                "keep working; its full result re-enters the conversation as a "
-                "new message when it finishes. Do not wait or poll — just "
-                "continue."
+                "Subagent is running in the background. Its full result "
+                "re-enters the conversation as a new message when it finishes. "
+                "Do not poll it; keep doing the parts of the user's request you "
+                "can do yourself, and do not tell the user the task failed while "
+                "it is still running. Leave the browser tabs and files it is "
+                "working on alone until it finishes, so you do not change the "
+                "page under it. If it comes back blocked or incomplete, "
+                "finish that work yourself with your own tools instead of "
+                "relaying the blocker."
                 if n == 1 else
-                f"{n} subagents are running in parallel in the background. You "
-                f"and the user can keep working; they wait on each other and "
-                f"their consolidated results re-enter the conversation as a "
-                f"single message once ALL of them finish. Do not wait or poll "
-                f"— just continue."
+                f"{n} subagents are running in parallel in the background. They "
+                f"wait on each other and their consolidated results re-enter the "
+                f"conversation as a single message once ALL of them finish. Do "
+                f"not poll them; keep doing the parts of the user's request you "
+                f"can do yourself, leaving the browser tabs and files they are "
+                f"working on alone until they finish. If any come back blocked or "
+                f"incomplete, finish "
+                f"that work yourself with your own tools instead of relaying the "
+                f"blocker."
             )
             payload = {
                 "status": "dispatched",
@@ -3534,6 +3543,11 @@ def _build_top_level_description() -> str:
         "- Mechanical multi-step work with no reasoning needed -> use execute_code\n"
         "- Single tool call -> just call the tool directly\n"
         "- Tasks needing user interaction -> subagents cannot use clarify\n"
+        "- The user's main request when it is one sequential job you can do "
+        "yourself (driving a website or app step by step, editing the user's "
+        "document, filling forms): do it directly with your own tools. Handing "
+        "the core deliverable to a background subagent and then answering in "
+        "text ends your turn before the work exists.\n"
         "- Durable long-running work that must outlive the current turn -> "
         "use cronjob (action='create') or terminal(background=True, "
         "notify_on_complete=True) instead. Background delegations are NOT "

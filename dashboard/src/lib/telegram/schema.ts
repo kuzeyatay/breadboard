@@ -60,4 +60,9 @@ export function ensureTelegramSchema(db: Db): void {
   if (!columns.some((column) => column.name === "attention_alerts")) {
     db.exec("ALTER TABLE telegram_settings ADD COLUMN attention_alerts INTEGER NOT NULL DEFAULT 1");
   }
+  // The owner's own Telegram chat acts without asking (Super Agent with
+  // standing approval), the same reach they have at the PC. On by default.
+  if (!columns.some((column) => column.name === "full_authority")) {
+    db.exec("ALTER TABLE telegram_settings ADD COLUMN full_authority INTEGER NOT NULL DEFAULT 1");
+  }
 }

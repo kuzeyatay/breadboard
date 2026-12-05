@@ -69,6 +69,15 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   await page.evaluate(()=>localStorage.setItem('breadboard:agent-mode','false'));
   await page.evaluate(()=>{
     window.branchWrites=[];
+    window.sentBubbles=[];
+    const animate=Element.prototype.animate;
+    Element.prototype.animate=function(frames,options){
+      const animation=animate.call(this,frames,options);
+      if(animation.id==='sent-message-entrance'){
+        window.sentBubbles.push(this.querySelector('.neu-chat-message-user')?.textContent);
+      }
+      return animation;
+    };
     const put=IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put=function(value,...args){
       if(this.transaction.db.name==='breadboard-conversation-branches')window.branchWrites.push(value);
@@ -91,9 +100,11 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.getByRole('button',{name:'Open PDF assistant',exact:true}).click();
   await page.waitForFunction(()=>Number(document.querySelector('[data-message-count]')?.getAttribute('data-message-count'))>0);
+  assert.deepEqual(await page.evaluate(()=>window.sentBubbles),[], 'loading history must be instant');
   const input=page.getByPlaceholder('Ask about this PDF.');
   await input.fill('Formulate a circular loop problem and calculate H');await input.press('Enter');
   await page.getByText('Test service interrupted',{exact:false}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.sentBubbles),['Formulate a circular loop problem and calculate H']);
   await page.getByRole('button',{name:'Regenerate response',exact:true}).last().click();
   await page.getByText('The loop field was calculated successfully. Attempt 2',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Regenerate response',exact:true}).last().click();
@@ -111,10 +122,26 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   assert.deepEqual(saved[0].variants.map(variant=>variant.length),[2,2],'save only the retried turn');
   assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('breadboard:conversation-branches:'))),false);
   for(let i=0;i<2;i++){
+    if(i===1)await page.emulateMedia({reducedMotion:'reduce'});
     await input.fill('Formulate a circular loop problem and calculate H '+i);await input.press('Enter');
     await page.getByText('The loop field was calculated successfully. Attempt '+(i+4),{exact:false}).waitFor();
   }
   assert.equal(sends,5);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  // Use the floating reader panel, which sizes its scroller to the viewport.
+  await page.setViewportSize({width:900,height:850});
+  const scroller=page.locator('.bb-chat-scroller');
+  const sent=page.getByText('Formulate a circular loop problem and calculate H 0',{exact:true});
+  await scroller.hover();
+  await page.mouse.wheel(0,-100000);
+  await sent.waitFor({state:'detached'});
+  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
+  await sent.waitFor({state:'visible'});
+  assert.deepEqual(await page.evaluate(()=>window.sentBubbles),[
+    'Formulate a circular loop problem and calculate H',
+    'Formulate a circular loop problem and calculate H 0',
+  ],'only new sends with motion enabled should animate');
+  assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.id==='sent-message-entrance').length),0);
   assert.deepEqual(errors,[]);
   assert.doesNotMatch(await page.locator('body').innerText(),/Minified React error|Maximum update depth|Interrupted/);
 });

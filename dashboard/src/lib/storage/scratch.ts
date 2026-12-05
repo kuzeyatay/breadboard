@@ -77,3 +77,81 @@ export async function cleanScratch(root: string, shouldYield: () => boolean, now
   } finally { await entries.close().catch(()=>{}); }
   return {filesRemoved,bytesReleased};
 }
+
+/**
+ * `runtime-v2/temp` is TEMP/TMP for every agent and service the Runtime starts,
+ * and nothing else ever empties it: tool downloads, extracted archives, media
+ * renders and browser fetch caches piled up indefinitely. An entry whose whole
+ * tree has not changed for `idleDays` is removed while the machine is idle.
+ *
+ * Before anything is deleted the entry is renamed aside. Windows refuses that
+ * rename while any file inside is open without delete sharing, which covers
+ * loaded DLLs and tools still running from an extracted folder, so in-use temp
+ * survives. Links are never followed; the renamed name is recognizable, so an
+ * interrupted removal is finished by a later pass. `storage-scratch` keeps its
+ * own receipt-based cleaner above.
+ */
+const EXPIRING = /^\.breadboard-expiring-[0-9a-f-]{36}$/u;
+export class SharedTempSweeper {
+  private queue: string[] | null = null;
+  private walk: { name: string; stack: string[]; newest: number; entries: number } | null = null;
+  private restingUntil = 0;
+  constructor(private readonly idleDays = 7) {}
+  async step(root: string, shouldYield: () => boolean, now = Date.now()): Promise<{ filesRemoved: number; bytesReleased: number }> {
+    const result = { filesRemoved: 0, bytesReleased: 0 };
+    if (now < this.restingUntil) return result;
+    const relativeRoot = path.join("runtime-v2", "temp");
+    let temp: string;
+    try { temp = await managedPath(root, relativeRoot); } catch { return result; }
+    if (!this.queue) this.queue = (await fs.promises.readdir(temp)).filter(name => name !== "storage-scratch");
+    while (!shouldYield()) {
+      if (!this.walk) {
+        const name = this.queue.shift();
+        if (name === undefined) { this.queue = null; this.restingUntil = now + DAY_MS / 4; return result; }
+        if (EXPIRING.test(name)) { await this.remove(path.join(temp, name), result, shouldYield); continue; }
+        this.walk = { name, stack: [path.join(temp, name)], newest: 0, entries: 0 };
+      }
+      const walk = this.walk;
+      // Newest change anywhere in the tree decides; a recent file keeps the whole entry.
+      while (walk.stack.length && !shouldYield() && walk.newest < now - this.idleDays * DAY_MS) {
+        const next = walk.stack.pop()!;
+        let stat;
+        try { stat = await fs.promises.lstat(next); } catch { continue; }
+        walk.entries++;
+        walk.newest = Math.max(walk.newest, stat.mtimeMs, stat.birthtimeMs);
+        if (stat.isDirectory() && !stat.isSymbolicLink())
+          for (const child of await fs.promises.readdir(next).catch(() => [] as string[])) walk.stack.push(path.join(next, child));
+      }
+      if (walk.stack.length && walk.newest < now - this.idleDays * DAY_MS) return result; // Resume next slice.
+      this.walk = null;
+      if (walk.newest >= now - this.idleDays * DAY_MS || walk.entries === 0) continue;
+      const source = path.join(temp, walk.name), aside = path.join(temp, `.breadboard-expiring-${randomUUID()}`);
+      try {
+        const stat = await fs.promises.lstat(source);
+        if (stat.isSymbolicLink()) continue;
+        await fs.promises.rename(source, aside);
+      } catch { continue; } // In use, or already gone.
+      await this.remove(aside, result, shouldYield);
+    }
+    return result;
+  }
+  private async remove(target: string, result: { filesRemoved: number; bytesReleased: number }, shouldYield: () => boolean): Promise<void> {
+    const stack = [target], directories: string[] = [];
+    while (stack.length) {
+      if (shouldYield()) return; // The aside name is finished on a later pass.
+      const next = stack.pop()!;
+      let stat;
+      try { stat = await fs.promises.lstat(next, { bigint: true }); } catch { continue; }
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        directories.push(next);
+        for (const child of await fs.promises.readdir(next).catch(() => [] as string[])) stack.push(path.join(next, child));
+      } else {
+        try {
+          await fs.promises.unlink(next); result.filesRemoved++;
+          if (stat.isFile() && stat.nlink === BigInt(1)) result.bytesReleased += allocatedBytes(stat);
+        } catch { /* Held open; a later pass retries. */ }
+      }
+    }
+    for (const directory of directories.reverse()) await fs.promises.rmdir(directory).catch(() => {});
+  }
+}

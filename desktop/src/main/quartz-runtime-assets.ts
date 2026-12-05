@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { atomicWriteFile } from './atomic-file';
 
 const SHARED_ASSETS = ['prescript.js', 'postscript.js', 'index.css'] as const;
 
@@ -14,14 +14,8 @@ export function refreshQuartzRuntimeAssets(assetsRoot: string, publicRoot: strin
   for (const { name, bytes } of assets) {
     const destination = path.join(publicRoot, name);
     if (fs.existsSync(destination) && fs.readFileSync(destination).equals(bytes)) continue;
-    const temporary = `${destination}.${randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, bytes, { flag: 'wx' });
-      fs.renameSync(temporary, destination);
-      changed++;
-    } finally {
-      fs.rmSync(temporary, { force: true });
-    }
+    atomicWriteFile(destination, bytes, 0o666);
+    changed++;
   }
   return changed;
 }

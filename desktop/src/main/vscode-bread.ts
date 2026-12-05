@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { atomicWriteFile } from "./runtime-config";
 
 // Bread inside the Code tab's VS Code: a tiny extension, written into the
 // profile's extensions folder on every launch, that shows Breadboard's
@@ -101,15 +102,20 @@ interface ExtensionEntry { identifier: { id: string }; [key: string]: unknown }
 export function installBreadExtension(extensionsDir: string): void {
   const folder = `${BREAD_EXTENSION_ID}-${BREAD_EXTENSION_VERSION}`;
   const target = path.join(extensionsDir, folder);
-  fs.mkdirSync(target, { recursive: true });
-  fs.writeFileSync(path.join(target, "package.json"), JSON.stringify(manifest, null, 2));
-  fs.writeFileSync(path.join(target, "extension.js"), extensionSource);
   const registry = path.join(extensionsDir, "extensions.json");
   let entries: ExtensionEntry[] = [];
-  try { entries = JSON.parse(fs.readFileSync(registry, "utf8")); } catch { /* A fresh folder has no registry yet. */ }
-  if (!Array.isArray(entries)) entries = [];
-  const others = entries.filter(entry => entry?.identifier?.id?.toLowerCase() !== BREAD_EXTENSION_ID);
-  if (others.length + 1 === entries.length && entries.some(entry => entry.relativeLocation === folder)) return;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(registry, "utf8").replace(/^\uFEFF/u, ""));
+    if (!Array.isArray(parsed)) throw new Error("Unrecognized VS Code extensions registry.");
+    entries = parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  atomicWriteFile(path.join(target, "package.json"), JSON.stringify(manifest, null, 2));
+  atomicWriteFile(path.join(target, "extension.js"), extensionSource);
+  const isBread = (entry: ExtensionEntry) => typeof entry?.identifier?.id === "string" && entry.identifier.id.toLowerCase() === BREAD_EXTENSION_ID;
+  const others = entries.filter(entry => !isBread(entry));
+  if (others.length + 1 === entries.length && entries.some(entry => isBread(entry) && entry.relativeLocation === folder)) return;
   const location = target.replace(/\\/g, "/");
   others.push({
     identifier: { id: BREAD_EXTENSION_ID }, version: BREAD_EXTENSION_VERSION,
@@ -117,13 +123,12 @@ export function installBreadExtension(extensionsDir: string): void {
     relativeLocation: folder,
     metadata: { installedTimestamp: Date.now(), pinned: true, source: "vsix", targetPlatform: "undefined", updated: false, isPreReleaseVersion: false, hasPreReleaseVersion: false },
   });
-  fs.writeFileSync(registry, JSON.stringify(others));
+  atomicWriteFile(registry, JSON.stringify(others));
 }
 
 /** Hand the extension the dashboard URL and session cookie; returns the file's path. */
 export function writeBreadConfig(stateRoot: string, dashboard: string, cookie: string, garden?: string): string {
   const file = path.join(stateRoot, "bread.json");
-  fs.mkdirSync(stateRoot, { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ dashboard, cookie, garden }), { mode: 0o600 });
+  atomicWriteFile(file, JSON.stringify({ dashboard, cookie, garden }));
   return file;
 }

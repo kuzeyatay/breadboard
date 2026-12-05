@@ -46,6 +46,12 @@ export interface SearchUsage {
 
 export type SearchOptions = {
   signal?: AbortSignal;
+  /**
+   * The research question this query serves. ChatMock's searcher is itself a
+   * model that searches; told only "Query: X" it reports whatever X turns up,
+   * told what the query is for it can pursue the part that matters.
+   */
+  context?: string;
 };
 
 export type SearchBackend =
@@ -205,6 +211,7 @@ async function chatmockSearch(
   query: string,
   limit: number,
   signal?: AbortSignal,
+  context?: string,
 ): Promise<SearchResponse> {
   const baseUrl = chatmockBaseUrl();
   if (!baseUrl) return { contents: [], urls: [] };
@@ -218,7 +225,12 @@ async function chatmockSearch(
     body: JSON.stringify({
       model: process.env.CHATMOCK_MODEL || 'gpt-5.6-sol',
       messages: [
-        { role: 'user', content: `${SEARCH_INSTRUCTIONS}\n\nQuery: ${query}` },
+        {
+          role: 'user',
+          content: context?.trim()
+            ? `${SEARCH_INSTRUCTIONS}\n- The query serves the research question below. Search until the query is answered for that purpose, refining your searches as needed, and report anything you find that bears directly on the question.\n\n<research_question>\n${context.trim().slice(0, 4_000)}\n</research_question>\n\nQuery: ${query}`
+            : `${SEARCH_INSTRUCTIONS}\n\nQuery: ${query}`,
+        },
       ],
       // ChatMock's built-in search: the upstream model runs the queries.
       responses_tools: [{ type: 'web_search' }],
@@ -343,7 +355,12 @@ export async function searchWeb(
   if (backend === 'chatmock-web-search') {
     let result: SearchResponse | null = null;
     try {
-      result = await chatmockSearch(query, limit, options.signal);
+      result = await chatmockSearch(
+        query,
+        limit,
+        options.signal,
+        options.context,
+      );
     } catch (error) {
       throwIfAborted(options.signal);
       console.warn(

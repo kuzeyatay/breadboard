@@ -159,7 +159,8 @@ app.whenReady().then(async () => {
   assert.equal(manager.stateFor(appContents).tabs.find(t => t.id === browser.tabId).browser.aiOpened, true);
   if (process.env.BB_USE_PERSISTENT_SHELL === '1') {
     const shell = manager.hosts.get(window.id).shell.contents;
-    await until(() => shell.executeJavaScript(`Boolean(document.querySelector('[data-tab-id="${browser.tabId}"][data-ai-opened="true"] .bb-tab-ai-badge'))`));
+    // AI tabs are marked by their tinted style (data-ai-opened) and label; the old text badge was retired.
+    await until(() => shell.executeJavaScript(`Boolean(document.querySelector('[data-tab-id="${browser.tabId}"][data-ai-opened="true"]'))`));
     const label = await shell.executeJavaScript(`document.querySelector('[data-tab-id="${browser.tabId}"]').getAttribute('aria-label')`);
     assert.match(label, /AI task; closes when finished/);
     if (process.env.BB_AI_TAB_SCREENSHOT) fs.writeFileSync(process.env.BB_AI_TAB_SCREENSHOT, (await shell.capturePage()).toPNG());
@@ -229,6 +230,58 @@ app.whenReady().then(async () => {
     assert.ok((await call({ action: 'state' })).targets.some(t => t.targetId === dashboard.targetId && t.active),
       `${action} of a previous tab must preserve the user's selection`);
   }
+  // The agent's own mouse: coordinate input (hover, click, drag, wheel, typing)
+  // in a background tab, as a drawing canvas needs, without the user's pointer.
+  await cursorTarget.executeJavaScript(`(() => {
+    scrollTo(0, 0);
+    window.__pointerLog = [];
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'dblclick', 'wheel', 'contextmenu']) {
+      addEventListener(type, event => { window.__pointerLog.push({ type, x: event.clientX, y: event.clientY, buttons: event.buttons,
+        trusted: event.isTrusted, shift: event.shiftKey, deltaY: event.deltaY }); if (type === 'contextmenu') event.preventDefault(); }, { capture: true, passive: type !== 'contextmenu' });
+    }
+  })()`);
+  await assert.rejects(call({ action: 'mouse_drag', targetId: dashboard.targetId, path: [[1, 1], [5, 5]] }), /Take a screenshot/,
+    "pointer actions need that target's screenshot frame");
+  const frame = await call({ action: 'screenshot', targetId: browser.targetId });
+  assert.match(frame.pointer, new RegExp(`${frame.screenshot.width}x${frame.screenshot.height}`));
+  // Measure the page as the bridge lays it out for input and capture.
+  const releaseLayout = await manager.prepareBreadboardUseInput(cursorTarget);
+  const viewport = await cursorTarget.executeJavaScript('[innerWidth, innerHeight]').finally(releaseLayout);
+  const toImage = (x, y) => [x * frame.screenshot.width / viewport[0], y * frame.screenshot.height / viewport[1]];
+  await assert.rejects(call({ action: 'mouse_click', targetId: browser.targetId, x: frame.screenshot.width + 50, y: 10 }), /inside the/);
+  const stroke = [toImage(120, 300), toImage(400, 320), toImage(420, 480)];
+  const dragResult = await call({ action: 'mouse_drag', targetId: browser.targetId, path: stroke, modifiers: ['Shift'] });
+  assert.equal(dragResult.performed, true);
+  let log = await cursorTarget.executeJavaScript('window.__pointerLog.splice(0)');
+  const down = log.find(e => e.type === 'pointerdown'), up = log.find(e => e.type === 'pointerup');
+  const held = log.filter(e => e.type === 'pointermove' && e.buttons === 1);
+  assert.ok(down && up && log.every(e => e.trusted), JSON.stringify(log.slice(0, 5)));
+  assert.ok(Math.abs(down.x - 120) <= 1 && Math.abs(down.y - 300) <= 1, `drag starts at the first point: ${JSON.stringify(down)}`);
+  assert.ok(Math.abs(up.x - 420) <= 1 && Math.abs(up.y - 480) <= 1, `drag ends at the last point: ${JSON.stringify(up)}`);
+  assert.ok(held.length >= 20, `a drag sends a dense held-button path, got ${held.length} moves`);
+  assert.ok(held.some(e => Math.abs(e.x - 400) <= 2 && Math.abs(e.y - 320) <= 2), 'the path passes through each waypoint');
+  assert.ok(down.shift, 'modifiers are held during the drag');
+  const dragCursor = await cursorTarget.executeJavaScript(`(() => { const c = document.querySelector('[data-breadboard-agent-cursor]');
+    return c && { x: parseInt(c.style.left), y: parseInt(c.style.top) }; })()`);
+  assert.ok(dragCursor && Math.abs(dragCursor.x - 420) <= 1 && Math.abs(dragCursor.y - 480) <= 1, `the agent cursor follows the drag: ${JSON.stringify(dragCursor)}`);
+  // The frame stays valid for several strokes, like drawing several shapes.
+  await call({ action: 'mouse_click', targetId: browser.targetId, x: toImage(200, 200)[0], y: toImage(200, 200)[1], clickCount: 2 });
+  await call({ action: 'mouse_click', targetId: browser.targetId, x: toImage(210, 210)[0], y: toImage(210, 210)[1], button: 'right' });
+  await call({ action: 'mouse_wheel', targetId: browser.targetId, x: toImage(250, 250)[0], y: toImage(250, 250)[1], deltaY: 120 });
+  await call({ action: 'mouse_move', targetId: browser.targetId, x: toImage(260, 260)[0], y: toImage(260, 260)[1] });
+  log = await cursorTarget.executeJavaScript('window.__pointerLog.splice(0)');
+  assert.ok(log.some(e => e.type === 'dblclick' && Math.abs(e.x - 200) <= 1), 'clickCount 2 double-clicks');
+  assert.ok(log.some(e => e.type === 'contextmenu' && Math.abs(e.x - 210) <= 1), 'right click opens the context menu');
+  assert.ok(log.some(e => e.type === 'wheel' && e.deltaY === 120 && Math.abs(e.x - 250) <= 1), 'wheel scrolls at the point');
+  assert.ok(log.some(e => e.type === 'pointermove' && e.buttons === 0 && Math.abs(e.x - 260) <= 1), 'mouse_move hovers');
+  const searchCenter = await cursorTarget.executeJavaScript(`(() => { scrollTo(0, 0); const r = document.querySelector('input[aria-label="Search"]').getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  await call({ action: 'mouse_click', targetId: browser.targetId, x: toImage(...searchCenter)[0], y: toImage(...searchCenter)[1], clickCount: 3 });
+  await call({ action: 'type_text', targetId: browser.targetId, text: 'typed by the agent cursor' });
+  assert.equal(await cursorTarget.executeJavaScript('document.querySelector(\'input[aria-label="Search"]\').value'), 'typed by the agent cursor');
+  assert.equal(webContents.getFocusedWebContents()?.id, nativeFocusBefore, 'The agent mouse preserves native keyboard focus');
+  assert.equal(manager.stateFor(appContents).activeId, dashboard.tabId, 'The agent mouse never switches the user\'s tab');
+  assert.equal(await appContents.executeJavaScript("!!document.querySelector('[data-breadboard-agent-cursor]')"), false);
   await call({ action: 'activate', targetId: browser.targetId });
   assert.ok((await call({ action: 'state' })).targets.some(t => t.targetId === browser.targetId && t.active));
   const backgroundApp = await call({ action: 'screenshot', targetId: dashboard.targetId });
@@ -268,6 +321,21 @@ app.whenReady().then(async () => {
   const input = ready.elements.find(e => e.name === 'Search' && e.tag === 'input');
   await call({ action: 'fill', targetId: browser.targetId, snapshotId: ready.snapshotId, ref: input.ref, text: 'hello " world' });
   await assert.rejects(call({ action: 'fill', targetId: browser.targetId, snapshotId: ready.snapshotId, ref: input.ref, text: 'stale' }), /expired/);
+  // Omitting snapshotId still never reuses refs across an action: the fill consumed the snapshot.
+  await assert.rejects(call({ action: 'fill', targetId: browser.targetId, ref: input.ref, text: 'stale' }), /expired/);
+  // A model that leaves out snapshotId acts on its latest fresh snapshot instead of seeing a false "expired".
+  const unnamed = await call({ action: 'snapshot', targetId: browser.targetId });
+  await call({ action: 'fill', targetId: browser.targetId, ref: unnamed.elements.find(e => e.name === 'Search' && e.tag === 'input').ref, text: 'hello " world' });
+  // A helper agent and its parent each keep their own snapshot of the same tab:
+  // the parent looking must not expire the helper's refs (deleg_c1272e37, 2026-12-03).
+  // Any action still changes the page for both, so it drops the parent's snapshot too.
+  const helperCall = args => useBreadboard(args, 'conversation-a', 7, 'conversation-a', 'helper-1');
+  const helperSnap = await helperCall({ action: 'snapshot', targetId: browser.targetId });
+  const parentSnap = await call({ action: 'snapshot', targetId: browser.targetId });
+  await helperCall({ action: 'fill', targetId: browser.targetId, snapshotId: helperSnap.snapshotId,
+    ref: helperSnap.elements.find(e => e.name === 'Search' && e.tag === 'input').ref, text: 'hello " world' });
+  await assert.rejects(call({ action: 'fill', targetId: browser.targetId, snapshotId: parentSnap.snapshotId,
+    ref: parentSnap.elements.find(e => e.name === 'Search' && e.tag === 'input').ref, text: 'stale' }), /expired/);
   let filled = await call({ action: 'snapshot', targetId: browser.targetId });
   assert.match(filled.text, /hello " world/);
   assert.equal(filled.elements.find(e => e.name === 'Search' && e.tag === 'input').value, 'hello " world');
@@ -310,7 +378,7 @@ app.whenReady().then(async () => {
   assert.equal(manager.stateFor(appContents).tabs.find(t => t.id === garden.tabId).aiOpened, true);
   if (process.env.BB_USE_PERSISTENT_SHELL === '1') {
     const shell = manager.hosts.get(window.id).shell.contents;
-    await until(() => shell.executeJavaScript(`Boolean(document.querySelector('[data-tab-id="${garden.tabId}"][data-ai-opened="true"] .bb-tab-ai-badge'))`));
+    await until(() => shell.executeJavaScript(`Boolean(document.querySelector('[data-tab-id="${garden.tabId}"][data-ai-opened="true"]'))`));
   }
   const appFocusBefore = webContents.getFocusedWebContents()?.id;
   let appSnapshot = await call({ action: 'screenshot', targetId: garden.targetId });

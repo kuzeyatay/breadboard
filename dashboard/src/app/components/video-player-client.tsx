@@ -10,7 +10,8 @@
 // BreadboardVideoPlayer; this page only adds the header around it.
 
 import { useCallback, useRef } from "react";
-import { ArrowLeft, Download, X } from "lucide-react";
+import { Download, X } from "lucide-react";
+import NavbarPath from "./navbar-path";
 import BreadboardAudioPlayer from "@/app/components/breadboard-audio-player";
 import BreadboardVideoPlayer from "@/app/components/breadboard-video-player";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
@@ -62,14 +63,7 @@ export default function VideoPlayerClient({
     <div className={styles.player}>
       <header className={styles.header}>
         {showNavbarFlowers ? <NavbarFlowerWind /> : null}
-        <button type="button" onClick={goBack} className={styles.button} aria-label="Back">
-          <ArrowLeft aria-hidden="true" size={18} /><span className={styles.optionalLabel}>Back</span>
-        </button>
-        <div className={styles.heading}>
-          <h1 className={styles.title} title={title}>
-            {title}
-          </h1>
-        </div>
+        <NavbarPath heading items={[{ label: title, href: "" }]} onBack={goBack} />
         <a
           href={sourceUrl}
           download

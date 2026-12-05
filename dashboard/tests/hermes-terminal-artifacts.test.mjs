@@ -1203,6 +1203,8 @@ test("a current-turn HTML upload is imported byte-for-byte without a workspace p
   );
   try {
     fixture.database.exec("ALTER TABLE conversation_messages ADD COLUMN metadata TEXT");
+    // Uploads are read through the same read view the app uses (it hides archived rows).
+    fixture.database.exec("CREATE VIEW conversation_message_reads AS SELECT * FROM conversation_messages");
     const storedPath = storedFileBlobPath({ userId: 1, blobId, format: "html", root: filesRoot });
     fs.writeFileSync(storedPath, original);
     fixture.database.prepare(`

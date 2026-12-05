@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { spawn } from "node:child_process";
 
+import { analyzerArgs } from "../scripts/runtime-v2-audio-analyzer-worker.mjs";
 import {
   canonicalRuntimeInput,
   loadRuntimeV2FiniteMcpLaunch,
@@ -67,6 +68,29 @@ const validateRequest = (value) => {
   ) throw new Error("invalid test request");
   return value;
 };
+
+test("audio analysis streams both sealed inputs and honors cancellation during verification", async (t) => {
+  const { dataRoot, manifest } = fixture(t, { inputCount: 2 });
+  const launch = { dataRoot, inputBlobs: manifest.inputBlobs, request: { operation: "compare" } };
+  const paths = launch.inputBlobs.map((blob) => fs.realpathSync.native(path.join(dataRoot, blob.relativePath)));
+  const readFile = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", function (file, ...args) {
+    assert.ok(!paths.includes(file), "audio verification must not read the entire payload at once");
+    return readFile.call(this, file, ...args);
+  });
+  assert.deepEqual(await analyzerArgs(launch, new AbortController().signal), {
+    tool: "compare", args: { path_a: paths[0], path_b: paths[1] },
+  });
+  const stop = new AbortController();
+  const readStream = fs.createReadStream;
+  t.mock.method(fs, "createReadStream", function (...args) {
+    const stream = readStream.apply(this, args);
+    stream.once("data", () => stop.abort());
+    return stream;
+  });
+  const single = { ...launch, request: { operation: "analyze", analysis: "info" } };
+  await assert.rejects(() => analyzerArgs(single, stop.signal), { name: "AbortError" });
+});
 
 test("the shared finite MCP worker accepts only identity-bound sealed inputs", (t) => {
   const made = fixture(t);

@@ -59,7 +59,7 @@ def _ra():
 
 
 AGENT_RUNTIME_POST_HOOK_TOOL_NAMES = frozenset(
-    {"todo", "session_search", "memory", "clarify", "read_terminal", "delegate_task"}
+    {"todo", "session_search", "memory", "clarify", "request_user_input", "read_terminal", "delegate_task"}
 )
 
 
@@ -2312,7 +2312,12 @@ def switch_model(agent, new_model, new_provider, api_key='', base_url='', api_mo
         from hermes_cli.config import load_config as _sm_load_config
 
         _reasoning_cfg = _sm_load_config() or {}
-        agent.reasoning_config = resolve_reasoning_config(_reasoning_cfg, agent.model)
+        _resolved_reasoning = resolve_reasoning_config(_reasoning_cfg, agent.model)
+        # No effort configured for the new model: keep the session's own
+        # choice instead of silently dropping it to the provider default
+        # (Breadboard sets effort per session; 2026-12-03).
+        if _resolved_reasoning is not None or getattr(agent, "reasoning_config", None) is None:
+            agent.reasoning_config = _resolved_reasoning
         logger.info(
             "switch_model: reasoning_config resolved for %s: %s",
             agent.model, agent.reasoning_config,
@@ -2564,8 +2569,11 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
     elif agent._memory_manager and agent._memory_manager.has_tool(function_name):
         def _execute(next_args: dict) -> Any:
             return _finish_agent_tool(agent._memory_manager.handle_tool_call(function_name, next_args), next_args)
-    elif function_name == "clarify":
+    elif function_name in {"clarify", "request_user_input"}:
         def _execute(next_args: dict) -> Any:
+            if function_name == "request_user_input":
+                from tools.plan_mode import request_user_input
+                return _finish_agent_tool(request_user_input(agent, next_args), next_args)
             from tools.clarify_tool import clarify_tool as _clarify_tool
             return _finish_agent_tool(
                 _clarify_tool(

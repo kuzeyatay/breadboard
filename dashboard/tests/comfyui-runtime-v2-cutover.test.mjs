@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import http from "node:http";
+import { once } from "node:events";
 
 import {
   comfyUiStatus,
@@ -10,6 +13,7 @@ import {
   startComfyUi,
 } from "../src/lib/comfyui/service.ts";
 import { SupervisorResourceExhaustedError } from "../src/lib/supervisor-control.ts";
+import { comfyUiPython } from "../src/lib/comfyui/config.ts";
 
 const dashboardRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = path.resolve(dashboardRoot, "..");
@@ -152,7 +156,47 @@ test("cancellation after cold acquisition releases the lease without touching Co
   ]);
 });
 
-test("status is observational and explicit Start releases into the manifest idle TTL", async () => {
+test("cancelling a managed render while its final image arrives releases its lease exactly once", async t => {
+  const nativeFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.write("partial image");
+    const timer = setTimeout(() => res.end("remaining bytes"), 1200);
+    res.once("close", () => clearTimeout(timer));
+    setTimeout(() => controller.abort(), 50);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  let releases = 0;
+  await withRuntimeControl(async (input, init) => {
+    const url = String(input);
+    const contract = comfyUiLeaseContract(url);
+    if (contract) return contract;
+    if (url.endsWith("/v1/services/comfyui/lease")) {
+      return Response.json({ leaseId: "lease-final-image", serviceId: "comfyui" });
+    }
+    if (url.endsWith("/v1/leases/lease-final-image/release")) {
+      releases++;
+      return Response.json({ ok: true, released: true });
+    }
+    if (url.includes("/view?")) return nativeFetch("http://127.0.0.1:" + server.address().port, init);
+    return comfyResponse(url);
+  }, () => assert.rejects(renderComfyUiImage({ prompt: "fixture" }, {
+    config: config(), signal: controller.signal,
+  }), { code: "comfyui_generation_cancelled" }));
+  assert.equal(releases, 1);
+});
+
+test("status is observational and explicit Start releases into the manifest idle TTL", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "comfyui-install-status-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const managed = config({
+    cloneRoot: path.join(root, "comfyui"),
+    envDir: path.join(root, ".venv"),
+    statusFile: path.join(root, "startup-status.json"),
+  });
   const calls = [];
   let started = false;
   await withRuntimeControl(async (input) => {
@@ -174,10 +218,24 @@ test("status is observational and explicit Start releases into the manifest idle
     }
     return comfyResponse(url);
   }, async () => {
-    assert.equal((await comfyUiStatus(config())).state, "stopped");
+    assert.equal((await comfyUiStatus(managed)).state, "not_installed");
     assert.deepEqual(calls, [`${controlOrigin}/v1/status`]);
+    fs.mkdirSync(managed.cloneRoot);
+    fs.writeFileSync(path.join(managed.cloneRoot, "main.py"), "");
+    const python = comfyUiPython(managed);
+    fs.mkdirSync(path.dirname(python), { recursive: true });
+    fs.writeFileSync(python, "");
+    assert.equal((await comfyUiStatus(managed)).state, "not_installed");
+    const progress = { phase: "dependencies", message: "Installing", updatedAt: new Date().toISOString() };
+    fs.writeFileSync(managed.statusFile, JSON.stringify(progress));
+    assert.equal((await comfyUiStatus(managed)).state, "installing");
+    fs.writeFileSync(managed.statusFile, JSON.stringify({ ...progress, updatedAt: "2000-01-01T00:00:00Z" }));
+    assert.equal((await comfyUiStatus(managed)).state, "not_installed");
+    fs.writeFileSync(path.join(managed.envDir, ".breadboard-comfyui-ready"), "");
+    assert.equal((await comfyUiStatus(managed)).state, "stopped");
+    assert.ok(calls.every(url => url === `${controlOrigin}/v1/status`));
     calls.length = 0;
-    assert.equal((await startComfyUi(config())).state, "ready");
+    assert.equal((await startComfyUi(managed)).state, "ready");
   });
   assert.equal(calls[0], `${controlOrigin}/v1/services/comfyui/lease-contract`);
   assert.equal(calls[1], `${controlOrigin}/v1/services/comfyui/lease`);
@@ -299,7 +357,9 @@ test("the ComfyUI manifest uses only closed data/app authorities and never stage
       path: "comfyui",
     });
     assert.ok(profile.installProbe.files.every((probe) => closedAuthorities.has(probe.authority)));
-    assert.ok(profile.installProbe.files.every((probe) => !/models|cache|user/i.test(probe.path)));
+    const implementation = "runtime-v2/toolchains/comfyui/comfy/ldm/models/autoencoder.py";
+    assert.ok(profile.installProbe.files.some(probe => probe.authority === "data-root" && probe.path === implementation));
+    assert.ok(profile.installProbe.files.every(probe => probe.path === implementation || !/models|cache|user/i.test(probe.path)));
   }
   assert.doesNotMatch(
     JSON.stringify(service),

@@ -4,8 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  GBRAIN_NODE_EXECUTABLE_RUNTIME,
-  GBRAIN_NODE_ROOT_COMMAND,
   unreconciledMigratedCapabilityIds,
 } from "./execution-inventory-validation.mjs";
 
@@ -476,13 +474,10 @@ for (const [field, actual] of [
 const localMcp = requireEntry(entriesById, "service:local-mcp-broker");
 requireDisposition(localMcp, "on-demand-service", { finite: false, persistent: true });
 if (localMcp?.root_command === null) fail("service:local-mcp-broker must identify an app-launched command boundary");
-const gbrain = requireEntry(entriesById, "service:gbrain");
-requireDisposition(gbrain, "on-demand-service", { finite: false, persistent: true });
-if (gbrain?.executable_runtime !== GBRAIN_NODE_EXECUTABLE_RUNTIME) {
-  fail("service:gbrain executable_runtime must identify the reviewed bundled Node 24 adapter");
-}
-if (gbrain?.root_command !== GBRAIN_NODE_ROOT_COMMAND) {
-  fail("service:gbrain root_command must match the reviewed Node entrypoint launch exactly");
+for (const entry of entries) {
+  if (entry?.runtime_id === "service:gbrain" || entry?.dependency_chain?.includes("service:gbrain")) {
+    fail(`${entry.runtime_id}: GBrain was removed and cannot be launched or required.`);
+  }
 }
 const remoteMcp = requireEntry(entriesById, "external:remote-mcp-endpoints");
 requireDisposition(remoteMcp, "external", { finite: false, persistent: true });

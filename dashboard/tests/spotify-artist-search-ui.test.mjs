@@ -52,6 +52,7 @@ test("Spotify artists open browsable profiles without interrupting playback or s
       if(url.pathname==="/app.js")return route.fulfill({contentType:"text/javascript",body:bundle.outputFiles[0].text});
       if(url.pathname==="/style.css")return route.fulfill({contentType:"text/css",body:css});
       if(url.pathname==="/api/browser/spotify"){
+        if(url.searchParams.get("view")==="saved-tracks")return route.fulfill({json:{saved:Object.fromEntries(url.searchParams.get("ids").split(",").map(id=>[id,id===song.id]))}});
         if(url.searchParams.get("view")==="prepare-track")return route.fulfill({json:{ok:true}});
         if(url.searchParams.get("view")==="artist"){
           profileRequests++;
@@ -75,6 +76,7 @@ test("Spotify artists open browsable profiles without interrupting playback or s
     await expect(page.getByRole("heading",{name:"Songs",exact:true})).toHaveCount(0);
     assert.equal(await page.locator('section[aria-label="Artists"]').evaluate(el=>el.nextElementSibling.className),"browser-spotify-result-list","songs immediately follow artists with no heading or divider");
     await expect(page.getByRole("button",{name:"Play Circles by Post Malone",exact:true})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Remove Circles from Liked Songs",exact:true})).toHaveAttribute("aria-pressed","true");
     await expect(page.locator(".browser-spotify-artist-art")).toHaveCSS("border-radius","50%");
     await expect(artistButton.locator(":scope > svg")).toHaveCount(0);
     await expect(artistButton).toBeEnabled();
@@ -99,6 +101,9 @@ test("Spotify artists open browsable profiles without interrupting playback or s
     await expect(page.locator(".browser-spotify-profile-track")).toHaveCount(7);
     await page.getByRole("button",{name:"Play Song 2 by Post Malone",exact:true}).click();
     assert.deepEqual((await page.evaluate(()=>window.controls)).at(-1).queueUris,profile.tracks.slice(1).map(track=>track.uri));
+    await page.getByRole("button",{name:"Add Song 2 to Liked Songs",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Remove Song 2 from Liked Songs",exact:true})).toHaveAttribute("aria-pressed","true");
+    assert.deepEqual((await page.evaluate(()=>window.controls)).at(-1),{action:"save-track",trackUri:profile.tracks[1].uri});
     await page.getByRole("button",{name:"Show less",exact:true}).click();
     await artistProfile.evaluate(el=>{el.scrollTop=0;});
     await page.getByRole("dialog",{name:"Spotify player and library"}).screenshot({path:path.join(artifacts,"artist-profile.png")});
@@ -119,7 +124,7 @@ test("Spotify artists open browsable profiles without interrupting playback or s
     await page.getByRole("dialog",{name:"Spotify player and library"}).screenshot({path:path.join(artifacts,"artists-and-songs.png")});
 
     await page.getByRole("button",{name:"Play Circles by Post Malone",exact:true}).click();
-    assert.deepEqual((await page.evaluate(()=>window.controls)).at(-1),{action:"play-track",trackUri:song.uri,previewTrack:song,albumUri:song.albumUri,queueUris:[]},"search playback retains Spotify's album context without queuing recommendations");
+    assert.deepEqual((await page.evaluate(()=>window.controls)).at(-1),{action:"play-track",trackUri:song.uri,previewTrack:song,queueUris:[]},"a search result selects the song on its own");
 
     profileFailure=true;
     await artistButton.click();

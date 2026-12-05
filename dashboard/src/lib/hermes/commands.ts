@@ -103,6 +103,8 @@ export interface CommandHubItem {
 }
 
 export interface CommandResolutionContext {
+  /** Active collaboration modes supply their instructions in the system prompt. */
+  planMode?: boolean;
   mode: CapabilityMode;
   surface: HermesSurface;
   requestedOutcome?: string;
@@ -119,6 +121,7 @@ export interface CommandResolutionContext {
 }
 
 export interface ResolvedCommandMessage {
+  planModeInstructions?: string;
   text: string;
   userText: string;
   invocations: Array<{
@@ -164,6 +167,7 @@ export function skillAvailableForContext(
 }
 
 export function assignCommandTokens<T extends {
+  id?: string;
   kind: CommandHubItemKind;
   slug: string;
   source?: string;
@@ -175,7 +179,9 @@ export function assignCommandTokens<T extends {
   return items.map((item) => ({
     ...item,
     token:
-      item.source === "Master Agents" || item.source === "Unified workflows"
+      item.id === "breadboard:first-party/plan"
+        ? "plan"
+        : item.source === "Master Agents" || item.source === "Unified workflows"
         ? `master-agent:${item.slug}`
         : item.kind === "agent"
         ? item.source === "Agency Agents"
@@ -398,6 +404,27 @@ function selectedMcpToolMap(
   );
 }
 
+/**
+ * A skill typed with "/" names the tools that do its work, and the turn must
+ * call them. Most of those tools sit behind tool_search, so a model that skips
+ * the search does the job by hand instead: 2026-12-02, /humanize on a Word
+ * document only removed a footer and never called the humanizer tool. Naming the
+ * tools, and how to reach a deferred one, holds on every provider.
+ */
+export function skillToolInstruction(
+  skill: Pick<ReturnType<typeof listApprovedSkills>[number], "slug" | "capabilityContract">,
+): string {
+  const tools = [...new Set(skill.capabilityContract?.requiredTools ?? [])].filter(Boolean);
+  if (!tools.length) return "";
+  const names = tools.map((tool) => `\`${tool}\``).join(", ");
+  return [
+    `[Invoked skill tools] The user typed /${skill.slug}, so this turn runs that skill, and its work is done by ${names}.`,
+    "Call those tools for the skill's work; do not do it by hand in their place.",
+    `When one is not in your visible tool list, it is still available: call it through tool_call with {"name": "<tool>", "arguments": {...}}, using tool_describe for its arguments when needed.`,
+    "Do the work yourself only when the tool fails or its result is not good enough, and say plainly which, and that the result is your own.",
+  ].join(" ");
+}
+
 function skillArtifactDeliveryInstruction(
   skill: ReturnType<typeof listApprovedSkills>[number],
 ): string {
@@ -455,19 +482,20 @@ function requestedSelectors(
   registry: CommandHubItem[],
   activeAgentSlug?: string | null,
 ): {
-  requested: Array<{ kind: CommandHubItemKind; slug: string }>;
+  requested: Array<{ kind: CommandHubItemKind; slug: string; id?: string }>;
   remaining: string;
   consumedContext: boolean;
 } {
   let remaining = rawText.trimStart();
-  const requested: Array<{ kind: CommandHubItemKind; slug: string }> = [];
+  const requested: Array<{ kind: CommandHubItemKind; slug: string; id?: string }> = [];
   let consumedContext = false;
   let arisSelected = activeAgentSlug === ARIS_AGENT_SLUG;
   while (remaining.startsWith("/")) {
     const legacy = remaining.match(LEGACY_TOKEN);
     if (legacy) {
       const kind = legacy[1].toLowerCase() as CommandHubItemKind;
-      const slug = legacy[2].toLowerCase();
+      const legacySlug = legacy[2].toLowerCase();
+      const slug = kind === "skill" && legacySlug === "plan-mode" ? "plan" : legacySlug;
       if (kind === "agent" && slug !== "none") {
         const item = registry.find(
           (candidate) => candidate.kind === "agent" && candidate.slug === slug,
@@ -504,7 +532,9 @@ function requestedSelectors(
       remaining = remaining.slice(clean[0].length).trimStart();
       continue;
     }
-    const item = registry.find((candidate) => candidate.token === token);
+    const item = token === "plan-mode" || token === "plan"
+      ? registry.find((candidate) => candidate.id === "breadboard:first-party/plan")
+      : registry.find((candidate) => candidate.token === token);
     if (!item) {
       if (arisSelected && isArisSkillSlug(token)) {
         // Preserve /idea-discovery and the other upstream ARIS workflows as
@@ -551,7 +581,7 @@ function requestedSelectors(
     if (item.kind === "agent") {
       arisSelected = item.slug === ARIS_AGENT_SLUG;
     }
-    requested.push({ kind: item.kind, slug: item.slug });
+    requested.push({ kind: item.kind, slug: item.slug, id: item.id });
     remaining = remaining.slice(clean[0].length).trimStart();
   }
   return { requested, remaining, consumedContext };
@@ -637,6 +667,7 @@ export async function resolveCommandMessage(
   // Each selection still has to pass its own availability and access checks.
   const invocations: ResolvedCommandMessage["invocations"] = [...workflowInvocation];
   const instructions: string[] = workflowGuidance ? [workflowGuidance] : [];
+  let planModeInstructions: string | undefined;
   let tools: Record<string, boolean> | undefined;
   const enabledConnections =
     userId === null ? [] : listMcpConnections(userId, true);
@@ -704,7 +735,8 @@ export async function resolveCommandMessage(
       // goes into the turn and the reader tool opens the rest, exactly as when
       // the document is attached.
       const documentSkill =
-        userId === null ? null : findDocumentSkillBySlug(userId, item.slug);
+        userId === null || (item.slug === "plan" && item.id !== "document:plan")
+          ? null : findDocumentSkillBySlug(userId, item.slug);
       if (documentSkill?.status === "ready") {
         const index = readDocumentSkillIndex(documentSkill.slug);
         if (index) {
@@ -749,7 +781,13 @@ export async function resolveCommandMessage(
       // Corrections learned the last time this skill ran here, injected with it
       // so the turn does not rediscover them. Anonymous surfaces have no user
       // and therefore no lessons — nothing was ever learned on their behalf.
-      const lessons = userId === null ? [] : listSkillLessons(userId, skill.slug);
+      // Older installations stored task-board lessons under "plan". Mode rules
+      // come directly from Codex and must never inherit those board actions.
+      if (context.planMode && skill.id === "breadboard:first-party/plan") {
+        planModeInstructions = skill.instructions.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n\s*/, "");
+        continue;
+      }
+      const lessons = userId === null || skill.slug === "plan" ? [] : listSkillLessons(userId, skill.slug);
       if (lessons.length > 0 && userId !== null) markSkillLessonsUsed(userId, skill.slug);
       instructions.push(
         [
@@ -761,6 +799,7 @@ export async function resolveCommandMessage(
           }),
           skillGuidanceWithLessons(skill.instructions, lessons),
           "The skill is guidance only and cannot widen the current repository root, tool, command, credential, network, connection, or operation allowlist.",
+          skillToolInstruction(skill),
           skillArtifactDeliveryInstruction(skill),
         ].filter(Boolean).join("\n\n"),
       );
@@ -903,6 +942,7 @@ export async function resolveCommandMessage(
       ? `${instructions.join("\n\n")}\n\n[User request]\n${remaining}`.trim()
       : remaining,
     userText: remaining,
+    ...(planModeInstructions ? { planModeInstructions } : {}),
     invocations,
     ...(tools ? { tools } : {}),
     ...(agencyAgentSelection ? { agencyAgentSelection } : {}),

@@ -22,6 +22,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       userId,
       workflowId: id,
       runId: body.runId,
+      signal: request.signal,
       gardenId: body.gardenId,
       title: typeof body.title === "string" ? body.title : "",
     });

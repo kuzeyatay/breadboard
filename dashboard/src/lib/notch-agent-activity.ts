@@ -4,6 +4,7 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
+import { claudeMessagingBlocker, claudeProfileDirs } from "./agent-sessions/claude.ts";
 import type {
   NotchActivityPayload,
   NotchActivitySession,
@@ -191,19 +192,6 @@ function registryState(record: JsonObject): { state: NotchActivityState; reports
   return { state: "idle", reports: false };
 }
 
-async function claudeProfiles(home: string): Promise<string[]> {
-  try {
-    const entries = await readdir(home, { withFileTypes: true });
-    const profiles = entries
-      .filter((entry) => entry.isDirectory() && (entry.name === ".claude" || entry.name.startsWith(".claude-")))
-      .map((entry) => path.join(home, entry.name))
-      .sort();
-    return profiles.slice(0, 32);
-  } catch {
-    return [path.join(home, ".claude")];
-  }
-}
-
 export async function readClaudeNotchActivity(
   options: ReadNotchActivityOptions = {},
 ): Promise<NotchActivitySession[]> {
@@ -212,7 +200,7 @@ export async function readClaudeNotchActivity(
   const alive = options.isProcessAlive ?? processAlive;
   const sessions: NotchActivitySession[] = [];
 
-  for (const profile of await claudeProfiles(home)) {
+  for (const profile of await claudeProfileDirs(home)) {
     const registry = path.join(profile, "sessions");
     let files;
     try { files = await readdir(registry, { withFileTypes: true }); } catch { continue; }
@@ -253,6 +241,10 @@ export async function readClaudeNotchActivity(
         state,
         ...(state === "waiting" && waitingFor ? { waiting_for: bounded(waitingFor, 100, "needs your input") } : {}),
         since: iso(since),
+        ...(claudeMessagingBlocker({
+          socket: text(record.messagingSocketPath),
+          peerProtocol: finiteNumber(record.peerProtocol),
+        }) === null ? { can_message: true } : {}),
       });
     }
   }
@@ -277,8 +269,16 @@ function epochMillis(value: number | null | undefined): number {
   return Math.abs(value!) < 10_000_000_000 ? value! * 1000 : value!;
 }
 
+const CODEX_RECENT_MS = 24 * 60 * 60 * 1000;
+const CODEX_RECENT_LIMIT = 3;
+
+interface CodexRecentRow { id: string; title: string | null; first_user_message: string | null; cwd: string | null; updated_at: number | null }
+
 export function readCodexNotchActivity(
-  options: Pick<ReadNotchActivityOptions, "home" | "now"> = {},
+  options: Pick<ReadNotchActivityOptions, "home" | "now"> & {
+    /** Also list the chats used most recently, idle (the assistant offers these as message targets; the notch does not). */
+    includeRecent?: boolean;
+  } = {},
 ): NotchActivitySession[] {
   const home = options.home ?? os.homedir();
   const now = options.now ?? Date.now();
@@ -313,7 +313,7 @@ export function readCodexNotchActivity(
     `);
 
     const named = names?.prepare("SELECT title, first_user_message, agent_nickname, cwd FROM threads WHERE id = ?");
-    return rows.flatMap((row): NotchActivitySession[] => {
+    const live = rows.flatMap((row): NotchActivitySession[] => {
       const item = latestItem.get(row.thread_id, row.turn_id) as CodexItemRow | undefined;
       const started = epochMillis(row.started_at);
       const latest = epochMillis(item?.last_ms) || started;
@@ -331,8 +331,31 @@ export function readCodexNotchActivity(
         state,
         ...(waiting ? { waiting_for: "needs your input" } : {}),
         since: iso(complete ? epochMillis(row.completed_at) || latest : started || latest),
+        can_message: true,
       }];
     });
+    if (!options.includeRecent || !names) return live;
+    // Chats the person opened themselves; helper threads Codex spawns record a JSON source.
+    const shown = new Set(live.map((session) => session.id));
+    const recent = (names.prepare(`
+      SELECT id, title, first_user_message, cwd, updated_at FROM threads
+      WHERE archived = 0 AND source NOT LIKE '{%'
+      ORDER BY updated_at DESC LIMIT 12
+    `).all() as CodexRecentRow[])
+      .filter((row) => !shown.has(`codex.${row.id}`) && now - epochMillis(row.updated_at) <= CODEX_RECENT_MS)
+      .slice(0, CODEX_RECENT_LIMIT)
+      .map((row): NotchActivitySession => {
+        const project = basename(row.cwd ?? undefined, "");
+        return {
+          id: `codex.${row.id}`,
+          name: bounded(row.title ?? row.first_user_message ?? undefined, 64, "Codex"),
+          detail: project ? `Idle in ${project}` : "Idle",
+          state: "idle",
+          since: iso(epochMillis(row.updated_at)),
+          can_message: true,
+        };
+      });
+    return [...live, ...recent];
   } catch {
     return [];
   } finally {

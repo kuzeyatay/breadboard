@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 
 import {
   MANAGED_SETUP_OPERATIONS,
   executeManagedSetup as executeManagedSetupWithExclusion,
+  installPinnedComponent,
   managedNpmLauncher,
   managedUvLinkMode,
   prepareHyperframesBrowser,
   runManagedSetupCommand,
   validateManagedSetupRequest,
 } from "../scripts/runtime-v2-managed-setup-executor.mjs";
+import { BULK_READY_MARKER, managedPayloadRoot, markManagedPayloadReady } from "../scripts/runtime-v2-bulk-paths.mjs";
 import {
   loadRuntimeV2ManagedSetupLaunch,
   parseRuntimeV2ManagedSetupStopRecord,
@@ -70,7 +74,7 @@ function jobFixture(request = {
   return { dataRoot, identity, jobRoot, attemptRoot };
 }
 
-function fakeChild(output, after) {
+function fakeChild(output, after, code = 0) {
   const child = new EventEmitter();
   child.stdout = new PassThrough();
   child.stderr = new PassThrough();
@@ -80,10 +84,54 @@ function fakeChild(output, after) {
     if (output) child.stdout.write(output);
     child.stdout.end();
     child.stderr.end();
-    child.emit("close", 0, null);
+    child.emit("close", code, null);
   });
   return child;
 }
+
+test("a managed setup command retains its exit status when stderr closes and rejects incomplete machine output", async () => {
+  for (const stream of ["stderr", "stdout"]) {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    const done = runManagedSetupCommand("test", [], {cwd: os.tmpdir(), env: {}, platform: "linux", signal: new AbortController().signal,
+      timeoutMs: 2000, spawnImpl: () => child});
+    try { assert.doesNotThrow(() => child[stream].emit("error", new Error("pipe disconnected"))); }
+    finally { child.emit("close", 0, null); }
+    const result = await done;
+    if (stream === "stderr") assert.equal(result.code, 0);
+    else {
+      assert.notEqual(result.code, 0);
+      assert.match(result.stderr, /output/i);
+    }
+  }
+});
+
+test("a setup deadline stays a failure if the child exits cleanly while handling termination", async () => {
+  const child = new EventEmitter();
+  const keepAlive = setTimeout(() => child.emit("close", 0, null), 2000);
+  let terminated = false;
+  child.kill = () => { terminated = true; setImmediate(() => child.emit("close", 0, null)); return true; };
+  try {
+    const result = await runManagedSetupCommand("test", [], {cwd: os.tmpdir(), env: {}, platform: "linux", signal: new AbortController().signal,
+      timeoutMs: 20, spawnImpl: () => child});
+    assert.ok(terminated && result.timedOut);
+    assert.notEqual(result.code, 0);
+  } finally { clearTimeout(keepAlive); }
+});
+
+test("a setup child error waits for close before a retry can reuse its files", async () => {
+  const child = new EventEmitter();
+  const done = runManagedSetupCommand("test", [], {cwd: os.tmpdir(), env: {}, platform: "linux", signal: new AbortController().signal,
+    timeoutMs: 2000, spawnImpl: () => child});
+  let finished = false;
+  const result = assert.rejects(done, /process failure/).then(() => { finished = true; });
+  child.emit("error", new Error("process failure"));
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(finished, false);
+  } finally { child.emit("close", 1, null); await result; }
+});
 
 test("managed setup launches validated Windows Python paths without extended namespace semantics", async () => {
   const result = await runManagedSetupCommand(String.raw`\\?\D:\BreadboardLargeFiles\.venv\Scripts\python.exe`, ["-c", "from Crypto.Cipher import AES"], {
@@ -298,12 +346,377 @@ test("a managed Python install uses only an attached child and a data-root venv"
   assert.equal(launches[0].args[3], expectedVenv);
 });
 
-test("Google image search builds a copied source closure under Runtime data", async (t) => {
+function checkAudioFixture(t, spawnImpl, signal = AbortSignal.timeout(5_000)) {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-audio-probe-"));
+  t.after(() => fs.rmSync(dataRoot, {recursive:true, force:true}));
+  const directory = path.join(dataRoot, "runtime-v2", "audio-analyzer", "bin");
+  fs.mkdirSync(directory, {recursive:true});
+  fs.writeFileSync(path.join(directory, process.platform === "win32" ? "mcp-server.exe" : "mcp-server"), "fixture");
+  return executeManagedSetup({protocolVersion:1, operation:"audio-analyzer", action:"check"}, {
+    dataRoot, appRoot:dataRoot, env:{}, signal, spawnImpl,
+  });
+}
+
+test("audio setup requires the response to its own initialize request", async t => {
+  for (const response of [
+    {jsonrpc:"2.0", id:1, error:{message:"serverInfo", code:-32603}},
+    {jsonrpc:"2.0", id:2, result:{serverInfo:{name:"other", version:"1"}}},
+  ]) {
+    const result = await checkAudioFixture(t, (_cmd, _args, options) => spawn(process.execPath, [
+      "-e", "process.stdin.resume(); process.stdout.write(" + JSON.stringify(JSON.stringify(response) + "\n") + ")",
+    ], options));
+    assert.equal(result.ok, false);
+  }
+});
+
+test("audio setup completes an actual stdio handshake with a noisy child", async t => {
+  let closed = false;
+  const result = await checkAudioFixture(t, (_cmd, _args, options) => {
+    const child = spawn(process.execPath, ["-e", `
+      let input = "";
+      process.stdin.on("data", data => input += data);
+      process.stdin.on("end", () => {
+        const request = JSON.parse(input);
+        process.stderr.write("x".repeat(4 * 1024 * 1024), () => {
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0", id:request.id, result:{protocolVersion:"2025-06-18",
+            capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"}}}) + "\\n");
+        });
+      });
+    `], options);
+    child.once("close", () => { closed = true; });
+    return child;
+  });
+  assert.ok(result.ok);
+  assert.ok(closed, "the probe is reaped before setup returns");
+});
+
+test("audio setup reports an early closed stdin as an unavailable service", async t => {
+  const result = await checkAudioFixture(t, () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new Writable({write(_chunk, _encoding, callback) {
+      callback(Object.assign(new Error("child closed stdin"), {code:"EPIPE"}));
+    }});
+    child.kill = () => true;
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  });
+  assert.equal(result.ok, false);
+});
+
+test("a failed audio binary verification preserves both previously installed files", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-audio-repair-"));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const bin = path.join(root, "runtime-v2/audio-analyzer/bin");
+  const tools = path.join(root, "fixture-tools");
+  const source = path.join(root, "audio-analyzer-rs");
+  for (const dir of [bin, tools, source]) fs.mkdirSync(dir, {recursive:true});
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const names = [`mcp-server${ext}`, `cli${ext}`];
+  for (const name of names) fs.writeFileSync(path.join(bin, name), "previous-" + name);
+  fs.writeFileSync(path.join(tools, "cargo" + ext), "fixture");
+  fs.writeFileSync(path.join(source, "Cargo.toml"), "fixture");
+  const result = await executeManagedSetup({protocolVersion:1,operation:"audio-analyzer",action:"install"}, {
+    dataRoot:root, appRoot:root, env:{PATH:tools, PATHEXT:".EXE"}, signal:new AbortController().signal,
+    fetchImpl: async () => new Response(null, {status:503}),
+    spawnImpl(_command,args,options) {
+      return fakeChild("", () => {
+        if (args[0] !== "build") return;
+        const built = path.join(options.env.CARGO_TARGET_DIR, "release");
+        fs.mkdirSync(built, {recursive:true});
+        for (const name of names) fs.writeFileSync(path.join(built, name), "broken replacement");
+      });
+    },
+  }).catch(error => ({ok:false, code:error.code}));
+  assert.equal(result.ok, false);
+  for (const name of names) assert.equal(fs.readFileSync(path.join(bin, name), "utf8"), "previous-" + name);
+});
+
+test("audio repair replaces the pair when only the MCP server survived and preserves other files", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "audio-repair-pair-"));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const bin = path.join(root,"runtime-v2/audio-analyzer/bin");
+  const tools = path.join(root,"tools");
+  const source = path.join(root,"audio-analyzer-rs");
+  for (const dir of [bin,tools,source]) fs.mkdirSync(dir,{recursive:true});
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const names = ["mcp-server"+ext,"cli"+ext];
+  fs.writeFileSync(path.join(bin,names[0]),"old working server");
+  fs.writeFileSync(path.join(bin,"local-notes"),"keep");
+  fs.writeFileSync(path.join(tools,"cargo"+ext),"fixture");
+  fs.writeFileSync(path.join(source,"Cargo.toml"),"fixture");
+  const response = {jsonrpc:"2.0",id:1,result:{protocolVersion:"2025-06-18",capabilities:{tools:{}},serverInfo:{name:"audio",version:"1"}}};
+  const result = await executeManagedSetup({protocolVersion:1,operation:"audio-analyzer",action:"install"}, {
+    dataRoot:root,appRoot:root,env:{PATH:tools,PATHEXT:".EXE"},signal:AbortSignal.timeout(10000),
+    fetchImpl:() => assert.fail("successful build requested a download"),
+    spawnImpl(command,args,options) {
+      if (args[0] !== "build") return fakeChild(JSON.stringify(response)+"\n");
+      return fakeChild("", () => {
+        const built = path.join(options.env.CARGO_TARGET_DIR,"release");
+        fs.mkdirSync(built,{recursive:true});
+        for (const name of names) fs.writeFileSync(path.join(built,name),"new "+name);
+      });
+    },
+  });
+  assert.ok(result.ok);
+  for (const name of names) assert.equal(fs.readFileSync(path.join(bin,name),"utf8"),"new "+name);
+  assert.equal(fs.readFileSync(path.join(bin,"local-notes"),"utf8"),"keep");
+});
+
+test("rejected installer downloads close unread HTTP response bodies", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-rejected-download-"));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  for (const [operation, status, headers, code] of [
+    ["audio-analyzer", 503, {}, "setup_download_failed"],
+    ["audio-analyzer", 200, {"content-length": String(513 * 1024 * 1024)}, "setup_download_too_large"],
+    ["voicebox", 503, {}, "setup_download_failed"],
+  ]) {
+    let cancelled = false;
+    await assert.rejects(executeManagedSetup({protocolVersion:1, operation, action:operation === "audio-analyzer" ? "download" : "install"}, {
+      dataRoot:root, appRoot:root, env:{}, signal:new AbortController().signal,
+      fetchImpl: async () => new Response(new ReadableStream({cancel() { cancelled = true; }}), {status, headers}),
+    }), {code});
+    assert.ok(cancelled, operation);
+  }
+});
+
+test("offline Voicebox replacement preserves the previous executable", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "voicebox-offline-replace-"));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const installed = path.join(root, "runtime-v2/toolchains/voicebox/voicebox-server.exe");
+  fs.mkdirSync(path.dirname(installed), {recursive:true});
+  fs.writeFileSync(installed, "previous release");
+  await assert.rejects(executeManagedSetup({protocolVersion:1, operation:"voicebox", action:"install"}, {
+    dataRoot:root, appRoot:root, env:{}, signal:new AbortController().signal,
+    fetchImpl: async () => new Response("offline", {status:503}),
+  }), {code:"setup_download_failed"});
+  assert.equal(fs.readFileSync(installed, "utf8"), "previous release");
+});
+
+function pinnedFile(name, bytes) {
+  return { name, url: "https://fixtures.invalid/" + name, size: Buffer.byteLength(bytes),
+    sha256: createHash("sha256").update(bytes).digest("hex").toUpperCase() };
+}
+
+function pinnedInstallFixture(t, payload, oldFiles) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-pinned-install-"));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true, maxRetries:3}));
+  const dataRoot = path.join(root, "Data");
+  fs.mkdirSync(dataRoot);
+  const env = {BREADBOARD_BULK_DATA_DIR:path.join(root, "bulk")};
+  const target = path.join(env.BREADBOARD_BULK_DATA_DIR, payload);
+  fs.mkdirSync(path.join(target, "local"), {recursive:true});
+  for (const [file, bytes] of Object.entries(oldFiles)) {
+    fs.mkdirSync(path.dirname(path.join(target, file)), {recursive:true});
+    fs.writeFileSync(path.join(target, file), bytes);
+  }
+  fs.writeFileSync(path.join(target, "local", "notes"), "keep local data");
+  markManagedPayloadReady(dataRoot, payload, env);
+  return {target, context:{dataRoot, env, signal:new AbortController().signal}};
+}
+
+test("updating paired OCR files preserves the previous release and receipt through a failed second download", async t => {
+  const names = ["HunyuanOCR-Q8_0.gguf", "mmproj-HunyuanOCR-Q8_0.gguf"];
+  const payload = "runtime-v2/toolchains/vlm-ocr-models";
+  const spec = {displayName:"OCR", payload, files:names.map(name => pinnedFile(name, "new " + name))};
+  const {target, context} = pinnedInstallFixture(t, payload, Object.fromEntries(names.map(name => [name, "old " + name])));
+  const receipt = fs.readFileSync(path.join(target, BULK_READY_MARKER));
+  const requests = [];
+  let online = false;
+  context.fetchImpl = async url => {
+    const name = new URL(url).pathname.slice(1);
+    requests.push(name);
+    return !online && name === names[1] ? new Response(null, {status:503}) : new Response("new " + name);
+  };
+  await assert.rejects(installPinnedComponent("vlm-ocr", spec, context), {code:"setup_download_failed"});
+  assert.deepEqual(requests, names);
+  for (const name of names) assert.equal(fs.readFileSync(path.join(target, name), "utf8"), "old " + name);
+  assert.deepEqual(fs.readFileSync(path.join(target, BULK_READY_MARKER)), receipt);
+  assert.equal(managedPayloadRoot(context.dataRoot, payload, context.env), target);
+  online = true;
+  await installPinnedComponent("vlm-ocr", spec, context);
+  for (const name of names) assert.equal(fs.readFileSync(path.join(target, name), "utf8"), "new " + name);
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)]);
+  requests.length = 0;
+  await installPinnedComponent("vlm-ocr", spec, context);
+  assert.deepEqual(requests, []);
+  fs.writeFileSync(path.join(target, names[1]), "corrupt");
+  await installPinnedComponent("vlm-ocr", spec, context);
+  assert.deepEqual(requests, [names[1]]);
+  assert.equal(fs.readFileSync(path.join(target, names[0]), "utf8"), "new " + names[0]);
+  assert.equal(fs.readFileSync(path.join(target, "local", "notes"), "utf8"), "keep local data");
+});
+
+test("a worker interrupted between directory renames recovers the prior Voicebox offline", async t => {
+  const payload = "runtime-v2/toolchains/voicebox";
+  const name = "voicebox-server.exe";
+  const {target, context} = pinnedInstallFixture(t, payload, {[name]:"old"});
+  const spec = {displayName:"Voicebox", payload, files:[pinnedFile(name, "new")]};
+  // Exit immediately after the actual rename. No catch/finally in the worker runs.
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { installPinnedComponent } from "./scripts/runtime-v2-managed-setup-executor.mjs";
+    const [target, dataRoot, env, spec] = JSON.parse(process.argv[1]);
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      rename(from, to);
+      if (from === target) process.exit(41);
+    };
+    await installPinnedComponent("voicebox", spec, { dataRoot, env, signal:new AbortController().signal, fetchImpl:async () => new Response("new") });
+  `, JSON.stringify([target, context.dataRoot, context.env, spec])], {cwd:dashboardRoot, windowsHide:true, stdio:["ignore","ignore","pipe"]});
+  let detail = "";
+  child.stderr.on("data", chunk => { detail += chunk; });
+  const result = await new Promise((resolve,reject) => { child.on("error",reject); child.on("close",resolve); });
+  assert.equal(result, 41, detail);
+  assert.equal(fs.existsSync(target), false);
+  context.fetchImpl = async () => new Response(null, {status:503});
+  await assert.rejects(installPinnedComponent("voicebox", spec, context), {code:"setup_download_failed"});
+  assert.equal(managedPayloadRoot(context.dataRoot, payload, context.env), target);
+  assert.equal(fs.readFileSync(path.join(target, name), "utf8"), "old");
+  assert.equal(fs.readFileSync(path.join(target, "local", "notes"), "utf8"), "keep local data");
+  assert.equal(fs.readdirSync(path.dirname(target)).some(name => name.startsWith(".breadboard-voicebox-download-")), false);
+});
+
+test("removal recovers an interrupted install first and a later offline install cannot resurrect it", async t => {
+  const payload = "runtime-v2/toolchains/voicebox";
+  const {target, context} = pinnedInstallFixture(t,payload,{"voicebox-server.exe":"old"});
+  const journal = path.join(path.dirname(target),".breadboard-swap-voicebox");
+  fs.mkdirSync(path.join(journal,"breadboard-directory-swap-v1"),{recursive:true});
+  fs.renameSync(target,path.join(journal,"previous"));
+  const options = {...context,appRoot:context.dataRoot,fetchImpl:async () => new Response(null,{status:503})};
+  const request = {protocolVersion:1,operation:"voicebox",action:"remove"};
+  assert.ok((await executeManagedSetup(request,options)).ok);
+  assert.equal(fs.existsSync(journal), false);
+  assert.equal(fs.existsSync(target), false);
+  await assert.rejects(executeManagedSetup({...request,action:"install"},options),{code:"setup_download_failed"});
+  assert.equal(fs.existsSync(path.join(target,"voicebox-server.exe")), false);
+});
+
+test("an unrecognized recovery directory is preserved during install and removal", async t => {
+  const payload = "runtime-v2/toolchains/voicebox";
+  const {target, context} = pinnedInstallFixture(t,payload,{"voicebox-server.exe":"old"});
+  const other = path.join(path.dirname(target),".breadboard-swap-voicebox","previous");
+  fs.mkdirSync(other,{recursive:true});
+  fs.writeFileSync(path.join(other,"user-document"),"keep me");
+  for (const action of ["install","remove"]) {
+    await assert.rejects(executeManagedSetup({protocolVersion:1,operation:"voicebox",action}, {
+      ...context,appRoot:context.dataRoot, fetchImpl:()=>assert.fail("no download is needed"),
+    }),/unrecognized files/);
+    assert.equal(fs.readFileSync(path.join(other,"user-document"),"utf8"),"keep me");
+    assert.equal(fs.readFileSync(path.join(target,"voicebox-server.exe"),"utf8"),"old");
+    assert.equal(managedPayloadRoot(context.dataRoot,payload,context.env),target);
+  }
+});
+
+function fixtureTar(files) {
+  const parts = [];
+  for (const [name, bytes] of Object.entries(files)) {
+    const header = Buffer.alloc(512);
+    const data = Buffer.from(bytes);
+    header.write(path.posix.basename(name));
+    if (name.includes("/")) header.write(path.posix.dirname(name),345);
+    header.write(data.length.toString(8).padStart(11,"0"),124);
+    header.write("0",156);
+    header.write("ustar",257);
+    parts.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  return Buffer.concat([...parts, Buffer.alloc(1024)]);
+}
+
+test("archive installation verifies every staged Codex executable and can recover a lost marker offline", async t => {
+  const payload = "runtime-v2/toolchains/codex";
+  const names = ["codex.exe", "codex-code-mode-host.exe", "codex-command-runner.exe", "codex-windows-sandbox-setup.exe", "rg.exe"];
+  const archive = gzipSync(fixtureTar(Object.fromEntries(names.map(name => [name, "new " + name]))));
+  const spec = {displayName:"Codex", payload, files:names.map(name => pinnedFile(name,"new " + name)),
+    archive:{...pinnedFile("release.tgz",archive), gzip:true, members:Object.fromEntries(names.map(name => [name,name]))}};
+  const {target, context} = pinnedInstallFixture(t, payload, Object.fromEntries(names.map(name => [name, "old " + name])));
+  context.fetchImpl = async () => new Response(archive);
+  await assert.rejects(installPinnedComponent("codex", {...spec, files:[spec.files[0],pinnedFile(names[1],"bad")]},context),
+    {code:"setup_checksum_mismatch"});
+  for (const name of names) assert.equal(fs.readFileSync(path.join(target, name), "utf8"), "old " + name);
+  await installPinnedComponent("codex", spec, context);
+  for (const name of names) assert.equal(fs.readFileSync(path.join(target, name), "utf8"), "new " + name);
+  const marker = path.join(target,".breadboard-codex-ready");
+  fs.unlinkSync(marker);
+  context.fetchImpl = () => { throw Error("Unexpected network request"); };
+  await installPinnedComponent("codex", spec, context);
+  assert.ok(fs.statSync(marker).isFile());
+  assert.equal(fs.readFileSync(path.join(target, "local", "notes"), "utf8"), "keep local data");
+});
+
+test("reference frame repair detects a same-size corrupt file and keeps user images during later offline checks", async t => {
+  const operation = "resource2skill-frames";
+  const payload = "runtime-v2/toolchains/" + operation;
+  const markerName = ".breadboard-resource2skill-frames-ready";
+  const names = ["skills_library/blender/animation/basic_looping_transform_animation_bf599794/frame_00_stage_20pct.jpg",
+    "skills_library/middle.jpg","skills_library/web/typography/responsive_art_direction_resolution_swit_cecc4118/thumbnail.jpg"];
+  const files = Object.fromEntries(names.map(name => [name, "jpg " + name]));
+  const tree = createHash("sha256");
+  for (const name of names) tree.update(name + "\0" + createHash("sha256").update(files[name]).digest("hex") + "\n");
+  const archive = fixtureTar(files);
+  const spec = {displayName:"Frames", payload, files:[], archive:{...pinnedFile("frames.tar",archive),prefix:"skills_library/",
+    frameCount:names.length,frameTreeSha256:tree.digest("hex")}};
+  const {target, context} = pinnedInstallFixture(t, payload, {...files,[markerName]:new Date().toISOString()});
+  context.fetchImpl = () => { throw Error("Intact frame set requested a download"); };
+  await installPinnedComponent(operation,spec,context);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,markerName))),names);
+  fs.writeFileSync(path.join(target,"skills_library/local-only.jpg"), "user image");
+  await installPinnedComponent(operation,spec,context);
+  fs.writeFileSync(path.join(target,names[1]), "x".repeat(files[names[1]].length));
+  let downloads = 0;
+  context.fetchImpl = () => { downloads++; return new Response(archive); };
+  await installPinnedComponent(operation,spec,context);
+  await installPinnedComponent(operation,spec,context);
+  assert.equal(downloads,1);
+  assert.equal(fs.readFileSync(path.join(target,names[1]),"utf8"), files[names[1]]);
+  assert.equal(fs.readFileSync(path.join(target,"skills_library/local-only.jpg"),"utf8"), "user image");
+});
+
+for (const [operation,action] of [["voicebox","install"],["audio-analyzer","download"]]) test(`cancelling ${operation} after headers stops its download and cleans the partial file`, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "voicebox-stop-download-"));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const stop = new AbortController();
+  let closed = false;
+  let fallback;
+  try {
+    await assert.rejects(executeManagedSetup({protocolVersion:1, operation, action}, {
+      dataRoot:root, appRoot:root, env:{}, signal:stop.signal,
+      fetchImpl: async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+          setImmediate(() => stop.abort());
+          fallback = setTimeout(() => controller.close(), 500);
+        },
+        cancel() { closed = true; clearTimeout(fallback); },
+      })),
+    }), {name:"AbortError"});
+  } finally { clearTimeout(fallback); }
+  assert.ok(closed);
+  if (operation === "voicebox") assert.deepEqual(fs.readdirSync(path.join(root, "runtime-v2/toolchains/voicebox")), []);
+  else assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test("a removal cancelled before it starts preserves the whole installation", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "voicebox-cancel-remove-"));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const installed = path.join(root, "runtime-v2/toolchains/voicebox/voicebox-server.exe");
+  fs.mkdirSync(path.dirname(installed), {recursive:true});
+  fs.writeFileSync(installed, "existing bytes");
+  await assert.rejects(executeManagedSetup({protocolVersion:1, operation:"voicebox", action:"remove"}, {
+    dataRoot:root, appRoot:root, env:{BREADBOARD_MANAGED_SETUP_EXCLUSION:"3"}, signal:AbortSignal.abort(),
+  }), {name:"AbortError"});
+  assert.equal(fs.readFileSync(installed, "utf8"), "existing bytes");
+});
+
+for (const splitStorage of [false, true]) test(`Google image search builds and checks ${splitStorage ? "separate" : "shared"} dependency storage`, async (t) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-google-setup-data-"));
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-google-setup-app-"));
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
   const source = path.join(appRoot, "mcp-google-images-search");
+  const bulkRoot = splitStorage ? fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-google-bulk-")) : dataRoot;
+  const storageEnv = splitStorage ? { BREADBOARD_BULK_DATA_DIR: bulkRoot } : {};
+  if (splitStorage) t.after(() => fs.rmSync(bulkRoot, { recursive: true, force: true }));
   fs.mkdirSync(path.join(source, "src"), { recursive: true });
   fs.writeFileSync(path.join(source, "package.json"), '{"scripts":{"build:tsc":"tsc"}}\n');
   fs.writeFileSync(path.join(source, "package-lock.json"), '{"lockfileVersion":3}\n');
@@ -324,12 +737,13 @@ test("Google image search builds a copied source closure under Runtime data", as
       PATH: process.env.PATH,
       BREADBOARD_SUPERVISOR_CONTROL_TOKEN: "runtime-secret",
       GOOGLE_API_KEY: "provider-secret",
+      ...storageEnv,
     },
     signal: new AbortController().signal,
     spawnImpl,
   });
   assert.equal(result.ok, true);
-  const runtimeRoot = path.join(dataRoot, "runtime-v2", "toolchains", "google-images");
+  const runtimeRoot = path.join(bulkRoot, "runtime-v2", "toolchains", "google-images");
   assert.equal(fs.existsSync(path.join(runtimeRoot, "src", "index.js")), true);
   assert.equal(fs.existsSync(path.join(runtimeRoot, "node_modules")), false);
   assert.equal(fs.existsSync(path.join(source, "src", "index.js")), false);
@@ -342,7 +756,7 @@ test("Google image search builds a copied source closure under Runtime data", as
   ]);
   for (const launch of launches) {
     assert.equal(launch.options.detached, false);
-    assert.ok(launch.options.cwd.startsWith(path.join(dataRoot, "runtime-v2", "toolchains")));
+    assert.ok(launch.options.cwd.startsWith(path.join(bulkRoot, "runtime-v2", "toolchains")));
     assert.equal(launch.options.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN, undefined);
     assert.equal(launch.options.env.GOOGLE_API_KEY, undefined);
   }
@@ -353,9 +767,20 @@ test("Google image search builds a copied source closure under Runtime data", as
       appRoot,
       signal: new AbortController().signal,
       spawnImpl: () => { throw new Error("check must not spawn"); },
+      env: storageEnv,
     },
   );
   assert.equal(check.ok, true);
+  if (splitStorage) {
+    const marker = path.join(runtimeRoot, ".breadboard-bulk-ready.json");
+    const receipt = fs.readFileSync(marker, "utf8");
+    const failed = await executeManagedSetup(request, {
+      dataRoot, appRoot, env: storageEnv, signal: new AbortController().signal, spawnImpl: () => fakeChild(""),
+    });
+    assert.equal(failed.ok, false);
+    assert.equal(fs.readFileSync(marker, "utf8"), receipt);
+    assert.equal(fs.existsSync(path.join(dataRoot, "runtime-v2", "toolchains", "google-images")), false);
+  }
 });
 
 test("Bolt Slides installs locked dependencies into a Runtime toolchain", async (t) => {
@@ -637,12 +1062,45 @@ test("Career Ops keeps dependencies, browser files, and candidate state in Runti
   }
 });
 
-test("ComfyUI stages source, Python, status, and mutable roots only under Runtime data", async (t) => {
+test("a failed optional Python repair withdraws readiness until verified imports recover", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-optional-repair-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const appRoot = path.join(root, "app");
+  const dataRoot = path.join(root, "data");
+  const source = path.join(appRoot, "cad-service");
+  const venv = path.join(dataRoot, "runtime-v2", "services", "cad", ".venv");
+  const python = path.join(venv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const ready = path.join(venv, ".breadboard-cad-ready");
+  const uv = path.join(root, process.platform === "win32" ? "uv.exe" : "uv");
+  fs.mkdirSync(source, { recursive: true });
+  fs.mkdirSync(path.dirname(python), { recursive: true });
+  fs.writeFileSync(path.join(source, "pylock.packaged.toml"), "# fixture");
+  fs.writeFileSync(python, "fixture");
+  fs.writeFileSync(uv, "fixture", { mode: 0o755 });
+  fs.writeFileSync(ready, "previously ready");
+  const repair = (verified, pathValue = root) => executeManagedSetup(
+    { protocolVersion: 1, operation: "cad", action: "install" },
+    { dataRoot, appRoot, env: { PATH: pathValue }, signal: new AbortController().signal,
+      spawnImpl: () => fakeChild(verified ? "ok" : "") },
+  );
+  assert.equal((await repair(false)).ok, false);
+  assert.equal(fs.existsSync(ready), false);
+  assert.equal((await repair(true)).ok, true);
+  assert.equal(fs.statSync(ready).isFile(), true);
+  assert.equal((await repair(true, "")).ok, true);
+  await assert.rejects(repair(false, ""), { code: "setup_uv_missing" });
+  assert.equal(fs.existsSync(ready), false);
+});
+
+for (const splitStorage of [false, true]) test(`ComfyUI install and repair with ${splitStorage ? "separate" : "shared"} dependency storage`, async (t) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-comfyui-data-"));
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-comfyui-app-"));
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
 
+  const bulkRoot = splitStorage ? fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-comfyui-bulk-")) : dataRoot;
+  const storageEnv = splitStorage ? { BREADBOARD_BULK_DATA_DIR: bulkRoot } : {};
+  if (splitStorage) t.after(() => fs.rmSync(bulkRoot, { recursive: true, force: true }));
   const source = path.join(appRoot, "comfyui");
   const fixtures = new Map([
     ["main.py", "# fixed staged entry\n"],
@@ -650,6 +1108,8 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
     ["folder_paths.py", "# fixed folder paths\n"],
     ["server.py", "# fixed server\n"],
     ["comfy/__init__.py", "# fixed package\n"],
+    ["comfy/ldm/models/autoencoder.py", "# required Python model implementation\n"],
+    ["comfy/ldm/models/__pycache__/stale.pyc", "must not be staged\n"],
     ["models/checkpoints/source-only.safetensors", "must not be staged\n"],
     ["output/source-only.png", "must not be staged\n"],
     ["tests/test_source.py", "must not be staged\n"],
@@ -667,20 +1127,40 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
   fs.mkdirSync(tools);
   const uv = path.join(tools, process.platform === "win32" ? "uv.EXE" : "uv");
   fs.writeFileSync(uv, "fixture");
-  const runtime = path.join(dataRoot, "runtime-v2", "toolchains", "comfyui");
-  const venv = path.join(dataRoot, "runtime-v2", "services", "comfyui", ".venv");
+  const runtime = path.join(bulkRoot, "runtime-v2", "toolchains", "comfyui");
+  const venv = path.join(bulkRoot, "runtime-v2", "services", "comfyui", ".venv");
+  const statusPath = path.join(dataRoot, "runtime-v2", "services", "comfyui", "startup-status.json");
+  const oldSource = path.join(dataRoot, "runtime-v2", "toolchains", "comfyui", "main.py");
+  if (splitStorage) {
+    fs.mkdirSync(path.dirname(oldSource), { recursive: true });
+    fs.writeFileSync(oldSource, "previously installed");
+  }
   const python = process.platform === "win32"
     ? path.join(venv, "Scripts", "python.exe")
     : path.join(venv, "bin", "python");
   const launches = [];
+  let verifyImports = true;
+  let progressFailure;
   const spawnImpl = (command, args, options) => {
     launches.push({ command, args, options });
     const creating = command === uv && args[0] === "venv";
-    const verifying = command === python && args.includes("import torch; import server; print('ok')");
-    const torch = command === python && args.includes("torch");
-    return fakeChild(
+    const verifying = command === python && args.includes("--quick-test-for-ci");
+    const torch = command === python && args.includes("torch==2.11.0") && !args.includes("-r");
+    if (verifying) {
+      const progress = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+      assert.equal(progress.phase, "verifying");
+      assert.equal(progress.totalSteps, 5);
+      assert.equal(progress.detail, null);
+      assert.ok(args.includes(path.join(runtime, "main.py")) && args.includes("--cpu"));
+      assert.ok(args.includes("--disable-all-custom-nodes") && args.includes("--disable-api-nodes"));
+      assert.ok(args.includes("sqlite:///:memory:"));
+      const scratch = args[args.indexOf("--base-directory") + 1];
+      assert.equal(path.dirname(scratch), path.dirname(statusPath));
+      assert.ok(fs.statSync(scratch).isDirectory());
+    }
+    const child = fakeChild(
       verifying
-        ? "ok\n"
+        ? (verifyImports ? "ok\n" : "missing dependency\n")
         : torch
           ? "Downloading torch-2.6.0%2Bcpu-cp312.whl\nProgress 10 of 20\n"
           : "",
@@ -689,8 +1169,21 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
             fs.mkdirSync(path.dirname(python), { recursive: true });
             fs.writeFileSync(python, "fixture python");
           }
-        : undefined,
+        : torch ? () => {
+            fs.renameSync(statusPath, statusPath + ".original");
+            fs.mkdirSync(statusPath);
+            try {
+              child.stdout.write("Downloading a-package.whl\n");
+            } catch (error) {
+              progressFailure = error;
+            } finally {
+              fs.rmdirSync(statusPath);
+              fs.renameSync(statusPath + ".original", statusPath);
+            }
+          } : undefined,
+      verifying && !verifyImports ? 1 : 0,
     );
+    return child;
   };
 
   const result = await executeManagedSetup(
@@ -702,6 +1195,7 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
         PATH: tools,
         PATHEXT: ".EXE",
         COMFYUI_ROOT: untrusted,
+        ...storageEnv,
         OPENAI_API_KEY: "provider-secret",
         BREADBOARD_SUPERVISOR_CONTROL_TOKEN: "runtime-secret",
       },
@@ -710,7 +1204,15 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
     },
   );
   assert.equal(result.ok, true);
+  if (splitStorage) {
+    assert.equal(fs.readFileSync(oldSource, "utf8"), "previously installed");
+    assert.equal(fs.existsSync(path.join(path.dirname(venv), "startup-status.json")), false);
+    for (const payload of [runtime, venv]) assert.ok(fs.existsSync(path.join(payload, ".breadboard-bulk-ready.json")));
+    assert.equal(launches[0].options.env.PIP_CACHE_DIR, path.join(bulkRoot, "runtime-v2", "toolchains", "cache", "pip"));
+  }
   assert.equal(fs.readFileSync(path.join(runtime, "main.py"), "utf8"), "# fixed staged entry\n");
+  assert.equal(fs.readFileSync(path.join(runtime, "comfy/ldm/models/autoencoder.py"), "utf8"), "# required Python model implementation\n");
+  assert.equal(fs.existsSync(path.join(runtime, "comfy/ldm/models/__pycache__")), false);
   assert.equal(fs.existsSync(path.join(runtime, "models")), false);
   assert.equal(fs.existsSync(path.join(runtime, "output")), false);
   assert.equal(fs.existsSync(path.join(runtime, "tests")), false);
@@ -721,24 +1223,44 @@ test("ComfyUI stages source, Python, status, and mutable roots only under Runtim
     assert.equal(fs.existsSync(path.join(dataRoot, "comfyui", name)), true, name);
   }
   const status = JSON.parse(fs.readFileSync(
-    path.join(dataRoot, "runtime-v2", "services", "comfyui", "startup-status.json"),
+    statusPath,
     "utf8",
   ));
   assert.equal(status.phase, "installed");
   assert.equal(status.pid, process.pid);
   assert.equal(launches.length, 5);
   assert.deepEqual(launches[0].args, ["venv", "--seed", "--python", "3.12", venv]);
-  const torchInstall = launches.find((launch) => launch.args.includes("torch"));
+  const torchInstall = launches.find((launch) => launch.args.includes("torch==2.11.0") && !launch.args.includes("-r"));
   const dependencyInstall = launches.find((launch) => launch.args.includes("-r"));
   assert.ok(torchInstall);
+  assert.ok(torchInstall.args.includes("torchvision==0.26.0") && torchInstall.args.includes("torchaudio==2.11.0"));
+  if (process.platform !== "darwin") assert.ok(torchInstall.args.includes("https://download.pytorch.org/whl/cpu"));
   assert.ok(dependencyInstall);
+  assert.equal(dependencyInstall.command, uv);
+  assert.deepEqual(dependencyInstall.args.slice(0, 4), ["pip", "install", "--python", python]);
+  assert.ok(torchInstall.args.includes("--no-compile"));
   assert.equal(dependencyInstall.args.at(-1), path.join(runtime, "requirements.txt"));
   for (const launch of launches) {
+    assert.equal(launch.options.env.TORCHINDUCTOR_CACHE_DIR, path.join(bulkRoot, "runtime-v2/toolchains/cache/comfyui-torchinductor"));
     assert.equal(launch.options.detached, false);
     assert.equal(launch.options.cwd, runtime);
     assert.equal(launch.options.env.OPENAI_API_KEY, undefined);
     assert.equal(launch.options.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN, undefined);
   }
+  verifyImports = false;
+  const repair = () => executeManagedSetup({ protocolVersion: 1, operation: "comfyui", action: "install" }, {
+    dataRoot, appRoot, env: { PATH: tools, PATHEXT: ".EXE", ...storageEnv }, signal: new AbortController().signal, spawnImpl,
+  });
+  assert.equal((await repair()).ok, false);
+  assert.equal(fs.existsSync(path.join(venv, ".breadboard-comfyui-ready")), false);
+  if (splitStorage) for (const payload of [runtime, venv]) assert.equal(fs.existsSync(path.join(payload, ".breadboard-bulk-ready.json")), false);
+  verifyImports = true;
+  const beforeRetry = launches.length;
+  assert.equal((await repair()).ok, true);
+  assert.equal(launches.length, beforeRetry + 1, "an intact environment recovers a missing marker without reinstalling its wheels");
+  assert.deepEqual(fs.readdirSync(path.dirname(statusPath)).filter(name => name.startsWith(".verify-")), []);
+  assert.equal(fs.statSync(path.join(venv, ".breadboard-comfyui-ready")).isFile(), true);
+  assert.ifError(progressFailure);
 });
 
 test("Claude account status and logout use only the fixed CLI with its credential-owning home", async (t) => {
@@ -807,6 +1329,31 @@ test("Claude account status and logout use only the fixed CLI with its credentia
     assert.equal(launch.options.env.OPENAI_API_KEY, undefined);
     assert.equal(launch.options.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN, undefined);
   }
+});
+
+test("Accounts detects an existing Claude login under HOME when USERPROFILE differs", async t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-existing-claude-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const home = path.join(dataRoot, "home");
+  const command = path.join(home, ".local", "bin", "claude.exe");
+  const profiles = () => executeManagedSetup({
+    protocolVersion: 1, operation: "claude-code", action: "profiles",
+  }, {
+    dataRoot, appRoot: dataRoot, platform: "win32", signal: new AbortController().signal,
+    env: { HOME: home, USERPROFILE: path.join(dataRoot, "profile"), PATH: "" },
+    spawnImpl(executable, args) {
+      assert.equal(executable, fs.realpathSync.native(command));
+      assert.deepEqual(args, ["auth", "status", "--json"]);
+      return fakeChild(JSON.stringify({ loggedIn: true, email: "existing@example.test" }));
+    },
+  });
+  assert.equal(JSON.parse((await profiles()).detail).installed, false);
+  fs.mkdirSync(path.dirname(command), { recursive: true });
+  fs.writeFileSync(command, "fixture");
+  const status = JSON.parse((await profiles()).detail);
+  assert.equal(status.installed, true);
+  assert.equal(status.loggedIn, true);
+  assert.deepEqual(status.accounts.map(row => [row.id, row.email]), [["default", "existing@example.test"]]);
 });
 
 test("Claude usage recovery makes one bounded Haiku call with no tools, project context, or saved session", async (t) => {
@@ -1480,12 +2027,15 @@ test("MatrAIx installs into its Runtime service venv without an editable source 
   }
 });
 
-test("subsai builds and removes only its Runtime service environment", async (t) => {
+for (const splitStorage of [false, true]) test(`SubsAI builds and removes its environment with ${splitStorage ? "separate" : "shared"} storage`, async (t) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-subsai-data-"));
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-subsai-app-"));
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
   const root = path.join(appRoot, "subsai");
+  const bulkRoot = splitStorage ? fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-subsai-bulk-")) : dataRoot;
+  const storageEnv = splitStorage ? { BREADBOARD_BULK_DATA_DIR: bulkRoot } : {};
+  if (splitStorage) t.after(() => fs.rmSync(bulkRoot, { recursive: true, force: true }));
   for (const relative of [
     ["src", "subsai", "cli.py"],
     ["src", "subsai", "configs.py"],
@@ -1499,7 +2049,11 @@ test("subsai builds and removes only its Runtime service environment", async (t)
   fs.mkdirSync(tools);
   const uv = path.join(tools, process.platform === "win32" ? "uv.EXE" : "uv");
   fs.writeFileSync(uv, "fixture");
-  const venv = path.join(dataRoot, "runtime-v2", "services", "subsai", ".venv");
+  const venv = path.join(bulkRoot, "runtime-v2", "services", "subsai", ".venv");
+  const legacy = path.join(dataRoot, "runtime-v2", "services", "subsai", ".venv");
+  const models = path.join(path.dirname(legacy), "models", "previous-download");
+  fs.mkdirSync(path.dirname(models), { recursive: true });
+  fs.writeFileSync(models, "model");
   const python = process.platform === "win32"
     ? path.join(venv, "Scripts", "python.exe")
     : path.join(venv, "bin", "python");
@@ -1522,12 +2076,19 @@ test("subsai builds and removes only its Runtime service environment", async (t)
         PATH: tools,
         PATHEXT: ".EXE",
         BREADBOARD_SUPERVISOR_CONTROL_TOKEN: "runtime-secret",
+        ...storageEnv,
       },
       signal: new AbortController().signal,
       spawnImpl,
     },
   );
   assert.equal(build.ok, true);
+  if (splitStorage) {
+    assert.ok(fs.existsSync(path.join(venv, ".breadboard-bulk-ready.json")));
+    assert.equal(fs.existsSync(legacy), false);
+    fs.mkdirSync(legacy);
+    fs.writeFileSync(path.join(legacy, "old-dependency"), "");
+  }
   assert.equal(fs.existsSync(path.join(venv, "breadboard-models.json")), true);
   assert.equal(fs.existsSync(path.join(root, ".venv")), false);
   const dependencyInstall = launches.find((launch) => launch.args.includes("torch==2.2.0"));
@@ -1546,10 +2107,13 @@ test("subsai builds and removes only its Runtime service environment", async (t)
       appRoot,
       signal: new AbortController().signal,
       spawnImpl: () => { throw new Error("remove must not spawn"); },
+      env: storageEnv,
     },
   );
   assert.equal(removed.ok, true);
   assert.equal(fs.existsSync(venv), false);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(fs.readFileSync(models, "utf8"), "model");
 });
 
 test("cancellation kills the attached command root", async () => {
@@ -1580,6 +2144,29 @@ test("cancellation kills the attached command root", async () => {
   assert.equal(killed, true);
 });
 
+test("setup cancellation escalates a stalled child and releases inherited output pipes", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const alreadyExited of [false, true]) {
+    const controller = new AbortController();
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    const signals = [];
+    child.kill = (signal = "SIGTERM") => { signals.push(signal); return true; };
+    const result = runManagedSetupCommand("fixture", [], {
+      cwd: os.tmpdir(), env: {}, timeoutMs: 30_000, signal: controller.signal,
+      spawnImpl: () => child,
+    });
+    if (alreadyExited) child.emit("exit", 0, null);
+    controller.abort(new Error("cancelled setup"));
+    t.mock.timers.tick(1_000);
+    assert.deepEqual(signals, alreadyExited ? [] : ["SIGTERM", "SIGKILL"]);
+    assert.ok(child.stdout.destroyed && child.stderr.destroyed);
+    child.emit("close", alreadyExited ? 0 : null, alreadyExited ? null : "SIGKILL");
+    await assert.rejects(result, /cancelled setup/);
+  }
+});
+
 test("one fresh check worker writes a fenced result and exits", async (t) => {
   const current = jobFixture();
   t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));
@@ -1589,6 +2176,8 @@ test("one fresh check worker writes a fenced result and exits", async (t) => {
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const interruptedPublication = path.join(current.jobRoot, `result.json.pending.${child.pid}`);
+  fs.writeFileSync(interruptedPublication, "previous attempt", { flag: "wx" });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
@@ -1609,6 +2198,7 @@ test("one fresh check worker writes a fenced result and exits", async (t) => {
       resolve({ code, signal });
     });
   });
+  assert.equal(fs.readFileSync(interruptedPublication, "utf8"), "previous attempt");
   assert.deepEqual(exit, { code: 0, signal: null }, stderr);
   const events = stdout.trim().split(/\r?\n/u).map((line) => JSON.parse(line));
   assert.equal(events[0].type, "ready");

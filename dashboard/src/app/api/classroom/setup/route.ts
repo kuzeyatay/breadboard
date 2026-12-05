@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     }
     const body = text ? (JSON.parse(text) as { action?: unknown }) : {};
     if (body.action === "stop") {
-      stopService();
+      await stopService();
       return NextResponse.json({ ok: true, message: "The OpenMAIC server was stopped.", status: setupStatus() });
     }
     if (body.action !== "install") {

@@ -14,6 +14,7 @@ import {
   linkDocumentBlob,
   markWebPdfBlob,
   removeDocumentBlob,
+  shareUploadWithLocalOriginal,
   writeDocumentBlob,
   writeDocumentFigures,
 } from "@/lib/conversations/document-blob-store.ts";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/document-structure/index.ts";
 import { externalRuntimeFilesystem as fs } from "@/lib/external-runtime-filesystem";
 import { readPdfAttachment } from "@/lib/pdf-attachment-reader.ts";
+import { LOCAL_PATH_HEADER, rememberChatDocumentLocalPath } from "@/lib/spaces/local-file-links.ts";
 import { readStoredDocumentText, storeDocumentText } from "@/lib/conversations/document-reading-store.ts";
 import { pdfReadingCovers, pdfReadingPages } from "@/lib/pdf-preparation.ts";
 import { STORE_ONLY_HEADER, sweepOpenedFiles } from "@/lib/conversations/opened-files.ts";
@@ -151,8 +153,23 @@ export async function POST(request: Request) {
       throw new ApiError(400, "document_body_required", "No document was received.");
     }
     const stored = await writeDocumentBlob({ userId, format, body: request.body });
-    // The same document attached again shares the first copy's bytes on disk.
-    if (stored.sha256) await shareFreshUpload(stored.path, stored.sha256);
+    let localPath = "";
+    try { localPath = decodeURIComponent(request.headers.get(LOCAL_PATH_HEADER) ?? "").trim(); } catch { localPath = ""; }
+    const sha256 = stored.sha256;
+    if (sha256 && localPath) {
+      // A file attached from this disk becomes a second name for the user's
+      // own file rather than a second copy. Verifying it rereads the file, so
+      // that happens after the response; any doubt keeps the copy, which then
+      // shares bytes with an identical earlier upload as usual.
+      after(async () => {
+        if (!(await shareUploadWithLocalOriginal({ stored, sha256, localPath }))) await shareFreshUpload(stored.path, sha256);
+      });
+    } else if (sha256) {
+      // The same document attached again shares the first copy's bytes on disk.
+      await shareFreshUpload(stored.path, sha256);
+    }
+    // Desktop uploads say which file on disk they came from, so Spaces edits can be saved back to it.
+    if (format !== "pdf") rememberChatDocumentLocalPath(userId, stored.blobId, format, request.headers.get(LOCAL_PATH_HEADER));
 
     // The desktop browser hands web PDFs to the viewer: it needs the bytes
     // kept, not read. Reading (and OCR) happens if the PDF is ever attached.

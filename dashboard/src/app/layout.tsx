@@ -20,6 +20,7 @@ import RecallAutoStart from "@/app/components/recall-autostart";
 import ChatgptWebTabAgent from "@/app/components/chatgpt-web-tab-agent";
 import ClapListenerProvider from "@/app/components/clap-listener-provider";
 import VoiceAssistantBrowserHost from "@/app/components/voice-assistant-browser-host";
+import InitiativeCallReceiver from "@/app/components/initiative-call-receiver";
 import "./globals.css";
 import "katex/dist/katex.min.css";
 
@@ -130,6 +131,7 @@ export default function RootLayout({
           <NavigationTrail />
           <ClapListenerProvider />
           <VoiceAssistantBrowserHost />
+          <InitiativeCallReceiver />
         </Suspense>
         <InteractionHydrationGate>{children}</InteractionHydrationGate>
       </body>

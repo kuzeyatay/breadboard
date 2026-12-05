@@ -85,6 +85,27 @@ export interface EmbeddingBatchResult {
   model: string;
 }
 
+async function embeddingErrorExcerpt(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < 300) {
+      const { done, value } = await reader.read();
+      if (done) {
+        text += decoder.decode();
+        break;
+      }
+      text += decoder.decode(value.subarray(0, 4 * (300 - text.length)), { stream: true });
+    }
+    return text.slice(0, 300).replace(/\s+/g, " ");
+  } finally {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 /**
  * Embed a batch through an OpenAI-compatible endpoint.
  *
@@ -100,6 +121,9 @@ export async function embedTexts(
   if (!settings.model) throw new Error("Embeddings are switched off.");
   if (!texts.length) return { vectors: [], model: settings.model };
 
+  const deadline = AbortSignal.timeout(options.timeoutMs ?? 120_000);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  signal.throwIfAborted();
   const response = await fetch(`${settings.baseUrl}/embeddings`, {
     method: "POST",
     headers: {
@@ -110,11 +134,12 @@ export async function embedTexts(
     // survives JSON but makes the tokenizer behind `/v1/embeddings` answer 500
     // for the whole batch. One U+FFFD is a better outcome than no vectors.
     body: JSON.stringify({ model: settings.model, input: texts.map((text) => text.toWellFormed()) }),
-    signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? 120_000),
+    signal,
   });
 
   if (!response.ok) {
-    const excerpt = (await response.text().catch(() => "")).slice(0, 300).replace(/\s+/g, " ");
+    const excerpt = await embeddingErrorExcerpt(response).catch(() => "");
+    signal.throwIfAborted();
     throw new Error(`The embedding endpoint answered ${response.status}. ${excerpt}`.trim());
   }
 
@@ -122,13 +147,23 @@ export async function embedTexts(
     data?: Array<{ index?: number; embedding?: number[] }>;
     model?: string;
   };
-  const rows = payload.data ?? [];
-  const vectors = rows
-    .slice()
-    .sort((left, right) => (left.index ?? 0) - (right.index ?? 0))
-    .map((row) => (Array.isArray(row.embedding) ? row.embedding : []));
-  if (vectors.length !== texts.length) {
+  const rows = payload?.data;
+  if (!Array.isArray(rows) || rows.length !== texts.length) {
     throw new Error("The embedding endpoint returned the wrong number of vectors.");
+  }
+  const indexed = rows.some(row => row?.index !== undefined);
+  const width = rows[0]?.embedding?.length;
+  const vectors = new Array<number[]>(rows.length);
+  for (const [position, row] of rows.entries()) {
+    const index = indexed ? row?.index : position;
+    if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= rows.length || vectors[index] !== undefined) {
+      throw new Error("The embedding endpoint returned invalid vector indices.");
+    }
+    const vector = row?.embedding;
+    if (!Array.isArray(vector) || !width || vector.length !== width || !vector.every(Number.isFinite)) {
+      throw new Error("The embedding endpoint returned an invalid vector.");
+    }
+    vectors[index] = vector;
   }
   return { vectors, model: payload.model || settings.model };
 }

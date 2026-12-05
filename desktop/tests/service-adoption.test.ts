@@ -32,7 +32,8 @@ test("an instance holding a different secret is not ours", async () => {
   // and 401 on the first request the dashboard makes.
   const server = http.createServer((request, response) => {
     const expected = `Bearer ${persistent.cadServiceSecret}`;
-    response.statusCode = request.headers.authorization === expected ? 200 : 401;
+    response.statusCode = request.headers.authorization !== expected ? 401
+      : request.headers["x-breadboard-readiness"] === "1" ? 200 : 503;
     response.end('{"status":"ok"}');
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

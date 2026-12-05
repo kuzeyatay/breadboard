@@ -33,6 +33,17 @@ only the verified source for deletion on close. New objects that would occupy
 more allocated space than the original cannot replace it. A power loss or
 interruption leaves the original, the durable object reference, or both.
 
+An attachment's workspace copy usually holds the same bytes as its chat upload,
+which the immutable store already keeps under `storage/objects`. Archiving then
+publishes the archive name as a second hard link to that unchanged upload object
+instead of a second copy; the native helper still verifies the shared bytes
+through a locked read-only handle before removing the source, and only an
+archive object may be shared (a source with extra links is always refused).
+Archives made before this are converted while idle: each duplicate archive is
+compared byte for byte with its upload object, then a fresh link is renamed over
+the archive name. A mismatch leaves both files untouched. Collecting a shared
+archive name removes only that name; the upload keeps its bytes.
+
 Session creation, resume, turn submission, steering, editable-attachment
 staging and authenticated internal tool requests restore inputs. Restoration
 copies into a new private file, verifies it, flushes it and publishes without

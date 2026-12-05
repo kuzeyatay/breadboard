@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { RouteError } from "@/lib/server-auth";
 import {
@@ -30,6 +31,7 @@ import {
   type RecordingTranscriptionEvent,
 } from "./recording-upload.ts";
 import { voiceboxFetch, voiceboxResponseError } from "./voicebox-client.ts";
+import { readVoiceboxBody, requireVoiceboxTranscript } from "./voicebox-response.ts";
 import type { SpeechProvider } from "./providers.ts";
 import { transcribeElevenLabsAudio } from "./elevenlabs.ts";
 import { transcribeWebAudio } from "./web-speech.ts";
@@ -52,7 +54,9 @@ export interface RecordingWorkspace {
 export async function storeUploadedRecording(
   body: ReadableStream<Uint8Array> | null,
   filename: string,
+  signal?: AbortSignal,
 ): Promise<RecordingWorkspace> {
+  if (signal?.aborted) throw new RouteError(499, "The transcription was cancelled.");
   if (!body) throw new RouteError(400, "No recording was received.");
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "breadboard-transcribe-"));
   const filePath = path.join(directory, `recording${recordingExtension(filename) || ".bin"}`);
@@ -73,9 +77,11 @@ export async function storeUploadedRecording(
     await pipeline(
       Readable.fromWeb(body.pipeThrough(cap) as Parameters<typeof Readable.fromWeb>[0]),
       fs.createWriteStream(filePath),
+      { signal },
     );
   } catch (error) {
     await discardRecording(directory);
+    if (signal?.aborted) throw new RouteError(499, "The transcription was cancelled.");
     if (error instanceof RouteError) throw error;
     throw new RouteError(400, "The recording upload was interrupted.");
   }
@@ -88,7 +94,7 @@ export async function storeUploadedRecording(
 }
 
 export async function discardRecording(directory: string): Promise<void> {
-  await fsp.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  await fsp.rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);
 }
 
 /** One part, one Voicebox request — with the same wait-for-the-model dance dictation does. */
@@ -102,9 +108,9 @@ async function transcribePart(
   const deadline = Date.now() + MODEL_DOWNLOAD_WAIT_MS;
   while (true) {
     if (signal.aborted) throw new RouteError(499, "The transcription was cancelled.");
-    const audio = await fsp.readFile(filePath);
+    const audio = await fs.openAsBlob(filePath, { type: "audio/wav" });
     const form = new FormData();
-    form.set("file", new Blob([new Uint8Array(audio)], { type: "audio/wav" }), path.basename(filePath));
+    form.set("file", audio, path.basename(filePath));
     form.set("model", model);
     if (language) form.set("language", language);
 
@@ -113,7 +119,7 @@ async function transcribePart(
       { method: "POST", body: form, signal },
       SEGMENT_REQUEST_TIMEOUT_MS,
     );
-    const body = (await response.json().catch(() => null)) as { text?: string } | null;
+    const body = await readVoiceboxBody(response);
 
     if (response.status === 202) {
       if (Date.now() >= deadline) {
@@ -123,7 +129,7 @@ async function transcribePart(
         );
       }
       onModelDownload();
-      await new Promise((resolve) => setTimeout(resolve, MODEL_DOWNLOAD_RETRY_MS));
+      await delay(MODEL_DOWNLOAD_RETRY_MS, undefined, { signal });
       continue;
     }
     if (!response.ok) {
@@ -132,7 +138,7 @@ async function transcribePart(
         voiceboxResponseError(body, "Voicebox could not transcribe this recording."),
       );
     }
-    return body?.text?.trim() ?? "";
+    return requireVoiceboxTranscript(body).text.trim();
   }
 }
 
@@ -161,6 +167,7 @@ export async function transcribeStoredRecording({
   signal,
   onEvent,
 }: TranscribeRecordingOptions): Promise<string> {
+  if (signal.aborted) throw new RouteError(499, "The transcription was cancelled.");
   onEvent({ stage: "extracting" });
   let segmented;
   try {

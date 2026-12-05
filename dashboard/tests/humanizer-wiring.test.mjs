@@ -95,8 +95,8 @@ test("the rewrite path can reach no provider but the loopback sidecar", () => {
 
 test("there is no silent fallback: an unavailable service is a reported state", () => {
   assert.match(serviceClient, /reason: "unavailable"/);
-  assert.match(serviceClient, /reason: "not_installed"/);
-  assert.match(serviceClient, /reason: "preservation_failed"/);
+  // Since 2026-12-02 rewrites run the /humanize loop, judged by the check.
+  assert.ok(serviceClient.includes('import("./loop.ts")'));
   // `local` or `disabled`, and nothing in between.
   assert.match(config, /export type HumanizerMode = "local" \| "disabled"/);
 });
@@ -137,9 +137,10 @@ test("Rewrite naturally regenerates through the existing branch path without a m
 
 test("standing rewrites are adopted only when they improve and remain intact", () => {
   assert.match(recovery, /reviewRewriteIntegrity/);
-  assert.match(rewriteRoute, /RECOVERY_CHUNK_TOKENS = 48/);
-  assert.match(rewriteRoute, /chooseHumanizerCandidate/);
-  assert.match(rewriteRoute, /maxChunkTokens: RECOVERY_CHUNK_TOKENS/);
+  // One loop per request: the loop revises internally, so no second pass.
+  assert.doesNotMatch(rewriteRoute, /RECOVERY_CHUNK_TOKENS|chooseHumanizerCandidate/);
+  assert.equal(rewriteRoute.split("humanizerRewrite({").length - 1, 1);
+  assert.ok(rewriteRoute.includes("getHermesUserSettings(userId).defaultModel"));
   assert.match(autoHumanize, /review\.integrity\?\.passed === false/);
   assert.match(autoHumanize, /scores\.worsened/);
   assert.match(autoHumanize, /scores\.tied/);
@@ -181,18 +182,16 @@ test("automatic rewriting happens only behind the switch, and never in the pipel
     }
   };
   walk(path.join(dashboardRoot, "src"));
+  // The agent tool and the Word assistant no longer rewrite through a model:
+  // they call humanize_check on a rewrite the agent wrote (2026-12-02).
   assert.deepEqual(callers.sort(), [
     // The authenticated browser rewrite route.
     "src/app/api/humanizer/rewrite/route.ts",
-    // The agent tool, reached only through the skill.
-    "src/app/api/hermes/tools/humanizer/route.ts",
     // The automatic chat path, gated on the switch.
     "src/app/components/humanizer/auto-humanize.ts",
     // The automatic server path for artifacts and garden notes, gated on the
     // account preference.
     "src/lib/humanizer/auto-server.ts",
-    // The document assistant's explicitly opened Humanize skill.
-    "src/lib/hermes/genoffice-writing-skills.ts",
     // The loopback client they all share.
     "src/lib/humanizer/service.ts",
   ].sort());
@@ -268,19 +267,26 @@ test("the preference is a server-side account setting, not just a browser switch
   );
 });
 
-test("the review reuses Breadboard's existing scorer and adds no second detector", () => {
-  assert.match(review, /from "\.\.\/prose-score\/index\.ts"/);
-  assert.match(review, /scoreProse\(/);
-  // No new model, no new heuristic, no second opinion: the only scoring
-  // import in this module is Breadboard's own.
-  const imports = review.match(/^import .*$/gm) ?? [];
-  assert.deepEqual(
-    imports.filter(
-      (line) => !line.includes("./service.ts") && !line.startsWith("import type "),
+test("scores come from the local AI-text detector, with prose-score only as the fallback", () => {
+  // 2026-12-02: the pattern count read "11 before, 11 after" on a real
+  // improvement; the user judged it useless. The service's local classifier
+  // (desklib v1.01) now produces the numbers, and `scorer` says which did.
+  for (const fragment of [
+    "export function scoreReview(",
+    "detector?: HumanizerDetectorReport",
+    'scorer: detected ? "detector" : "pattern"',
+    "Math.round(probability * 100)",
+    // The fallback is still the existing pattern scorer, not a third opinion.
+    'from "../prose-score/index.ts"',
+  ]) {
+    assert.ok(review.includes(fragment), `review.ts: ${fragment}`);
+  }
+  // Automatic adoption: worse is always declined; a tie only under the detector.
+  assert.ok(
+    source("src/app/components/humanizer/auto-humanize.ts").includes(
+      'scores.worsened || (scores.tied && scores.scorer !== "detector")',
     ),
-    ['import { scoreProse, type ProseScore } from "../prose-score/index.ts";'],
   );
-  assert.doesNotMatch(review, /classifier|perplexity|embedding|transformers/i);
 });
 
 test("the model weights are not in the repository and not in the installer", () => {

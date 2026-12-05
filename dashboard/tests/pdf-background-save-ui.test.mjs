@@ -32,7 +32,7 @@ test("Back leaves the real PDF viewer while saves and retries continue, and reop
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "surrounding-controls", setup(builder) {
       const stubs = {
-        "next/navigation": "export const useRouter=()=>window.router;",
+        "next/navigation": "export const useRouter=()=>window.router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(location.search);",
         "next/link": "export default function Link({children,...props}){return <a {...props}>{children}</a>}",
         "@/app/components/navigation-progress": "export const startNavigationProgress=()=>{};",
         "@/app/components/fastread-reader": "export default function Reader(){return null}",

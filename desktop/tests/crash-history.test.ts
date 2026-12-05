@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { readDashboardCrashHistory } from "../src/main/crash-history";
 import { writeDiagnosticBundle } from "../src/main/diagnostic-bundle";
+import { runtimeProductCopy } from "../src/shared/runtime-product-copy";
 
 test("crash history correlates samples by process lifetime and reads legacy reconnects", t => {
   const logs = fs.mkdtempSync(path.join(os.tmpdir(), "bb-crash-history-"));
@@ -35,6 +36,28 @@ test("crash history correlates samples by process lifetime and reads legacy reco
   assert.doesNotMatch(JSON.stringify(report), /private|secret/);
 });
 
+test("damaged diagnostic records leave earlier process history readable on the recovery screen", t => {
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), "bb-damaged-history-"));
+  t.after(() => fs.rmSync(logs, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(logs, "services"));
+  const collected = new Date(5000).toISOString();
+  const deep = "[".repeat(8000) + "0" + "]".repeat(8000);
+  fs.writeFileSync(path.join(logs, "dashboard-diagnostics.jsonl"), [
+    JSON.stringify({ at: collected, pid: 7, rssBytes: 123, recentRequests: [{ method: "GET" }] }),
+    JSON.stringify({ at: { toString: null, valueOf: null }, pid: 7 }),
+    `{"at":"${collected}","pid":7,"exception":${deep}}`,
+  ].join("\n"));
+  fs.writeFileSync(path.join(logs, "services", "dashboard.exits.jsonl"), [
+    JSON.stringify({ pid: 7, timestampMs: "6000", uptimeMs: "2000", generation: 1 }),
+    JSON.stringify({ pid: 7, timestampMs: { toString: null, valueOf: null }, generation: 2 }),
+    `{"pid":7,"generation":3,"context":${deep}}`,
+  ].join("\n"));
+  const report = readDashboardCrashHistory(logs);
+  assert.equal(report.latestWatchdogSample?.rssBytes, 123);
+  assert.equal(report.recentExits.find(exit => (exit as Record<string, unknown>).generation === 1)?.lastWatchdogSample?.rssBytes, 123);
+  assert.doesNotThrow(() => JSON.stringify(runtimeProductCopy(report), null, 2));
+});
+
 test("the diagnostic zip includes the dashboard report and its supporting files", { skip: process.platform !== "win32" }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-crash-bundle-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -50,4 +73,20 @@ test("the diagnostic zip includes the dashboard report and its supporting files"
   const read = (file: string) => JSON.parse(execFileSync(tar, ["-xOf", bundle.path, file], { encoding: "utf8" }));
   assert.equal(read("./diagnostics.json").dashboardCrashHistory.recentExits[0].classification, "resource-exhausted");
   assert.deepEqual(read("./logs/services/dashboard.exits.jsonl"), exit);
+});
+
+test("an unavailable optional log directory does not prevent exporting the remaining evidence", { skip: process.platform !== "win32" }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-partial-bundle-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logsDir = path.join(dir, "logs");
+  const crashDumpsDir = path.join(dir, "dumps");
+  fs.writeFileSync(logsDir, "directory unavailable");
+  fs.mkdirSync(crashDumpsDir);
+  fs.writeFileSync(path.join(crashDumpsDir, "recent.dmp"), "private test dump");
+  const bundle = await writeDiagnosticBundle({ destination: path.join(dir, "report.zip"), logsDir, crashDumpsDir, report: { recovered: true } });
+  assert.equal(bundle.files, 2);
+  const tar = path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe");
+  const read = (file: string) => execFileSync(tar, ["-xOf", bundle.path, file], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(read("./diagnostics.json")), { recovered: true });
+  assert.equal(read("./crash-dumps/recent.dmp"), "private test dump");
 });

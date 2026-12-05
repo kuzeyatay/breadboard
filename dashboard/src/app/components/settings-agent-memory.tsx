@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { LearnedContextSettings } from "./learned-context-controls";
+import { ActivityMemorySettings } from "./settings-activity-memory";
 import { HERMES_SESSIONS_CHANGED_EVENT } from "@/lib/hermes/session-client";
 
 type MemoryKind = "preference" | "project_fact" | "decision" | "working_pattern";
@@ -46,6 +47,8 @@ interface ConversationMemory {
   updatedAt: string;
   hasSavedMemory: boolean;
   memoryUpdatedAt: string | null;
+  chatSummary?: string;
+  notes?: Array<{ date: string; content: string }>;
 }
 
 interface SemanticStatus {
@@ -581,6 +584,8 @@ export default function SettingsAgentMemory() {
 
       </section>
 
+      <ActivityMemorySettings />
+
       {overview ? (
         <section className="space-y-2 border-t border-[var(--line)] pt-4">
           <div>
@@ -664,6 +669,24 @@ export default function SettingsAgentMemory() {
                         </p>
                       ) : conversation.memoryUpdatedAt ? (
                         <p>Summary updated {formatDate(conversation.memoryUpdatedAt)}</p>
+                      ) : null}
+                      {conversation.chatSummary ? (
+                        <p className="text-[var(--ink)]">{conversation.chatSummary}</p>
+                      ) : null}
+                      {conversation.notes?.length ? (
+                        <div>
+                          <p className="font-medium text-[var(--ink-heading)]">Remembered from this chat</p>
+                          <ul className="mt-1 space-y-1">
+                            {conversation.notes.map((note, index) => (
+                              <li key={`note-${index}`} className="flex gap-1.5">
+                                <span aria-hidden>·</span>
+                                <span className="min-w-0">
+                                  <span className="tabular-nums">{note.date}</span> {note.content}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       ) : null}
                       {state.currentGoal ? (
                         <p>

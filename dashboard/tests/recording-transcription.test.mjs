@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
 import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
 
 import {
   MAX_RECORDING_BYTES,
@@ -26,6 +32,112 @@ const dictation = source("../src/app/components/speech-dictation-button.tsx");
 const uploadRoute = source("../src/app/api/speech/transcribe-upload/route.ts");
 const pipeline = source("../src/lib/speech/recording-transcription.ts");
 const mediaWorker = source("../scripts/runtime-v2-speech-media-executor.mjs");
+
+function loadRecordingModule(text, dependencies) {
+  const { outputText } = ts.transpileModule(text, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  const exports = {};
+  const require = createRequire(import.meta.url);
+  vm.runInNewContext(outputText, { exports, require: name => Object.hasOwn(dependencies, name)
+    ? dependencies[name] : require(name), TextEncoder, Request, Response, ReadableStream, TransformStream,
+    FormData, Blob, AbortController, AbortSignal });
+  return exports;
+}
+
+test("cancelling the recording response stops transcription and removes its workspace", async () => {
+  const release = Promise.withResolvers();
+  const cleaned = Promise.withResolvers();
+  const request = new Request("http://localhost/api/speech/transcribe-upload", {
+    method: "POST", body: "recording fixture", headers: { [RECORDING_FILENAME_HEADER]: "note.wav" },
+  });
+  let workerSignal;
+  const workspace = { directory: "private-fixture", filePath: "private-fixture/note.wav" };
+  const dependencies = {
+    "@/lib/server-auth": { requireUserId: async () => "fixture", RouteError: Error, routeErrorResponse: error => { throw error; } },
+    "@/lib/speech/settings": { getSpeechSettings: () => ({ enabled: true, speechProvider: "local" }) },
+    "@/lib/speech/recording-upload": { MAX_RECORDING_BYTES, RECORDING_FILENAME_HEADER, isTranscribableRecording, encodeRecordingEvent },
+    "@/lib/speech/recording-transcription": {
+      storeUploadedRecording: async () => workspace,
+      async transcribeStoredRecording({ signal }) {
+        workerSignal = signal;
+        signal.addEventListener("abort", () => release.resolve("cancelled"), { once: true });
+        return release.promise;
+      },
+      async discardRecording(directory) { assert.equal(directory, workspace.directory); cleaned.resolve(); },
+    },
+  };
+  const route = loadRecordingModule(uploadRoute, dependencies);
+  const response = await route.POST(request);
+  const reader = response.body.getReader();
+  try {
+    assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).stage, "preparing");
+    const cancellation = reader.cancel("browser closed");
+    assert.equal(request.signal.aborted, false);
+    assert.equal(workerSignal.aborted, true);
+    await cancellation;
+    await cleaned.promise;
+  } finally {
+    release.resolve("finished");
+    reader.releaseLock();
+  }
+});
+
+test("the local provider streams an unsegmented recording and interrupted uploads discard their files", async t => {
+  const temporary = await fsp.mkdtemp(path.join(os.tmpdir(), "recording-stream-test-"));
+  t.after(() => fsp.rm(temporary, { recursive: true, force: true }));
+  class RouteError extends Error { constructor(status, message) { super(message); this.status = status; } }
+  const bytes = Buffer.alloc(256 * 1024, 17);
+  const opened = [];
+  let cleanedSegments = false;
+  const recording = loadRecordingModule(pipeline, {
+    "server-only": {}, "node:os": { tmpdir: () => temporary },
+    "node:fs": { ...fs, openAsBlob: async (...args) => { opened.push(args[0]); return fs.openAsBlob(...args); } },
+    "node:fs/promises": { ...fsp, readFile() { throw new Error("Recording was read in full"); } },
+    "@/lib/server-auth": { RouteError },
+    "./voicebox-response.ts": loadRecordingModule(source("../src/lib/speech/voicebox-response.ts"), {
+      "@/lib/server-auth": { RouteError },
+    }),
+    "../runtime-v2/speech-media-job.ts": { segmentRecordingViaRuntime: async () => ({
+      available: false, parts: [], cleanup() { cleanedSegments = true; },
+    }) },
+    "./recording-upload.ts": { MAX_RECORDING_BYTES, isVoiceboxReadable, recordingExtension, joinTranscriptSegments },
+    "./elevenlabs.ts": {}, "./web-speech.ts": {},
+    "./voicebox-client.ts": { async voiceboxFetch(url, options) {
+      assert.equal(url, "/transcribe");
+      const file = options.body.get("file");
+      assert.equal(file.type, "audio/wav");
+      assert.equal(file.size, bytes.length);
+      let total = 0;
+      for await (const chunk of file.stream()) {
+        assert.deepEqual(Buffer.from(chunk), bytes.subarray(total, total + chunk.length));
+        total += chunk.length;
+      }
+      assert.equal(total, bytes.length);
+      return Response.json({ text: "transcript fixture" });
+    } },
+  });
+  const signal = new AbortController().signal;
+  const workspace = await recording.storeUploadedRecording(new Response(bytes).body, "note.wav", signal);
+  try {
+    const text = await recording.transcribeStoredRecording({ speechProvider: "local", runtimeScope: { userId: "fixture" },
+      workspace, filename: "note.wav", model: "fixture", language: null, signal, onEvent() {} });
+    assert.equal(text, "transcript fixture");
+    assert.deepEqual(opened, [workspace.filePath]);
+    assert.equal(cleanedSegments, true);
+  } finally { await recording.discardRecording(workspace.directory); }
+
+  const abort = new AbortController();
+  const started = Promise.withResolvers();
+  const body = new ReadableStream({
+    pull() { started.resolve(); return new Promise(() => {}); },
+  }, { highWaterMark: 0 });
+  const upload = recording.storeUploadedRecording(body, "interrupted.wav", abort.signal);
+  await started.promise;
+  abort.abort();
+  await assert.rejects(upload, error => error.status === 499);
+  assert.deepEqual(await fsp.readdir(temporary), []);
+});
 const selectionMenu = source("../src/app/components/chat-text-selection-ui.tsx");
 const globals = source("../src/app/globals.css");
 
@@ -145,21 +257,25 @@ test("the microphone offers its options in the same clothes as the highlight men
   assert.match(dictation, /title="Transcribe a recording"/);
   assert.match(dictation, /title="Talk to the assistant"/);
   // Voice mode is only offered where the host can hold a conversation.
-  assert.match(dictation, /\{onOpenVoiceMode \? \([\s\S]{0,400}?title="Talk to the assistant"/);
+  const voiceAction = dictation.match(/\{onOpenVoiceMode \? \(([\s\S]*?)\) : null\}/)?.[1] ?? "";
+  assert.match(voiceAction, /<MicrophoneMenuItem\s+title="Talk to the assistant"/);
 
   // Dismissed the way the highlight menu is, and the shell wraps the button so
   // tapping the microphone again toggles instead of closing twice.
   assert.match(dictation, /document\.addEventListener\("pointerdown", closeOnOutsidePointer\)/);
   assert.match(dictation, /event\.key === "Escape"/);
-  assert.match(dictation, /shellRef\.current\?\.contains\(event\.target as Node\)/);
+  assert.match(dictation, /const target = event\.target as Node/);
+  assert.match(dictation, /!shellRef\.current\?\.contains\(target\) && !voiceContextMenuRef\.current\?\.contains\(target\)/);
   assert.match(dictation, /<div\s+ref=\{shellRef\}/);
 });
 
 test("live dictation expands into accessible pause, level, and stop controls", () => {
   assert.match(dictation, /data-dictation-active=\{dictationActive\}/);
-  assert.match(dictation, /aria-label=\{state === "paused" \? "Resume dictation" : "Pause dictation"\}/);
-  assert.match(dictation, /aria-label="Live microphone level"|"Live microphone level"/);
-  assert.match(dictation, /aria-label="Stop dictation"/);
+  const controls = source("../src/app/components/dictation-live-control.tsx");
+  assert.match(dictation, /<DictationLiveControl active=\{dictationActive\} paused=\{state === "paused"\}\s+onPause=\{toggleRecordingPause\} onStop=\{stopRecording\}/);
+  assert.match(controls, /aria-label=\{paused \? 'Resume dictation' : 'Pause dictation'\}/);
+  assert.match(controls, /aria-label=\{[^}]*'Live microphone level'\}/);
+  assert.match(controls, /aria-label="Stop dictation"/);
   assert.match(dictation, /recorder\.pause\(\)/);
   assert.match(dictation, /recorder\.resume\(\)/);
   assert.match(dictation, /paintDictationLevel\(Math\.sqrt\(energy \/ input\.length\)\)/);
@@ -196,7 +312,7 @@ test("a chosen recording is streamed, not loaded into the tab", () => {
 
 test("the route streams progress and never parses the upload as a form", () => {
   assert.match(uploadRoute, /export async function POST/);
-  assert.match(uploadRoute, /storeUploadedRecording\(request\.body, filename\)/);
+  assert.match(uploadRoute, /storeUploadedRecording\(request\.body, filename, request\.signal\)/);
   assert.doesNotMatch(uploadRoute, /request\.formData\(\)/);
   assert.match(uploadRoute, /application\/x-ndjson/);
   assert.match(uploadRoute, /new ReadableStream/);
@@ -208,7 +324,6 @@ test("the route streams progress and never parses the upload as a form", () => {
   // A failure after the headers are gone can only be an event.
   assert.match(uploadRoute, /send\(\{\s*stage: "error"/);
   assert.match(uploadRoute, /await discardRecording\(workspace\.directory\)/);
-  assert.match(uploadRoute, /signal: request\.signal/);
 });
 
 test("long recordings are cut into parts the local model can chew", () => {

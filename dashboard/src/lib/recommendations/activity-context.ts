@@ -7,7 +7,7 @@ function safe(read: () => RecommendationEvidence[]): RecommendationEvidence[] {
 }
 
 /** Account-owned project facts and failed automation runs. */
-export function activityRecommendationEvidence(database: Database.Database, userId: number): RecommendationEvidence[] {
+export function activityRecommendationEvidence(database: Database.Database, userId: number, includeScheduledFailures = true): RecommendationEvidence[] {
   const memories = safe(() => (database.prepare(`SELECT id, content, kind, COALESCE(last_confirmed_at, created_at) AS at
       FROM durable_memories
      WHERE user_id = ? AND scope = 'global' AND kind IN ('project_fact','decision')
@@ -17,10 +17,10 @@ export function activityRecommendationEvidence(database: Database.Database, user
     .map(row => ({ id: `memory:${row.id}`, source: 'memory' as const, title: text(row.content, 140),
       summary: `Remembered ${row.kind === 'decision' ? 'decision' : 'project fact'} from an earlier chat.`, timestamp: row.at })));
 
-  const jobs = safe(() => (database.prepare(`SELECT id, title, prompt, last_error, last_run_at
+  const jobs = !includeScheduledFailures ? [] : safe(() => (database.prepare(`SELECT id, title, prompt, last_error, last_run_at
       FROM scheduled_chat_jobs
      WHERE user_id = ? AND enabled = 1 AND delivery_mode IS NULL AND last_status = 'failed'
-       AND last_run_at >= datetime('now','-3 days')
+       AND datetime(last_run_at) BETWEEN datetime('now','-3 days') AND datetime('now')
      ORDER BY last_run_at DESC LIMIT 3`).all(userId) as Array<{ id: number; title: string; prompt: string; last_error: string | null; last_run_at: string }>)
     .map(row => ({ id: `schedule:${row.id}`, source: 'schedule' as const, title: text(row.title || row.prompt, 120),
       summary: `Scheduled task failed on its last run: ${text(row.last_error, 300) || 'no error recorded'}.`, timestamp: row.last_run_at })));

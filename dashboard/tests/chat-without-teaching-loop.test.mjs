@@ -40,8 +40,9 @@ for (const route of ['chat','knowledge-chat']) {
   const tree = ts.createSourceFile('route.ts',source,ts.ScriptTarget.Latest,true);
   let body;
   function visit(node) {
-    if (ts.isNewExpression(node) && node.expression.getText(tree)==='ReadableStream') {
-      body=node.arguments[0].properties.find(item=>item.name?.getText(tree)==='start').body.getText(tree);
+    // The routes hand their SSE producer to providerEventStream(signal, upstream, async send => {...}).
+    if (ts.isCallExpression(node) && node.expression.getText(tree)==='providerEventStream') {
+      body=node.arguments[2].body.getText(tree);
     }
     ts.forEachChild(node,visit);
   }
@@ -50,7 +51,8 @@ for (const route of ['chat','knowledge-chat']) {
   test(`${route} streams the selected model's answer before completion, with no review or added usage`,async () => {
     const options={events:[],closed:false};
     const scope={options,assert,createEmDashFilter,createResponseTextRecovery,chatTokenUsageEventFromResponse,
-      reasoningTextFromOutputItem,assistantTextFromOutputItem};
+      reasoningTextFromOutputItem,assistantTextFromOutputItem,
+      selectedNodes:[],emittedImageMarkdown:()=>'',modelVerification:()=>({}),providerReplyVerification:()=>({})};
     const code=compile(`return (async()=>{
       const sourceNames=[], legacyFallback=false, runtime={mode:'legacy'};
       const imageGenerationItemsFromUnknown=()=>[];
@@ -59,8 +61,9 @@ for (const route of ['chat','knowledge-chat']) {
         assert.equal(options.events.filter(event=>event.type==='delta').map(event=>event.text).join(''),'The original answer.');
         yield {type:'response.completed',response:{output:[],usage:{input_tokens:30,output_tokens:10}}};
       })();
-      const controller={enqueue(bytes){const raw=new TextDecoder().decode(bytes).slice(6).trim();if(raw!=='[DONE]')options.events.push(JSON.parse(raw));},close(){options.closed=true;}};
-      await (async function start(controller) ${body})(controller);
+      const providerResponse={headers:new Headers()};
+      const send=record=>{const raw=record.slice(6).trim();if(raw==='[DONE]')options.closed=true;else options.events.push(JSON.parse(raw));};
+      await (async send => ${body})(send);
     })();`);
     await new Function(...Object.keys(scope),code)(...Object.values(scope));
     assert.equal(options.closed,true);

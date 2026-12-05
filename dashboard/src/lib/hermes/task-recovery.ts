@@ -7,8 +7,9 @@ import { normalizeChatMessageAttachments, reusableChatAttachments } from "../cha
 import { getRuntimeRun, parseRuntimeRunDispatch } from "./run-store.ts";
 import { recordAuditEvent } from "./runtime-store.ts";
 import { readGoalModeState } from "../goal-mode.ts";
-import { taskRecoveryCheckpoint, taskFailureCanRecover,
-  type RecoveryFailure, type RecoveryToolResult, type TaskRecoveryCheckpoint } from "./task-recovery-policy.ts";
+import { taskRecoveryCheckpoint, taskFailureCanRecover, taskNeedsCompletionAudit, incompleteTaskCheckpoint, readOnlyTaskTool,
+  type CompletionVerdict, type RecoveryFailure, type RecoveryToolResult, type TaskRecoveryCheckpoint } from "./task-recovery-policy.ts";
+import { auditTurnCompletion, type CompletionAuditCall } from "./completion-audit.ts";
 import type { StartConversationTurnInput, StartConversationTurnResult } from "../conversations/turn-service.ts";
 import { sourceRepairOutcome, cancelConversationSourceRepairs } from "../source-repair/checkpoint.ts";
 import { livePendingReplySql } from "../conversations/live-pending.ts";
@@ -34,12 +35,26 @@ export interface TaskRecoveryState {
   sourceRepairId?: string;
   sourceRepairReplay?: boolean;
   claim?: { id: string; expiresAt: number };
+  /** One "is the requested result actually done?" check after a finished answer to a working turn. */
+  completionAudit?: { state: "pending" | "done"; tools: RecoveryToolResult[]; verdict?: CompletionVerdict };
+  /** The Codex-style Stop hook checked this turn from inside it. */
+  stopHookChecked?: boolean;
+  /** Tool count when the Stop hook last blocked; no new tools = no new block. */
+  stopHookBlockedAt?: number;
 }
 
 function saveState(runId: string, state: TaskRecoveryState): void {
   // Patch only our field: another worker can be publishing/acknowledging this run.
   db.prepare("UPDATE hermes_runs SET dispatch_json=json_set(dispatch_json, '$.taskRecovery', json(?)) WHERE id=?")
     .run(JSON.stringify(state), runId);
+}
+
+/** Record that the in-turn Stop hook judged this run, so no post-turn audit repeats it. */
+export function markStopHookChecked(runId: string, blockedAtToolCount?: number): void {
+  db.prepare("UPDATE hermes_runs SET dispatch_json=json_set(dispatch_json, '$.taskRecovery.stopHookChecked', json('true')) WHERE id=? AND json_type(dispatch_json, '$.taskRecovery')='object'").run(runId);
+  if (blockedAtToolCount !== undefined) {
+    db.prepare("UPDATE hermes_runs SET dispatch_json=json_set(dispatch_json, '$.taskRecovery.stopHookBlockedAt', ?) WHERE id=? AND json_type(dispatch_json, '$.taskRecovery')='object'").run(blockedAtToolCount, runId);
+  }
 }
 
 export function recordTaskRecoveryOutcome(input: {
@@ -69,8 +84,15 @@ export function recordTaskRecoveryOutcome(input: {
         failureText: input.failure.message, previousWaits: state.checkpoint?.usageLimit?.waits, now: input.now })
     : undefined);
   const decision = taskRecoveryCheckpoint({ ...input, usageLimitWait, completedVoiceAnswer, completedTextAnswer, turn: state.turn, previous: state.checkpoint });
+  // The in-turn Stop hook (api/hermes/tools/completion-check) already judged this
+  // turn; checking again afterwards would start a second, separate reply.
+  const audit = !decision.checkpoint && !decision.stopped && !state.stopHookChecked &&
+    taskNeedsCompletionAudit({ status: input.status, failure: input.failure, completedTextAnswer, tools: input.tools });
   const next = sourceRepairOutcome(run.id, { ...state, checkpoint: decision.checkpoint ?? state.checkpoint,
-    pending: Boolean(decision.checkpoint), stopped: decision.stopped, outcomeRecorded: true },
+    pending: Boolean(decision.checkpoint), stopped: decision.stopped, outcomeRecorded: true,
+    completionAudit: audit ? { state: "pending", tools: input.tools.slice(-40).map(tool => ({
+      toolName: tool.toolName, success: tool.success,
+      summary: typeof tool.summary === "string" ? tool.summary.slice(0, 200) : undefined })) } : undefined },
     !decision.checkpoint && !decision.stopped && (input.status === "idle" || input.status === "completed"));
   saveState(run.id, next);
   recordAuditEvent({ eventType: decision.checkpoint ? "task.recovery_queued" : "task.recovery_finished",
@@ -280,12 +302,66 @@ export async function usageLimitWaitElapsed(sourceRunId: string, meter?: UsageLi
   return false;
 }
 
-/** `seams` replaces the model dispatch and the usage meter, for tests of the real timer. */
+/**
+ * Run the completion audit for a finished working turn. An "incomplete"
+ * verdict queues an ordinary recovery turn (same caps, Stop and newer-message
+ * rules); "done", "needs_user" or any audit error leave the turn finished.
+ */
+export async function runCompletionAudit(conversationId: number, sourceRunId: string,
+  call?: CompletionAuditCall): Promise<CompletionVerdict | null> {
+  const run = getRuntimeRun(sourceRunId);
+  const dispatch = run && parseRuntimeRunDispatch(run);
+  const state = dispatch?.taskRecovery;
+  if (!run || !dispatch || !state || state.completionAudit?.state !== "pending" || state.pending || state.stopped) return null;
+  const conversation = getConversationById(conversationId);
+  const answer = db.prepare(`SELECT content FROM conversation_messages WHERE conversation_id=? AND client_message_id=?
+    AND role='assistant' AND status='complete'`).get(conversationId, dispatch.clientMessageId ?? "") as { content: string } | undefined;
+  // A short follow-up ("try pasting it again") continues the task the person
+  // set earlier, so the audit judges it against their earlier messages too.
+  const earlier = (db.prepare(`SELECT content FROM conversation_messages WHERE conversation_id=? AND role='user'
+    AND COALESCE(json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.internalAgentContinuation'),0)<>1
+    AND order_index < COALESCE((SELECT order_index FROM conversation_messages WHERE conversation_id=? AND client_message_id=?
+      AND role='user' LIMIT 1), 1e18)
+    ORDER BY order_index DESC LIMIT 4`).all(conversationId, conversationId, state.rootClientMessageId ?? dispatch.clientMessageId ?? "") as { content: string }[])
+    .map(row => row.content).filter(text => text.trim()).reverse();
+  const verdict = conversation && answer
+    ? await auditTurnCompletion({ userId: conversation.user_id, request: state.request, answer: answer.content,
+      tools: state.completionAudit.tools, earlier, call })
+    : { status: "done" as const };
+  // Stop, a newer message or another worker may have changed the run during the call.
+  const latest = getRuntimeRun(sourceRunId);
+  const current = latest && parseRuntimeRunDispatch(latest).taskRecovery;
+  if (!current || current.completionAudit?.state !== "pending" || current.pending || current.stopped) return null;
+  const madeProgress = (current.completionAudit.tools ?? []).some(tool => tool.success === true && !readOnlyTaskTool(tool));
+  const decision = incompleteTaskCheckpoint({ verdict, turn: current.turn, previous: current.checkpoint, madeProgress });
+  saveState(sourceRunId, { ...current, completionAudit: { ...current.completionAudit, state: "done", verdict },
+    ...(decision.checkpoint ? { checkpoint: decision.checkpoint, pending: true } : {}),
+    ...(decision.stopped ? { stopped: decision.stopped } : {}) });
+  recordAuditEvent({ eventType: decision.checkpoint ? "task.recovery_queued" : "task.completion_audit_finished",
+    runtimeSessionId: run.runtime_session_id,
+    payload: { runId: sourceRunId, turn: current.turn, verdict: verdict.status,
+      reason: decision.stopped ?? decision.checkpoint?.code ?? verdict.status } });
+  return verdict;
+}
+
+/** `seams` replaces the model dispatch, the usage meter and the completion audit, for tests of the real timer. */
 export function scheduleTaskRecovery(conversationId: number, sourceRunId: string,
-  seams: { dispatchTurn?: DispatchTurn; meter?: UsageLimitMeter } = {}): void {
+  seams: { dispatchTurn?: DispatchTurn; meter?: UsageLimitMeter; audit?: CompletionAuditCall } = {}): void {
   if (pending.has(sourceRunId)) return;
   const run = getRuntimeRun(sourceRunId);
   const state = run && parseRuntimeRunDispatch(run).taskRecovery;
+  if (state && !state.pending && !state.stopped && state.completionAudit?.state === "pending") {
+    const work = runCompletionAudit(conversationId, sourceRunId, seams.audit)
+      .then(() => undefined)
+      .catch(error => { recordAuditEvent({ eventType: "task.completion_audit_failed",
+        payload: { sourceRunId, message: error instanceof Error ? error.message : String(error) } }); })
+      .finally(() => {
+        pending.delete(sourceRunId);
+        if (taskRecoveryCurrent(conversationId, sourceRunId, `recovery:${sourceRunId}`)) scheduleTaskRecovery(conversationId, sourceRunId, seams);
+      });
+    pending.set(sourceRunId, work);
+    return;
+  }
   if (!state?.pending || state.stopped) return;
   const due = Math.max(state.checkpoint?.notBefore ?? 0, state.claim?.expiresAt ?? 0);
   const waitsOnLimit = state.checkpoint?.usageLimit !== undefined;

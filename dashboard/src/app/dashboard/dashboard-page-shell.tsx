@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth-options";
+import { isSpacesRootGarden } from "@/lib/spaces/root-garden";
 import {
   getClusters,
   getClusterFolders,
@@ -50,9 +51,11 @@ export default async function DashboardPageShell({
   const userId = Number((session.user as { id?: string }).id);
   const userEmail = session.user.email ?? "";
   const username = session.user.name ?? userEmail;
-  const [clusters, publicClusters, organizationClusters, clusterFolders] = await Promise.all([
+  const [allClusters, publicClusters, organizationClusters, clusterFolders] = await Promise.all([
     getClusters(userId), getPublicClusters(userId), getOrganizationClusters(userId), getClusterFolders(userId),
   ]);
+  // The Spaces "Root" Garden holds files outside any workspace; it is not a Garden to show.
+  const clusters = allClusters.filter((cluster) => !isSpacesRootGarden(cluster));
   // Library routes prepare their own Quartz indexes when opened. Doing that
   // here scans every garden's contents and blocks all tabs on the local server.
   const organizations = listOrganizations(userId).map((organization) => ({

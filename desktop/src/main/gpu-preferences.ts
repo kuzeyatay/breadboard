@@ -37,6 +37,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { CommandLine } from "electron";
 import type { ChildProcessGoneDetails } from "./gpu-diagnostics";
+import { atomicWriteFile } from "./atomic-file";
 
 const STATE_FILE = "gpu-state.json";
 // Version 1 (no version field) counted every non-clean exit, including OS
@@ -248,20 +249,10 @@ export function readGpuState(userDataDir: string): GpuState {
 }
 
 export function writeGpuState(userDataDir: string, state: GpuState): void {
-  const file = stateFilePath(userDataDir);
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    fs.mkdirSync(userDataDir, { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify({ version: STATE_VERSION, crashes: state.crashes }), { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, file);
+    atomicWriteFile(stateFilePath(userDataDir), JSON.stringify({ version: STATE_VERSION, crashes: state.crashes }));
   } catch {
-    // Losing the record costs a repeat of the fallback decision next launch,
-    // which is not worth failing a startup — or a crash handler — over.
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Nothing further to do.
-    }
+    // Keep recovery available when persistent storage is unwritable.
   }
 }
 

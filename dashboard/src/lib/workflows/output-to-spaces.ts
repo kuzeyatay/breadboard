@@ -84,31 +84,58 @@ function findFile(value: unknown, depth = 0): FileCandidate | null {
   return null;
 }
 
-async function fileBytes(file: FileCandidate): Promise<{ bytes: Buffer; extension: string }> {
-  let bytes: Buffer;
-  let mime = file.mime;
-  if (file.base64) {
-    bytes = Buffer.from(file.base64.replace(/^data:[^,]*,/, ""), "base64");
-  } else if (file.url?.startsWith("data:")) {
-    const match = /^data:([\w.+-]+\/[\w.+-]+);base64,(.*)$/s.exec(file.url);
-    if (!match) throw new OutputSaveError(422, "The file in this result could not be read.");
-    mime = mime ?? match[1];
-    bytes = Buffer.from(match[2] ?? "", "base64");
-  } else if (file.url && /^https?:\/\//i.test(file.url)) {
-    const response = await fetch(file.url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }).catch(() => null);
-    if (!response?.ok) throw new OutputSaveError(502, "The file in this result could not be downloaded.");
-    const declared = Number(response.headers.get("content-length") ?? 0);
-    if (declared > MAX_BYTES) throw new OutputSaveError(413, "The file in this result is too large to save.");
-    bytes = Buffer.from(await response.arrayBuffer());
-    mime = mime ?? response.headers.get("content-type")?.split(";")[0]?.trim();
-  } else {
-    throw new OutputSaveError(422, "The file in this result is not stored anywhere Breadboard can read.");
-  }
-  if (bytes.length > MAX_BYTES) throw new OutputSaveError(413, "The file in this result is too large to save.");
+function fileExtension(file: FileCandidate, mime?: string): string {
   const extension = [extensionOfName(file.name), extensionOfName(file.url?.startsWith("data:") ? undefined : file.url), mime ? MIME_EXTENSIONS[mime] ?? "" : ""]
     .find((candidate) => candidate && SPACES_EXTENSIONS.has(candidate));
   if (!extension) throw new OutputSaveError(422, "This result is a kind of file Spaces does not open.");
-  return { bytes, extension };
+  return extension;
+}
+
+function oversizedFile() {
+  return new OutputSaveError(413, "The file in this result is too large to save.");
+}
+
+async function fileContent(file: FileCandidate, signal?: AbortSignal): Promise<{ body: ReadableStream<Uint8Array>; extension: string }> {
+  let encoded = file.base64 ? file.base64.replace(/^data:[^,]*,/, "") : undefined;
+  let mime = file.mime;
+  if (!file.base64 && file.url?.startsWith("data:")) {
+    const match = /^data:([\w.+-]+\/[\w.+-]+);base64,(.*)$/s.exec(file.url);
+    if (!match) throw new OutputSaveError(422, "The file in this result could not be read.");
+    mime ??= match[1];
+    encoded = match[2];
+  }
+  if (encoded !== undefined) {
+    const extension = fileExtension(file, mime);
+    const maxEncodedLength = Math.ceil(MAX_BYTES / 3) * 4;
+    if (encoded.length > maxEncodedLength) encoded = encoded.replace(/\s+/g, "");
+    if (encoded.length > maxEncodedLength) throw oversizedFile();
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.length > MAX_BYTES) throw oversizedFile();
+    return { body: streamOf(bytes), extension };
+  }
+  if (!file.url || !/^https?:\/\//i.test(file.url)) {
+    throw new OutputSaveError(422, "The file in this result is not stored anywhere Breadboard can read.");
+  }
+  const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const response = await fetch(file.url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }).catch(() => null);
+  try {
+    if (!response?.ok || !response.body) throw new OutputSaveError(502, "The file in this result could not be downloaded.");
+    if (Number(response.headers.get("content-length")) > MAX_BYTES) throw oversizedFile();
+    const extension = fileExtension(file, mime ?? response.headers.get("content-type")?.split(";")[0]?.trim());
+    let size = 0;
+    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > MAX_BYTES) throw oversizedFile();
+        controller.enqueue(chunk);
+      },
+    }));
+    return { body, extension };
+  } catch (error) {
+    void response?.body?.cancel().catch(() => undefined);
+    signal?.throwIfAborted();
+    throw error;
+  }
 }
 
 /** The readable text of a result: an agent's reply, a string, or the structured value as JSON. */
@@ -126,7 +153,7 @@ function resultText(output: unknown): string {
 function streamOf(bytes: Buffer): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
-      controller.enqueue(new Uint8Array(bytes));
+      controller.enqueue(bytes);
       controller.close();
     },
   });
@@ -138,7 +165,9 @@ export async function saveRunOutputToSpaces(input: {
   runId: string;
   gardenId: string;
   title: string;
+  signal?: AbortSignal;
 }): Promise<GardenFileEntry> {
+  input.signal?.throwIfAborted();
   const row = db
     .prepare(
       `SELECT r.output AS output FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
@@ -158,10 +187,14 @@ export async function saveRunOutputToSpaces(input: {
 
   const file = findFile(output);
   if (file) {
-    const { bytes, extension } = await fileBytes(file);
-    return saveToSpaces(input.userId, { gardenId: input.gardenId, title: input.title, extension }, streamOf(bytes));
+    const { body, extension } = await fileContent(file, input.signal);
+    try {
+      return await saveToSpaces(input.userId, { gardenId: input.gardenId, title: input.title, extension }, body, input.signal);
+    } finally {
+      if (!body.locked) void body.cancel().catch(() => undefined);
+    }
   }
   const text = resultText(output);
   const extension = /^\s*(<!doctype html|<html[\s>])/i.test(text) ? "html" : "md";
-  return saveToSpaces(input.userId, { gardenId: input.gardenId, title: input.title, extension }, streamOf(Buffer.from(text, "utf8")));
+  return saveToSpaces(input.userId, { gardenId: input.gardenId, title: input.title, extension }, streamOf(Buffer.from(text, "utf8")), input.signal);
 }

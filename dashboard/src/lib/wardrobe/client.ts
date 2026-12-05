@@ -7,6 +7,7 @@
 // other end is the one Breadboard just started.
 
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_ERROR_BYTES = 16 * 1024;
 
 export type StageName = "crop" | "garment" | "modeled";
 
@@ -78,17 +79,44 @@ export class WardrobeApiError extends Error {
   }
 }
 
+async function errorDetail(response: Response): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    if (Number(response.headers.get("content-length")) <= MAX_ERROR_BYTES) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          const parsed = JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
+          return typeof parsed?.error === "string" ? parsed.error : null;
+        }
+        total += value.byteLength;
+        if (total > MAX_ERROR_BYTES) break;
+        chunks.push(value);
+      }
+    }
+    void reader.cancel().catch(() => undefined);
+  } catch {
+    // The upstream HTTP status still identifies a failed or incomplete error reply.
+  } finally {
+    reader.releaseLock();
+  }
+  return null;
+}
+
 async function call<T>(
   baseUrl: string,
   path: string,
   init: RequestInit & { timeoutMs?: number } = {},
 ): Promise<T> {
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  const abort = () => controller.abort(init.signal?.reason);
   init.signal?.addEventListener("abort", abort, { once: true });
-  if (init.signal?.aborted) controller.abort();
+  if (init.signal?.aborted) abort();
   const timer = setTimeout(
-    () => controller.abort(),
+    () => controller.abort(new WardrobeApiError(504, "The Wardrobe request timed out.")),
     init.timeoutMs ?? REQUEST_TIMEOUT_MS,
   );
   try {
@@ -99,27 +127,29 @@ async function call<T>(
         ? { "content-type": "application/json", ...init.headers }
         : init.headers,
     });
-    const text = await response.text();
-    const parsed = text ? (JSON.parse(text) as unknown) : null;
     if (!response.ok) {
-      const message =
-        parsed &&
-        typeof parsed === "object" &&
-        typeof (parsed as { error?: unknown }).error === "string"
-          ? (parsed as { error: string }).error
-          : `Wardrobe request failed (${response.status})`;
+      const message = (await errorDetail(response)) ?? `Wardrobe request failed (${response.status})`;
       throw new WardrobeApiError(response.status, message);
     }
-    return parsed as T;
+    const text = await response.text();
+    try {
+      return (text ? JSON.parse(text) : null) as T;
+    } catch {
+      throw new WardrobeApiError(502, "Wardrobe returned invalid JSON.");
+    }
+  } catch (error) {
+    if (controller.signal.aborted) throw controller.signal.reason;
+    throw error;
   } finally {
     clearTimeout(timer);
     init.signal?.removeEventListener("abort", abort);
   }
 }
 
-export function config(baseUrl: string): Promise<WardrobeConfig> {
+export function config(baseUrl: string, signal?: AbortSignal): Promise<WardrobeConfig> {
   return call<WardrobeConfig>(baseUrl, "/api/import/config", {
     timeoutMs: 5_000,
+    signal,
   });
 }
 
@@ -147,8 +177,9 @@ export function getJob(
   baseUrl: string,
   jobId: string,
   signal?: AbortSignal,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<ImportJob> {
-  return call<ImportJob>(baseUrl, `/api/import/jobs/${jobId}`, { signal });
+  return call<ImportJob>(baseUrl, `/api/import/jobs/${jobId}`, { signal, timeoutMs });
 }
 
 export function deleteJob(
@@ -232,6 +263,7 @@ export async function fetchAsset(
       signal: controller.signal,
     });
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       throw new WardrobeApiError(
         response.status,
         `Could not read ${assetPath}.`,
@@ -291,24 +323,27 @@ export async function waitForStage(input: {
   signal?: AbortSignal;
   onProgress?: (job: ImportJob) => void;
 }): Promise<ImportJob> {
-  const deadline = Date.now() + input.timeoutMs;
+  const deadline = performance.now() + input.timeoutMs;
   let lastStatus: StageStatus | null = null;
+  let name = "";
+  function timeoutError() {
+    return new WardrobeApiError(504, `The ${input.stage} stage did not finish in time${name ? ` for “${name}”` : ""}.`);
+  }
   for (;;) {
     if (input.aborted())
       throw new WardrobeApiError(499, "The import was stopped.");
-    const job = await getJob(input.baseUrl, input.jobId, input.signal);
-    const status = job.stages[input.stage].status;
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) throw timeoutError();
+    const job = await getJob(input.baseUrl, input.jobId, input.signal, Math.min(REQUEST_TIMEOUT_MS, remaining));
+    name = job?.metadata?.name ?? "";
+    if (performance.now() >= deadline) throw timeoutError();
+    const status = job?.stages?.[input.stage]?.status;
+    if (!status) throw new WardrobeApiError(502, `Wardrobe returned no status for the ${input.stage} stage.`);
     if (status !== lastStatus) {
       lastStatus = status;
       input.onProgress?.(job);
     }
     if (SETTLED.includes(status)) return job;
-    if (Date.now() > deadline) {
-      throw new WardrobeApiError(
-        504,
-        `The ${input.stage} stage did not finish in time for “${job.metadata.name}”.`,
-      );
-    }
-    await waitForPoll(input.pollMs ?? 1_500, input.signal);
+    await waitForPoll(Math.min(input.pollMs ?? 1_500, Math.ceil(deadline - performance.now())), input.signal);
   }
 }

@@ -53,16 +53,18 @@ export function readTabGroups(value: unknown): TabGroup[] {
 
 /** Root first, including the group itself. Also safe for stale or cyclic input. */
 export function tabGroupPath<T extends { id: string; parentId?: string }>(groups: T[], id?: string): T[] {
+  if (!id) return [];
   const path: T[] = [];
   const seen = new Set<string>();
-  while (id && !seen.has(id)) {
-    seen.add(id);
-    const group = groups.find(group => group.id === id);
-    if (!group) break;
-    path.unshift(group);
-    id = group.parentId;
+  let group = groups.find(candidate => candidate.id === id);
+  if (!group?.parentId) return group ? [group] : [];
+  const byId = new Map(groups.map(candidate => [candidate.id, candidate]));
+  while (group && !seen.has(group.id)) {
+    seen.add(group.id);
+    path.push(group);
+    group = group.parentId ? byId.get(group.parentId) : undefined;
   }
-  return path;
+  return path.reverse();
 }
 
 export function isInTabGroup(groups: { id: string; parentId?: string }[], memberId: string | undefined, groupId: string): boolean {

@@ -3,7 +3,7 @@ use crate::{JobStore, RuntimePaths, StoreError};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -58,6 +58,13 @@ const ARCHIVE_MAX_RAW_BYTES: usize = 64 * 1024 * 1024;
 /// Rowids scanned per slice, so finding candidates stays bounded.
 const ARCHIVE_WINDOW: i64 = 2_048;
 const SETTLED: &str = "state IN ('succeeded','failed','cancelled','resource_exhausted')";
+/// Free pages are returned to the filesystem on a share of their own. Gated on
+/// what the archive and the pruner left of their 150 ms, they waited exactly
+/// while those were freeing pages: one real install carried 3.9 GB of empty
+/// pages in a 5.2 GB store. The incremental vacuum only moves live pages into
+/// free slots and truncates the tail, so no row or byte of history changes.
+const VACUUM_SHARE: Duration = Duration::from_millis(60);
+const VACUUM_PAGES_PER_STEP: i64 = 1_024;
 
 /// One archived event, exactly as its row stored it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,17 +95,84 @@ pub(crate) fn unpack_archived_events(data: &[u8], raw_bytes: i64) -> Result<Vec<
     serde_json::from_slice(&bytes).map_err(|_| corrupt())
 }
 
-fn pack_archived_events(events: &[ArchivedEvent]) -> Option<(Vec<u8>, i64)> {
-    let raw = serde_json::to_vec(events).ok()?;
-    if raw.len() > ARCHIVE_MAX_RAW_BYTES {
-        return None;
+// The raw JSON limit applies before allocation, including JSON string escaping.
+struct ArchiveWriter {
+    compressed: BufWriter<DeflateEncoder<Vec<u8>>>,
+    remaining: usize,
+}
+
+impl Write for ArchiveWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "archive exceeds its raw size limit",
+            ));
+        }
+        let written = self.compressed.write(bytes)?;
+        self.remaining -= written;
+        Ok(written)
     }
-    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&raw).ok()?;
-    let data = encoder.finish().ok()?;
-    let raw_bytes = i64::try_from(raw.len()).ok()?;
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.compressed.flush()
+    }
+}
+
+fn pack_archived_events(events: &[ArchivedEvent], byte_limit: usize) -> Option<(Vec<u8>, i64)> {
+    let mut writer = ArchiveWriter {
+        compressed: BufWriter::new(DeflateEncoder::new(Vec::new(), Compression::default())),
+        remaining: byte_limit,
+    };
+    serde_json::to_writer(&mut writer, events).ok()?;
+    let raw_bytes = i64::try_from(byte_limit - writer.remaining).ok()?;
+    let data = writer.compressed.into_inner().ok()?.finish().ok()?;
     // Never trade rows for a blob that does not read back identically.
     (unpack_archived_events(&data, raw_bytes).ok()?.as_slice() == events).then_some((data, raw_bytes))
+}
+
+fn read_archive_candidate(
+    connection: &mut rusqlite::Connection,
+    job: &str,
+    byte_limit: usize,
+) -> rusqlite::Result<Option<Vec<ArchivedEvent>>> {
+    // Both reads use the same snapshot. Ask SQLite for byte lengths before
+    // copying rows into Rust. The JSON field names alone cost more than 64
+    // bytes per event, so this lower bound never excludes a packable job.
+    let read = connection.transaction()?;
+    let can_fit: bool = read
+        .prepare_cached(
+            "SELECT count(*) >= ?2 AND COALESCE(SUM(min_bytes), 0) <= ?3 FROM (
+                SELECT octet_length(payload_json) + COALESCE(octet_length(worker_instance_id), 0) + 64 AS min_bytes
+                FROM runtime_job_events
+                WHERE job_id=?1 AND event_type IN ('heartbeat','progress') AND typeof(payload_json)='text'
+                LIMIT (?3 / 64) + 1
+            )",
+        )?
+        .query_row(params![job, ARCHIVE_MIN_EVENTS, byte_limit], |row| row.get(0))?;
+    if !can_fit {
+        return Ok(None);
+    }
+    let events = read
+        .prepare_cached(
+            "SELECT sequence,attempt,worker_instance_id,worker_sequence,event_type,payload_json,created_at
+         FROM runtime_job_events WHERE job_id=?1 AND event_type IN ('heartbeat','progress')
+           AND typeof(payload_json)='text' ORDER BY sequence",
+        )?
+        .query_map([job], |row| {
+            Ok(ArchivedEvent {
+                sequence: row.get(0)?,
+                attempt: row.get(1)?,
+                worker_instance_id: row.get(2)?,
+                worker_sequence: row.get(3)?,
+                event_type: row.get(4)?,
+                payload_json: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    read.commit()?;
+    Ok(Some(events))
 }
 
 #[derive(Default, Debug, Serialize)]
@@ -111,6 +185,30 @@ pub struct StorageMaintenanceReport {
     pub protected: usize,
     pub diagnostic_events_pruned: usize,
     pub events_archived: usize,
+    pub pages_released: i64,
+}
+
+/// Lossless: hands free pages back in bounded steps, each its own short write
+/// transaction, until the store has none or the share is spent. A store not in
+/// incremental mode is left alone; offline compaction converts it.
+fn release_free_pages(connection: &rusqlite::Connection, share: Duration) -> Result<i64, StoreError> {
+    if connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? != 2 {
+        return Ok(0);
+    }
+    let started = Instant::now();
+    let mut released = 0;
+    loop {
+        let free: i64 = connection.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        if free == 0 || started.elapsed() >= share {
+            return Ok(released);
+        }
+        connection.execute_batch(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES_PER_STEP})"))?;
+        let left: i64 = connection.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        if left >= free {
+            return Ok(released);
+        }
+        released += free - left;
+    }
 }
 
 fn occurrence(key: &str) -> Option<(&str, i64)> {
@@ -280,28 +378,11 @@ impl JobStore {
                     reached = row_id - 1;
                     break;
                 }
-                let events: Vec<ArchivedEvent> = connection
-                    .prepare(
-                        "SELECT sequence,attempt,worker_instance_id,worker_sequence,event_type,payload_json,created_at
-                        FROM runtime_job_events WHERE job_id=?1 AND event_type IN ('heartbeat','progress')
-                          AND typeof(payload_json)='text' ORDER BY sequence",
-                    )?
-                    .query_map([&job], |r| {
-                        Ok(ArchivedEvent {
-                            sequence: r.get(0)?,
-                            attempt: r.get(1)?,
-                            worker_instance_id: r.get(2)?,
-                            worker_sequence: r.get(3)?,
-                            event_type: r.get(4)?,
-                            payload_json: r.get(5)?,
-                            created_at: r.get(6)?,
-                        })
-                    })?
-                    .collect::<Result<_, _>>()?;
-                if events.len() < ARCHIVE_MIN_EVENTS {
+                let Some(events) = read_archive_candidate(&mut connection, &job, ARCHIVE_MAX_RAW_BYTES)?
+                else {
                     continue;
-                }
-                let Some((data, raw_bytes)) = pack_archived_events(&events) else {
+                };
+                let Some((data, raw_bytes)) = pack_archived_events(&events, ARCHIVE_MAX_RAW_BYTES) else {
                     continue;
                 };
                 let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -596,10 +677,8 @@ impl JobStore {
             "DELETE FROM runtime_storage_daily WHERE day<?1",
             [now / DAY - 365],
         )?;
-        if started.elapsed() < Duration::from_millis(150)
-            && connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? == 2
-        {
-            connection.execute_batch("PRAGMA incremental_vacuum(1024)")?;
+        if !report.busy {
+            report.pages_released = release_free_pages(&connection, VACUUM_SHARE)?;
         }
         Ok(report)
     }
@@ -608,6 +687,78 @@ impl JobStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_limit_counts_escaped_json_exactly() {
+        let event = ArchivedEvent {
+            sequence: 1,
+            attempt: 1,
+            worker_instance_id: None,
+            worker_sequence: None,
+            event_type: "progress".into(),
+            payload_json: "\"\\\n\0é".repeat(256),
+            created_at: 1,
+        };
+        let events = [event];
+        let length = serde_json::to_vec(&events).unwrap().len();
+        assert!(pack_archived_events(&events, length - 1).is_none());
+        let (compressed, bytes) = pack_archived_events(&events, length).unwrap();
+        assert_eq!(bytes as usize, length);
+        assert_eq!(unpack_archived_events(&compressed, bytes).unwrap(), events);
+    }
+    #[test]
+    fn free_pages_are_released_without_changing_history() {
+        let (_directory, store, paths) = fixture();
+        {
+            let connection = store.connection.lock().unwrap();
+            assert_eq!(connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+            connection.execute_batch("CREATE TABLE ballast(id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+                CREATE TABLE kept(id INTEGER PRIMARY KEY, data BLOB NOT NULL);").unwrap();
+            for id in 0..4_000 {
+                connection.execute("INSERT INTO ballast VALUES(?1, randomblob(4096))", [id]).unwrap();
+                if id % 10 == 0 {
+                    connection.execute("INSERT INTO kept VALUES(?1, randomblob(4096))", [id]).unwrap();
+                }
+            }
+            connection.execute_batch("DELETE FROM ballast").unwrap();
+        }
+        let digest = |store: &JobStore| -> (i64, Vec<u8>) {
+            let connection = store.connection.lock().unwrap();
+            let mut hash = Sha256::new();
+            let mut rows = 0;
+            let mut statement = connection.prepare("SELECT id, data FROM kept ORDER BY id").unwrap();
+            let mut cursor = statement.query([]).unwrap();
+            while let Some(row) = cursor.next().unwrap() {
+                hash.update(row.get::<_, i64>(0).unwrap().to_le_bytes());
+                hash.update(row.get::<_, Vec<u8>>(1).unwrap());
+                rows += 1;
+            }
+            (rows, hash.finalize().to_vec())
+        };
+        let free = |store: &JobStore| -> i64 {
+            store.connection.lock().unwrap().query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap()
+        };
+        let before = digest(&store);
+        let free_before = free(&store);
+        // Several 60 ms shares' worth, so release must span maintenance calls.
+        assert!(free_before > 4_000, "the deletion left {free_before} free pages");
+
+        let mut released = 0;
+        for _ in 0..200 {
+            let report = store.storage_maintenance(&paths).unwrap();
+            assert!(!report.busy);
+            released += report.pages_released;
+            if free(&store) == 0 {
+                break;
+            }
+        }
+        assert_eq!(free(&store), 0);
+        assert_eq!(released, free_before);
+        assert_eq!(digest(&store), before, "kept rows must survive byte for byte");
+        let check: String = store.connection.lock().unwrap().query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(check, "ok");
+    }
+
     fn fixture() -> (tempfile::TempDir, JobStore, RuntimePaths) {
         let directory = tempfile::tempdir().unwrap();
         let paths =

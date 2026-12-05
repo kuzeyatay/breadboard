@@ -18,6 +18,7 @@ import { systemPromptRevision } from "../system-prompts/service.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import { ServiceLifecycle, type ServiceStartup } from "../service-lifecycle.ts";
 import { waitForOpenworkListener } from "./service-startup.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -58,8 +59,10 @@ interface ServiceState extends OpenworkService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardOpenworkService?: ServiceState | null;
-  __breadboardOpenworkStarting?: Promise<OpenworkService> | null;
+  __breadboardOpenworkLifecycle?: ServiceLifecycle<OpenworkService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardOpenworkLifecycle ??= new ServiceLifecycle<OpenworkService>();
 
 const ENGINE_READY_TIMEOUT_MS = 180_000;
 const SERVER_READY_TIMEOUT_MS = 90_000;
@@ -76,16 +79,23 @@ export interface StartOptions {
   prompt: PromptOptions;
 }
 
+function promptRevisions(userId?: number | null) {
+  return {
+    promptRevision: systemPromptRevision("openwork-operating-rules", userId),
+    websitePromptRevision: systemPromptRevision("api-anything-policy", userId),
+  };
+}
+
 /** Two services differ only in what the engine's config would say. */
-function sameShape(state: ServiceState, options: StartOptions): boolean {
+function sameShape(state: ServiceState, options: StartOptions, revisions: ReturnType<typeof promptRevisions>): boolean {
   return (
     state.baseUrl === options.baseUrl &&
     state.apiKey === options.apiKey &&
     state.prompt.deliverFiles === options.prompt.deliverFiles &&
     state.prompt.allowCommands === options.prompt.allowCommands &&
     state.userId === options.userId &&
-    state.promptRevision === systemPromptRevision("openwork-operating-rules", options.userId) &&
-    state.websitePromptRevision === systemPromptRevision("api-anything-policy", options.userId) &&
+    state.promptRevision === revisions.promptRevision &&
+    state.websitePromptRevision === revisions.websitePromptRevision &&
     state.models.includes(options.model)
   );
 }
@@ -112,18 +122,20 @@ function freePort(): Promise<number> {
  * requested model is always included: a list that failed to load must not be
  * the reason a run cannot start.
  */
-async function declaredModels(options: StartOptions): Promise<string[]> {
+async function declaredModels(options: StartOptions, signal: AbortSignal): Promise<string[]> {
   const models = new Set<string>([options.model]);
   try {
     const response = await fetch(new URL("models", `${options.baseUrl.replace(/\/?$/, "/")}`), {
       headers: { authorization: `Bearer ${options.apiKey}` },
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
     });
     if (response.ok) {
       const body = (await response.json()) as { data?: { id?: unknown }[] };
       for (const entry of body.data ?? []) {
         if (typeof entry.id === "string" && entry.id.trim()) models.add(entry.id.trim());
       }
+    } else {
+      void response.body?.cancel().catch(() => undefined);
     }
   } catch {
     // ChatMock being unreachable is the run's problem to report, not setup's.
@@ -192,30 +204,27 @@ function engineConfig(models: readonly string[], prompt: PromptOptions, userId?:
   )}\n`;
 }
 
-function stop(state: ServiceState | null | undefined): void {
-  for (const child of [state?.server, state?.engine]) {
-    try {
-      child?.kill();
-    } catch {
-      // Already gone.
-    }
-  }
+async function shutdown(state?: ServiceState | null): Promise<void> {
+  await lifecycle.retire([state?.server, state?.engine]);
 }
 
 async function startEngine(
   options: StartOptions,
   models: readonly string[],
-): Promise<{ child: ChildProcess; url: string }> {
+  startup: ServiceStartup,
+) {
   const launcher = resolveEngineLauncher();
   if (!launcher) throw new Error("No OpenCode engine could be launched.");
   const stateRoot = serverStateRoot();
   fs.mkdirSync(stateRoot, { recursive: true });
   const configPath = path.join(stateRoot, "opencode.json");
+  const revisions = promptRevisions(options.userId);
   fs.writeFileSync(configPath, engineConfig(models, options.prompt, options.userId), "utf8");
 
   const workspace = workspaceRoot();
   fs.mkdirSync(workspace, { recursive: true });
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const child = spawn(
     launcher.command,
     [...launcher.prefix, "serve", "--hostname", "127.0.0.1", "--port", String(port), "--cors", "*"],
@@ -232,17 +241,19 @@ async function startEngine(
       }),
     },
   );
+  startup.own(child);
   const url = await waitForOpenworkListener(
     child,
     "opencode",
     port,
     ENGINE_READY_TIMEOUT_MS,
     "The OpenCode engine",
+    startup.signal,
   );
-  return { child, url };
+  return { child, url, revisions };
 }
 
-async function startServer(engineUrl: string): Promise<{
+async function startServer(engineUrl: string, startup: ServiceStartup): Promise<{
   child: ChildProcess;
   url: string;
   token: string;
@@ -263,6 +274,7 @@ async function startServer(engineUrl: string): Promise<{
   const token = randomBytes(24).toString("hex");
   const hostToken = randomBytes(24).toString("hex");
   const port = await freePort();
+  startup.signal.throwIfAborted();
 
   const child = spawn(
     bun.path,
@@ -298,34 +310,40 @@ async function startServer(engineUrl: string): Promise<{
       env: openworkEnv(),
     },
   );
+  startup.own(child);
   const url = await waitForOpenworkListener(
     child,
     "openwork",
     port,
     SERVER_READY_TIMEOUT_MS,
     "The OpenWork server",
+    startup.signal,
   );
   return { child, url, token, hostToken, workspacePath };
 }
 
-async function resolveWorkspaceId(url: string, token: string): Promise<string> {
+async function resolveWorkspaceId(url: string, token: string, signal: AbortSignal): Promise<string> {
   const response = await fetch(new URL("/workspaces", url), {
     headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
   });
-  if (!response.ok) throw new Error(`The OpenWork server refused /workspaces (${response.status}).`);
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error(`The OpenWork server refused /workspaces (${response.status}).`);
+  }
   const body = (await response.json()) as { items?: { id?: unknown }[] };
   const id = body.items?.find((item) => typeof item.id === "string")?.id;
   if (typeof id !== "string") throw new Error("The OpenWork server reported no workspace.");
   return id;
 }
 
-async function alive(state: ServiceState): Promise<boolean> {
-  if (state.engine.exitCode !== null || state.server.exitCode !== null) return false;
+async function alive(state: ServiceState, signal: AbortSignal): Promise<boolean> {
+  if ([state.engine, state.server].some(child => child.exitCode !== null || child.signalCode !== null)) return false;
   try {
     const response = await fetch(new URL("/health", state.serverUrl), {
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
     });
+    void response.body?.cancel().catch(() => undefined);
     return response.ok;
   } catch {
     return false;
@@ -339,47 +357,38 @@ async function alive(state: ServiceState): Promise<boolean> {
  * only reachable through a new engine.
  */
 export async function ensureService(options: StartOptions): Promise<OpenworkService> {
-  const existing = runtimeGlobal.__breadboardOpenworkService;
-  if (existing) {
-    const usable = sameShape(existing, options) && (await alive(existing));
-    if (usable) return existing;
-    stop(existing);
-    runtimeGlobal.__breadboardOpenworkService = null;
-  }
-
-  runtimeGlobal.__breadboardOpenworkStarting ??= start(options).finally(() => {
-    runtimeGlobal.__breadboardOpenworkStarting = null;
+  const revisions = promptRevisions(options.userId);
+  const key = JSON.stringify([
+    options.userId, options.baseUrl, options.apiKey, options.model,
+    options.prompt.deliverFiles, options.prompt.allowCommands, revisions,
+  ]);
+  return lifecycle.ensure(key, async startup => {
+    const existing = runtimeGlobal.__breadboardOpenworkService;
+    if (existing) {
+      const usable = sameShape(existing, options, revisions) && await alive(existing, startup.signal);
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardOpenworkService === existing) return existing;
+      runtimeGlobal.__breadboardOpenworkService = null;
+      await shutdown(existing);
+      startup.signal.throwIfAborted();
+    }
+    return start(options, startup);
   });
-  return runtimeGlobal.__breadboardOpenworkStarting;
 }
 
-async function start(options: StartOptions): Promise<OpenworkService> {
+async function start(options: StartOptions, startup: ServiceStartup): Promise<OpenworkService> {
   const availability = runtimeAvailability();
   if (!availability.available) {
     throw new Error(availability.reason ?? "OpenWork is not ready.");
   }
 
-  const models = await declaredModels(options);
-  const engine = await startEngine(options, models);
-  let server: Awaited<ReturnType<typeof startServer>>;
-  try {
-    server = await startServer(engine.url);
-  } catch (error) {
-    try {
-      engine.child.kill();
-    } catch {
-      // Already gone.
-    }
-    throw error;
-  }
-
-  let workspaceId: string;
-  try {
-    workspaceId = await resolveWorkspaceId(server.url, server.token);
-  } catch (error) {
-    stop({ engine: engine.child, server: server.child } as ServiceState);
-    throw error;
-  }
+  const models = await declaredModels(options, startup.signal);
+  startup.signal.throwIfAborted();
+  const engine = await startEngine(options, models, startup);
+  startup.signal.throwIfAborted();
+  const server = await startServer(engine.url, startup);
+  const workspaceId = await resolveWorkspaceId(server.url, server.token, startup.signal);
+  startup.signal.throwIfAborted();
 
   const state: ServiceState = {
     engine: engine.child,
@@ -395,18 +404,20 @@ async function start(options: StartOptions): Promise<OpenworkService> {
     apiKey: options.apiKey,
     prompt: options.prompt,
     userId: options.userId,
-    promptRevision: systemPromptRevision("openwork-operating-rules", options.userId),
-    websitePromptRevision: systemPromptRevision("api-anything-policy", options.userId),
+    ...engine.revisions,
     startedAt: Date.now(),
   };
   // A process that dies later must not leave a service record behind that the
   // next run trusts; the health check would catch it, but clearing here means
   // the next run starts clean instead of paying a failed probe first.
   for (const child of [engine.child, server.child]) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error("An OpenWork process exited during startup.");
+    }
     child.once("exit", () => {
       if (runtimeGlobal.__breadboardOpenworkService === state) {
-        stop(state);
         runtimeGlobal.__breadboardOpenworkService = null;
+        void shutdown(state).catch(error => console.error("OpenWork child shutdown failed", error));
       }
     });
   }
@@ -419,7 +430,8 @@ export function currentService(): OpenworkService | null {
   return runtimeGlobal.__breadboardOpenworkService ?? null;
 }
 
-export function stopService(): void {
-  stop(runtimeGlobal.__breadboardOpenworkService);
+export function stopService(): Promise<void> {
+  const state = runtimeGlobal.__breadboardOpenworkService;
   runtimeGlobal.__breadboardOpenworkService = null;
+  return lifecycle.stop(() => shutdown(state));
 }

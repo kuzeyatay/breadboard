@@ -18,8 +18,11 @@ import { HUMANIZER_TOOLS } from "@/lib/hermes/tool-scopes.ts";
 import {
   HUMANIZER_MAX_TEXT_CHARS,
 } from "@/lib/humanizer/config.ts";
-import { describeWarnings, scoreReview } from "@/lib/humanizer/review.ts";
-import { humanizerToolStatus, humanizerRewrite } from "@/lib/humanizer/service.ts";
+import {
+  humanizerCheck,
+  humanizerToolStatus,
+} from "@/lib/humanizer/service.ts";
+import { presentHumanizerCheck } from "@/lib/humanizer/check-presentation.ts";
 import { SupervisorResourceExhaustedError } from "@/lib/supervisor-control.ts";
 
 export const dynamic = "force-dynamic";
@@ -30,26 +33,14 @@ export const runtime = "nodejs";
  * browser API: it authenticates with the same short-lived capability token the
  * gateway mints, which pins the user, the surface and the conversation.
  *
- * This is the agent's door to the same local rewriter the "Rewrite naturally"
- * action uses, and it is deliberately the *narrower* of the two. The action
- * rewrites a stored answer and can adopt the result as a new version; this
- * returns text and nothing else. No message is edited, no note is written, no
- * version is created. The model gets a rewrite, both prose scores and an honest
- * account of what the preservation gates refused, and it is the model's job to
- * put that in front of the person.
- *
- * Everything the sidecar needs — its address, its bearer, its model id, its
- * cache — stays on this side. The tool arguments carry text and nothing else,
- * so there is no argument by which a model could point the rewriter somewhere
- * new.
+ * Since 2026-12-02 there is no local rewriting model. The agent writes the
+ * rewrite itself and `humanize_check` judges it: per-paragraph AI likelihood
+ * from the local detector plus every fact, meaning and style flag. The
+ * /humanize skill loops on it. Nothing is saved; the tool returns a report.
  */
 
-/** One rewrite can be a whole answer; two would be a conversation's worth. */
-const MAX_TOOL_BODY_BYTES = 512 * 1024;
-
-function requestId(): string {
-  return `tool${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-}
+/** An original and its rewrite, each up to a whole answer. */
+const MAX_TOOL_BODY_BYTES = 1024 * 1024;
 
 export async function POST(request: Request) {
   let runtimeSessionId: number | null = null;
@@ -101,63 +92,32 @@ export async function POST(request: Request) {
     if (toolName === "humanize_status") {
       data = await humanizerToolStatus();
     } else {
-      const text = typeof args.text === "string" ? args.text : "";
-      if (!text.trim()) {
+      const original = typeof args.original === "string" ? args.original : "";
+      const rewrite = typeof args.rewrite === "string" ? args.rewrite : "";
+      if (!original.trim() || !rewrite.trim()) {
         throw new ApiError(
           400,
           "humanizer_missing_text",
-          "Pass the passage to rewrite as `text`.",
+          "Pass the original passage as `original` and your rewrite of it as `rewrite`.",
         );
       }
-      if (text.length > HUMANIZER_MAX_TEXT_CHARS) {
+      const longest = Math.max(original.length, rewrite.length);
+      if (longest > HUMANIZER_MAX_TEXT_CHARS) {
         throw new ApiError(
           413,
           "humanizer_text_too_long",
-          `That passage is ${text.length} characters; the rewriter takes at most ${HUMANIZER_MAX_TEXT_CHARS}. Rewrite it a section at a time.`,
+          `That passage is ${longest} characters; humanize_check takes at most ${HUMANIZER_MAX_TEXT_CHARS}. Check it a section at a time.`,
         );
       }
-
-      const result = await humanizerRewrite({ requestId: requestId(), text });
+      const result = await humanizerCheck({ original, rewrite });
       if (!result.ok) {
-        // Every one of these is a state the model should describe rather than
-        // retry blindly, so the reason travels as a code plus a sentence.
         throw new ApiError(
-          result.reason === "busy" ? 429 : result.reason === "unavailable" ? 503 : 409,
+          result.reason === "unavailable" ? 503 : result.reason === "invalid_input" ? 422 : 409,
           `humanizer_${result.reason}`,
           result.detail,
         );
       }
-
-      const scores = scoreReview(result.originalText, result.rewrittenText);
-      const warnings = describeWarnings(
-        result.preservation.warnings,
-        result.chunks.reverted,
-      );
-      data = {
-        originalText: result.originalText,
-        rewrittenText: result.rewrittenText,
-        unchanged: result.originalText === result.rewrittenText,
-        chunks: result.chunks,
-        scores: {
-          original: scores.original.score,
-          rewrite: scores.rewrite.score,
-          delta: scores.delta,
-          originalBand: scores.original.band,
-          rewriteBand: scores.rewrite.band,
-          tied: scores.tied,
-          worsened: scores.worsened,
-          note: scores.tied
-            ? "Breadboard's deterministic pattern heuristic found no measurable score difference. This does not mean the texts are identical, and these scores are not comparable to an AI-detector probability."
-            : "Breadboard's scores come from a deterministic style-pattern heuristic, not an AI-detector probability.",
-        },
-        preservation: {
-          passed: result.preservation.passed,
-          revertedSections: result.chunks.reverted,
-          headline: warnings.headline,
-          details: warnings.details,
-        },
-        model: { id: result.modelId, revision: result.modelRevision, device: result.device },
-      };
+      data = presentHumanizerCheck(result.report);
     }
 
     recordAuditEvent({

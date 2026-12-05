@@ -21,6 +21,15 @@ from hermes_cli.dashboard_auth import clear_providers, register_provider
 from tests.hermes_cli.conftest_dashboard_auth import StubAuthProvider
 
 
+@pytest.mark.parametrize("client_fixture", ["loopback_client", "gated_client"])
+def test_readiness_serves_public_identity_without_status_probes(request, client_fixture, monkeypatch):
+    client = request.getfixturevalue(client_fixture)
+    monkeypatch.setattr(web_server, "check_config_version", lambda: pytest.fail("readiness ran status probes"))
+    response = client.get("/api/status/ready")
+    assert response.status_code == 200
+    assert response.json() == {"service": "hermes", "version": web_server.__version__}
+
+
 @pytest.fixture
 def gated_client():
     clear_providers()

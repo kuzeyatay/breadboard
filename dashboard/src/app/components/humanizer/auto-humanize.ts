@@ -85,6 +85,7 @@ function scoreSummary(value: unknown): HumanizerScoreSummary | null {
     return null;
   }
   return {
+    ...(scores.scorer === "detector" || scores.scorer === "pattern" ? { scorer: scores.scorer } : {}),
     original: originalScore,
     rewrite: rewriteScore,
     delta: scores.delta,
@@ -172,7 +173,11 @@ export async function autoHumanizeMessage(input: {
     }
     // A standing preference must be conservative. `/humanize` can show a tied
     // or worse candidate for a person to judge; automatic adoption cannot.
-    if (scores.worsened || scores.tied) {
+    // Worse is always declined. A tie is declined under the legacy pattern
+    // count; under the AI-text detector a tie is the normal reading (measured:
+    // the local rewriter never moves it), so a rewrite that passed every
+    // preservation gate and did not score worse is adopted.
+    if (scores.worsened || (scores.tied && scores.scorer !== "detector")) {
       report("complete", "Natural rewrite checked. Original answer kept because the rewrite did not improve it.");
       return declinedOutcome(input.content, scores, scores.worsened ? "kept_worse" : "kept_tied");
     }

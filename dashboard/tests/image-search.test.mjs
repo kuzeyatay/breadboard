@@ -143,22 +143,26 @@ test("the tool is registered with the runtime, in all three places", () => {
   );
 });
 
-test("the display contract ships as a system prompt section whenever the tool is on", () => {
+test("the display contract ships as a system prompt section whenever the tool is on", async (t) => {
   const prompt = fs.readFileSync(
     path.join(repoRoot, "hermes-config", "system", "image-results.md"),
     "utf8",
   );
   assert.match(prompt, /```image-results/);
   assert.match(prompt, /nextPageStartIndex/);
-  const composer = fs.readFileSync(
-    path.join(dashboardRoot, "src", "lib", "hermes", "system-prompts.ts"),
-    "utf8",
-  );
-  assert.match(
-    composer,
-    /allowedTools\.includes\("image_search"\)[\s\S]{0,120}readSystemPrompt\("image-results"\)/,
-    "the section must be gated on the tool being on the turn",
-  );
+  const previous = process.env.BREADBOARD_DATA_DIR;
+  process.env.BREADBOARD_DATA_DIR = outDirectory;
+  t.after(() => { if (previous === undefined) delete process.env.BREADBOARD_DATA_DIR; else process.env.BREADBOARD_DATA_DIR = previous; });
+  const { composeHermesSystemPrompt } = await import("../src/lib/hermes/system-prompts.ts");
+  const { default: db } = await import("../src/lib/db.ts");
+  assert.equal(path.resolve(db.name), path.join(outDirectory, "database", "brain.db"));
+  t.after(() => db.close());
+  const compose = (allowedTools) => composeHermesSystemPrompt({
+    surface: "dashboard_terminal",
+    decision: { mode: "knowledge", authorizedRoots: [], authorizedPathPatterns: [], allowedOperations: [], allowedCommandPatterns: [], allowedTools },
+  });
+  assert.ok(compose(["image_search"]).includes(prompt.trim()));
+  assert.ok(!compose([]).includes(prompt.trim()));
 });
 
 test("saved profile credentials select the Google worker", () => {

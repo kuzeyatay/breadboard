@@ -32,7 +32,7 @@ function withWorkRules(personality: string): string {
 }
 
 /** Fill what the model left out; a name hash keeps the same bot's look stable. */
-export function completeBotInput(args: Record<string, unknown>, current?: BotDefinition): Record<string, unknown> {
+function completeBotInput(args: Record<string, unknown>, current?: BotDefinition): Record<string, unknown> {
   const name = text(args.name) || current?.name || "";
   const hash = [...name].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
   const avatar = args.avatar && typeof args.avatar === "object" ? args.avatar as Record<string, unknown> : {};

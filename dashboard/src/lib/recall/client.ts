@@ -99,6 +99,24 @@ function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new RecallError("engine_rejected", { detail: "Expected a JSON object from the engine." });
+  }
+  return value;
+}
+
+function readRows(value: unknown, legacyKey?: string): Record<string, unknown>[] {
+  if (Array.isArray(value)) return value.filter(isRecord);
+  const record = readRecord(value);
+  const rows = Array.isArray(record.data) ? record.data : legacyKey && record[legacyKey];
+  return Array.isArray(rows) ? rows.filter(isRecord) : [];
+}
+
 function asStringList(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.map((item) => asString(item)).filter((item): item is string => item !== null);
@@ -109,6 +127,37 @@ function asStringList(value: unknown): string[] {
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
+}
+
+// Health contains device and status metadata. History can include up to 100
+// over-fetched OCR results, meeting transcripts, or a full activity summary.
+const MAX_HEALTH_BYTES = 1024 * 1024;
+const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+
+async function readRecorderText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    // Fetch decompresses the stream. Only an unencoded Content-Length can
+    // rule out the reply before reading its decoded bytes.
+    const declared = response.headers.get("content-encoding") ? 0 : Number(response.headers.get("content-length")) || 0;
+    if (declared <= maxBytes) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        bytes += value.byteLength;
+        if (bytes > maxBytes) break;
+        text += decoder.decode(value, { stream: true });
+      }
+    }
+    void reader.cancel().catch(() => undefined);
+    throw new RecallError("engine_rejected", { detail: "Recorder JSON exceeded the response size limit." });
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export class RecallClient {
@@ -146,9 +195,8 @@ export class RecallClient {
       () => controller.abort(),
       timeoutMs ?? this.config.requestTimeoutMs,
     );
-    let response: Response;
     try {
-      response = await fetch(url, {
+      const response = await fetch(url, {
         method,
         signal: controller.signal,
         headers: {
@@ -157,7 +205,29 @@ export class RecallClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      if (!response.ok) {
+        // An error body may contain screen text or may never finish streaming.
+        // The status alone determines the public error.
+        void response.body?.cancel().catch(() => {});
+        if (response.status === 401 || response.status === 403) {
+          throw new RecallError("engine_auth_failed", { detail: `${method} ${endpoint}` });
+        }
+        throw new RecallError("engine_rejected", {
+          detail: `${method} ${endpoint} → HTTP ${response.status}`,
+        });
+      }
+
+      const text = await readRecorderText(response, endpoint === "/health" ? MAX_HEALTH_BYTES : MAX_HISTORY_BYTES);
+      if (!text.trim()) return {};
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new RecallError("engine_rejected", {
+          detail: `${method} ${endpoint} → non-JSON body`,
+        });
+      }
     } catch (error) {
+      if (error instanceof RecallError) throw error;
       throw new RecallError("engine_unavailable", {
         detail: `${method} ${endpoint}`,
         cause: error,
@@ -166,32 +236,13 @@ export class RecallClient {
       clearTimeout(timer);
     }
 
-    if (response.status === 401 || response.status === 403) {
-      throw new RecallError("engine_auth_failed", { detail: `${method} ${endpoint}` });
-    }
-    if (!response.ok) {
-      // The engine's body can carry the user's own screen text; keep it out of
-      // the error surface entirely and report only the shape of the failure.
-      throw new RecallError("engine_rejected", {
-        detail: `${method} ${endpoint} → HTTP ${response.status}`,
-      });
-    }
-    const text = await response.text();
-    if (!text.trim()) return {};
-    try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      throw new RecallError("engine_rejected", {
-        detail: `${method} ${endpoint} → non-JSON body`,
-      });
-    }
   }
 
   /** Liveness + what the engine is currently capturing. */
   async health(): Promise<RecallHealth> {
-    const raw = (await this.request("/health", {
+    const raw = readRecord(await this.request("/health", {
       timeoutMs: this.config.healthTimeoutMs,
-    })) as Record<string, unknown>;
+    }));
     return {
       status: asString(raw.status) ?? "unknown",
       statusCode: asNumber(raw.status_code) ?? undefined,
@@ -217,7 +268,7 @@ export class RecallClient {
     if (query.appName) params.set("app_name", query.appName);
     if (query.windowName) params.set("window_name", query.windowName);
 
-    const raw = (await this.request(`/search?${params.toString()}`)) as Record<string, unknown>;
+    const raw = readRecord(await this.request(`/search?${params.toString()}`));
     const rows = Array.isArray(raw.data) ? raw.data : [];
     const pagination = (raw.pagination ?? {}) as Record<string, unknown>;
     const total = asNumber(pagination.total);
@@ -225,7 +276,7 @@ export class RecallClient {
     const offset = query.offset ?? 0;
 
     return {
-      hits: rows.map((row) => this.toHit(row as Record<string, unknown>)),
+      hits: rows.filter(isRecord).map(row => this.toHit(row)),
       total,
       hasMore: total !== null ? offset + rows.length < total : rows.length >= limit,
     };
@@ -266,11 +317,7 @@ export class RecallClient {
     params.set("start_time", startTime);
     params.set("end_time", endTime);
     if (input.appName) params.set("app_name", input.appName);
-    const raw = (await this.request(`/activity-summary?${params.toString()}`)) as Record<
-      string,
-      unknown
-    >;
-    return raw;
+    return readRecord(await this.request(`/activity-summary?${params.toString()}`));
   }
 
   async meetings(input: {
@@ -289,41 +336,25 @@ export class RecallClient {
     params.set("limit", String(input.limit ?? 10));
     params.set("offset", String(input.offset ?? 0));
 
-    const raw = (await this.request(`/meetings?${params.toString()}`)) as Record<string, unknown>;
-    const rows = Array.isArray(raw.data)
-      ? raw.data
-      : Array.isArray(raw.meetings)
-        ? raw.meetings
-        : [];
-    return rows.map((row) => this.toMeeting(row as Record<string, unknown>));
+    const rows = readRows(await this.request(`/meetings?${params.toString()}`), "meetings");
+    return rows.map(row => this.toMeeting(row));
   }
 
   async meeting(id: number): Promise<RecallMeeting> {
-    const raw = (await this.request(`/meetings/${encodeURIComponent(String(id))}`)) as Record<
-      string,
-      unknown
-    >;
-    const row = (raw.data ?? raw.meeting ?? raw) as Record<string, unknown>;
+    const raw = readRecord(await this.request(`/meetings/${encodeURIComponent(String(id))}`));
+    const row = readRecord(raw.data ?? raw.meeting ?? raw);
     return this.toMeeting(row);
   }
 
   async meetingTranscript(id: number): Promise<RecallTranscriptSegment[]> {
-    const raw = (await this.request(
+    const rows = readRows(await this.request(
       `/meetings/${encodeURIComponent(String(id))}/transcript`,
-    )) as Record<string, unknown>;
-    const rows = Array.isArray(raw.data)
-      ? raw.data
-      : Array.isArray(raw.segments)
-        ? raw.segments
-        : [];
-    return rows.map((entry) => {
-      const row = entry as Record<string, unknown>;
-      return {
-        speaker: asString(row.speaker) ?? asString(row.speaker_name),
-        text: asString(row.text) ?? asString(row.transcription) ?? "",
-        timestamp: asString(row.timestamp) ?? asString(row.start_time),
-      };
-    });
+    ), "segments");
+    return rows.map(row => ({
+      speaker: asString(row.speakerName) ?? asString(row.speaker) ?? asString(row.speaker_name),
+      text: asString(row.transcript) ?? asString(row.text) ?? asString(row.transcription) ?? "",
+      timestamp: asString(row.capturedAt) ?? asString(row.timestamp) ?? asString(row.start_time),
+    }));
   }
 
   private toMeeting(row: Record<string, unknown>): RecallMeeting {
@@ -340,18 +371,14 @@ export class RecallClient {
 
   /** Full accessibility text and URLs for one captured moment. */
   async frameContext(frameId: number): Promise<Record<string, unknown>> {
-    return (await this.request(
+    return readRecord(await this.request(
       `/frames/${encodeURIComponent(String(frameId))}/context`,
-    )) as Record<string, unknown>;
+    ));
   }
 
   async audioDevices(): Promise<RecallDevice[]> {
-    const raw = (await this.request("/audio/list")) as unknown;
-    const rows = Array.isArray(raw) ? raw : Array.isArray((raw as { data?: unknown }).data)
-      ? ((raw as { data: unknown[] }).data)
-      : [];
-    return rows.map((entry) => {
-      const row = entry as Record<string, unknown>;
+    const rows = readRows(await this.request("/audio/list"));
+    return rows.map((row) => {
       return {
         name: asString(row.name) ?? asString(row.device) ?? "unknown device",
         isDefault: row.is_default === true || row.default === true,
@@ -360,12 +387,8 @@ export class RecallClient {
   }
 
   async monitors(): Promise<RecallDevice[]> {
-    const raw = (await this.request("/vision/list")) as unknown;
-    const rows = Array.isArray(raw) ? raw : Array.isArray((raw as { data?: unknown }).data)
-      ? ((raw as { data: unknown[] }).data)
-      : [];
-    return rows.map((entry) => {
-      const row = entry as Record<string, unknown>;
+    const rows = readRows(await this.request("/vision/list"));
+    return rows.map((row) => {
       return {
         name:
           asString(row.name) ??

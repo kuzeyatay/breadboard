@@ -17,33 +17,23 @@ import { MAX_INDEXED_PAGES } from "./index-status.ts";
 import { renderOfficePagesViaRuntime } from "../office/runtime-v2.ts";
 import type { DocumentAttachmentFormat } from "../document-attachments.ts";
 
-export interface RenderedPage {
-  pageNumber: number;
-  /** Base64 PNG, without a data-URL prefix. */
-  imageBase64: string;
+export interface RenderOutcome {
+  unsupported: string;
+  truncated: boolean;
 }
 
-export interface RenderOutcome {
-  pages: RenderedPage[];
-  /** Set when the format has no renderer, or the renderer could not run. */
-  unsupported: string;
-}
+type PageConsumer = (pageNumber: number, bytes: Uint8Array) => Promise<void>;
 
 /** The width the repository already renders pages at for vision work. */
 const PAGE_WIDTH_PX = 1200;
 
-function stripDataUrl(value: string): string {
-  const comma = value.indexOf(",");
-  return value.startsWith("data:") && comma >= 0 ? value.slice(comma + 1) : value;
-}
-
-async function renderPdfPages(blobPath: string): Promise<RenderOutcome> {
+async function renderPdfPages(blobPath: string, consume: PageConsumer): Promise<RenderOutcome> {
   const buffer = await fsp.readFile(blobPath);
   const parser = new PDFParse({ data: buffer });
   try {
     const info = await parser.getInfo();
     const total = Math.min(info.total, MAX_INDEXED_PAGES);
-    const pages: RenderedPage[] = [];
+    let count = 0;
 
     // Four at a time, the same stride `/api/extract-text` uses: a whole
     // textbook rasterised in one call is hundreds of megabytes of data URLs
@@ -54,20 +44,17 @@ async function renderPdfPages(blobPath: string): Promise<RenderOutcome> {
         first,
         last,
         desiredWidth: PAGE_WIDTH_PX,
-        imageBuffer: false,
-        imageDataUrl: true,
+        imageBuffer: true,
+        imageDataUrl: false,
       });
       for (const page of shot.pages) {
-        if (!Number.isFinite(page.pageNumber) || !page.dataUrl) continue;
-        pages.push({
-          pageNumber: page.pageNumber,
-          imageBase64: stripDataUrl(page.dataUrl),
-        });
+        if (!Number.isFinite(page.pageNumber) || !page.data.byteLength) continue;
+        await consume(page.pageNumber, page.data);
+        count++;
       }
     }
 
-    pages.sort((left, right) => left.pageNumber - right.pageNumber);
-    return { pages, unsupported: pages.length > 0 ? "" : "the PDF produced no page images" };
+    return { truncated: info.total > total, unsupported: count ? "" : "the PDF produced no page images" };
   } finally {
     await parser.destroy();
   }
@@ -77,6 +64,7 @@ async function renderOfficePages(
   blobPath: string,
   format: "docx" | "xlsx" | "pptx",
   options: { userId: number; blobId: string; signal?: AbortSignal },
+  consume: PageConsumer,
 ): Promise<RenderOutcome> {
   const rendered = await renderOfficePagesViaRuntime(
     { userId: options.userId, gardenId: null, conversationId: null },
@@ -90,16 +78,12 @@ async function renderOfficePages(
     },
   );
   try {
-    const pages = await Promise.all(
-      rendered.pages.map(async (page) => ({
-        pageNumber: page.pageNumber,
-        imageBase64: (await fsp.readFile(page.filePath)).toString("base64"),
-      })),
-    );
-    pages.sort((left, right) => left.pageNumber - right.pageNumber);
+    for (const page of rendered.pages.slice(0, MAX_INDEXED_PAGES)) {
+      await consume(page.pageNumber, await fsp.readFile(page.filePath));
+    }
     return {
-      pages: pages.slice(0, MAX_INDEXED_PAGES),
-      unsupported: pages.length > 0 ? "" : rendered.unsupported,
+      truncated: rendered.pages.length > MAX_INDEXED_PAGES,
+      unsupported: rendered.pages.length ? "" : rendered.unsupported || "the document produced no page images",
     };
   } finally {
     rendered.cleanup();
@@ -117,21 +101,22 @@ export async function renderDocumentPages(
   blobPath: string,
   format: DocumentAttachmentFormat,
   options: { userId: number; blobId: string; signal?: AbortSignal },
+  consume: PageConsumer,
 ): Promise<RenderOutcome> {
   if (!fs.existsSync(blobPath)) {
-    return { pages: [], unsupported: "the stored document is missing" };
+    return { truncated: false, unsupported: "the stored document is missing" };
   }
   try {
-    if (format === "pdf") return await renderPdfPages(blobPath);
+    if (format === "pdf") return await renderPdfPages(blobPath, consume);
     if (format === "docx" || format === "xlsx" || format === "pptx") {
-      return await renderOfficePages(blobPath, format, options);
+      return await renderOfficePages(blobPath, format, options, consume);
     }
     // OpenDocument is read as flat text by `document-structure/opendocument.ts`
     // and has no renderer here either. Saying so is better than rendering it
     // badly: a wrong page picture is worse evidence than none.
-    return { pages: [], unsupported: `${format} has no page renderer` };
+    return { truncated: false, unsupported: `${format} has no page renderer` };
   } catch (error) {
     const reason = error instanceof Error ? error.message : "page rendering failed";
-    return { pages: [], unsupported: reason.slice(0, 300) };
+    return { truncated: false, unsupported: reason.slice(0, 300) };
   }
 }

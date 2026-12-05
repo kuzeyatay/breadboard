@@ -102,8 +102,8 @@ test("every top-level flower navbar keeps the dashboard measure and animation", 
 
 test("the application navbar keeps its compact layout and current destinations", () => {
   assert.match(navbar, /<NavbarFlowerWind showFlowers=\{showFlowers\}\s*\/>/);
-  assert.match(navbar, /<nav className="[^"]*flex items-center justify-between px-6 py-2\.5\b/);
-  assert.match(navbar, /<NavigationLink\b[^>]*\bnewTab\b[^>]*label="Terminal"[^>]*href="\/new-tab"[^>]*aria-label="Go to Terminal"/);
+  assert.match(navbar, /<NavbarPath\b/);
+  assert.doesNotMatch(navbar, /src="\/logo.png"|aria-label="Go to Terminal"/);
   assert.doesNotMatch(navbar, /\{actions\}|actions\?: ReactNode/);
   // The compact Settings icon carries its own accessible name.
   assert.match(navbar, /aria-label="Settings"[\s\S]*?<Settings aria-hidden="true"/);

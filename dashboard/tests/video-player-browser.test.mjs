@@ -35,7 +35,7 @@ test("video controls stay readable and work; generated videos play above their o
       builder.onResolve({ filter: /(^|\/)(artifact-viewer|artifact-image-studio|artifact-image-preview|artifact-video-studio|inline-interactive-visualizer|use-desktop-tabs|desktop-browser-tabs)$/ }, args => ({ path: args.path, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({ loader: "tsx", resolveDir: root, contents:
         args.path.endsWith("use-desktop-tabs") ? "export const useDesktopTabs=()=>window.testTabs||null;export const useDesktopTabsEnabled=()=>!!window.testTabs?.enabled;" :
-        args.path.endsWith("desktop-browser-tabs") ? "export const sendDesktopTabsCommand=async command=>{window.tabCommand=command;return true;};export const desktopTabsBridge=()=>undefined;export const openInDesktopTab=()=>false;" :
+        args.path.endsWith("desktop-browser-tabs") ? "export const sendDesktopTabsCommand=async command=>{window.tabCommand=command;return true;};export const desktopTabsBridge=()=>undefined;export const openInDesktopTab=()=>false;export const openBrowserInDesktop=()=>false;export const navigateBrowserFromHome=()=>false;" :
         args.path.endsWith("artifact-viewer") ? `
           export default function Viewer(){return null;}
           export const ARTIFACT_BROWSER_EVENT='artifact-event', artifactDescription=artifact=>artifact.kind;
@@ -139,7 +139,7 @@ test("video controls stay readable and work; generated videos play above their o
       await page.setViewportSize({width:1280,height:800});
       await page.screenshot({path:path.join(process.env.BREADBOARD_VIDEO_QA_OUTPUT,"video-player.png")});
     }
-    await page.evaluate(()=>{window.testTabs={enabled:true,selfId:42,activeId:99};window.renderPlayer({title:"Desktop player"});});
+    await page.evaluate(()=>{window.testTabs={enabled:true,selfId:42,activeId:99,tabs:[{id:42}]};window.renderPlayer({title:"Desktop player"});});
     await page.getByRole("heading",{name:"Desktop player"}).waitFor();
     await button("Exit player").click();
     await page.waitForFunction(()=>window.tabCommand?.id===42);

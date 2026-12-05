@@ -13,6 +13,7 @@ string to find out what happened.
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ import tempfile
 import time
 import uuid
 
-from typing import Any
+from typing import Any, BinaryIO
 
 from .guard import check_source
 from .models import (
@@ -44,8 +45,9 @@ MAX_EXPORT_BYTES = 96 * 1024 * 1024
 #: An imported exchange file may not exceed this. Larger boundary-representation
 #: assemblies tessellate into meshes no browser would draw anyway.
 MAX_IMPORT_BYTES = 32 * 1024 * 1024
-#: Grace between the polite terminate and the tree kill.
-KILL_GRACE_SECONDS = 2.0
+#: Upper bound on draining buffered logs after the worker exits.
+OUTPUT_DRAIN_TIMEOUT_SECONDS = 2.0
+_KERNEL_THREAD_LIMITS = {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"}
 
 
 class ExecutionError(Exception):
@@ -98,8 +100,7 @@ def _child_environment(workdir: str) -> dict[str, str]:
     environment["PYTHONHASHSEED"] = "0"
     # Keep OCCT and any BLAS underneath it single-threaded: a build is one
     # part, and unbounded thread pools make the timeout meaningless.
-    for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
-        environment[variable] = "1"
+    environment.update(_KERNEL_THREAD_LIMITS)
     return environment
 
 
@@ -142,11 +143,114 @@ def _kill_tree(process: subprocess.Popen[bytes]) -> None:
         pass
 
 
-def _truncate(payload: bytes) -> str:
-    text = payload.decode("utf-8", errors="replace")
-    if len(text) <= MAX_CAPTURED_OUTPUT:
-        return text
-    return text[:MAX_CAPTURED_OUTPUT] + f"\n… ({len(text) - MAX_CAPTURED_OUTPUT} more characters)"
+class _WorkerOutput:
+    """Drain a worker pipe while retaining only the displayed prefix."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        self.stream = stream
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.prefix = ""
+        self.characters = 0
+        if sys.platform != "win32":
+            os.set_blocking(stream.fileno(), False)
+
+    def _append(self, text: str) -> None:
+        self.characters += len(text)
+        remaining = MAX_CAPTURED_OUTPUT - len(self.prefix)
+        if remaining:
+            self.prefix += text[:remaining]
+
+    def read_available(self) -> bool:
+        if self.stream.closed:
+            return False
+        fd = self.stream.fileno()
+        limit = 64 * 1024
+        if sys.platform == "win32":
+            # Windows Python 3.10/3.11 cannot set anonymous pipes nonblocking.
+            # Peek before reading so neither output stream can block the other.
+            import _winapi
+            import msvcrt
+
+            try:
+                available, _ = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(fd))
+            except OSError as error:
+                if error.winerror not in (109, 232, 233):  # pipe closed
+                    raise
+                self.stream.close()
+                return False
+            if not available:
+                return False
+            limit = min(limit, available)
+        try:
+            block = os.read(fd, limit)
+        except BlockingIOError:
+            return False
+        if not block:
+            self.stream.close()
+            return False
+        self._append(self.decoder.decode(block))
+        return True
+
+    def finish(self) -> str:
+        self._append(self.decoder.decode(b"", final=True))
+        omitted = self.characters - len(self.prefix)
+        return self.prefix + (f"\n… ({omitted} more characters)" if omitted else "")
+
+
+def _wait_for_worker(process: subprocess.Popen[bytes], timeout_ms: int) -> tuple[str, str, bool]:
+    assert process.stdout is not None and process.stderr is not None
+    with process.stdout, process.stderr:
+        try:
+            stdout = _WorkerOutput(process.stdout)
+            stderr = _WorkerOutput(process.stderr)
+            deadline = time.monotonic() + timeout_ms / 1000
+            timed_out = False
+            while process.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # The Windows venv launcher owns a separate interpreter.
+                    # Kill the tree while the launcher can still identify it.
+                    timed_out = True
+                    _kill_tree(process)
+                    break
+                read_stdout = stdout.read_available()
+                read_stderr = stderr.read_available()
+                if not (read_stdout or read_stderr):
+                    try:
+                        process.wait(timeout=min(remaining, 0.01))
+                    except subprocess.TimeoutExpired:
+                        pass
+            # Keep bytes already written at exit. An inherited pipe handle
+            # must never leave the service waiting for an unrelated process.
+            drain_deadline = time.monotonic() + OUTPUT_DRAIN_TIMEOUT_SECONDS
+            while time.monotonic() < drain_deadline:
+                read_stdout = stdout.read_available()
+                read_stderr = stderr.read_available()
+                if not (read_stdout or read_stderr):
+                    break
+            return stdout.finish(), stderr.finish(), timed_out
+        except BaseException:
+            _kill_tree(process)
+            raise
+
+
+def run_kernel_diagnostic(script: str, timeout_seconds: int) -> subprocess.CompletedProcess[bytes]:
+    """Run the service's fixed version probe with bounded output and tree cleanup."""
+    argv = [sys.executable, "-s", "-B", "-c", script]
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(  # noqa: S603 - fixed service probe, no shell
+            argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+            env={**os.environ, **_KERNEL_THREAD_LIMITS}, start_new_session=sys.platform != "win32",
+        )
+        try:
+            code = process.wait(timeout=timeout_seconds)
+        except BaseException:
+            # The Windows venv launcher may own a second Python process.
+            _kill_tree(process)
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(argv, code, stdout.read(64 * 1024), stderr.read(4096))
 
 
 def _safe_output_path(workdir: str, filename: str) -> str:
@@ -300,22 +404,13 @@ def _supervise(
             cwd=workdir,
             env=_child_environment(workdir),
             stdin=subprocess.DEVNULL,
+            bufsize=0,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             **popen_extra,  # type: ignore[arg-type]
         )
 
-        timed_out = False
-        try:
-            stdout, stderr = process.communicate(timeout=timeout_ms / 1000)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                process.terminate()
-                stdout, stderr = process.communicate(timeout=KILL_GRACE_SECONDS)
-            except Exception:
-                stdout, stderr = b"", b""
-            _kill_tree(process)
+        stdout, stderr, timed_out = _wait_for_worker(process, timeout_ms)
 
         duration_ms = int((time.monotonic() - started) * 1000)
 
@@ -328,8 +423,8 @@ def _supervise(
                         message=f"The model did not finish within {timeout_ms} ms and its "
                         "process tree was terminated.",
                     ),
-                    stdout=_truncate(stdout),
-                    stderr=_truncate(stderr),
+                    stdout=stdout,
+                    stderr=stderr,
                     durationMs=duration_ms,
                 ),
                 {},
@@ -349,8 +444,8 @@ def _supervise(
                         message=f"The CAD worker exited with code {process.returncode} "
                         f"{result_state}. This is usually an OpenCascade crash.",
                     ),
-                    stdout=_truncate(stdout),
-                    stderr=_truncate(stderr),
+                    stdout=stdout,
+                    stderr=stderr,
                     durationMs=duration_ms,
                 ),
                 {},
@@ -364,8 +459,8 @@ def _supervise(
                         code="worker_crashed",
                         message="The CAD worker exited successfully without writing a result.",
                     ),
-                    stdout=_truncate(stdout),
-                    stderr=_truncate(stderr),
+                    stdout=stdout,
+                    stderr=stderr,
                     durationMs=duration_ms,
                 ),
                 {},
@@ -389,8 +484,8 @@ def _supervise(
         result = BuildResult.model_validate(payload)
         result = result.model_copy(
             update={
-                "stdout": _truncate(stdout),
-                "stderr": _truncate(stderr),
+                "stdout": stdout,
+                "stderr": stderr,
                 "duration_ms": result.duration_ms or duration_ms,
             }
         )

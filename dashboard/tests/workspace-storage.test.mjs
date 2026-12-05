@@ -158,3 +158,59 @@ test("worker deduplicates cold inputs and persists references before removal",{s
   assert.ok(storage.workspaceStorageStatus(f.db).deduplicatedBytes>0);
   assert.equal(storage.restoreWorkspaceInputs(f.db,f.root,a.workspace),1);assert.deepEqual(fs.readFileSync(a.target),bytes);
 });
+
+function upload(f,bytes) {
+  const hash=sha(bytes),relative=`storage/objects/${hash.slice(0,2)}/${hash}`,target=path.join(f.root,relative);
+  fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);
+  const stat=fs.statSync(target,{bigint:true});
+  f.db.exec(`CREATE TABLE IF NOT EXISTS storage_file_objects(sha256 TEXT PRIMARY KEY,relative_path TEXT NOT NULL UNIQUE,identity TEXT NOT NULL,
+    byte_length INTEGER NOT NULL,modified_ms REAL NOT NULL,orphan_since INTEGER,reference_cursor TEXT NOT NULL DEFAULT '')`);
+  f.db.prepare("INSERT INTO storage_file_objects(sha256,relative_path,identity,byte_length,modified_ms) VALUES(?,?,?,?,?)")
+    .run(hash,relative,`${stat.dev}:${stat.ino}`,bytes.length,Number(stat.mtimeMs));
+  return {hash,target,ino:stat.ino};
+}
+
+test("archiving an attachment whose upload is stored adds a name, not a second copy",{skip:process.platform!=="win32"},async t=>{
+  const f=fixture(t),bytes=Buffer.alloc(65536,81),stored=upload(f,bytes),a=f.file("a",bytes);
+  storage.enqueueWorkspaceCandidate(f.db,a.relative,fs.statSync(a.target,{bigint:true}));
+  const worker=new storage.WorkspaceStorageWorker();
+  for(let i=0;i<70 && fs.existsSync(a.target);i++){await worker.step(f.db,path.toNamespacedPath(f.root),()=>false);await new Promise(resolve=>setTimeout(resolve,25));}
+  assert.equal(fs.existsSync(a.target),false);
+  const archive=path.join(f.root,"storage","workspace-objects",`${stored.hash}.blob`);
+  assert.equal(fs.statSync(archive,{bigint:true}).ino,stored.ino,"the archive name shares the upload's bytes");
+  assert.equal(f.db.prepare("SELECT allocated_bytes n FROM storage_workspace_objects").get().n,0);
+  // Restoring still yields a private file; editing it cannot reach the upload.
+  assert.equal(storage.restoreWorkspaceInputs(f.db,f.root,a.workspace),1);
+  assert.notEqual(fs.statSync(a.target,{bigint:true}).ino,stored.ino);
+  fs.writeFileSync(a.target,"edited");assert.deepEqual(fs.readFileSync(stored.target),bytes);
+  // With no archive reference left, collection drops only the extra name.
+  assert.equal(await storage.collectWorkspaceStorage(f.db,f.root,()=>false,Date.now()+8*86400000),0);
+  assert.equal(fs.existsSync(archive),false);assert.deepEqual(fs.readFileSync(stored.target),bytes);
+});
+
+test("an existing duplicate archive becomes a name of its upload only after a byte comparison",async t=>{
+  const f=fixture(t),bytes=Buffer.alloc(300000,82),stored=upload(f,bytes),a=f.archived("a",bytes);
+  const worker=new storage.WorkspaceTwinWorker();let released=0;
+  for(let i=0;i<200 && fs.statSync(a.object,{bigint:true}).ino!==stored.ino;i++)released+=await worker.step(f.db,f.root,()=>false);
+  assert.equal(fs.statSync(a.object,{bigint:true}).ino,stored.ino);assert.ok(released>=bytes.length);
+  assert.deepEqual(fs.readFileSync(a.object),bytes);
+  assert.equal(storage.restoreWorkspaceInputs(f.db,f.root,a.workspace),1);assert.deepEqual(fs.readFileSync(a.target),bytes);
+  // Different bytes under the same name are never merged.
+  const other=Buffer.alloc(40000,83),twin=upload(f,other),b=f.archived("b",other);
+  fs.writeFileSync(b.object,Buffer.alloc(40000,84));
+  const fresh=new storage.WorkspaceTwinWorker();
+  for(let i=0;i<20;i++)await fresh.step(f.db,f.root,()=>false);
+  assert.notEqual(fs.statSync(b.object,{bigint:true}).ino,twin.ino);
+  assert.deepEqual(fs.readFileSync(b.object),Buffer.alloc(40000,84));assert.deepEqual(fs.readFileSync(twin.target),other);
+});
+
+test("native verification accepts a shared archive object only when declared, and never a shared source",{skip:process.platform!=="win32"},async t=>{
+  const f=fixture(t),bytes=Buffer.alloc(64000,85),a=f.file("a",bytes),object=path.join(f.root,"saved.blob");
+  fs.writeFileSync(object,bytes);fs.linkSync(object,path.join(f.root,"upload-name"));
+  const input={root:f.root,path:a.target,object,hash:sha(bytes),identity:String(fs.statSync(a.target,{bigint:true}).ino),action:"deduplicate"};
+  await assert.rejects(nativeWorkspaceFile(input),/Shared/);assert.equal(fs.existsSync(a.target),true);
+  const link=path.join(f.root,"shared.pdf");fs.linkSync(a.target,link);
+  await assert.rejects(nativeWorkspaceFile({...input,sharedObject:true}),/Shared/);fs.unlinkSync(link);
+  assert.ok(await nativeWorkspaceFile({...input,sharedObject:true})>0);
+  assert.equal(fs.existsSync(a.target),false);assert.deepEqual(fs.readFileSync(object),bytes);
+});

@@ -16,7 +16,10 @@ export async function GET(request: Request) {
     if (conversationId) {
       const { getConversationForUser } = await import("@/lib/conversations/store");
       getConversationForUser(conversationId, userId);
-      return NextResponse.json({ bot: botsStore().forConversation(userId, conversationId) });
+      return NextResponse.json({
+        bot: botsStore().forConversation(userId, conversationId),
+        mentions: botsStore().mentionContext(userId, conversationId),
+      });
     }
     return NextResponse.json({ bots: botsStore().list(userId) });
   } catch (error) { return failure(error); }
@@ -28,11 +31,11 @@ export async function POST(request: Request) {
     if (body.action === "chat") {
       if (typeof body.id !== "string") throw new BotStoreError(400, "Choose a bot.");
       // The roster and editor do not need the chat store's memory/agent graph.
-      const { createConversation } = await import("@/lib/conversations/store");
-      // Bread is the primary bot: its chat is simply a new ordinary chat.
       if (body.id === BREAD_BOT_HANDLE) {
-        return NextResponse.json({ conversationId: createConversation({ userId, title: "Bread", surface: "dashboard_terminal" }).public_id });
+        const { ensurePrimaryConversation } = await import("@/lib/conversations/primary");
+        return NextResponse.json({ conversationId: ensurePrimaryConversation(userId).public_id });
       }
+      const { createConversation } = await import("@/lib/conversations/store");
       const conversationId = botsStore().chat(userId, body.id, (name) => createConversation({ userId, title: name, surface: "dashboard_terminal", originLabel: "Bot" }));
       return NextResponse.json({ conversationId });
     }

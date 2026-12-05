@@ -289,6 +289,8 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
             slug,
             title: document.title,
             path: window.location.pathname,
+            canGoBack: window.navigation?.canGoBack ?? false,
+            canGoForward: window.navigation?.canGoForward ?? false,
           },
           "*",
         )

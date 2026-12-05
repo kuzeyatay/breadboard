@@ -71,10 +71,17 @@ function notifyNav(url: FullSlug) {
         slug: url,
         title: document.title,
         path: window.location.pathname,
+        // The dashboard's Back and Forward buttons reach this frame's entries.
+        canGoBack: frameNavigation()?.canGoBack ?? false,
+        canGoForward: frameNavigation()?.canGoForward ?? false,
       },
       "*",
     )
   }
+}
+
+function frameNavigation() {
+  return (window as Window & { navigation?: { canGoBack: boolean; canGoForward: boolean } }).navigation
 }
 
 const cleanupFns: Set<(...args: any[]) => void> = new Set()

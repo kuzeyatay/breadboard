@@ -13,7 +13,10 @@
 // keys cannot silently enable the clone's optional layers.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import net from "node:net";
+import { createHash } from "node:crypto";
+import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { googleMapsKeyValue, GOOGLE_MAPS_ENV } from "./credentials.ts";
 import { resolveGodsEyeRoot, viteEntry } from "./runtime.ts";
 
@@ -32,8 +35,10 @@ interface ServiceState extends GodsEyeService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardGodsEyeService?: ServiceState | null;
-  __breadboardGodsEyeStarting?: Promise<GodsEyeService> | null;
+  __breadboardGodsEyeLifecycle?: ServiceLifecycle<GodsEyeService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardGodsEyeLifecycle ??= new ServiceLifecycle<GodsEyeService>();
 
 const READY_TIMEOUT_MS = 90_000;
 const READY_POLL_MS = 500;
@@ -75,16 +80,7 @@ function freePort(): Promise<number> {
 }
 
 function fingerprint(key: string | null): string {
-  // Enough to notice a change; never the key itself.
-  return key ? `${key.length}:${key.slice(0, 4)}` : "keyless";
-}
-
-function stopChild(child: ChildProcess): void {
-  try {
-    child.kill();
-  } catch {
-    // Already gone.
-  }
+  return key ? createHash("sha256").update(key).digest("hex") : "keyless";
 }
 
 export function currentService(): GodsEyeService | null {
@@ -93,11 +89,10 @@ export function currentService(): GodsEyeService | null {
   return { baseUrl: state.baseUrl, root: state.root, startedAt: state.startedAt };
 }
 
-export function stopService(): void {
+export function stopService(): Promise<void> {
   const state = runtimeGlobal.__breadboardGodsEyeService;
-  if (!state) return;
-  stopChild(state.child);
   runtimeGlobal.__breadboardGodsEyeService = null;
+  return lifecycle.stop(() => lifecycle.retire([state?.child]));
 }
 
 /** The child's environment: the allowlist above plus what the clone needs. */
@@ -119,32 +114,7 @@ export function serviceEnvironment(
   return serviceEnv;
 }
 
-async function waitForReady(
-  baseUrl: string,
-  child: ChildProcess,
-  log: () => string,
-): Promise<void> {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  for (;;) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `The God's Eye server exited before it was ready. ${log().slice(-400)}`.trim(),
-      );
-    }
-    try {
-      const response = await fetch(baseUrl, { cache: "no-store" });
-      if (response.ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) {
-      throw new Error("The God's Eye server did not become ready in time.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-  }
-}
-
-async function start(): Promise<GodsEyeService> {
+async function start(key: string | null, startup: ServiceStartup): Promise<GodsEyeService> {
   const root = resolveGodsEyeRoot();
   if (!root) {
     throw new Error(
@@ -155,8 +125,8 @@ async function start(): Promise<GodsEyeService> {
   if (!entry) {
     throw new Error("God's Eye is not installed yet. Open its settings and install it once.");
   }
-  const key = googleMapsKeyValue();
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const child = spawn(
     process.execPath,
     [entry, "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
@@ -168,6 +138,7 @@ async function start(): Promise<GodsEyeService> {
     },
   );
 
+  startup.own(child);
   let log = "";
   const collect = (chunk: string) => {
     log = `${log}${chunk}`.slice(-4_000);
@@ -176,6 +147,7 @@ async function start(): Promise<GodsEyeService> {
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", collect);
   child.stderr?.on("data", collect);
+  child.on("error", error => collect(error.message));
   child.on("exit", () => {
     if (runtimeGlobal.__breadboardGodsEyeService?.child === child) {
       runtimeGlobal.__breadboardGodsEyeService = null;
@@ -183,41 +155,39 @@ async function start(): Promise<GodsEyeService> {
   });
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  try {
-    await waitForReady(baseUrl, child, () => log);
-    const state: ServiceState = {
-      baseUrl,
-      root,
-      startedAt: Date.now(),
-      child,
-      keyFingerprint: fingerprint(key),
-    };
-    runtimeGlobal.__breadboardGodsEyeService = state;
-    return currentService() as GodsEyeService;
-  } catch (error) {
-    stopChild(child);
-    throw error;
-  }
+  await once(child, "spawn");
+  await waitForServiceReady(child, startup.signal, READY_TIMEOUT_MS, READY_POLL_MS,
+    "The God's Eye server", () => log, async signal => {
+    const response = await fetch(baseUrl, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) });
+    void response.body?.cancel().catch(() => undefined);
+    return response.ok;
+  });
+  startup.signal.throwIfAborted();
+  const state: ServiceState = {
+    baseUrl,
+    root,
+    startedAt: Date.now(),
+    child,
+    keyFingerprint: fingerprint(key),
+  };
+  runtimeGlobal.__breadboardGodsEyeService = state;
+  return currentService() as GodsEyeService;
 }
 
 /**
  * The running server, started if there is none and restarted when the key it
  * booted with has changed.
  */
-export function ensureService(): Promise<GodsEyeService> {
-  const existing = runtimeGlobal.__breadboardGodsEyeService;
+export async function ensureService(): Promise<GodsEyeService> {
   const key = googleMapsKeyValue();
-  if (existing && existing.keyFingerprint === fingerprint(key)) {
-    const service = currentService();
-    if (service) return Promise.resolve(service);
-  }
-  if (runtimeGlobal.__breadboardGodsEyeStarting) {
-    return runtimeGlobal.__breadboardGodsEyeStarting;
-  }
-  if (existing) stopService();
-  const request = start().finally(() => {
-    runtimeGlobal.__breadboardGodsEyeStarting = null;
+  return lifecycle.ensure(fingerprint(key), async startup => {
+    const existing = runtimeGlobal.__breadboardGodsEyeService;
+    if (existing && existing.keyFingerprint === fingerprint(key)) return currentService() as GodsEyeService;
+    if (existing) {
+      runtimeGlobal.__breadboardGodsEyeService = null;
+      await lifecycle.retire([existing.child]);
+      startup.signal.throwIfAborted();
+    }
+    return start(key, startup);
   });
-  runtimeGlobal.__breadboardGodsEyeStarting = request;
-  return request;
 }

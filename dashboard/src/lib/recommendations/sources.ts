@@ -21,6 +21,7 @@ import { browserVisitFacts } from '../personal-context/browser.ts';
 import { looksPrivatePage } from '../browser-annotations.ts';
 import { dashboardDataDir } from '../runtime-paths.ts';
 import { recommendationClock } from './clock.ts';
+import { initiativeTaskEvidence } from '../initiative/opportunities.ts';
 import { activityRecommendationEvidence, connectedAppName, connectionRecommendationEvidence } from './activity-context.ts';
 
 /** Apps whose actual items are read below; every other connection is offered by name. */
@@ -171,7 +172,7 @@ async function googleCalendar(read: ConnectedRead, context: RecommendationContex
   });
 }
 
-function localEvidence(userId: number, context: RecommendationContext): RecommendationEvidence[] {
+function localEvidence(userId: number, context: RecommendationContext, initiative = false): RecommendationEvidence[] {
   const result: RecommendationEvidence[] = [];
   const safeRead = (read: () => RecommendationEvidence[]) => { try { result.push(...read()); } catch { /* Optional store not initialized. */ } };
   safeRead(() => {
@@ -192,6 +193,7 @@ function localEvidence(userId: number, context: RecommendationContext): Recommen
       summary:[`Last asked: ${row.asked}`,row.excerpt&&`Last reply: ${row.excerpt}`].filter(Boolean).join(' '),timestamp:row.updated_at,gardenSlug:row.slug }));
   });
   if (!context.gardenSlug) safeRead(() => {
+    if (initiative) return initiativeTaskEvidence(db, userId, context.localDate!);
     const rows = db.prepare(`SELECT t.id,t.title,t.description,t.due_date,p.name FROM plan_tasks t JOIN plan_projects p ON p.id=t.project_id
       WHERE t.user_id=? AND p.user_id=? AND p.archived=0 AND t.completed_at IS NULL
       ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END,t.due_date,t.updated_at DESC LIMIT 4`).all(userId,userId) as Array<{id:number;title:string;description:string;due_date:string;name:string}>;
@@ -202,11 +204,11 @@ function localEvidence(userId: number, context: RecommendationContext): Recommen
       .get(userId, context.gardenSlug) as {id:number;name:string;slug:string} | undefined;
     return row ? [{ id:`garden:${row.id}`,source:'garden',title:row.name,summary:'Selected garden.',gardenSlug:row.slug }] : [];
   });
-  if (!context.gardenSlug) safeRead(() => activityRecommendationEvidence(db, userId));
+  if (!context.gardenSlug) safeRead(() => activityRecommendationEvidence(db, userId, !initiative));
   return result;
 }
 
-export async function readRecommendationEvidence(userId: number, context: RecommendationContext): Promise<RecommendationEvidence[]> {
+export async function readRecommendationEvidence(userId: number, context: RecommendationContext, options: { recall?: boolean; initiative?: boolean } = {}): Promise<RecommendationEvidence[]> {
   context = recommendationClock(context);
   // These account-wide providers have no explicit garden membership. Do not
   // query them in a garden, including unscoped OCR captures and calendar gaps.
@@ -214,6 +216,7 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
     async () => scopedRecommendationEvidence(localEvidence(userId, context), context),
   ]);
   if (context.surface === 'web-search') return collectRecommendationEvidence([async () => {
+    if (options.recall === false) return [];
     const settings = getRecallSettings(userId);
     const config = getRecallConfig();
     if (!config.enabled || !settings.captureEnabled || !settings.agentAccess) return [];
@@ -235,9 +238,10 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
     return slugs.has(slug) ? load(read) : [];
   };
   return collectRecommendationEvidence([
-    async () => [...calendar, ...localEvidence(userId, context)],
-    async () => screenTimeRecommendationEvidence(userId),
+    async () => [...calendar, ...localEvidence(userId, context, options.initiative)],
+    async () => options.recall === false ? [] : screenTimeRecommendationEvidence(userId),
     async () => {
+      if (options.recall === false) return [];
       const settings = getRecallSettings(userId);
       const config = getRecallConfig();
       if (!config.enabled || !settings.captureEnabled || !settings.agentAccess) return [];

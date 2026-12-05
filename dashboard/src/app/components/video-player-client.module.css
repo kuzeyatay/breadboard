@@ -15,6 +15,7 @@
   position: relative;
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
@@ -22,8 +23,7 @@
   background: #18231d;
 }
 
-.heading { flex: 1; min-width: 0; }
-.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: #f3f7f4; }
+.header { --ink-muted: #becac2; --ink: #edf2ef; --ink-heading: #fff; --paper-raised: #26342c; --line-strong: #48594e; }
 
 .button {
   display: inline-flex;

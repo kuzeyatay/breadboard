@@ -92,6 +92,61 @@ removed ahead of time.
 | Parametric CAD (CadQuery) | Python environment (700 MB) downloads on first use |
 | FreeCAD CAD backend | Needs FreeCAD and the MCP bridge; see [FreeCAD setup](docs/FREECAD_INTEGRATION.md) |
 
+## Memory benchmark
+
+Breadboard remembers across chats: it searches earlier conversations, keeps
+dated notes of facts mentioned in passing, and gives the model memory tools to
+look things up during a turn. We measure this on
+[LongMemEval-S](https://github.com/xiaowu0162/LongMemEval), 500 questions that
+each hide the answer in about 50 earlier chat sessions (~115k tokens).
+
+**Full run, 500 questions (December 2026): 472 correct, 94.4%.**
+
+| Question type | Correct | Score |
+| --- | --- | --- |
+| Single-session (assistant said it) | 56 / 56 | 100% |
+| Knowledge update | 71 / 72 | 98.6% |
+| Single-session (user said it) | 63 / 64 | 98.4% |
+| Single-session preference | 28 / 30 | 93.3% |
+| Temporal reasoning | 117 / 127 | 92.1% |
+| Multi-session | 110 / 121 | 90.9% |
+| Abstention (should say "I don't know") | 27 / 30 | 90.0% |
+
+Settings: keyword search (SQLite FTS5) with query expansion, dated notes, and
+agentic memory tools. The reader and the judge are `gpt-6.2-sol`; notes are
+written by `gpt-6-luna`. Two temporal questions are always refused upstream
+and are counted as wrong (472 / 498 answered = 94.8%).
+
+For comparison, published LongMemEval-S scores of other memory systems:
+
+| System | Score |
+| --- | --- |
+| Agent Zero | 95.6% |
+| Hindsight | 94.6% |
+| **Breadboard** | **94.4%** |
+| Mastra | 93.6% |
+| Nod | 93.2% |
+
+These are the projects' own reported numbers, with different reader models,
+so treat the comparison as approximate.
+
+**Meaning search (local embeddings).** Since the full run, Breadboard also
+embeds dated notes with a small local model (bge-small, on the CPU) and fuses
+that search with keyword search. It is on by default and fills in the
+background in small, paced batches. On an 84-question sample it raised
+retrieval (all evidence found) from 88.9% to 90.3%; also embedding whole
+messages brought it back to 88.9%, so that is off by default
+(`BREADBOARD_HISTORY_VECTORS=all` turns it on). A full 500-question run with
+meaning search has not been done yet.
+
+To reproduce, from `dashboard/`:
+
+```
+node scripts/longmemeval-eval.mjs --data longmemeval_s.json --mode qa \
+  --notes --notesModel gpt-6-luna --expand --agentic \
+  --cache notes_cache.jsonl [--vectors note --vectorCache vector_cache.jsonl]
+```
+
 ## Known limitations
 
 - **Windows only.** macOS and Linux desktop builds are not supported.

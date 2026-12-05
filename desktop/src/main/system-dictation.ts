@@ -15,6 +15,10 @@ type Editor = { window: BrowserWindow; contents: WebContents; frame: WebFrameMai
 export class SystemDictation {
   private window: BrowserWindow | null = null;
   private helper: ChildProcessWithoutNullStreams | null = null;
+  private retiringHelper: ChildProcessWithoutNullStreams | null = null;
+  private startAfterRelease = false;
+  private helperRetry?: NodeJS.Timeout;
+  private helperRetryAttempt = 0;
   private opening: Promise<void> | null = null;
   private target = '';
   private active: { id: number; released: boolean; committing?: boolean; submit?: boolean; mode?: 'dictate' | 'reply'; context?: Promise<DictationScreen>; editor?: Editor } | null = null;
@@ -71,25 +75,52 @@ export class SystemDictation {
     finally { this.opening = null; }
   }
   private startHelper() {
-    if (this.helper || this.stopped || process.platform !== 'win32') return;
+    if (this.helper || this.helperRetry || this.stopped || process.platform !== 'win32') return;
+    if (this.retiringHelper) { this.startAfterRelease = true; return; }
     const executable = path.join(__dirname, '..', 'native', 'windows-dictation.exe')
       .replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
     const helper = spawn(executable, [], { windowsHide: true, stdio: 'pipe' });
     this.helper = helper;
+    const started = Date.now();
+    let disconnected = false;
     const lines = createInterface({ input: helper.stdout });
     lines.on('line', line => {
-      if (this.helper !== helper) return;
+      if (this.helper !== helper || disconnected) return;
       try { this.receive(JSON.parse(line) as Notice); }
       catch { this.options.log('[dictation] invalid helper event'); }
     });
     helper.stderr.on('data', () => { /* Never log audio, transcripts or pressed keys. */ });
-    helper.stdin.on('error', () => { if (this.helper === helper) this.fail('Dictation lost its keyboard connection. Restart Breadboard.'); });
-    helper.once('error', () => { if (this.helper === helper) this.fail('Dictation could not start. Rebuild and restart Breadboard.'); });
-    helper.once('exit', () => {
+    helper.stderr.on('error', () => { /* Diagnostics do not drive keyboard input. */ });
+    const disconnect = () => {
+      if (this.helper !== helper || disconnected) return;
+      disconnected = true;
+      this.fail('Dictation lost its keyboard connection.');
+      this.releaseHelper(helper);
+    };
+    lines.on('error', disconnect);
+    helper.stdout.on('error', disconnect);
+    helper.stdout.once('end', disconnect);
+    helper.stdin.on('error', disconnect);
+    helper.once('error', disconnect);
+    helper.once('close', () => {
       lines.close();
+      if (this.retiringHelper === helper) {
+        this.retiringHelper = null;
+        if (this.startAfterRelease) {
+          this.startAfterRelease = false;
+          this.startHelper();
+        }
+        return;
+      }
       if (this.helper !== helper) return;
       this.helper = null;
-      this.fail('Dictation stopped. Restart Breadboard to try again.');
+      if (!disconnected) this.fail('Dictation stopped.');
+      if (this.stopped || !this.window || this.window.isDestroyed()) return;
+      if (Date.now() - started > 30_000) this.helperRetryAttempt = 0;
+      const delay = [1_000, 5_000, 30_000][this.helperRetryAttempt++];
+      if (delay === undefined) return;
+      this.helperRetry = setTimeout(() => { this.helperRetry = undefined; this.startHelper(); }, delay);
+      this.helperRetry.unref();
     });
   }
   private send(command: Notice) {
@@ -99,7 +130,8 @@ export class SystemDictation {
     catch { /* A crashed renderer cannot receive cancellation; teardown still unhooks. */ }
   }
   private write(command: Notice) {
-    if (this.helper && !this.helper.stdin.destroyed) this.helper.stdin.write(JSON.stringify(command) + '\n');
+    const input = this.helper?.stdin;
+    if (input && !input.destroyed && !input.writableEnded) input.write(JSON.stringify(command) + '\n');
   }
   private show() {
     if (!this.window || this.window.isDestroyed() || !this.anchor || !this.active) return;
@@ -227,7 +259,7 @@ export class SystemDictation {
   };
   private cancel() {
     clearTimeout(this.limitTimer);
-    this.window?.hide();
+    if (this.window && !this.window.isDestroyed()) this.window.hide();
     if (this.active) {
       const command = { type: 'cancel', id: this.active.id };
       this.write(command); this.send(command); this.active = null;
@@ -238,11 +270,24 @@ export class SystemDictation {
     this.cancel(); this.send({ type: 'error', message });
   }
   private stopHelper() {
+    clearTimeout(this.helperRetry);
+    this.helperRetry = undefined;
+    this.helperRetryAttempt = 0;
+    this.startAfterRelease = false;
     this.cancel();
     const helper = this.helper; this.helper = null;
+    if (helper) { this.retiringHelper = helper; this.releaseHelper(helper); }
+  }
+  private releaseHelper(helper: ChildProcessWithoutNullStreams) {
     // EOF makes the helper unhook and exit even after an Electron crash.
-    helper?.stdin.end();
-    if (helper) { const timer = setTimeout(() => helper.kill(), 1500); timer.unref(); }
+    if (helper.stdin.writableEnded) return;
+    helper.stdin.end();
+    if (!helper.pid || helper.exitCode !== null || helper.signalCode !== null) return;
+    const timer = setTimeout(() => {
+      try { helper.kill(); } catch { this.options.log('[dictation] Could not signal the disconnected helper.'); }
+    }, 1500);
+    timer.unref();
+    helper.once('close', () => clearTimeout(timer));
   }
   private closeWindow() {
     this.stopHelper(); this.anchor = null;

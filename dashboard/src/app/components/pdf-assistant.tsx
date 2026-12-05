@@ -711,11 +711,11 @@ export default function PdfAssistant({
     return { attachment, page: attachment.pdfPage!.pageNumber, view: sentViewsRef.current.get(attachment)! };
   }
 
-  async function steer(question: string, attachments: readonly ChatAttachment[], selection?: ChatTextSelectionReference) {
+  async function steer(question: string, attachments: readonly ChatAttachment[], selection?: ChatTextSelectionReference, requestId?: string) {
     question = question.trim() || attachmentOnlyMessageText(attachments.filter(item => item.context !== "pdf"));
     const sent = sentContext(attachments, selection);
     const context = await prepareContext(question, sent.page, sent.view, new AbortController().signal, () => {}, selection);
-    return session.steer(question, [...context, ...attachments.filter(item => item.context !== "pdf")], selection);
+    return session.steer(question, [...context, ...attachments.filter(item => item.context !== "pdf")], selection, requestId);
   }
 
   async function send(

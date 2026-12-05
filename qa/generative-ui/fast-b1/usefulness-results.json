@@ -1,0 +1,271 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the number of dimensions and see how quickly the fraction of points near the center shrinks."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 24,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How much space is near the center?\", \"lg\"), rule, control, result, picture, Caption(\"The horizontal axis counts features. On the vertical scale, 0 means all points, and each step down divides the fraction by 5. The highlighted bar is your selection.\")])\n$dimensions = 2\nrule = Text(\"Keep the 10 bins per feature. Call a point near the center if it lands in one of the middle two bins on every feature. For points spread uniformly across the space, each new feature keeps only 2 out of 10 of the points that passed the previous checks.\")\ncontrol = Slider($dimensions, 1, 10, 1, \"Number of features\")\ntotal = @Pow(10, $dimensions)\ncentral = @Pow(2, $dimensions)\nfraction = central / total\nresult = Text(@Format(central, \"number\") + \" of \" + @Format(total, \"number\") + \" boxes are near the center. That's about 1 in \" + @Format(@Round(1 / fraction), \"number\") + \" uniformly sampled points.\", \"md\", null, \"semibold\")\nrows = @Each(@Range(1, 11), \"d\", {features: d + \"\", \"Selected\": d == $dimensions ? -d : 0, \"Other\": d == $dimensions ? 0 : -d})\npicture = Chart(\"bar\", rows, \"features\", [\"Other\", \"Selected\"], \"number\", true, 220)"
+   },
+   "judged": {
+    "usefulness": "CONFUSING",
+    "why": "The slider correctly counts boxes near the center, but the chart plots negative feature counts on an unlabeled vertical scale, making them easy to mistake for fractions."
+   }
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate a 3D decision plane and move a point to see how its perpendicular distance changes.",
+    "figures": [
+     "SVM margin planes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([heading, controls, plane, readout, note])\n$turn = 0\n$x1 = 2\nheading = Title(\"See the perpendicular distance\", \"lg\")\ncontrols = Col([Slider($turn, -90, 90, 1, \"Rotate the plane about the x₂ axis\", \"°\"), Slider($x1, -3, 3, 0.1, \"Move the training point along x₁\")], 2)\nangle = @Rad(45 + $turn)\nu1 = @Cos(angle)\nu3 = -@Sin(angle)\nscore = u1 * $x1 + u3\nfoot1 = $x1 - score * u1\nfoot3 = 1 - score * u3\nplane = Plot([PlotLine(0, 1, -1, \"x₃ = 1\", \"muted\", null, true), PlotLine(u1, u3, 0, \"Decision plane\", \"chart1\"), PlotSegment($x1, 1, foot1, foot3, null, \"chart4\", true), PlotPoint(foot1, foot3, \"Foot\", \"chart4\", true), PlotPoint($x1, 1, \"a\", \"ink\")], -4, 4, -4, 4, \"x₁\", \"x₃\", \"Slice at x₂ = 0 showing the training point and its shortest step to the decision plane\")\nreadout = Row([Badge(\"Signed score u · a = \" + @Round(score, 3), \"neutral\"), Badge(\"Dashed length |u · a| = \" + @Round(@Abs(score), 3), \"purple\")], 2, null, null, true)\nnote = Text(\"You're looking at the x₂ = 0 slice of 3D space. The plane appears as a line here, but the dashed step is the full 3D perpendicular distance. Try moving a across the plane: the score changes sign, while the length falls to zero and grows again.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the training point in the 2D slice shows how the dashed step shrinks to zero at the decision plane and grows again as the signed score changes sign."
+   }
+  },
+  {
+   "id": "real-29333897",
+   "expect": [
+    "none"
+   ],
+   "note": "asks whether another formula would help",
+   "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+   "decision": {
+    "kind": "none",
+    "reason": "picture_not_asked"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333912",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "a formula derivation; a picture is defensible but not needed",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "point-to-plane distance"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "point-to-plane distance"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333921",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what to do with a value",
+   "question": "okay so? what do i do with that value? what does that value tell me?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "vector projection"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "vector projection"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333927",
+   "expect": [
+    "none"
+   ],
+   "note": "a proof; math-heavy text reads best as text",
+   "question": "explain and derive the perceptron convergence theorem, with proof",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "essay",
+   "expect": [
+    "none"
+   ],
+   "note": "writing task",
+   "question": "Write me a 600 word essay on why the printing press mattered for the Reformation.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "code",
+   "expect": [
+    "none"
+   ],
+   "note": "code help",
+   "question": "Why does my Python loop print the same lambda value three times?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "feelings",
+   "expect": [
+    "none"
+   ],
+   "note": "emotional topic",
+   "question": "I failed my exam today and I feel like I'm not cut out for engineering at all.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "plan",
+   "expect": [
+    "none"
+   ],
+   "note": "a schedule a table already covers; the real one came back as tabs over the same text",
+   "question": "Plan my Saturday: gym at 9, lunch with Sam at 12:30 across town, and I need three hours to finish my report before 18:00.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "fact",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a fact about a landmark; a photo of it is defensible, a view is not",
+   "question": "When did the Berlin Wall fall and why did it happen that night?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "compare",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a comparison a table covers; photos of the two phones are defensible",
+   "question": "Should I get the Pixel 9 or the iPhone 16 for mostly taking photos of my kids indoors?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "mortgage",
+   "expect": [
+    "view"
+   ],
+   "note": "numbers the reader will want to set to their own",
+   "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Adjust the interest rate, loan amount, and term to see how monthly payments and total interest change."
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 22,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Explore your mortgage\", \"lg\"), controls, results, comparison, Caption(\"Assumes a fixed rate and equal monthly payments. Excludes fees.\")])\n$amount = 320000\n$rate = 3.9\n$years = 30\ncontrols = Grid([Input($amount, \"Loan amount (€)\", \"number\"), Slider($rate, 0, 15, 0.1, \"Annual interest rate\", \"%\"), Slider($years, 1, 40, 1, \"Term\", \" years\")], 3, 170, 3)\nprincipal = @Clamp(@Default($amount, 320000), 1, 1000000000)\nmonths = $years * 12\nmonthly = $rate == 0 ? principal / months : @Payment(principal, $rate / 12, months)\ninterest = monthly * months - principal\nresults = Grid([Card([Caption(\"Monthly payment\"), Title(@Format(monthly, \"currency\", 0, \"EUR\"), \"2xl\")], \"soft\"), Card([Caption(\"Total interest\"), Title(@Format(interest, \"currency\", 0, \"EUR\"), \"2xl\")], \"soft\")], 2, 145, 3)\nrates = @Unique([@Max([0, @Round($rate - 0.5, 1)]), $rate, @Round($rate + 0.5, 1)])\nscenarios = @Each(rates, \"r\", {rate: r, payment: r == 0 ? principal / months : @Payment(principal, r / 12, months)})\ncomparison = Col([Title(\"What if the rate changes?\", \"md\"), Table([\"Annual rate\", \"Monthly payment\", \"Total interest\"], @Each(scenarios, \"s\", [@Format(s.rate, \"percent\", 1) + (s.rate == $rate ? \" (selected)\" : \"\"), @Format(s.payment, \"currency\", 0, \"EUR\"), @Format(s.payment * months - principal, \"currency\", 0, \"EUR\")]))], 2)"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can change the loan amount, rate, or term and see how a half-point rate change affects both the monthly payment and total interest."
+   }
+  },
+  {
+   "id": "recipe",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "scaling a recipe is recomputing; plain text is acceptable",
+   "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Enter the number of guests to recalculate the amount of each ingredient instantly."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 13,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Pancake recipe scaler\", \"lg\"), guestInput, ingredients, eggNote])\n$guests = 4\nguestInput = Input($guests, \"Number of guests\", \"number\")\nguests = @Max([1, @Round(@Default($guests, 4))])\nfactor = guests / 4\nmilk = 500 * factor\neggExact = 2 * factor\ningredients = Table([\"Ingredient\", \"Amount for \" + @Plural(guests, \"guest\")], [[\"Flour\", @Format(250 * factor, \"number\", 1) + \" g\"], [\"Milk\", milk >= 1000 ? @Format(milk / 1000, \"number\", 3) + \" L\" : @Format(milk, \"number\", 0) + \" ml\"], [\"Eggs\", @Ceil(eggExact)], [\"Butter\", @Format(30 * factor, \"number\", 1) + \" g\"]])\neggNote = guests % 2 == 1 ? Caption(\"The exact amount is \" + eggExact + \" eggs. Rounded up to \" + @Ceil(eggExact) + \" whole eggs.\") : Caption(\"No egg rounding needed.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can enter their guest count and get all four quantities recalculated, with half eggs rounded up and the exact amount shown."
+   }
+  }
+ ]
+}

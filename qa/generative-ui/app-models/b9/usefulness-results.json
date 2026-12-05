@@ -1,0 +1,142 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "lever",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "a simple machine with numbers to change; text is acceptable",
+   "question": "How does a lever make lifting easier? If I push 1 m from the pivot and the load is 0.25 m from it, how much force do I need for 200 N?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "sourdough",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows over days: a list is the right form",
+   "question": "How do I make a sourdough starter from scratch?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "steam-history",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a history of a machine is told, not stepped through; a photo of the named engine is acceptable",
+   "question": "Who invented the steam engine and how did it change over time?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "steam engine"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 17,
+   "names": [
+    "steam engine"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "em-induction",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: a magnet moving through a coil",
+   "question": "How does moving a magnet through a coil create a current? What changes when I push it in versus pull it out?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step the magnet through the coil and reverse its motion to see how the induced current changes direction.",
+    "figures": [
+     "magnet and coil"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 35,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([control, drawing, result])\n$stage = \"Push in\"\ncontrol = SegmentedControl($stage, [\"Push in\", \"Hold still\", \"Pull out\"], true)\npushing = $stage == \"Push in\"\nstill = $stage == \"Hold still\"\nmagnetX = still ? 89 : pushing ? 78 : 57\npole = still ? \"\" : pushing ? \"N\" : \"S\"\ncurrentTip = pushing ? 160 : 176\ncurrentBase = pushing ? 176 : 160\nmotionStart = pushing ? magnetX - 18 : magnetX + 4\nmotionTip = pushing ? magnetX + 4 : magnetX - 18\nmotionBase = pushing ? motionTip - 6 : motionTip + 6\nmagnet = G([Rect(magnetX, 61, 29, 22, \"chart1\", null, null, null, 2), Rect(magnetX + 29, 61, 29, 22, \"chart4\", null, null, null, 2), SvgText(\"S\", magnetX + 14, 76, 11, \"#ffffff\", \"middle\"), SvgText(\"N\", magnetX + 44, 76, 11, \"#ffffff\", \"middle\"), SvgText(\"Magnet\", magnetX + 29, 98, 11, \"ink\", \"middle\")])\nmotion = G([Line(motionStart, 49, motionTip, 49, \"ink\", 2), Polygon(motionTip + \",49 \" + motionBase + \",45 \" + motionBase + \",53\", \"ink\")], null, still ? 0 : 1)\ncoil = G([Ellipse(208, 72, 15, 29, \"none\", \"muted\", 2), Ellipse(198, 72, 15, 29, \"none\", \"muted\", 2), Ellipse(188, 72, 15, 29, \"none\", \"muted\", 2), Ellipse(178, 72, 15, 29, \"none\", \"muted\", 2), Ellipse(168, 72, 15, 29, \"none\", still ? \"muted\" : \"info\", 2), SvgText(pole, 168, 76, 12, \"ink\", \"middle\"), SvgText(\"Coil\", 193, 117, 11, \"ink\", \"middle\")])\ncurrent = G([Line(currentBase, 43, currentTip, 43, \"info\", 2), Polygon(currentTip + \",43 \" + (pushing ? currentTip + 6 : currentTip - 6) + \",39 \" + (pushing ? currentTip + 6 : currentTip - 6) + \",47\", \"info\"), SvgText(\"Current\", 168, 30, 11, \"info\", \"middle\")], null, still ? 0 : 1)\ndrawing = Svg([coil, magnet, motion, current], \"0 0 240 126\", still ? \"The magnet is still and no current flows.\" : pushing ? \"The magnet moves toward the coil. Current is counterclockwise as seen from the magnet.\" : \"The magnet moves away from the coil. Current is clockwise as seen from the magnet.\")\nresult = Text(still ? \"The flux is constant, so there is no induced current.\" : pushing ? \"The flux increases. Seen from the magnet, the current flows counterclockwise, making the near end a north pole that repels it.\" : \"The flux decreases. Seen from the magnet, the current flows clockwise, making the near end a south pole that attracts it.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between pushing, holding, and pulling lets the reader see the current arrow reverse with the coil's near pole and disappear when the magnet stops."
+   }
+  },
+  {
+   "id": "em-lorentz",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: force on a moving charge in a magnetic field",
+   "question": "What path does an electron take when it moves at right angles to a uniform magnetic field, and how does the radius depend on its speed and the field?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the electron's speed and field strength to see how its circular path and radius change.",
+    "figures": [
+     "charged-particle circular path"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Electron in a uniform magnetic field\", \"md\"), speed, field, orbit, result])\n$v = 2\n$B = 1\nspeed = Slider($v, 0.5, 3, 0.1, \"Electron speed v (× 10⁶ m/s)\")\nfield = Slider($B, 0.5, 2, 0.1, \"Magnetic field strength B (mT)\")\nr = (9.11e-31 * ($v * 1000000)) / (1.60e-19 * ($B / 1000)) * 1000\norbit = Plot([PlotCircle(0, r, r, \"Circular path\", \"chart1\"), PlotPoint(0, 0, \"Electron\", \"chart4\"), PlotVector(7 * $v / 2, 0, \"Velocity\", \"chart4\"), PlotVector(0, 5 * $v * $B / 2, \"Magnetic force\", \"chart2\")], -38, 38, -8, 74, \"x (mm)\", \"y (mm)\", \"Electron's circular path in a uniform magnetic field pointing out of the page\")\nresult = Caption(\"Field points out of the page. The electron moves in a circle with radius \" + @Format(r, \"number\", 1) + \" mm.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can change the electron's speed and the field strength and see the circular path resize as the calculated radius updates."
+   }
+  },
+  {
+   "id": "em-field-wire",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: field around a current-carrying wire",
+   "question": "What does the magnetic field around a straight current-carrying wire look like and how strong is it at different distances?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust current and distance to see how circular field lines spread out and how field strength changes.",
+    "figures": [
+     "magnetic field lines"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Magnetic field around a straight wire\", \"lg\"), current, distance, plane, readout])\n$amps = 5\n$cm = 1\ncurrent = Slider($amps, -10, 10, 0.5, \"Current (+ out of the page, − into the page)\", \"A\")\ndistance = Slider($cm, 0.5, 10, 0.5, \"Distance from the wire\", \"cm\")\nstrength = 20 * @Abs($amps) / $cm\ndirection = $amps > 0 ? \"counterclockwise\" : \"clockwise\"\nrings = @Each([10, 20, 50, 100], \"level\", PlotCircle(0, 0, 20 * @Abs($amps) / level, null, \"muted\", true))\nwire = PlotPoint(0, 0, $amps > 0 ? \"Wire ⊙\" : ($amps < 0 ? \"Wire ⊗\" : \"Wire\"), \"ink\")\nprobe = PlotPoint(0, $cm, $amps == 0 ? \"r\" : \"B at r\", \"chart1\")\nradius = PlotSegment(0, 0, 0, $cm, \"r\", \"chart1\", true)\ntangent = PlotVector(($amps > 0 ? -1 : 1) * @Clamp(strength / 50, 0.35, 3), 0, null, \"chart1\", 0, $cm)\nplane = Plot($amps == 0 ? [wire, radius, probe] : @Concat(rings, [PlotCircle(0, 0, $cm, null, \"chart1\"), wire, radius, probe, tangent]), -12, 12, -12, 12, \"x (cm)\", \"y (cm)\", \"Cross-section of the wire. Dashed circles mark fixed field strengths. The arrow shows the field direction at the selected distance.\")\nreadout = Text($amps == 0 ? \"With no current, B = 0 μT at \" + @Format($cm, \"number\") + \" cm.\" : \"At \" + @Format($cm, \"number\") + \" cm, B = \" + @Format(strength, \"number\", 1) + \" μT and the field curls \" + direction + \".\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can see the circular field around the wire, reverse the current to watch the direction flip, and change the distance to read the field strength."
+   }
+  }
+ ]
+}

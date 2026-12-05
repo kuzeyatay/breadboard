@@ -58,3 +58,37 @@ export const readUsageLimitMeter: UsageLimitMeter = async (providerId, now = Dat
     clearTimeout(timer);
   }
 };
+
+async function usedPercent(providerId: UsageLimitProviderId): Promise<number | null> {
+  if (providerId === "anthropic") {
+    const status = await readClaudeUsageStatus();
+    if (!status.available || !status.windows.length || ("stale" in status && status.stale)) return null;
+    return Math.max(...status.windows.map(window => window.used_percent ?? 0));
+  }
+  if (providerId === "chatgpt") {
+    const { payload } = await refreshChatgptUsage(localChatmockBaseUrl());
+    if (!payload.available || payload.stale || !payload.refreshed) return null;
+    const windows = [payload.primary, payload.secondary].filter(window => window !== undefined);
+    return windows.length ? Math.max(...windows.map(window => window.used_percent)) : null;
+  }
+  return null;
+}
+
+/**
+ * How much of the fullest usage window is spent, 0-100, or null when there is
+ * no meter to read. Lets optional background work stop well before the
+ * allowance the owner needs for their own chats runs out. Costs no quota.
+ */
+export async function readUsageUsedPercent(providerId: UsageLimitProviderId): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      usedPercent(providerId),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 6_000); timer.unref?.(); }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

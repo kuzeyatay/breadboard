@@ -109,6 +109,8 @@ export async function startAdapter(overrides: Partial<AdapterConfig> = {}): Prom
 
   const codeToStatus = (code: string): number => {
     switch (code) {
+      case "adapter_stopping":
+        return 503;
       case "run_not_found":
       case "not_found":
         return 404;
@@ -335,37 +337,82 @@ export async function startAdapter(overrides: Partial<AdapterConfig> = {}): Prom
     res.on("close", cleanup);
   }
 
-  await new Promise<void>((resolve) => server.listen(config.port, config.host, resolve));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(config.port, config.host, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    computerUseSignal.stop();
+    await runManager.shutdown();
+    throw error;
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : config.port;
 
+  let stopping: Promise<void> | undefined;
+  async function stop(): Promise<void> {
+    const closed = new Promise<void>(resolve => server.close(() => resolve()));
+    try {
+      await runManager.shutdown();
+    } finally {
+      computerUseSignal.stop();
+      server.closeAllConnections();
+      await closed;
+    }
+  }
   return {
     server,
     runManager,
     port,
-    async stop() {
-      await runManager.shutdown();
-      computerUseSignal.stop();
-      // Force-close keep-alive/SSE sockets so close() resolves promptly.
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
+    stop: () => stopping ??= stop(),
   };
 }
 
 // Direct execution entrypoint (Windows-safe: compare normalized file URLs).
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  startAdapter()
-    .then((s) => {
-      console.log(`[ui-tars-adapter] listening on 127.0.0.1:${s.port}`);
-      const shutdown = () => {
-        s.stop().finally(() => process.exit(0));
-      };
-      process.on("SIGINT", shutdown);
-      process.on("SIGTERM", shutdown);
-    })
-    .catch((err) => {
-      console.error(`[ui-tars-adapter] failed to start: ${safeErrorMessage(err)}`);
+  const adapter = startAdapter();
+  let stopping = false;
+  const shutdown = () => {
+    if (stopping) return;
+    stopping = true;
+    void adapter.then(s => s.stop()).then(() => process.exit(0), err => {
+      console.error(`[ui-tars-adapter] shutdown failed: ${safeErrorMessage(err)}`);
       process.exit(1);
     });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  if (process.env.BREADBOARD_RUNTIME_V2_ACTIVE === "1") {
+    // Managed Windows children receive a JSON line on stdin during idle retirement.
+    let frame = "";
+    let oversized = false;
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("error", shutdown);
+    process.stdin.on("data", (chunk: string) => {
+      for (const piece of chunk.split(/(?<=\n)/u)) {
+        if (stopping) return;
+        if (frame.length + piece.length > 1024) oversized = true;
+        if (!oversized) frame += piece;
+        if (!piece.endsWith("\n")) continue;
+        if (!oversized) {
+          try {
+            const record = JSON.parse(frame);
+            if (record?.type === "stop" && record.force === false && Object.keys(record).length === 2) shutdown();
+          } catch { /* Wait for the next complete control record. */ }
+        }
+        frame = "";
+        oversized = false;
+      }
+    });
+  }
+  void adapter.then(s => {
+    if (!stopping) console.log(`[ui-tars-adapter] listening on 127.0.0.1:${s.port}`);
+  }, err => {
+    console.error(`[ui-tars-adapter] failed to start: ${safeErrorMessage(err)}`);
+    process.exit(1);
+  });
 }

@@ -301,6 +301,10 @@ test("an install whose writer died is reported as stalled, not as progress", () 
     { now },
   );
   assert.equal(overdue.stalled, true);
+  for (const updatedAt of ["unreadable", "2099-01-01T00:00:00Z"]) {
+    const invalid = parseInstallStatus(JSON.stringify({ phase: "installing", message: "Downloading", updatedAt }), { now });
+    assert.equal(invalid.stalled, true);
+  }
 
   // A settled phase is allowed to sit still forever.
   const done = parseInstallStatus(

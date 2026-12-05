@@ -24,8 +24,9 @@ const MAKE = [
  * `selection` ties a row's selector to the Documents selection: a Spaces file is mirrored into a
  * source note, and selecting the row selects that note for chat, as a Documents row does.
  */
-export default function GardenSpacesSection({ clusterSlug, selection }: {
+export default function GardenSpacesSection({ clusterSlug, clusterName, selection }: {
   clusterSlug: string;
+  clusterName: string;
   selection?: { slugFor: (path: string) => string | undefined; selected: readonly string[]; toggle: (slug: string) => void };
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -77,7 +78,7 @@ export default function GardenSpacesSection({ clusterSlug, selection }: {
       });
       const body = await response.json() as { file?: GardenFileEntry; error?: string };
       if (!response.ok || !body.file) throw new Error(body.error || "The file could not be created.");
-      location.href = spacesEditHref(body.file);
+      location.href = spacesEditHref({ ...body.file, gardenName: clusterName });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The file could not be created."); }
     finally { setBusy(false); }
   };

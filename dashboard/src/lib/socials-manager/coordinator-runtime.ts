@@ -207,6 +207,7 @@ export interface RuntimeDepsInput {
 interface ExternalLease {
   id: string;
   timer: ReturnType<typeof setTimeout> | null;
+  renewal: Promise<void> | null;
   closed: boolean;
 }
 
@@ -336,14 +337,18 @@ async function holdPostizStackLease(
 ): Promise<ExternalLease | null> {
   const id = await acquireRuntimeServiceLease(env);
   if (!id) return null;
-  const lease: ExternalLease = { id, timer: null, closed: false };
+  const lease: ExternalLease = { id, timer: null, renewal: null, closed: false };
   const schedule = (delay = LEASE_ROTATION_MS) => {
     if (lease.closed) return;
     lease.timer = setTimeout(() => {
-      void (async () => {
+      lease.renewal = (async () => {
         try {
           const replacement = await acquireRuntimeServiceLease(env);
           if (!replacement) throw new Error("runtime control unavailable");
+          if (lease.closed) {
+            await releaseRuntimeServiceLease(replacement, env);
+            return;
+          }
           const previous = lease.id;
           lease.id = replacement;
           await releaseRuntimeServiceLease(previous, env);
@@ -352,7 +357,7 @@ async function holdPostizStackLease(
           log("[postiz] Runtime stack lease renewal deferred");
           schedule(LEASE_RETRY_MS);
         }
-      })();
+      })().finally(() => { lease.renewal = null; });
     }, delay);
     lease.timer.unref?.();
   };
@@ -368,22 +373,36 @@ async function releasePostizStackLease(
   lease.closed = true;
   if (lease.timer) clearTimeout(lease.timer);
   lease.timer = null;
-  await releaseRuntimeServiceLease(lease.id, env);
+  await Promise.all([releaseRuntimeServiceLease(lease.id, env), lease.renewal]);
 }
 
 /** The production dependency set. Tests build their own. */
 export function realCoordinatorDeps(input: RuntimeDepsInput): CoordinatorDeps {
   const { config } = input;
-  let stackLease: ExternalLease | null = null;
+  let stackLease: Promise<ExternalLease | null> | null = null;
+  let closed = false;
   const ensureAdmission = async (): Promise<void> => {
-    stackLease ??= await holdPostizStackLease(process.env, input.log);
+    if (closed) throw new Error("Postiz coordinator is shutting down.");
+    const lease = stackLease ??= holdPostizStackLease(process.env, input.log);
+    try {
+      await lease;
+    } catch (error) {
+      if (stackLease === lease) stackLease = null;
+      throw error;
+    }
+    if (closed || stackLease !== lease) throw new Error("Postiz admission was released.");
+  };
+  const dropAdmission = async (): Promise<void> => {
+    const lease = stackLease;
+    stackLease = null;
+    if (lease) await releasePostizStackLease(await lease.catch(() => null));
   };
   return {
     config,
     recoverOwnership: async () => hasStackOwnershipReceipt(config),
     reachable: async () => {
       const running = await reachable(config);
-      if (running && !stackLease) await ensureAdmission();
+      if (running) await ensureAdmission();
       return running;
     },
     startStack: async (): Promise<StartOutcome> => {
@@ -433,37 +452,32 @@ export function realCoordinatorDeps(input: RuntimeDepsInput): CoordinatorDeps {
         };
       } finally {
         if (!ownsRunningStack) {
-          await releasePostizStackLease(stackLease);
-          stackLease = null;
+          await dropAdmission();
         }
       }
     },
     stopStack: async () => {
+      const ownedBeforeStop = hasStackOwnershipReceipt(config);
+      let stopped = false;
       try {
         // Revoke durable stop authority first. If Compose down fails, restore
         // it for the next recovery attempt; failure to restore is still safe
         // because an unknown stack is never stopped automatically.
         clearStackOwnership(config);
-        const stopped = await stopStack(config);
-        if (!stopped) {
+        stopped = await stopStack(config);
+        return stopped;
+      } catch (error) {
+        input.log(`[postiz] stop ownership transition failed (${error instanceof Error ? error.name : "error"})`);
+        return false;
+      } finally {
+        if (!stopped && ownedBeforeStop) {
           try {
             recordStackOwnership(config);
           } catch {
             input.log("[postiz] ownership receipt could not be restored; preserving on recovery");
           }
         }
-        return stopped;
-      } catch (error) {
-        try {
-          recordStackOwnership(config);
-        } catch {
-          input.log("[postiz] ownership receipt could not be restored; preserving on recovery");
-        }
-        input.log(`[postiz] stop ownership transition failed (${error instanceof Error ? error.name : "error"})`);
-        return false;
-      } finally {
-        await releasePostizStackLease(stackLease);
-        stackLease = null;
+        if (stopped) await dropAdmission();
       }
     },
     waitForReady: (timeoutMs) => waitForReady(config, timeoutMs),
@@ -475,8 +489,8 @@ export function realCoordinatorDeps(input: RuntimeDepsInput): CoordinatorDeps {
     startupTimeoutMs: input.startupTimeoutMs,
     idleTimeoutMs: input.idleTimeoutMs,
     releaseAdmission: async () => {
-      await releasePostizStackLease(stackLease);
-      stackLease = null;
+      closed = true;
+      await dropAdmission();
     },
   };
 }

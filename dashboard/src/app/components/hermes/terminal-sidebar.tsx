@@ -16,11 +16,11 @@ import { ArtifactArchiveIcon } from "./artifact-panel";
 import RailDivider from "./rail-divider";
 import type { RailResize } from "./use-rail-resize";
 import { CHAT_HIGHLIGHTS, chatHighlight } from "@/lib/conversations/highlights";
-import { conversationDisplayTitle } from "@/lib/conversations/origin-label";
+import { conversationDisplayTitle, PRIMARY_ORIGIN_LABEL } from "@/lib/conversations/origin-label";
 import { useOverflowMarquee } from "../overflow-marquee";
 import { textEraseMs as titleEraseMs, textTypeMs as titleTypeMs } from '@/lib/text-replacement-motion';
 import ChatHoverPreview from "./chat-hover-preview";
-import { Archive, FolderInput, Star } from "lucide-react";
+import { Archive, FolderInput, Settings2, Star } from "lucide-react";
 import TerminalWorkspaceMenu, { type TerminalWorkspace, type TerminalWorkspacePicker } from "./terminal-workspace-menu";
 
 export type TerminalPanel = "artifacts" | "documents" | "uploads" | "scheduled" | "hooks" | "starred" | "archived" | "processes";
@@ -64,6 +64,8 @@ export interface TerminalSidebarChat {
   title: string;
   /** Source path shown by the terminal hub; kept outside the editable title. */
   titlePrefix?: string;
+  defaultBotContacted?: boolean;
+  defaultBotId?: string;
   updatedAt: string;
   active: boolean;
   pinned: boolean;
@@ -129,6 +131,8 @@ interface Props {
    * rather than somewhere else on the rail.
    */
   recentsAction?: React.ReactNode;
+  showBots?: boolean;
+  onEditBot?: (botId?: string) => void;
   /**
    * What the rail is painted with.
    *
@@ -307,23 +311,26 @@ function ChevronIcon({ open, className = "h-3.5 w-3.5" }: { open: boolean; class
   );
 }
 
-function readSectionState(): { pinned: boolean; scheduled: boolean; recents: boolean } {
+function readSectionState(): { bots: boolean; pinned: boolean; scheduled: boolean; recents: boolean } {
   if (typeof window === "undefined") {
-    return { pinned: true, scheduled: true, recents: true };
+    return { bots: true, pinned: true, scheduled: true, recents: true };
   }
   try {
     const parsed = JSON.parse(window.localStorage.getItem(SECTION_STATE_KEY) ?? "{}") as {
+      primary?: unknown;
+      bots?: unknown;
       pinned?: unknown;
       scheduled?: unknown;
       recents?: unknown;
     };
     return {
+      bots: (parsed.bots ?? parsed.primary) !== false,
       pinned: parsed.pinned !== false,
       scheduled: parsed.scheduled !== false,
       recents: parsed.recents !== false,
     };
   } catch {
-    return { pinned: true, scheduled: true, recents: true };
+    return { bots: true, pinned: true, scheduled: true, recents: true };
   }
 }
 
@@ -444,6 +451,7 @@ function useEvent<Args extends unknown[], Result>(
 }
 
 interface ChatRowProps {
+  onEditBot?: (botId: string) => void;
   chat: TerminalSidebarChat;
   selected: boolean;
   menuOpen: boolean;
@@ -489,6 +497,7 @@ function chatRowPropsEqual(prev: ChatRowProps, next: ChatRowProps): boolean {
     prev.onOpenMenu === next.onOpenMenu &&
     prev.onCloseMenu === next.onCloseMenu &&
     prev.onOpen === next.onOpen &&
+    prev.onEditBot === next.onEditBot &&
     prev.onStop === next.onStop &&
     prev.onRename === next.onRename &&
     prev.onRenamingChange === next.onRenamingChange &&
@@ -507,6 +516,8 @@ function sameSidebarChat(a: TerminalSidebarChat, b: TerminalSidebarChat): boolea
     a.href === b.href &&
     a.title === b.title &&
     a.titlePrefix === b.titlePrefix &&
+    a.defaultBotId === b.defaultBotId &&
+    a.defaultBotContacted === b.defaultBotContacted &&
     a.updatedAt === b.updatedAt &&
     a.active === b.active &&
     a.pinned === b.pinned &&
@@ -520,6 +531,7 @@ function sameSidebarChat(a: TerminalSidebarChat, b: TerminalSidebarChat): boolea
 }
 
 const ChatRow = memo(function ChatRow({
+  onEditBot,
   chat,
   selected,
   menuOpen,
@@ -674,7 +686,7 @@ const ChatRow = memo(function ChatRow({
             } as CSSProperties
           }
         >
-          {conversationDisplayTitle(transitionTitle, chat.titlePrefix)}
+          {chat.defaultBotContacted ? transitionTitle : conversationDisplayTitle(transitionTitle, chat.titlePrefix)}
         </span>
       </span>
     </button>
@@ -752,14 +764,21 @@ const ChatRow = memo(function ChatRow({
       ) : chat.unread ? (
         <UnreadChatDot label={`${chat.title} finished — unread`} className="mr-2 h-2 w-2" />
       ) : null}
-      {!chat.pending ? (
+      {chat.defaultBotId && onEditBot && mode === "idle" ? (
+        <button type="button" aria-label={`Edit ${chat.title}`} title={`Edit ${chat.title}`}
+          onClick={() => onEditBot(chat.defaultBotId!)}
+          className="mr-1 rounded-md p-1.5 text-[var(--ink-muted)] opacity-0 hover:bg-[var(--paper-strong)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"><Settings2 size={15} /></button>
+      ) : null}
+      {!chat.pending && !chat.defaultBotContacted && chat.titlePrefix !== PRIMARY_ORIGIN_LABEL ? (
         <span
           className={`mr-1 shrink-0 items-center gap-0.5 ${
             mode !== "idle"
               ? "hidden"
               : menuOpen
                 ? "flex"
-                : "hidden group-hover:flex group-focus-within:flex group-has-[[aria-describedby]]:flex"
+                // Shown while the row's hover preview is anchored to it too, by a rule
+                // in globals.css (.bb-chat-row-actions) rather than a Tailwind has-variant.
+                : "bb-chat-row-actions hidden group-hover:flex group-focus-within:flex"
           }`}
         >
           <button
@@ -1381,6 +1400,8 @@ export default function TerminalSidebar({
   onHighlightChat,
   onMoveChat,
   recentsAction,
+  showBots = false,
+  onEditBot,
   surface = "paper",
   collapsed,
   onToggleCollapsed,
@@ -1418,7 +1439,9 @@ export default function TerminalSidebar({
     if (renaming) setFrozen({ chatId, chats: liveChats.current });
     else setFrozen((current) => (current?.chatId === chatId ? null : current));
   }, []);
-  const visibleChats = frozen ? frozen.chats : chats;
+  const allChats = frozen ? frozen.chats : chats;
+  const botChats = allChats.filter(chat => chat.defaultBotContacted === true);
+  const visibleChats = allChats.filter(chat => chat.defaultBotContacted === undefined);
 
   // A scheduled chat is still the same durable conversation. Only its active
   // turn changes placement: it works under Scheduled with the standard loader,
@@ -1443,7 +1466,7 @@ export default function TerminalSidebar({
   }, []);
 
   const toggleSection = useCallback(
-    (key: "pinned" | "scheduled" | "recents") => {
+    (key: keyof typeof sections) => {
       setSections((current) => {
         const next = { ...current, [key]: !current[key] };
         window.localStorage.setItem(SECTION_STATE_KEY, JSON.stringify(next));
@@ -1536,6 +1559,7 @@ export default function TerminalSidebar({
     <ChatRow
       key={chat.id}
       chat={chat}
+      onEditBot={onEditBot}
       selected={chat.id === activeChatId}
       menuOpen={menuChatId === chat.id}
       mode={workable && !chat.pending ? mode : "idle"}
@@ -1689,6 +1713,14 @@ export default function TerminalSidebar({
         >
           {error ? <p className="px-2 pb-1 text-[11px] text-[#9a4438]">{error}</p> : null}
 
+          {showBots ? (
+            <section className="pt-1">
+              <SectionHeader label="Bots" open={sections.bots} count={botChats.length} onToggle={() => toggleSection("bots")}
+                action={onEditBot && <button type="button" aria-label="Manage bots" title="Manage bots" onClick={() => onEditBot()}
+                  className="mr-1 rounded-md p-1.5 text-[var(--ink-muted)] opacity-0 hover:bg-[var(--paper-strong)] group-hover/section:opacity-100 group-focus-within/section:opacity-100 [@media(hover:none)]:opacity-100"><Settings2 size={15} /></button>} />
+              {sections.bots && botChats.length > 0 ? <ul className="space-y-0.5">{botChats.map(chat => renderRow(chat))}</ul> : null}
+            </section>
+          ) : null}
           {pinned.length > 0 ? (
             <section className="pt-1">
               <SectionHeader
@@ -1782,7 +1814,7 @@ export default function TerminalSidebar({
                 // and the error above the section is already carrying that.
                 error ? null : (
                   <p ref={recentsReveal} className="px-2 py-6 text-center text-xs text-[var(--ink-muted)]">
-                    {pinned.length > 0 ? "Everything is pinned" : "No chats yet"}
+                    {botChats.length > 0 || scheduled.length > 0 ? "No recent chats" : pinned.length > 0 ? "Everything is pinned" : "No chats yet"}
                   </p>
                 )
               ) : (

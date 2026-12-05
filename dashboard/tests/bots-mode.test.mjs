@@ -12,15 +12,18 @@ import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import { chromium } from "playwright-core";
 import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
+import { activeFallback } from "./helpers/active-fallback.mjs";
 import { allowedToolsForSurface } from "../src/lib/hermes/tool-scopes.ts";
 
 // All writes go into this test's temporary database, never the running app.
 // Completion hooks can launch other agent runs; they are outside this test.
 const fixtureHooks = registerHooks({ resolve(specifier,context,next) {
   if(specifier.endsWith("/hooks/chat-completed.ts")) return {url:"data:text/javascript,export const fireSuccessfulChatHooks=async()=>{}",shortCircuit:true};
+  if(specifier.endsWith("/hooks/lifecycle.ts")) return {url:"data:text/javascript,export const fireLifecycleHooks=async()=>{}",shortCircuit:true};
   return next(specifier,context);
 } });
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-bots-test-"));
+const liveFallback = process.env.BREADBOARD_TEST_LIVE_BOT_CONTEXT === "1" ? activeFallback() : null;
 process.env.BREADBOARD_DATA_DIR = dataRoot;
 const { default: db } = await import("../src/lib/db.ts");
 const conversations = await import("../src/lib/conversations/store.ts");
@@ -29,7 +32,8 @@ const { botsStore } = await import("../src/lib/bots/server.ts");
 const core = await import("../src/lib/hermes/route-core.ts");
 const { botPersonalityPrompt } = await import("../src/lib/bots/types.ts");
 db.prepare("INSERT INTO users(id,username,email,password_hash) VALUES (1,'bots-test','bots@example.test','x'),(2,'bots-other','other@example.test','x')").run();
-after(() => {
+after(async () => {
+  await new Promise(resolve => setImmediate(resolve));
   db.close(); fixtureHooks.deregister();
   assert.equal(path.dirname(path.resolve(dataRoot)),path.resolve(os.tmpdir()));
   assert.ok(path.basename(dataRoot).startsWith("breadboard-bots-test-"));
@@ -52,6 +56,7 @@ const api = loadModule(new URL("../src/app/api/bots/route.ts", import.meta.url),
   "@/lib/server-auth": { requireUserId: async () => { if (!userId) throw new core.ApiError(401, "unauthorized", "Sign in."); return userId; } },
   "@/lib/hermes/route-helpers": { ...core, apiErrorResponse: error => { const { status, body } = core.describeError(error); return Response.json(body, { status }); } },
   get "@/lib/conversations/store"() { conversationStoreLoads++; return conversations; },
+  "@/lib/conversations/primary": await import("../src/lib/conversations/primary.ts"),
   "@/lib/bots/server": { botsStore },
   "@/lib/bots/store": botModule,
   "@/lib/bots/mentions": await import("../src/lib/bots/mentions.ts"),
@@ -94,6 +99,143 @@ test("Bots HTTP handlers persist to canonical chats, enforce ownership and rejec
   assert.equal((await call("DELETE", { id: bot.id })).status, 200);
   assert.equal((await (await call("GET", undefined, `?conversationId=${conversationId}`)).json()).bot.archived, true);
   assert.equal(conversations.listRecentConversationMessages(chat.id, 20).at(-1).content, "A saved bot reply.");
+});
+
+test("Bread and each default bot join Bots after the owner's first message in their dedicated chat", async () => {
+  const open = async id => {
+    const response = await call("POST", { action: "chat", id });
+    assert.equal(response.status, 200);
+    return conversations.getConversationForUser((await response.json()).conversationId, userId);
+  };
+  const send = (conversation, clientMessageId, metadata) => {
+    conversations.reserveConversationTurn({ conversation, clientMessageId, surface: conversation.surface, content: "Hello", metadata });
+    conversations.completeAssistantMessage({ conversationId: conversation.id, clientMessageId, content: "Hello there." });
+  };
+  const bread = await open("bread");
+  assert.equal(bread.origin_label, "Primary");
+  const roster = botsStore().list(1).filter(bot => bot.prebuilt);
+  const chats = await Promise.all(roster.map(bot => open(bot.id)));
+  const summaries = () => botsStore().defaultChatSummaries(1, bread.id);
+  assert.equal(summaries().size, chats.length + 1);
+  conversations.appendConversationAssistantMessage({ conversation: bread, surface: bread.surface, clientMessageId: "notice-1", content: "A reminder." });
+  send(chats[0], "schedule-1");
+  send(chats[0], "continuation", { internalAgentContinuation: true });
+  send(chats[0], "cross-chat", { chatCoordination: { sourceChatId: "conv_elsewhere" } });
+  assert.ok([...summaries().values()].every(item => !item.defaultBotContacted));
+  send(bread, "telegram-42");
+  assert.equal((await open("bread")).id, bread.id);
+  assert.deepEqual(summaries().get(bread.id), { title: "Bread", defaultBotId: "bread", defaultBotContacted: true });
+  for (const [i, chat] of chats.entries()) {
+    assert.equal(summaries().get(chat.id).defaultBotContacted, false);
+    send(chat, "desktop-first");
+    assert.equal((await open(roster[i].id)).public_id, chat.public_id);
+    assert.deepEqual(summaries().get(chat.id), { title: roster[i].name, defaultBotId: roster[i].id, defaultBotContacted: true });
+    conversations.reserveConversationTurn({ conversation: chat, clientMessageId: "look-into-work", surface: chat.surface, content: "Research the latest releases online." });
+    const receipt = conversations.listConversationTranscript(chat.id).filter(row => row.client_message_id.startsWith("primary-ack:"));
+    assert.equal(receipt.length, 1, roster[i].name + " acknowledges research before the answer");
+    conversations.completeAssistantMessage({ conversationId: chat.id, clientMessageId: "look-into-work", content: "The research is ready." });
+  }
+  const custom = (await (await call("POST", { ...input, name: "Custom helper" })).json()).bot;
+  const customChat = await open(custom.id);
+  send(customChat, "desktop-first");
+  assert.equal(summaries().has(customChat.id), false);
+  userId = 2;
+  try {
+    botsStore().list(2);
+    const otherBread = await open("bread");
+    assert.notEqual(otherBread.id, bread.id);
+    const other = await open(roster[0].id);
+    assert.equal(botsStore().defaultChatSummaries(2, otherBread.id).get(other.id).defaultBotContacted, false);
+    assert.equal(summaries().has(other.id), false);
+    botsStore().archive(2, roster[0].id);
+    assert.equal(botsStore().defaultChatSummaries(2, otherBread.id).has(other.id), false);
+  } finally { userId = 1; }
+});
+
+test("called bots retain a source-linked exchange across surfaces and can answer a follow-up in their own chat", async () => {
+  const { botTurnPersona } = await import("../src/lib/bots/team.ts");
+  const open = async id => (await (await call("POST", { action: "chat", id })).json()).conversationId;
+  const bread = await open("bread"), sage = await open("sage"), byte = await open("byte");
+  const sources = [];
+  function exchange(conversation, id, question, reply, metadata) {
+    const clientMessageId = id + "-fixture";
+    const turn = conversations.reserveConversationTurn({ conversation, clientMessageId, surface: conversation.surface, content: question, metadata });
+    conversations.completeAssistantMessage({ conversationId: conversation.id, clientMessageId, content: reply });
+    return turn;
+  }
+  for (const surface of ["dashboard_terminal", "quartz_ai", "garden_chat"]) {
+    const source = conversations.createConversation({ userId: 1, title: `Filter notes in ${surface}`, surface });
+    sources.push(source);
+    exchange(source, "earlier", "We have 17 coefficients for the FIR filter.", "That gives 16 delays.");
+    const ask = "@sage @bread can you explain this passage?";
+    const answer = "Use eight pairs around the central coefficient.";
+    const metadata = { textSelection: { quote: "symmetric impulse response" } };
+    exchange(source, "called", ask, answer, metadata);
+    exchange(source, "called", ask, answer, metadata);
+    for (const target of [sage, bread]) {
+      const { mentions } = await (await call("GET", undefined, `?conversationId=${target}`)).json();
+      const notes = mentions.filter(note => note.sourceId === source.public_id);
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].request, ask);
+      assert.equal(notes[0].reply, answer);
+      assert.equal(notes[0].selection, "symmetric impulse response");
+      assert.match(notes[0].preceding, /17 coefficients/);
+      const prompt = botTurnPersona({ userId: 1, conversationPublicId: target, text: "How many coefficients did we have?" });
+      assert.match(prompt, /17 coefficients/);
+      assert.match(prompt, /eight pairs/);
+    }
+    assert.deepEqual(botsStore().mentionContext(1, byte), []);
+    assert.deepEqual(botsStore().mentionContext(2, sage), []);
+  }
+  const temporary = conversations.createConversation({ userId: 1, title: "Temporary", temporary: true });
+  exchange(temporary, "temporary", "@byte private request", "private answer");
+  exchange(sources[0], "schedule-routine", "@byte automated", "automatic reply");
+  exchange(sources[0], "quoted", "Mail me@example.org and quote `@byte`.", "Understood.");
+  assert.deepEqual(botsStore().mentionContext(1, byte), []);
+  conversations.deleteConversation(sources[0]);
+  assert.ok(botsStore().mentionContext(1, sage).every(note => note.sourceId !== sources[0].public_id));
+});
+
+test("the active fallback answers a bot-chat follow-up using a mention from another surface", { skip: !liveFallback, timeout: 150_000 }, async t => {
+  const { askBackgroundJson } = await import("../src/lib/initiative/minds.ts");
+  const { botTurnPersona } = await import("../src/lib/bots/team.ts");
+  const source = conversations.createConversation({ userId: 1, title: "Instrument handover", surface: "garden_chat" });
+  const code = "LARK-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+  conversations.reserveConversationTurn({ conversation: source, surface: source.surface, clientMessageId: "calibration-request", content: "@byte record the calibration tag " + code });
+  conversations.completeAssistantMessage({ conversationId: source.id, clientMessageId: "calibration-request", content: "The tag is recorded." });
+  const { conversationId } = await (await call("POST", { action: "chat", id: "byte" })).json();
+  const user = "What was the calibration tag from the instrument handover? Return JSON with the field tag.";
+  const system = botTurnPersona({ userId: 1, conversationPublicId: conversationId, text: user });
+  const served = [];
+  const result = await askBackgroundJson({ ...liveFallback, system, user, timeoutMs: 65_000, fetcher: async (url, init) => {
+    const response = await fetch(url, init);
+    if (response.ok) served.push(response.headers.get("x-breadboard-answer-model"));
+    return response;
+  } });
+  assert.equal(result?.tag, code);
+  assert.deepEqual(served, [liveFallback.model]);
+  t.diagnostic(`Recovered the generated tag using ${liveFallback.model} on port ${new URL(liveFallback.baseUrl).port}.`);
+});
+
+test("a delegated exchange carries its context but only a direct message puts the bot in the sidebar", async () => {
+  const { recordBotDelegation } = await import("../src/lib/bots/mention-context.ts");
+  const { ensurePrimaryConversation } = await import("../src/lib/conversations/primary.ts");
+  db.prepare("INSERT INTO users(id,username,email,password_hash) VALUES(4,'delegation','delegation@example.test','x')").run();
+  const source = conversations.createConversation({ userId: 4, title: "Instrument plan" });
+  const reserve = (id, content) => conversations.reserveConversationTurn({ conversation: source, surface: source.surface, clientMessageId: id, content });
+  reserve("delegated-plan", "Prepare a calibration plan.");
+  recordBotDelegation(source, "delegated-plan", "byte");
+  const target = botsStore().chat(4, "byte", () => assert.fail("Delegation should have established the dedicated chat."));
+  const targetRow = conversations.getConversationForUser(target, 4);
+  const bread = ensurePrimaryConversation(4);
+  const contacted = () => botsStore().defaultChatSummaries(4, bread.id).get(targetRow.id).defaultBotContacted;
+  assert.equal(contacted(), false);
+  conversations.completeAssistantMessage({ conversationId: source.id, clientMessageId: "delegated-plan", content: "Check gain first." });
+  assert.equal(botsStore().mentionContext(4, target)[0].reply, "Check gain first.");
+  reserve("direct-follow-up", "@byte why gain first?");
+  recordBotDelegation(source, "direct-follow-up", "byte");
+  assert.equal(contacted(), true);
+  assert.equal(botsStore().mentionContext(4, target).length, 2);
 });
 
 test("the default team does real work, and an existing unedited default is upgraded in place", async () => {
@@ -182,6 +324,8 @@ test("Bread delegates to a bot: [persona: bot-<handle>] resolves to that user's 
     "@/lib/hermes/tool-service-auth.ts": { capabilityForInternalToolRequest: () => "token" },
     "@/lib/hermes/capability-token.ts": { verifyCapabilityToken: () => ({ ok: true, token: { breadboardSessionId: "7", userId: session.user_id, conversationId: 70, hermesSessionId: "h" } }) },
     "@/lib/hermes/runtime-store.ts": { getRuntimeSessionById: () => session, runtimeExternalSessionId: () => "h" },
+    "@/lib/hermes/run-store.ts": { getActiveRuntimeRun: () => null, parseRuntimeRunDispatch: () => ({}) },
+    "@/lib/bots/mention-context.ts": await import("../src/lib/bots/mention-context.ts"),
     "@/lib/hermes/route-helpers.ts": { ...core, requireEnabled: () => {}, apiErrorResponse: error => { const { status, body } = core.describeError(error); return Response.json(body, { status }); } },
     "@/lib/hermes/agency-agents.ts": { findAgencyAgent: () => null, renderAgencyAgentPersona: () => "" },
     "@/lib/bots/server.ts": { botsStore },
@@ -327,6 +471,7 @@ test("a routine whose prompt names a bot runs as that bot (orgo/rakazo routines)
     "../hermes/run-store.ts": { getRuntimeRun: () => null },
     "../hermes/route-core.ts": { requireEnabled: () => {} },
     "../hermes/session-service.ts": { authorizeGardenAccess: () => null, resolveConversationRuntime: async () => ({}) },
+    "./bot.ts": await import("../src/lib/schedules/bot.ts"),
     "./types.ts": await import("../src/lib/schedules/types.ts"),
     "./conversation-policy.ts": await import("../src/lib/schedules/conversation-policy.ts"),
     "../db.ts": { __esModule: true, default: db },
@@ -366,11 +511,19 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
       import {CommandHub} from './src/app/components/hermes/command-hub';
       import {BotConversationProvider,BotConversationIdentity,MentionedBot} from './src/app/components/bots/bot-conversation';
       import {UserMessageText} from './src/app/components/hermes/command-text';
+      import TerminalSidebar from './src/app/components/hermes/terminal-sidebar';
+      import BotSettingsDialog from './src/app/components/bots/bot-settings-dialog';
       import AssistantResponseMeta from './src/app/components/assistant-response-meta';
       function App() {
         const [open,setOpen]=useState(true), [chat,setChat]=useState(localStorage.getItem('test-chat'));
         const [active,setActive]=useState(true), [label,setLabel]=useState('Thinking');
+        const [editing,setEditing]=useState(null);
         useEffect(()=> { const fn=e=>{setChat(e.detail.chatId);localStorage.setItem('test-chat',e.detail.chatId)}; window.addEventListener('breadboard:chat-notification-open-request',fn); return ()=>window.removeEventListener('breadboard:chat-notification-open-request',fn); },[]);
+        if (location.search === '?rail') return <main><TerminalSidebar chats={['Bread','Sage'].map(title => ({
+          id:'conv_'+title, title, defaultBotId:title.toLowerCase(), defaultBotContacted:true,
+          updatedAt:'', active:false, pinned:false, unread:false, highlight:null,
+        }))} showBots onEditBot={botId=>setEditing({botId})} loading={false} collapsed={false} onOpenChat={()=>{}} />
+          {editing && <BotSettingsDialog botId={editing.botId} onClose={()=>setEditing(null)} />}</main>;
         return <main><h1>Breadboard · Bot conversation</h1><BotConversationProvider conversationId={chat}>
           <BotConversationIdentity/><div data-bot-chat><AssistantResponseMeta active={active} label={label} onDisclosureToggle={()=>{}} /></div>
         </BotConversationProvider><output data-chat>{chat||'Ordinary chat'}</output>
@@ -382,9 +535,12 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
       createRoot(document.getElementById('root')).render(<App/>);
     ` }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "framework-and-unrelated-panels", setup(builder) {
+      builder.onResolve({ filter: /^\.\/artifact-panel$/ }, () => ({ path: "artifact-icon", namespace: "rail-icon" }));
+      builder.onLoad({ filter: /.*/, namespace: "rail-icon" }, () => ({ contents: "export const ArtifactArchiveIcon=()=>null" }));
       builder.onResolve({ filter: /^next\/(dynamic|navigation)$/ }, args => ({ path: args.path, namespace: "fixture" }));
       // Keep the real capabilities shell and all bot components; omit unrelated agents' settings.
-      builder.onResolve({ filter: /(?:settings-dialog|preferences-dialog|browser-operator|skills-catalog-panel|workflow-templates-panel|reference-chats-panel)$/ }, args => ({ path: args.path, namespace: "empty-panel" }));
+      builder.onResolve({ filter: /(?:settings-dialog|preferences-dialog|browser-operator|skills-catalog-panel|workflow-templates-panel|reference-chats-panel)$/ }, args =>
+        args.path.endsWith("/bot-settings-dialog") ? undefined : { path: args.path, namespace: "empty-panel" });
       builder.onLoad({ filter: /.*/, namespace: "empty-panel" }, () => ({ contents: "export default function Panel(){return null} export const BrowserOperatorDialog=Panel;" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({ resolveDir: root, loader: "tsx", contents: args.path === "next/dynamic" ? "import React,{lazy,Suspense} from 'react'; export default function dynamic(load,{loading:Loading}={}){const Component=lazy(async()=>{if(Loading && window.deferBotsModule) await new Promise(resolve=>{window.releaseBotsModule=resolve});const m=await load();return typeof m==='function'?{default:m}:m});return props=><Suspense fallback={Loading?<Loading/>:null}><Component {...props}/></Suspense>}" : "export const usePathname=()=>'/dashboard'; export const useRouter=()=>({push:url=>{window.pushedUrl=url}});" }));
     } }],
@@ -397,6 +553,10 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
       const url = new URL(request.url,"http://localhost");
       if (url.pathname === "/bundle.js") { response.setHeader("content-type","text/javascript"); response.end(bundle.outputFiles[0].text); }
       else if (url.pathname === "/style.css") { response.setHeader("content-type","text/css");response.end(css.css+theme); }
+      else if (url.pathname === "/api/telegram/initiative") {
+        response.setHeader("content-type","application/json");
+        response.end(JSON.stringify({ settings: { mode: "off", sources: {} }, recent: [], watching: [] }));
+      }
       else if (url.pathname === "/api/bots") {
         const chunks=[]; for await (const chunk of request) chunks.push(chunk);
         const body=Buffer.concat(chunks).toString();
@@ -444,6 +604,8 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
     assert.equal(await page.locator("section[aria-label=Bots] [data-bot-avatar]").count(),botsStore().list(1).length, "every bot draws its own avatar");
     assert.equal(await page.locator("section[aria-label=Bots] [data-primary-bot=bread] [role=img], section[aria-label=Bots] [data-primary-bot=bread] canvas").count(),0, "Bread, the primary bot, leads the roster by name with no avatar");
     const avatar = page.getByRole("button", { name: "Chat with Sage", exact: true }).locator("canvas");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await avatar.scrollIntoViewIfNeeded();
     const firstFrame = await avatar.evaluate(canvas => canvas.toDataURL());
     await page.waitForFunction(before => document.querySelector('[aria-label="Chat with Sage"] canvas')?.toDataURL() !== before, firstFrame);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -475,6 +637,16 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
     await page.unroute("**/api/bots");
     const screenshotRoot=path.resolve(process.env.BOTS_QA_DIR || path.join(root,"../qa"));fs.mkdirSync(screenshotRoot,{recursive:true});
     await page.screenshot({path:path.join(screenshotRoot,"bots-capabilities.png")});
+    const source = conversations.createConversation({ userId: 1, title: "Antenna bench log", surface: "quartz_ai" });
+    conversations.reserveConversationTurn({ conversation: source, surface: source.surface, clientMessageId: "antenna-reading", content: "@bread keep this reading for the next run." });
+    conversations.completeAssistantMessage({ conversationId: source.id, clientMessageId: "antenna-reading", content: "The reading was 27 millivolts." });
+    await page.locator('[data-primary-bot="bread"]').getByRole("button", { name: "Open chat", exact: true }).click();
+    const breadId = db.prepare("SELECT public_id FROM conversations WHERE user_id = 1 AND origin_label = 'Primary'").get().public_id;
+    await page.waitForFunction(id => document.querySelector("[data-chat]")?.textContent === id, breadId);
+    await page.getByText(/^Recent work in other chats/).click();
+    assert.ok((await page.getByRole("link", { name: "Antenna bench log" }).getAttribute("href")).includes(source.public_id));
+    await page.getByText("The reading was 27 millivolts.", { exact: true }).waitFor();
+    await page.getByRole("button",{name:"Open capabilities",exact:true}).click();
     await page.getByRole("button",{name:"New bot",exact:true}).click();
     await page.getByLabel("Name",{exact:true}).fill("Luna Browser");
     await page.getByLabel("Short description").fill("A curious astronomy companion");
@@ -550,6 +722,24 @@ test("Capabilities Bots editor, saved avatars, chat navigation and lifecycle wor
     await page.screenshot({path:path.join(screenshotRoot,"bots-editor-mobile.png")});
     await page.getByRole("button",{name:"Cancel",exact:true}).scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(screenshotRoot,"bots-editor-mobile-options.png")});
+    await page.goto(`http://127.0.0.1:${server.address().port}/dashboard?rail`);
+    await page.getByRole("button", { name: "Manage bots", exact: true }).click();
+    const rosterDialog = page.getByRole("dialog", { name: "Manage bots" });
+    await rosterDialog.getByRole("button", { name: "Chat with Sage" }).waitFor();
+    await page.keyboard.press("Escape");
+    await rosterDialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Sage", exact: true }).hover();
+    await page.getByRole("button", { name: "Edit Sage", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Bot settings" });
+    await dialog.getByLabel("Short description").fill("Sidebar edit saved in the bot directory.");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(botsStore().get(1, "sage").description, "Sidebar edit saved in the bot directory.");
+    await page.getByRole("button", { name: "Bread", exact: true }).hover();
+    await page.getByRole("button", { name: "Edit Bread", exact: true }).click();
+    await dialog.getByText("Suggestions from Bread", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true,"mobile layout must not overflow");
     assert.deepEqual(errors,[]);assert.deepEqual(serverErrors,[]);
   } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

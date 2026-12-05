@@ -6,6 +6,15 @@ import path from "node:path";
 import { readGardenPage, parseGardenReadNode, gardenPageExcerpt, gardenReadEntries, boundedGardenFileList, readGardenRetrievalNodes, selectedGardenDocumentContext, selectedGardenDocumentQuestionPrompt } from "../src/lib/hermes/garden-reader.ts";
 import { hermesPromptText } from "../src/lib/agent-runtime/hermes-prompt.ts";
 
+test("page excerpts preserve complete characters at the boundary and count the full note", () => {
+  const entry = { slug: "fixture", folder: "", relPath: "fixture.md" };
+  const body = "x".repeat(399) + "𝑉" + "\t\nmeasurement ".repeat(1_000);
+  const node = parseGardenReadNode(entry, body);
+  assert.equal(node.excerpt, "x".repeat(399));
+  assert.equal(node.wordCount, 1_001);
+  assert.equal(parseGardenReadNode(entry, "   ").wordCount, 1);
+});
+
 test("a selected Garden attachment travels in the current runtime message without an uploaded file", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "garden-selection-turn-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

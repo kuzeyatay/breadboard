@@ -126,7 +126,7 @@ async function drainMailbox(chatId: string): Promise<void> {
       await handleMessage(message, box).catch((cause) => {
         process.stderr.write(`[telegram] turn failed: ${cause instanceof Error ? cause.message : String(cause)}\n`);
         return getTelegramGateway()
-          .sendMessage(chatId, "Something went wrong on my side and I could not answer that. Try again in a moment.")
+          .sendMessage(chatId, "Something went wrong on my side and I couldn't answer that. Try me again in a moment?")
           .catch(() => undefined);
       });
     }
@@ -187,6 +187,7 @@ async function handleMessage(message: TelegramInboundMessage, box: ChatMailbox):
   try {
     outcome = await routeTelegramMessage(message, {
       store: messages,
+      acknowledge: text => gateway.sendMessage(message.chatId, text),
       onTurnStarted: (conversation) => {
         // Hermes registers the run a moment after the turn starts, so a text
         // landing in that gap retries briefly instead of waiting for the end.
@@ -266,9 +267,30 @@ async function pollOnce(): Promise<void> {
   }
   const owner = (await store()).settings().ownerUserId;
   if (owner !== null) {
+    const [{ deliverPrimaryTurn }, { default: db }] = await Promise.all([
+      import("../conversations/primary-mirror.ts"), import("../db.ts"),
+    ]);
+    await deliverPrimaryTurn(db, owner, "telegram", (recipient, text) => gateway.sendMessage(recipient, text));
     const { queueMessagingNotifications } = await import("../messaging-notifications/instance.ts");
-    queueMessagingNotifications(owner, "telegram", (chatId, text) =>
-      gateway.sendMessage(chatId, `🌱 Breadboard\n\n${text}`));
+    // Said in Breadboard's own words and kept in the thread, so a reply such
+    // as "send it" is answered by an agent that knows what it just told them.
+    queueMessagingNotifications(owner, "telegram", async (_chatId, _text, notice) => {
+      const [{ tellOwnerOnTelegram }, { noticeNote }] = await Promise.all([
+        import("./owner-thread.ts"),
+        import("./notices.ts"),
+      ]);
+      await tellOwnerOnTelegram({
+        userId: owner,
+        note: noticeNote(notice),
+        kind: "notification",
+        metadata: {
+            phoneEventKey: `notice:${notice.id}`,
+            noticeChatTitle: notice.sourceChatTitle || notice.chatTitle,
+          noticeChatId: notice.target.conversationId ?? notice.target.chatId,
+          noticeKind: notice.kind ?? "chat_response",
+        },
+      });
+    });
   }
 }
 

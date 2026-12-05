@@ -112,7 +112,13 @@ test('only readable messages suppress delivery across panes, editors, overlays a
   // reply until its intended visibility (including its first paint) is set.
   const poll=()=>{for(const record of records)announced.add(record.id);return overlay.evaluate(()=>window.refresh());};
   const delivered=async(record)=>{await poll();await overlay.waitForFunction(id=>window.shown.includes(id),record.id);assert.equal(dismissed.has(record.id),false);};
-  const read=async(record)=>{await page.waitForFunction(r=>window.isViewed(r),record);await poll();await overlay.waitForFunction(id=>!window.shown.includes(id),record.id);assert.ok(dismissed.has(record.id));};
+  // An answer on screen is read only after input over the page while it shows.
+  const untilViewed=async(record,frame=page,host=page)=>{for(let i=0;i<80;i++){await host.mouse.move(200+i%40,200+i%30);if(await frame.evaluate(r=>window.isViewed(r),record))return;await page.waitForTimeout(50);}throw new Error('never read: '+record.id);};
+  const read=async(record)=>{await untilViewed(record);await poll();await overlay.waitForFunction(id=>!window.shown.includes(id),record.id);assert.ok(dismissed.has(record.id));};
+
+  // Focused and on screen, but nobody has touched the page since it appeared
+  // (they turned to their phone): delivered, then retired by the next input.
+  const untouched=add('visible-no-input');await show(untouched);await delivered(untouched);await read(untouched);
 
   const offscreen=add('scrolled-away');await show(offscreen,'offscreen');await delivered(offscreen);
   await page.waitForFunction(()=>window.unread.includes('conv_terminal'));
@@ -135,6 +141,10 @@ test('only readable messages suppress delivery across panes, editors, overlays a
   await page.evaluate(()=>window.setTabs({windowFocused:false,notificationVisibleRects:[{x:0,y:0,width:1200,height:900}]}));
   const beside=add('visible-beside-focused-app');await show(beside);await delivered(beside);
   await page.evaluate(()=>window.setTabs({windowFocused:true}));await read(beside);
+  // Focused but nobody there (the person is on another monitor): still delivered.
+  await page.evaluate(()=>window.setTabs({windowFocused:true,windowAttended:false}));
+  const away=add('focused-on-another-monitor');await show(away);await delivered(away);
+  await page.evaluate(()=>window.setTabs({windowAttended:true}));await read(away);
   // All of the original 25/50/75% points are covered, but a readable strip remains.
   await page.evaluate(()=>window.setTabs({notificationVisibleRects:[{x:8,y:8,width:40,height:140}]}));
   const strip=add('readable-native-strip');await show(strip);await read(strip);
@@ -165,12 +175,14 @@ test('only readable messages suppress delivery across panes, editors, overlays a
 
   // The receipt is sent on rendering, before polling; closing cannot replay it.
   const brief=add('briefly-visible');await show(brief);
-  await page.waitForResponse(r=>r.request().method()==='POST'&&r.request().postData()?.includes('briefly-visible'));
+  const briefReceipt=page.waitForResponse(r=>r.request().method()==='POST'&&r.request().postData()?.includes('briefly-visible'));
+  await untilViewed(brief);
+  await briefReceipt;
   await page.evaluate(()=>window.setViews([]));await poll();assert.ok(dismissed.has(brief.id));
   assert.equal(await overlay.evaluate(id=>window.flashes.includes(id),brief.id),false);
 
   const retry=add('retry-receipt');rejectReceipts=true;await show(retry);
-  await page.waitForFunction(r=>window.isViewed(r),retry);await poll();
+  await untilViewed(retry);await poll();
   await page.evaluate(()=>window.setViews([]));rejectReceipts=false;
   await page.waitForResponse(r=>r.request().method()==='POST'&&r.request().postData()?.includes('retry-receipt')&&r.status()===200);
   assert.ok(dismissed.has(retry.id));
@@ -186,31 +198,31 @@ test('only readable messages suppress delivery across panes, editors, overlays a
   await editor.evaluate(()=>{document.hasFocus=()=>false;});
   const embedded=add('embedded-editor');
   await editor.evaluate(record=>window.setViews([{target:record.target,keys:record.messageKeys}]),embedded);
-  await editor.waitForFunction(r=>window.isViewed(r),embedded);await poll();assert.ok(dismissed.has(embedded.id));
+  await untilViewed(embedded,editor);await poll();assert.ok(dismissed.has(embedded.id));
   const coveredFrame=add('covered-frame');await page.evaluate(()=>window.cover(true));
   await editor.evaluate(record=>window.setViews([{target:record.target,keys:record.messageKeys}]),coveredFrame);
   await delivered(coveredFrame);
   await page.evaluate(()=>window.cover(false));
-  await editor.waitForFunction(r=>window.isViewed(r),coveredFrame);await poll();
+  await untilViewed(coveredFrame,editor);await poll();
   await overlay.waitForFunction(id=>!window.shown.includes(id),coveredFrame.id);
   const nativeFrame=add('editor-covered-by-native-app');
   await page.evaluate(()=>window.setTabs({notificationVisibleRects:[{x:0,y:160,width:1200,height:600}]}));
   await editor.evaluate(record=>window.setViews([{target:record.target,keys:record.messageKeys}]),nativeFrame);
   await delivered(nativeFrame);
   await page.evaluate(()=>window.setTabs({windowFocused:true,notificationVisibleRects:[{x:0,y:0,width:1200,height:900}]}));
-  await editor.waitForFunction(r=>window.isViewed(r),nativeFrame);await poll();
+  await untilViewed(nativeFrame,editor);await poll();
   await overlay.waitForFunction(id=>!window.shown.includes(id),nativeFrame.id);
   const voice=await pageAt('/voice',null);
   await voice.evaluate(()=>window.setTabs({notificationPageVisible:true,windowFocused:true,notificationVisibleRects:[{x:0,y:0,width:1200,height:900}]}));
   const spoken=add('standalone-voice-visible',{surface:'dashboard_terminal',chatId:'conv_voice'});
   await voice.evaluate(async record=>{window.setViews([{target:record.target,keys:record.messageKeys}]);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));},spoken);
-  await voice.waitForFunction(r=>window.isViewed(r),spoken);await poll();
+  await untilViewed(spoken,voice,voice);await poll();
   assert.equal(await overlay.evaluate(id=>window.flashes.includes(id),spoken.id),false);
   const coveredVoice=add('standalone-voice-covered',spoken.target);
   await voice.evaluate(record=>{window.setTabs({notificationVisibleRects:[]});window.setViews([{target:record.target,keys:record.messageKeys}]);},coveredVoice);
   await delivered(coveredVoice);
   await voice.evaluate(()=>window.setTabs({notificationVisibleRects:[{x:0,y:0,width:1200,height:900}]}));
-  await voice.waitForFunction(r=>window.isViewed(r),coveredVoice);await poll();
+  await untilViewed(coveredVoice,voice,voice);await poll();
   await overlay.waitForFunction(id=>!window.shown.includes(id),coveredVoice.id);
   assert.deepEqual(errors,[]);
 });

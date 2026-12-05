@@ -12,11 +12,12 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 const DESKTOP_CONFIG_FILE: &str = "desktop-config.json";
+const LOCAL_MCP_REGISTRY_DIRECTORY: &str = "runtime-v2/local-mcp-definitions";
 const MAX_DESKTOP_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_CONFIG_SECRET_BYTES: usize = MAX_CONTROL_TOKEN_BYTES;
 const MAX_ENVIRONMENT_NAME_BYTES: usize = 128;
@@ -128,6 +129,7 @@ const OPTIONAL_ELECTRON_GATED_PRODUCT_ENVIRONMENT_NAMES: &[&str] = &[
     "AGENT_BROWSER_EXECUTABLE_PATH",
     "HYPERFRAMES_BROWSER_PATH",
     "SF3D_DEVICE",
+    "BREADBOARD_HUMANIZER_MODELS_DIR",
     "SF3D_PRETRAINED_MODEL",
     "SF3D_TIMEOUT_MS",
     "UV_PATH",
@@ -817,6 +819,7 @@ pub struct TrustedServiceEnvironmentSet {
     dashboard: TrustedServiceEnvironment,
     gbrain: TrustedServiceEnvironment,
     hermes: TrustedServiceEnvironment,
+    pending_hermes_config: Mutex<Option<String>>,
     telegram_gateway: TrustedServiceEnvironment,
     whatsapp_gateway: TrustedServiceEnvironment,
     openwork: TrustedServiceEnvironment,
@@ -833,6 +836,7 @@ pub struct TrustedServiceEnvironmentSet {
     spotify_playback: TrustedServiceEnvironment,
     bambu_printer: TrustedServiceEnvironment,
     cliproxy: TrustedServiceEnvironment,
+    cliproxy_config_ready: Mutex<bool>,
     quartz: TrustedServiceEnvironment,
     ui_tars: TrustedServiceEnvironment,
     cad: TrustedServiceEnvironment,
@@ -865,7 +869,14 @@ impl TrustedServiceEnvironmentSet {
         let shared_temporary = paths.prepare_data_directory("runtime-v2/temp")?;
         let config = load_required_desktop_config(config_root)?;
         write_runtime_endpoint_receipt(paths, endpoints, &config)?;
-        write_hermes_runtime_config(mode, paths, endpoints, os_environment)?;
+        let hermes_yaml = render_hermes_runtime_config(endpoints, os_environment)?;
+        let pending_hermes_config = match write_hermes_runtime_config(mode, paths, &hermes_yaml) {
+            Ok(()) => None,
+            Err(_) => {
+                eprintln!("[runtime-services] Hermes configuration unavailable; will retry on Hermes launch");
+                Some(hermes_yaml)
+            }
+        };
         let acestep = build_acestep_environment(mode, paths, endpoints, os_environment)?;
         let comfyui = build_comfyui_environment(mode, paths, endpoints, os_environment)?;
         let telegram_gateway_token = derive_gateway_token(
@@ -959,12 +970,6 @@ impl TrustedServiceEnvironmentSet {
             "cliproxy/management-key",
             b"breadboard-runtime-v2/cliproxy-management/v1",
             dashboard_control.token.as_bytes(),
-        )?;
-        write_cliproxy_runtime_config(
-            paths,
-            endpoints,
-            &cliproxy_api_key,
-            &cliproxy_management_key,
         )?;
         let chatmock = build_chatmock_environment(
             mode,
@@ -1084,8 +1089,13 @@ impl TrustedServiceEnvironmentSet {
             &cliproxy_api_key,
             &cliproxy_management_key,
             os_environment,
-            &config,
         )?;
+        // Keep publishing the normal config at bootstrap. A locked proxy file
+        // should only prevent proxy activation, and can be retried on first use.
+        let cliproxy_config_ready = write_cliproxy_runtime_config(paths, &cliproxy).is_ok();
+        if !cliproxy_config_ready {
+            eprintln!("[runtime-services] CLIProxy configuration unavailable; will retry on proxy launch");
+        }
         let quartz = build_quartz_environment(mode, paths, endpoints, os_environment)?;
         let ui_tars = build_ui_tars_environment(
             mode,
@@ -1150,6 +1160,7 @@ impl TrustedServiceEnvironmentSet {
             dashboard,
             gbrain,
             hermes,
+            pending_hermes_config: Mutex::new(pending_hermes_config),
             telegram_gateway,
             whatsapp_gateway,
             openwork,
@@ -1166,6 +1177,7 @@ impl TrustedServiceEnvironmentSet {
             spotify_playback,
             bambu_printer,
             cliproxy,
+            cliproxy_config_ready: Mutex::new(cliproxy_config_ready),
             quartz,
             ui_tars,
             cad,
@@ -1217,7 +1229,16 @@ impl TrustedServiceEnvironmentSet {
             TrustedServiceEnvironmentProfile::Comfyui => &self.comfyui,
             TrustedServiceEnvironmentProfile::Dashboard => &self.dashboard,
             TrustedServiceEnvironmentProfile::Gbrain => &self.gbrain,
-            TrustedServiceEnvironmentProfile::Hermes => &self.hermes,
+            TrustedServiceEnvironmentProfile::Hermes => {
+                // Retry the same trusted generation's settings before admitting Hermes.
+                let mut pending = self.pending_hermes_config.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(yaml) = pending.as_deref() {
+                    write_hermes_runtime_config(self.mode, &self.paths, yaml)?;
+                    *pending = None;
+                }
+                &self.hermes
+            }
             TrustedServiceEnvironmentProfile::TelegramGateway => &self.telegram_gateway,
             TrustedServiceEnvironmentProfile::WhatsappGateway => &self.whatsapp_gateway,
             TrustedServiceEnvironmentProfile::Openwork => &self.openwork,
@@ -1228,12 +1249,25 @@ impl TrustedServiceEnvironmentSet {
             TrustedServiceEnvironmentProfile::VlmOcr => &self.vlm_ocr,
             TrustedServiceEnvironmentProfile::Recall => &self.recall,
             TrustedServiceEnvironmentProfile::Mem0SemanticEngine => &self.mem0_semantic_engine,
-            TrustedServiceEnvironmentProfile::LocalMcpBroker => &self.local_mcp_broker,
+            TrustedServiceEnvironmentProfile::LocalMcpBroker => {
+                // The broker reads approved definitions. On first use the
+                // directory must also exist for profiles with no approvals.
+                drop(self.paths.prepare_data_directory(LOCAL_MCP_REGISTRY_DIRECTORY)?);
+                &self.local_mcp_broker
+            }
             TrustedServiceEnvironmentProfile::PostizCoordinator => &self.postiz_coordinator,
             TrustedServiceEnvironmentProfile::InboxZeroStack => &self.inbox_zero_stack,
             TrustedServiceEnvironmentProfile::SpotifyPlayback => &self.spotify_playback,
             TrustedServiceEnvironmentProfile::BambuPrinter => &self.bambu_printer,
-            TrustedServiceEnvironmentProfile::Cliproxy => &self.cliproxy,
+            TrustedServiceEnvironmentProfile::Cliproxy => {
+                let mut ready = self.cliproxy_config_ready.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !*ready {
+                    write_cliproxy_runtime_config(&self.paths, &self.cliproxy)?;
+                    *ready = true;
+                }
+                &self.cliproxy
+            }
             TrustedServiceEnvironmentProfile::Quartz => &self.quartz,
             TrustedServiceEnvironmentProfile::UiTars => &self.ui_tars,
             TrustedServiceEnvironmentProfile::Cad => &self.cad,
@@ -5604,6 +5638,7 @@ fn read_or_create_recall_api_key(
                 }
             }
         }
+        Err(PathError::OversizedFile { .. }) => {}
         Err(PathError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
@@ -5652,6 +5687,9 @@ fn read_or_create_private_service_secret(
                 }
             }
         }
+        // The size limit applies before any bytes are read. An oversized
+        // generated key is invalid in the same way as a malformed short one.
+        Err(PathError::OversizedFile { .. }) => {}
         Err(PathError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
@@ -5668,17 +5706,23 @@ fn read_or_create_private_service_secret(
 
 fn write_cliproxy_runtime_config(
     paths: &RuntimePaths,
-    endpoints: &ServiceEndpointMap,
-    api_key: &str,
-    management_key: &str,
+    environment: &TrustedServiceEnvironment,
 ) -> Result<(), TrustedServiceEnvironmentError> {
+    let value = |name: &'static str| {
+        environment.value(name).and_then(OsStr::to_str).ok_or(
+            TrustedServiceEnvironmentError::InvalidEnvironmentValue {
+                profile: TrustedServiceEnvironmentProfile::Cliproxy,
+                name,
+            },
+        )
+    };
     drop(paths.prepare_data_directory("cliproxy/auth")?);
     let home = paths.data_root().join("cliproxy");
     let auth = serde_json::to_string(&home.join("auth").to_string_lossy().replace('\\', "/"))
         .map_err(TrustedServiceEnvironmentError::InvalidDesktopConfig)?;
-    let api_key = serde_json::to_string(api_key)
+    let api_key = serde_json::to_string(value("CLIPROXY_API_KEY")?)
         .map_err(TrustedServiceEnvironmentError::InvalidDesktopConfig)?;
-    let management_key = serde_json::to_string(management_key)
+    let management_key = serde_json::to_string(value("CLIPROXY_MANAGEMENT_KEY")?)
         .map_err(TrustedServiceEnvironmentError::InvalidDesktopConfig)?;
     // Do not use Rust's `\` line continuation for this YAML. It removes all
     // whitespace at the beginning of the next source line, including the two
@@ -5708,7 +5752,7 @@ fn write_cliproxy_runtime_config(
             "routing:\n",
             "  strategy: \"round-robin\"\n",
         ),
-        endpoints.port_for(TrustedServiceEnvironmentSource::Cliproxy),
+        value("CLIPROXY_PORT")?,
         auth = auth,
         api_key = api_key,
         management_key = management_key,
@@ -5834,8 +5878,7 @@ fn build_local_mcp_broker_environment(
         "BREADBOARD_LOCAL_MCP_REGISTRY_ROOT",
         paths
             .data_root()
-            .join("runtime-v2")
-            .join("local-mcp-definitions")
+            .join(LOCAL_MCP_REGISTRY_DIRECTORY)
             .into_os_string(),
     )?;
     Ok(builder.finish())
@@ -5931,7 +5974,6 @@ fn build_cliproxy_environment(
     api_key: &str,
     management_key: &str,
     os_environment: &TrustedOsEnvironment,
-    _config: &RequiredDesktopConfigV2,
 ) -> Result<TrustedServiceEnvironment, TrustedServiceEnvironmentError> {
     let mut builder = build_common_environment(
         mode,
@@ -5996,6 +6038,7 @@ fn build_ui_tars_environment(
         paths,
         os_environment,
     )?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "1")?;
     builder.insert("UI_TARS_ADAPTER_HOST", "127.0.0.1")?;
     builder.insert(
         "UI_TARS_ADAPTER_PORT",
@@ -6030,6 +6073,7 @@ fn build_cad_environment(
     )?;
     builder.insert("PYTHONUNBUFFERED", "1")?;
     builder.insert("PYTHONDONTWRITEBYTECODE", "1")?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     builder.insert("BREADBOARD_CAD_SECRET", token)?;
     builder.insert("BREADBOARD_CAD_HOST", "127.0.0.1")?;
     builder.insert(
@@ -6065,6 +6109,7 @@ fn build_colpali_environment(
     )?;
     builder.insert("PYTHONUNBUFFERED", "1")?;
     builder.insert("PYTHONDONTWRITEBYTECODE", "1")?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     builder.insert("BREADBOARD_COLPALI_SECRET", token)?;
     builder.insert(
         "BREADBOARD_COLPALI_PORT",
@@ -6100,6 +6145,7 @@ fn build_humanizer_environment(
     let home = paths.data_root().join("runtime").join("humanizer");
     builder.insert("PYTHONUNBUFFERED", "1")?;
     builder.insert("PYTHONDONTWRITEBYTECODE", "1")?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     builder.insert("BREADBOARD_HUMANIZER_SECRET", token)?;
     builder.insert(
         "BREADBOARD_HUMANIZER_PORT",
@@ -6113,6 +6159,17 @@ fn build_humanizer_environment(
         config.humanizer_device.as_str(),
     )?;
     builder.insert("HF_HOME", home.join("models").into_os_string())?;
+    // Where the 1.7 GB AI-text detector is downloaded: an explicit override,
+    // else the large-files drive when one is configured (on 2026-12-03 the
+    // install was refused on a nearly full system drive), else the home above.
+    if let Some(value) = product_environment_value(os_environment, "BREADBOARD_HUMANIZER_MODELS_DIR") {
+        builder.insert("BREADBOARD_HUMANIZER_MODELS_DIR", value.to_os_string())?;
+    } else if let Some(root) = paths.bulk_root() {
+        builder.insert(
+            "BREADBOARD_HUMANIZER_MODELS_DIR",
+            root.join("humanizer").join("models").into_os_string(),
+        )?;
+    }
     builder.insert("HF_HUB_DISABLE_TELEMETRY", "1")?;
     builder.insert("DISABLE_TELEMETRY", "1")?;
     builder.insert("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")?;
@@ -6938,6 +6995,7 @@ fn build_chatmock_environment(
         ledger.join("request-receipts").into_os_string(),
     )?;
     builder.insert("CHATMOCK_ALLOW_ENV_PROVIDER_KEYS", "false")?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     // Subscription voice drives `codex app-server`. Point it at the Codex that
     // Optional components installs; ChatMock checks the file on every request,
     // so voice starts working as soon as that install finishes.
@@ -6985,6 +7043,10 @@ fn build_comfyui_environment(
     builder.insert("PYTHONUNBUFFERED", "1")?;
     builder.insert("PYTHONDONTWRITEBYTECODE", "1")?;
     builder.insert(
+        "TORCHINDUCTOR_CACHE_DIR",
+        paths.managed_cache_path("runtime-v2/toolchains/cache/comfyui-torchinductor").into_os_string(),
+    )?;
+    builder.insert(
         "COMFYUI_ROOT",
         comfyui_toolchain_directory(paths).into_os_string(),
     )?;
@@ -7030,6 +7092,7 @@ fn build_hermes_environment(
         hermes_computer_use_driver(paths).into_os_string(),
     )?;
     builder.insert("HERMES_DESKTOP", "1")?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     builder.insert("HERMES_SERVE_HEADLESS", "1")?;
     builder.insert(
         "HERMES_DASHBOARD_SESSION_TOKEN",
@@ -7126,12 +7189,10 @@ fn runtime_started_at() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
-fn write_hermes_runtime_config(
-    mode: RuntimeMode,
-    paths: &RuntimePaths,
+fn render_hermes_runtime_config(
     endpoints: &ServiceEndpointMap,
     os_environment: &TrustedOsEnvironment,
-) -> Result<(), TrustedServiceEnvironmentError> {
+) -> Result<String, TrustedServiceEnvironmentError> {
     let model = product_environment_value(os_environment, "CHATMOCK_MODEL")
         .and_then(OsStr::to_str)
         .unwrap_or("default");
@@ -7229,6 +7290,14 @@ fn write_hermes_runtime_config(
         ),
         model, chatmock
     );
+    Ok(yaml)
+}
+
+fn write_hermes_runtime_config(
+    mode: RuntimeMode,
+    paths: &RuntimePaths,
+    yaml: &str,
+) -> Result<(), TrustedServiceEnvironmentError> {
     let relative = if mode == RuntimeMode::Packaged || paths.has_distinct_data_root() {
         "runtime/hermes/config.yaml"
     } else {
@@ -7407,8 +7476,7 @@ fn build_dashboard_environment(
         "BREADBOARD_LOCAL_MCP_REGISTRY_ROOT",
         paths
             .data_root()
-            .join("runtime-v2")
-            .join("local-mcp-definitions")
+            .join(LOCAL_MCP_REGISTRY_DIRECTORY)
             .into_os_string(),
     )?;
     builder.insert(
@@ -7455,6 +7523,8 @@ fn build_dashboard_environment(
     if let Some(token) = packaged_service_evidence_token(mode, os_environment)? {
         let endpoint_pairs = TrustedServiceEnvironmentSource::ALL
             .into_iter()
+            // GBrain retains a reserved port for older profiles but has no shipped service.
+            .filter(|source| *source != TrustedServiceEnvironmentSource::Gbrain)
             .map(|source| (source, endpoints.base_url(source)))
             .collect::<Vec<_>>();
         let endpoint_json = serde_json::to_string(&endpoint_pairs).map_err(|_| {
@@ -8413,15 +8483,88 @@ mod tests {
     }
 
     #[test]
+    fn local_mcp_broker_prepares_its_registry_on_first_use() {
+        let (_temporary, paths, config, os_environment) = fixture();
+        let registry = paths.data_root().join(LOCAL_MCP_REGISTRY_DIRECTORY);
+        fs::create_dir_all(registry.parent().unwrap()).unwrap();
+        fs::write(&registry, b"existing file").unwrap();
+        let set = TrustedServiceEnvironmentSet::load(
+            RuntimeMode::Packaged, &paths, &config, &endpoints(), control(), &os_environment,
+        ).unwrap();
+        let prepare = || set.prepare_for_launch_profile(
+            "local-mcp-broker",
+            &launch_profile(RuntimeMode::Packaged, TrustedServiceEnvironmentSource::LocalMcpBroker),
+        );
+        assert!(prepare().is_err());
+        assert_eq!(fs::read(&registry).unwrap(), b"existing file");
+        fs::remove_file(&registry).unwrap();
+        drop(prepare().unwrap());
+        assert_eq!(fs::read_dir(&registry).unwrap().count(), 0);
+        fs::write(registry.join("existing.json"), b"{}").unwrap();
+        drop(prepare().unwrap());
+        assert_eq!(fs::read(registry.join("existing.json")).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn startup_recovers_oversized_generated_service_keys_without_rotating_valid_keys() {
+        let (_temporary, paths, config, os_environment) = fixture();
+        let data = paths.data_root();
+        fs::create_dir_all(data.join("cliproxy")).unwrap();
+        fs::create_dir_all(data.join("recall")).unwrap();
+        fs::write(data.join("cliproxy/api-key"), vec![b'x'; MAX_PRIVATE_SERVICE_SECRET_FILE_BYTES + 1]).unwrap();
+        fs::write(data.join("recall/api-key"), vec![b'x'; MAX_RECALL_API_KEY_FILE_BYTES + 1]).unwrap();
+        let management = "stable-fixture-management-key-0123456789";
+        fs::write(data.join("cliproxy/management-key"), management).unwrap();
+        let load = || TrustedServiceEnvironmentSet::load(
+            RuntimeMode::Packaged, &paths, &config, &endpoints(), control(), &os_environment,
+        ).unwrap();
+        drop(load());
+        let api = fs::read_to_string(data.join("cliproxy/api-key")).unwrap();
+        let recall = fs::read_to_string(data.join("recall/api-key")).unwrap();
+        assert_eq!(api.trim().len(), 64);
+        assert!(valid_recall_api_key(recall.trim()));
+        drop(load());
+        assert_eq!(fs::read_to_string(data.join("cliproxy/api-key")).unwrap(), api);
+        assert_eq!(fs::read_to_string(data.join("recall/api-key")).unwrap(), recall);
+        assert_eq!(fs::read_to_string(data.join("cliproxy/management-key")).unwrap(), management);
+    }
+
+    #[test]
+    fn an_unwritable_proxy_config_only_blocks_the_proxy_launch() {
+        let (_temporary, paths, config, os_environment) = fixture();
+        let yaml = paths.data_root().join("cliproxy/config.yaml");
+        fs::create_dir_all(&yaml).unwrap();
+        let services = TrustedServiceEnvironmentSet::load(
+            RuntimeMode::Packaged, &paths, &config, &endpoints(), control(), &os_environment,
+        ).unwrap();
+        let prepare = |id, source| services.prepare_for_launch_profile(
+            id, &launch_profile(RuntimeMode::Packaged, source),
+        );
+        drop(prepare("dashboard", TrustedServiceEnvironmentSource::Dashboard).unwrap());
+        assert!(prepare("cliproxy", TrustedServiceEnvironmentSource::Cliproxy).is_err());
+        assert!(yaml.is_dir());
+        fs::remove_dir(&yaml).unwrap();
+        drop(prepare("cliproxy", TrustedServiceEnvironmentSource::Cliproxy).unwrap());
+        let generated = fs::read_to_string(&yaml).unwrap();
+        assert!(generated.contains("request-retry: 0"));
+        let updated = format!("{generated}\n# changed while this Runtime generation is active\n");
+        fs::write(&yaml, &updated).unwrap();
+        drop(prepare("cliproxy", TrustedServiceEnvironmentSource::Cliproxy).unwrap());
+        assert_eq!(fs::read_to_string(&yaml).unwrap(), updated);
+    }
+
+    #[test]
     fn cliproxy_runtime_config_preserves_nested_yaml_mappings() {
-        let (_temporary, paths, _config, _os_environment) = fixture();
-        write_cliproxy_runtime_config(
+        let (_temporary, paths, _config, os_environment) = fixture();
+        let environment = build_cliproxy_environment(
+            RuntimeMode::Packaged,
             &paths,
             &endpoints(),
             "api-key-0123456789-abcdef",
             "management-key-0123456789-abcdef",
-        )
-        .unwrap();
+            &os_environment,
+        ).unwrap();
+        write_cliproxy_runtime_config(&paths, &environment).unwrap();
 
         let config = fs::read_to_string(paths.data_root().join("cliproxy/config.yaml")).unwrap();
         assert!(config.contains("\napi-keys:\n  - \"api-key-0123456789-abcdef\"\n"));
@@ -8464,6 +8607,31 @@ mod tests {
         assert!(worker_values(&workers.managed_setup)["PIP_CACHE_DIR"].starts_with(missing.to_str().unwrap()));
         assert_eq!(values(&services.scriberr)["DATABASE_PATH"], child_argv_path_presentation(&paths.data_root().join("runtime/scriberr/scriberr.db")).unwrap().to_string_lossy());
         assert!(paths.resolve_service_data("runtime-v2/services/deer-flow/.venv/Scripts/python.exe").is_err());
+    }
+
+    #[test]
+    fn humanizer_detector_downloads_to_the_large_files_drive_when_one_is_configured() {
+        let (temporary, paths, config, os_environment) = fixture();
+        let services = TrustedServiceEnvironmentSet::load(RuntimeMode::Lean, &paths, &config, &endpoints(), control(), &os_environment).unwrap();
+        assert!(!values(&services.humanizer).contains_key("BREADBOARD_HUMANIZER_MODELS_DIR"));
+        let bulk = temporary.path().join("bulk"); fs::create_dir(&bulk).unwrap();
+        let paths = paths.with_bulk_root(Some(bulk.clone())).unwrap();
+        let services = TrustedServiceEnvironmentSet::load(RuntimeMode::Lean, &paths, &config, &endpoints(), control(), &os_environment).unwrap();
+        assert_eq!(
+            values(&services.humanizer)["BREADBOARD_HUMANIZER_MODELS_DIR"],
+            paths.bulk_root().unwrap().join("humanizer").join("models").to_string_lossy()
+        );
+        // The supervisor refuses any variable outside its per-service profile
+        // (2026-12-03: the humanizer would not start). Every name sent here
+        // must be in its humanizer list.
+        let supervisor = include_str!("../../runtime-supervisor/src/main.rs");
+        let start = supervisor.find("const HUMANIZER_ENVIRONMENT_NAMES").unwrap();
+        let profile = &supervisor[start..start + supervisor[start..].find("];").unwrap()];
+        for name in values(&services.humanizer).keys() {
+            if name.starts_with("BREADBOARD_HUMANIZER") || name.starts_with("HF_") {
+                assert!(profile.contains(&format!("\"{name}\"")), "{name} is not in the supervisor's humanizer profile");
+            }
+        }
     }
 
     #[test]
@@ -8973,14 +9141,20 @@ mod tests {
             MEMORY_EVIDENCE_TOKEN
         );
         assert_eq!(dashboard["BREADBOARD_PACKAGED_SERVICE_EVIDENCE"], "1");
-        let endpoint_pairs: Vec<(TrustedServiceEnvironmentSource, String)> =
+        let endpoint_pairs: Vec<(String, String)> =
             serde_json::from_str(&dashboard["BREADBOARD_PACKAGED_SERVICE_EVIDENCE_ENDPOINTS"])
                 .unwrap();
-        assert_eq!(endpoint_pairs.len(), TrustedServiceEnvironmentSource::COUNT);
-        assert!(endpoint_pairs.iter().any(|(source, url)| {
-            *source == TrustedServiceEnvironmentSource::Gbrain
-                && url.starts_with("http://127.0.0.1:")
-        }));
+        let manifest = breadboard_runtime_protocol::parse_service_manifest(include_bytes!(
+            "../../../desktop/runtime-v2/manifests/services.json"
+        ))
+        .unwrap();
+        let expected: HashSet<_> = manifest.services.iter().map(|service| &service.id).collect();
+        let actual: HashSet<_> = endpoint_pairs.iter().map(|(id, _)| id).collect();
+        assert_eq!(actual, expected);
+        assert_eq!(endpoint_pairs.len(), expected.len());
+        assert!(endpoint_pairs
+            .iter()
+            .all(|(_, url)| url.starts_with("http://127.0.0.1:")));
 
         let telegram = values(
             &services
@@ -9922,12 +10096,14 @@ mod tests {
                 "COUNCIL_LEDGER_DIR",
                 "COUNCIL_REQUEST_RECEIPT_DIR",
                 "CHATMOCK_ALLOW_ENV_PROVIDER_KEYS",
+                "BREADBOARD_RUNTIME_V2_ACTIVE",
                 "BREADBOARD_CODEX_BINARY",
                 "CLIPROXY_BASE_URL",
                 "CLIPROXY_API_KEY",
             ],
         );
         assert_eq!(chatmock["CHATMOCK_ALLOW_ENV_PROVIDER_KEYS"], "false");
+        assert_eq!(chatmock["BREADBOARD_RUNTIME_V2_ACTIVE"], "true");
         assert_eq!(chatmock["PYTHONUNBUFFERED"], "1");
         assert!(chatmock["CODEX_HOME"].ends_with(r"app\.runtime\codex-desktop"));
         assert!(!chatmock.contains_key("OPENAI_API_KEY"));
@@ -9953,6 +10129,7 @@ mod tests {
                 "PATHEXT",
                 "PYTHONUNBUFFERED",
                 "PYTHONDONTWRITEBYTECODE",
+                "TORCHINDUCTOR_CACHE_DIR",
                 "COMFYUI_ROOT",
                 "COMFYUI_ENV_DIR",
                 "COMFYUI_RUNTIME_DIR",
@@ -9963,6 +10140,7 @@ mod tests {
         assert_eq!(comfyui["PYTHONUNBUFFERED"], "1");
         assert_eq!(comfyui["COMFYUI_URL"], "http://127.0.0.1:7741");
         assert_eq!(comfyui["COMFYUI_PORT"], "7741");
+        assert!(comfyui["TORCHINDUCTOR_CACHE_DIR"].ends_with(r"data\runtime-v2\toolchains\cache\comfyui-torchinductor"));
         assert!(comfyui["COMFYUI_ROOT"].ends_with(r"data\runtime-v2\toolchains\comfyui"));
         assert!(comfyui["COMFYUI_ENV_DIR"].ends_with(r"data\runtime-v2\services\comfyui\.venv"));
         assert!(comfyui["COMFYUI_RUNTIME_DIR"].ends_with(r"data\runtime-v2\services\comfyui"));
@@ -9989,6 +10167,7 @@ mod tests {
                 "HERMES_HOME",
                 "HERMES_CUA_DRIVER_CMD",
                 "HERMES_DESKTOP",
+                "BREADBOARD_RUNTIME_V2_ACTIVE",
                 "HERMES_SERVE_HEADLESS",
                 "HERMES_DASHBOARD_SESSION_TOKEN",
                 "BREADBOARD_INTERNAL_URL",
@@ -9999,6 +10178,7 @@ mod tests {
             hermes["HERMES_DASHBOARD_SESSION_TOKEN"],
             HERMES_SESSION_TOKEN
         );
+        assert_eq!(hermes["BREADBOARD_RUNTIME_V2_ACTIVE"], "true");
         assert_eq!(hermes["BREADBOARD_INTERNAL_URL"], "http://127.0.0.1:7738");
         assert_eq!(
             hermes["HERMES_CUA_DRIVER_CMD"],
@@ -10524,6 +10704,29 @@ mod tests {
                 expected_development_dashboard
             );
         }
+    }
+
+    #[test]
+    fn an_unwritable_hermes_config_only_blocks_hermes_until_the_path_is_repaired() {
+        let (_temporary, paths, config, os_environment) = fixture();
+        let file = paths.data_root().join("runtime/hermes/config.yaml");
+        fs::create_dir_all(&file).unwrap();
+        let services = TrustedServiceEnvironmentSet::load(
+            RuntimeMode::Packaged, &paths, &config, &endpoints(), control(), &os_environment,
+        ).unwrap();
+        let prepare = |id, source| services.prepare_for_launch_profile(
+            id, &launch_profile(RuntimeMode::Packaged, source),
+        );
+        drop(prepare("dashboard", TrustedServiceEnvironmentSource::Dashboard).unwrap());
+        assert!(prepare("hermes", TrustedServiceEnvironmentSource::Hermes).is_err());
+        fs::remove_dir(&file).unwrap();
+        drop(prepare("hermes", TrustedServiceEnvironmentSource::Hermes).unwrap());
+        let yaml = fs::read_to_string(&file).unwrap();
+        assert!(yaml.contains("provider: custom"));
+        assert!(yaml.contains(&endpoints().chatmock_v1_url()));
+        fs::write(&file, format!("{yaml}# saved during this runtime generation\n")).unwrap();
+        drop(prepare("hermes", TrustedServiceEnvironmentSource::Hermes).unwrap());
+        assert!(fs::read_to_string(&file).unwrap().ends_with("# saved during this runtime generation\n"));
     }
 
     #[test]

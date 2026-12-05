@@ -117,7 +117,7 @@ test("Humanize tools appear only after the Humanize skill is opened", () => {
   );
   assert.deepEqual(
     genOfficeWritingTools(new Set(["humanize"])).map((tool) => tool.function.name),
-    ["skill_open", "humanize_status", "humanize_text"],
+    ["skill_open", "humanize_status", "humanize_check"],
   );
 });
 

@@ -20,7 +20,7 @@ test("embedded gesture screen starts paused, follows live status, and stops/reop
         window.commands.push(action);
         if(action==='start') { await new Promise(r=>setTimeout(r,150)); window.camera.phase='running';window.camera.paused=true;window.camera.error=undefined; }
         if(action==='pause') {window.camera.paused=true;window.camera.status='PAUSED';}
-        if(action==='stop') {window.camera.phase='stopped';window.camera.image=null;}
+        if(action==='stop') {window.camera.phase='stopped';window.camera.status='Camera off';window.camera.error=undefined;window.camera.image=null;}
         if(action==='save-settings') {
           if(window.rejectSettings) return {...window.camera,error:'Could not save settings. Please retry.'};
           window.camera.settings={...settings};window.camera.paused=true;window.camera.status='PAUSED';localStorage.setItem('settings',JSON.stringify(settings));
@@ -60,7 +60,7 @@ test("embedded gesture screen starts paused, follows live status, and stops/reop
   assert.equal(await page.getByRole("heading", { name: "Hold for 3 seconds to start" }).isVisible(), true);
   assert.equal(await page.locator("aside li").count(), 7);
   await page.waitForFunction(() => document.documentElement.dataset.pending === "false");
-  const artifacts = path.join(root, "artifacts", "gesture-screen-qa");
+  const artifacts = process.env.BREADBOARD_GESTURE_QA_ARTIFACTS ?? path.join(root, "artifacts", "gesture-screen-qa");
   await fs.mkdir(artifacts, { recursive: true });
   await page.screenshot({ path: path.join(artifacts, "desktop.png"), fullPage: true });
   await page.evaluate(() => { window.camera.paused = false; window.camera.status = "POINTER"; });
@@ -68,7 +68,12 @@ test("embedded gesture screen starts paused, follows live status, and stops/reop
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.waitForFunction(() => window.commands.includes("pause"));
   await page.getByRole("status").filter({ hasText: "Paused" }).waitFor();
+  await page.evaluate(() => {
+    Object.assign(window.camera, { phase: "error", status: "Camera unavailable", error: "Could not reach gesture control." });
+  });
+  await page.getByRole("status").filter({ hasText: "Camera unavailable" }).waitFor();
   await page.getByRole("button", { name: "Stop camera", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Camera off" }).waitFor();
   await page.getByRole("button", { name: "Open camera", exact: true }).waitFor();
   await page.getByRole("button", { name: "Open camera", exact: true }).click();
   await page.getByRole("button", { name: "Stop camera", exact: true }).waitFor();
@@ -90,6 +95,7 @@ test("embedded gesture screen starts paused, follows live status, and stops/reop
   await page.setViewportSize({ width: 1366, height: 1000 });
   await page.evaluate(() => { window.rejectSettings = true; });
   await page.getByRole("switch", { name: "Use V sign while paused", exact: true }).click();
+  await page.waitForFunction(() => window.commands.slice(window.commands.lastIndexOf("save-settings") + 1).includes("state"));
   await page.getByRole("alert").waitFor();
   assert.equal(await page.getByRole("switch", { name: "Use V sign while paused", exact: true }).isChecked(), true);
   await page.evaluate(() => { window.rejectSettings = false; });

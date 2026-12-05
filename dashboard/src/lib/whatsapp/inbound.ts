@@ -12,6 +12,10 @@
 // An explicit /new can still start a fresh chat within the day.
 
 import { wakeAgentRuntime } from "../agent-runtime/wake.ts";
+import { acknowledgePrimaryPhoneWork } from "../conversations/primary-acknowledgment.ts";
+import { primaryPhoneTarget } from "../messaging/primary-target.ts";
+import { ensurePrimaryConversation } from "../conversations/primary.ts";
+import { PRIMARY_ORIGIN_LABEL } from "../conversations/origin-label.ts";
 import {
   deliverLateAssistantReply,
   LATE_REPLY_MAX_WAIT_MS,
@@ -20,6 +24,8 @@ import db from "../db.ts";
 import { prepareWhatsAppAttachments } from "../messaging-attachments/prepare.ts";
 import {
   createConversation,
+  appendConversationAssistantMessage,
+  getConversationMessageByClientId,
   deleteConversation,
   getConversationById,
   listConversationMessages,
@@ -61,6 +67,7 @@ export interface WhatsAppLateReply {
 
 export interface RouteDependencies {
   store: WhatsAppStore;
+  acknowledge?: (text: string) => Promise<void>;
   now?: () => Date;
 }
 
@@ -76,12 +83,7 @@ async function awaitAssistantReply(
 ): Promise<{ status: "complete" | "failed" | "aborted" | "timeout"; content: string }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const message = listConversationMessages(conversationId, { limit: 500 })
-      .map(presentConversationMessage)
-      .find(
-        (candidate) =>
-          candidate.role === "assistant" && candidate.clientMessageId === clientMessageId,
-      );
+    const message = getConversationMessageByClientId(conversationId, clientMessageId, "assistant");
     if (message && message.status !== "pending") {
       return { status: message.status, content: message.content };
     }
@@ -148,6 +150,8 @@ export async function routeWhatsAppMessage(
     // Fail before creating anything when the runtime is off, so a stopped runtime
     // answers WhatsApp with a reason instead of leaving an empty chat behind.
     requireEnabled();
+    const ownerThread = !message.isGroup && !isGroupChat(message.chatId) && primaryPhoneTarget(ownerUserId, "whatsapp") === message.chatId;
+    await acknowledgePrimaryPhoneWork(ownerThread && !forceNew, text, `whatsapp-${message.messageId}`, deps.acknowledge);
     const attachments = await prepareWhatsAppAttachments(ownerUserId, message);
 
     // Hermes is an on-demand service: after a few quiet minutes the supervisor
@@ -162,6 +166,11 @@ export async function routeWhatsAppMessage(
       // Read the current binding and claim it atomically with outbound sends.
       const now = deps.now?.() ?? new Date();
       const chat = store.getChat(message.chatId)!;
+      if (!chat.is_group && primaryPhoneTarget(ownerUserId, "whatsapp") === message.chatId) {
+        const conversation = ensurePrimaryConversation(ownerUserId);
+        store.bindConversation(message.chatId, conversation.id);
+        return { conversation, created: false };
+      }
       const existing =
         !forceNew && chat.conversation_id !== null
           ? getConversationById(chat.conversation_id)
@@ -169,6 +178,7 @@ export async function routeWhatsAppMessage(
       const dailyConversation =
         existing !== null &&
         existing.user_id === ownerUserId &&
+        existing.origin_label !== PRIMARY_ORIGIN_LABEL &&
         existing.surface === "dashboard_terminal" &&
         conversationIsSameDay(existing.created_at, now)
           ? existing
@@ -189,6 +199,15 @@ export async function routeWhatsAppMessage(
     if (created) createdConversation = conversation;
 
     if (forceNew) {
+      if (conversation.origin_label === PRIMARY_ORIGIN_LABEL) {
+        const reply = "Sure, new subject. What's on your mind?";
+        appendConversationAssistantMessage({
+          conversation, clientMessageId: `whatsapp-new-subject-${message.messageId || Date.now()}`,
+          surface: "dashboard_terminal", content: reply,
+          metadata: { externalMessaging: true, externalMessagingChannel: "whatsapp", telegramNewSubject: true },
+        });
+        return { status: "replied", reply, conversationId: conversation.public_id };
+      }
       return {
         status: "replied",
         reply: "Started a fresh chat. Send your first message.",

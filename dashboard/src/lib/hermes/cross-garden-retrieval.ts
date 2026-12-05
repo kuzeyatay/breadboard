@@ -70,7 +70,7 @@ function turnEmbedder(database: Database): EmbeddingProvider | null {
 }
 
 let refreshQueue: Promise<unknown> = Promise.resolve();
-const lastChecked = new Map<string, number>();
+const scheduledRefreshes = new WeakMap<Database, Set<string>>();
 const RECHECK_MS = 60_000;
 
 /** A Garden the reader is not in: searched as last indexed, checked off the turn. */
@@ -88,8 +88,14 @@ export interface OtherGarden {
  * chat does not stat every page of every Garden on each message.
  */
 function refreshLater(garden: OtherGarden, database: Database) {
-  if (Date.now() - (lastChecked.get(garden.slug) ?? 0) < RECHECK_MS) return;
-  lastChecked.set(garden.slug, Date.now());
+  let scheduled = scheduledRefreshes.get(database);
+  if (!scheduled) {
+    scheduled = new Set();
+    scheduledRefreshes.set(database, scheduled);
+  }
+  const { slug } = garden;
+  if (scheduled.has(slug)) return;
+  scheduled.add(slug);
   refreshQueue = refreshQueue
     .then(async () => {
       const fresh = await garden.resolve();
@@ -97,7 +103,12 @@ function refreshLater(garden: OtherGarden, database: Database) {
         await indexRetrievalGarden({ garden: fresh, database, embeddingProvider: null });
       }
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      // Start the cooldown after the refresh finishes, including time queued
+      // behind other Gardens. Drop the slug after the cooldown expires.
+      setTimeout(() => scheduled.delete(slug), RECHECK_MS).unref();
+    });
 }
 
 /** One Thought Topology edge leaving a page the search found. */

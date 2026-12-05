@@ -4,6 +4,7 @@ import DesktopTitleBar from "../../../dashboard/src/app/components/desktop-title
 import { useDesktopTabs } from "../../../dashboard/src/app/components/use-desktop-tabs";
 import BrowserNavigation from "../../../dashboard/src/app/browser/browser-navigation";
 import { sendDesktopTabsCommand } from "../../../dashboard/src/lib/desktop-browser-tabs";
+import { paintDocumentTheme } from "../../../dashboard/src/lib/document-theme";
 import NavigationProgressBar from "../../../dashboard/src/app/components/navigation-progress-bar";
 import "./window-shell.css";
 
@@ -13,7 +14,7 @@ function WindowShell() {
   const active = state?.tabs.find(tab => tab.id === state.activeId);
   const toolbar = state?.retainedBrowserTab ?? state?.tabs.find(tab => tab.id === state.selfId && tab.browser);
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = state?.theme ?? "light";
+    if (state?.theme) paintDocumentTheme(state.theme);
   }, [state?.theme]);
   useLayoutEffect(() => {
     // This native view grows to fit the suggestions, so its own 100vh is not
@@ -25,6 +26,8 @@ function WindowShell() {
       style.removeProperty("--breadboard-window-height");
     }
   }, [state?.contentHeight]);
+  // Mount the strip in its saved palette on the first frame.
+  if (!state) return null;
   return <>
     <DesktopTitleBar shell />
     {toolbar && <BrowserNavigation key={toolbar.id} tab={toolbar} showFlowers

@@ -52,11 +52,30 @@ export function recordChatFileChange(db: Database.Database, conversationId: numb
   }).immediate();
 }
 
-export function listChatFileChanges(db: Database.Database, conversationId: number): ChatEditFile[] {
-  return db.prepare(`SELECT e.id, m.client_message_id AS clientMessageId, e.path, e.additions, e.deletions,
+export function listChatFileChanges(
+  db: Database.Database,
+  conversationId: number,
+  canUndo?: (fileKey: string) => boolean,
+): ChatEditFile[] {
+  const rows = db.prepare(`SELECT e.id, m.client_message_id AS clientMessageId, e.path, e.additions, e.deletions, e.file_key AS fileKey,
     CASE WHEN e.original IS NULL THEN 'added' WHEN e.updated IS NULL THEN 'deleted' ELSE 'modified' END AS status
     FROM conversation_messages m JOIN chat_code_edits e ON e.message_id=m.id
-    WHERE m.conversation_id=? ORDER BY e.id`).all(conversationId) as ChatEditFile[];
+    WHERE m.conversation_id=? ORDER BY e.id`).all(conversationId) as Array<ChatEditFile & { fileKey: string }>;
+  return rows.map(({ fileKey, ...file }) => canUndo?.(fileKey) ? { ...file, canUndo: true } : file);
+}
+
+export interface ChatEditUndoRow {
+  path: string;
+  fileKey: string;
+  original: string | null;
+  updated: string | null;
+}
+
+export function chatEditUndoRows(db: Database.Database, conversationId: number, ids: number[]): ChatEditUndoRow[] {
+  return db.prepare(`SELECT e.path, e.file_key AS fileKey, e.original, e.updated
+    FROM chat_code_edits e JOIN conversation_messages m ON e.message_id=m.id
+    WHERE m.conversation_id=? AND m.role='assistant' AND e.id IN (SELECT value FROM json_each(?))
+    ORDER BY e.id DESC`).all(conversationId, JSON.stringify(ids)) as ChatEditUndoRow[];
 }
 
 export function chatFilePatch(db: Database.Database, conversationId: number, id: number): string | undefined {

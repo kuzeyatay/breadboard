@@ -8,6 +8,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { isolatedServiceEvidenceEnvironment } from "./service-evidence-environment.mjs";
+import { validateMandatoryRuntimeServices } from "../runtime-v2/mandatory-runtime-services.mjs";
 import { assertWindowsCommitHeadroom } from "../../desktop/scripts/commit-preflight.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
@@ -49,9 +51,8 @@ const manifest = JSON.parse(
   fs.readFileSync(path.join(repoRoot, "desktop", "runtime-v2", "manifests", "services.json"), "utf8"),
 );
 const serviceIds = manifest.services.map(({ id }) => id);
-if (serviceIds.length !== 32 || !serviceIds.includes("gbrain")) {
-  throw new Error("The source service manifest is not the mandatory 32-service authority.");
-}
+const errors = validateMandatoryRuntimeServices(manifest.services);
+if (errors.length) throw new Error(errors.join("\n"));
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -129,7 +130,7 @@ const serverArguments = sourceMode
 const child = spawn(nodeExecutable, serverArguments, {
   cwd: dashboardRoot,
   env: {
-    ...process.env,
+    ...isolatedServiceEvidenceEnvironment(temporaryRoot),
     NODE_ENV: sourceMode ? "development" : "production",
     HOSTNAME: "127.0.0.1",
     PORT: String(port),

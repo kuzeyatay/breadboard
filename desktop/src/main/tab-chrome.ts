@@ -29,9 +29,9 @@ export async function waitForTabChrome(
   stillPending: () => boolean,
   maxWaitMs = TAB_CHROME_MAX_WAIT_MS,
 ): Promise<void> {
-  const deadline = Date.now() + maxWaitMs;
+  const deadline = performance.now() + maxWaitMs;
   while (!contents.isDestroyed() && stillPending()) {
-    const remaining = deadline - Date.now();
+    const remaining = deadline - performance.now();
     if (remaining <= 0) return;
     let ceiling: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -46,5 +46,9 @@ export async function waitForTabChrome(
     } finally {
       if (ceiling) clearTimeout(ceiling);
     }
+    // A renderer can answer without a usable document during navigation.
+    // Let close and cancellation events run before issuing another probe.
+    const retryDelay = Math.min(50, deadline - performance.now());
+    if (retryDelay > 0) await new Promise<void>(resolve => setTimeout(resolve, retryDelay));
   }
 }

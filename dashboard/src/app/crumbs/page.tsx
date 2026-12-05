@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth/next";
 import { redirect } from "next/navigation";
 
 import BackLink from "@/app/components/back-link";
+import NavbarPath from "@/app/components/navbar-path";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import { authOptions } from "@/lib/auth-options";
 import { getNavbarFlowers } from "@/lib/profile/navbar-shortcuts-store.ts";
@@ -23,9 +24,7 @@ export default async function CrumbsPage({ searchParams }: { searchParams: Promi
     <div className="h-screen flex flex-col overflow-hidden">
       <header className="breadboard-flower-navbar relative flex shrink-0 items-center border-b border-gray-800 px-3 py-3.5 sm:px-6">
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-        <div className="relative z-10">
-          <BackLink fixed fallbackHref="/new-tab" fallbackLabel="Back to Terminal" />
-        </div>
+        <NavbarPath backFallback={<BackLink iconOnly fixed fallbackHref="/new-tab" fallbackLabel="Back to Terminal" />} />
       </header>
       <CrumbsClient initialTab={tab === "organizations" || typeof org === "string" ? "organizations" : undefined} initialOrg={typeof org === "string" ? org : undefined} />
     </div>

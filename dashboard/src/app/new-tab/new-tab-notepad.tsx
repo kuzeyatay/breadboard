@@ -81,7 +81,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
   }, [topAnchorRef]);
 
   const status = note.status === "loading" ? "Opening your note." : note.status === "saving" ? "Saving." : "All changes saved";
-  return <div ref={viewport} className={styles.viewport} data-terminal-notepad-layer>
+  return <div ref={viewport} className={styles.viewport} data-terminal-notepad-layer data-dock-height-follower>
     <aside ref={panelRef} aria-labelledby={headingId} className={styles.notepad}
       data-terminal-notepad data-ready={ready} data-dragging={dragging} data-collapsed={collapsed} data-enlarged={enlarged}>
       <BrowserSketchOutline targetRef={panelRef} index={4} />

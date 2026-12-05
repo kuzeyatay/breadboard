@@ -57,6 +57,17 @@ export type HealthCheckSpec =
  */
 export type HealthProbeResult = "pass" | "answered" | "timeout" | "unreachable";
 
+/** CAD and ColPali expose a lightweight authenticated check before loading their engines. */
+export function pythonServiceReadiness(baseUrl: string, secret: string): Extract<HealthCheckSpec, { type: "http" }> {
+  return {
+    type: "http",
+    url: `${baseUrl}/health`,
+    headers: { Authorization: `Bearer ${secret}`, "X-Breadboard-Readiness": "1" },
+    acceptStatuses: [200],
+    timeoutMs: 2_500,
+  };
+}
+
 export async function runHealthProbe(spec: HealthCheckSpec): Promise<HealthProbeResult> {
   switch (spec.type) {
     case "http":

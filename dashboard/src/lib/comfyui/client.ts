@@ -10,6 +10,8 @@
 // failure mode for no extra capability. Polling `/history/{id}` is what the
 // server itself treats as the durable record of a finished job.
 
+import { setTimeout as wait } from "node:timers/promises";
+
 export class ComfyUiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -46,48 +48,101 @@ export interface ComfyUiCapabilities {
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const POLL_INTERVAL_MS = 1_500;
+const MAX_JSON_BYTES = 16 * 1024 * 1024;
+// Breadboard requests one PNG of at most 2048 × 2048 pixels per render.
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
-async function request(
+function renderCancelled(): ComfyUiError {
+  return new ComfyUiError(499, "comfyui_generation_cancelled", "The render was cancelled.");
+}
+
+async function request<T>(
   baseUrl: string,
   path: string,
+  consume: (response: Response) => T | Promise<T>,
   init: RequestInit & { timeoutMs?: number } = {},
-): Promise<Response> {
-  const { timeoutMs = REQUEST_TIMEOUT_MS, ...rest } = init;
+): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, signal, ...rest } = init;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+  let response: Response | undefined;
   try {
-    return await fetch(`${baseUrl}${path}`, { ...rest, signal: controller.signal });
+    response = await fetch(`${baseUrl}${path}`, { ...rest, signal: requestSignal });
+    const result = await consume(response);
+    requestSignal.throwIfAborted();
+    return result;
   } catch (cause) {
+    if (signal?.aborted) throw renderCancelled();
+    if (cause instanceof ComfyUiError && !controller.signal.aborted) throw cause;
     throw new ComfyUiError(
       503,
       "comfyui_unreachable",
-      cause instanceof Error && cause.name === "AbortError"
+      controller.signal.aborted
         ? `ComfyUI did not answer ${path} in time.`
         : `ComfyUI is not reachable at ${baseUrl}.`,
     );
   } finally {
     clearTimeout(timer);
+    if (response && !response.bodyUsed) await response.body?.cancel().catch(() => undefined);
+  }
+}
+
+async function responseBytes(response: Response, maxBytes: number, truncate = false): Promise<Buffer> {
+  const tooLarge = () => new ComfyUiError(502, "comfyui_response_too_large", "ComfyUI returned more data than Breadboard can read.");
+  if (!truncate && Number(response.headers.get("content-length")) > maxBytes) throw tooLarge();
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - length;
+      if (value.byteLength > remaining || (truncate && value.byteLength === remaining)) {
+        await reader.cancel().catch(() => undefined);
+        if (!truncate) throw tooLarge();
+        chunks.push(value.subarray(0, remaining));
+        length = maxBytes;
+        break;
+      }
+      chunks.push(value);
+      length += value.byteLength;
+    }
+    return Buffer.concat(chunks, length);
+  } finally {
+    reader.releaseLock();
   }
 }
 
 async function json<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
+    const text = (await responseBytes(response, 1600, true)).toString("utf8");
     throw new ComfyUiError(
       response.status,
       "comfyui_request_failed",
       text.slice(0, 400) || `ComfyUI returned ${response.status} for ${what}.`,
     );
   }
-  return (await response.json()) as T;
+  try {
+    return JSON.parse(new TextDecoder().decode(await responseBytes(response, MAX_JSON_BYTES))) as T;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new ComfyUiError(502, "comfyui_invalid_response", `ComfyUI returned invalid JSON for ${what}.`);
+  }
 }
 
-/** True when something is answering at `baseUrl`. Never throws. */
-export async function comfyUiReachable(baseUrl: string): Promise<boolean> {
+function requestJson<T>(baseUrl: string, path: string, what: string, signal?: AbortSignal): Promise<T> {
+  return request(baseUrl, path, response => json<T>(response, what), { signal });
+}
+
+/** True when something is answering at `baseUrl`. */
+export async function comfyUiReachable(baseUrl: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const response = await request(baseUrl, "/system_stats", { timeoutMs: 4_000 });
-    return response.ok;
+    return await request(baseUrl, "/system_stats", response => response.ok, { timeoutMs: 4_000, signal });
   } catch {
+    if (signal?.aborted) throw renderCancelled();
     return false;
   }
 }
@@ -112,18 +167,16 @@ function optionList(info: unknown, node: string, field: string): string[] {
  * models directory — so an empty `checkpoints` is the honest answer "you have
  * not put a model in yet", not a failure to ask.
  */
-export async function comfyUiCapabilities(baseUrl: string): Promise<ComfyUiCapabilities> {
+export async function comfyUiCapabilities(baseUrl: string, signal?: AbortSignal): Promise<ComfyUiCapabilities> {
+  const group = new AbortController();
+  const probeSignal = signal ? AbortSignal.any([signal, group.signal]) : group.signal;
   const [checkpointInfo, samplerInfo, stats] = await Promise.all([
-    request(baseUrl, "/object_info/CheckpointLoaderSimple").then((response) =>
-      json<unknown>(response, "the checkpoint list"),
-    ),
-    request(baseUrl, "/object_info/KSampler").then((response) =>
-      json<unknown>(response, "the sampler list"),
-    ),
-    request(baseUrl, "/system_stats")
-      .then((response) => json<Record<string, unknown>>(response, "system stats"))
+    requestJson<unknown>(baseUrl, "/object_info/CheckpointLoaderSimple", "the checkpoint list", probeSignal),
+    requestJson<unknown>(baseUrl, "/object_info/KSampler", "the sampler list", probeSignal),
+    requestJson<Record<string, unknown>>(baseUrl, "/system_stats", "system stats", probeSignal)
       .catch(() => null),
-  ]);
+  ]).finally(() => group.abort());
+  if (signal?.aborted) throw renderCancelled();
 
   const system = stats?.system as Record<string, unknown> | undefined;
   const devices = stats?.devices as Array<Record<string, unknown>> | undefined;
@@ -141,19 +194,26 @@ export async function queueComfyUiPrompt(
   baseUrl: string,
   prompt: ComfyUiPrompt,
   clientId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const response = await request(baseUrl, "/prompt", {
+  return request(baseUrl, "/prompt", readPromptId, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, client_id: clientId }),
+    signal,
   });
+}
+
+async function readPromptId(response: Response): Promise<string> {
   if (response.status === 400) {
     // A rejected graph names the node and the reason; that is far more useful
     // than "bad request", because it is usually a model that has been removed.
-    const body = (await response.json().catch(() => ({}))) as {
+    const bytes = await responseBytes(response, MAX_JSON_BYTES);
+    let body: {
       error?: { message?: unknown; details?: unknown };
-    };
-    const message = [body.error?.message, body.error?.details]
+    } | null = null;
+    try { body = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* Use the status message below. */ }
+    const message = [body?.error?.message, body?.error?.details]
       .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
       .join(" — ");
     throw new ComfyUiError(
@@ -163,7 +223,7 @@ export async function queueComfyUiPrompt(
     );
   }
   const body = await json<{ prompt_id?: unknown }>(response, "the queued prompt");
-  if (typeof body.prompt_id !== "string" || !body.prompt_id) {
+  if (typeof body?.prompt_id !== "string" || !body.prompt_id) {
     throw new ComfyUiError(502, "comfyui_prompt_id_missing", "ComfyUI did not return a job id.");
   }
   return body.prompt_id;
@@ -177,8 +237,9 @@ interface HistoryEntry {
 function imagesFrom(entry: HistoryEntry): ComfyUiImageRef[] {
   const found: ComfyUiImageRef[] = [];
   for (const output of Object.values(entry.outputs ?? {})) {
-    for (const image of output.images ?? []) {
-      if (typeof image.filename !== "string" || !image.filename) continue;
+    if (!Array.isArray(output?.images)) continue;
+    for (const image of output.images) {
+      if (typeof image?.filename !== "string" || !image.filename) continue;
       found.push({
         filename: image.filename,
         subfolder: typeof image.subfolder === "string" ? image.subfolder : "",
@@ -211,19 +272,60 @@ function failureReason(entry: HistoryEntry): string {
 export async function awaitComfyUiImages(
   baseUrl: string,
   promptId: string,
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: { timeoutMs: number; signal?: AbortSignal; cancelOnAbort?: boolean },
 ): Promise<ComfyUiImageRef[]> {
-  const deadline = Date.now() + options.timeoutMs;
-  let seenQueued = false;
+  const timeout = new ComfyUiError(504, "comfyui_generation_timeout", "ComfyUI did not finish the image in time.");
+  const deadline = new AbortController();
+  if (options.timeoutMs <= 0) deadline.abort();
+  const timer = setTimeout(() => deadline.abort(), options.timeoutMs);
+  const signal = options.signal ? AbortSignal.any([deadline.signal, options.signal]) : deadline.signal;
+  try {
+    signal.throwIfAborted();
+    return await pollImages(baseUrl, promptId, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    const failure = options.signal?.aborted ? renderCancelled() : timeout;
+    if (options.cancelOnAbort) await cancelOwnedJob(baseUrl, promptId);
+    throw failure;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-  while (Date.now() < deadline) {
-    if (options.signal?.aborted) {
-      throw new ComfyUiError(499, "comfyui_generation_cancelled", "The render was cancelled.");
+// A caller that submitted the render can cancel its exact job after losing
+// the request. Older servers support removing a queued job by id.
+async function cancelOwnedJob(baseUrl: string, promptId: string): Promise<void> {
+  if (!/^[\w-]{1,128}$/u.test(promptId)) return;
+  const signal = AbortSignal.timeout(1500);
+  try {
+    const status = await request(baseUrl, `/api/jobs/${encodeURIComponent(promptId)}/cancel`, response => response.status,
+      { method: "POST", redirect: "error", signal });
+    if (status === 404 || status === 405) {
+      await request(baseUrl, "/queue", response => response.status, {
+        method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ delete: [promptId] }),
+      });
     }
-    const history = await request(baseUrl, `/history/${encodeURIComponent(promptId)}`).then(
-      (response) => json<Record<string, HistoryEntry>>(response, "the job history"),
+  } catch { /* The original cancellation or deadline remains authoritative if the service has stopped. */ }
+}
+
+async function pollImages(baseUrl: string, promptId: string, signal: AbortSignal): Promise<ComfyUiImageRef[]> {
+  let checkedQueue = false;
+  let recheckingHistory = false;
+  for (;;) {
+    const history = await requestJson<Record<string, HistoryEntry>>(
+      baseUrl, `/history/${encodeURIComponent(promptId)}`, "the job history", signal,
     );
-    const entry = history[promptId];
+    if (!history || typeof history !== "object" || Array.isArray(history)) {
+      throw new ComfyUiError(502, "comfyui_invalid_response", "ComfyUI returned an invalid job history.");
+    }
+    const entry = Object.hasOwn(history, promptId) ? history[promptId] : undefined;
+    if (!entry && recheckingHistory) {
+      throw new ComfyUiError(
+        502, "comfyui_job_lost", "ComfyUI dropped the job before it produced an image.",
+      );
+    }
+    recheckingHistory = false;
     if (entry) {
       const done = entry.status?.completed === true || entry.status?.status_str === "success";
       const failed = entry.status?.status_str === "error";
@@ -241,31 +343,22 @@ export async function awaitComfyUiImages(
       }
     }
 
-    const queue = await request(baseUrl, "/queue")
-      .then((response) =>
-        json<{ queue_running?: unknown[]; queue_pending?: unknown[] }>(response, "the queue"),
-      )
-      .catch(() => null);
-    if (queue) {
-      const waiting = JSON.stringify([queue.queue_running ?? [], queue.queue_pending ?? []]);
-      if (waiting.includes(promptId)) seenQueued = true;
-      else if (seenQueued && !entry) {
-        throw new ComfyUiError(
-          502,
-          "comfyui_job_lost",
-          "ComfyUI dropped the job before it produced an image.",
-        );
+    const queue = await requestJson<{ queue_running?: unknown[]; queue_pending?: unknown[] }>(
+      baseUrl, "/queue", "the queue", signal,
+    ).catch(() => null);
+    if (Array.isArray(queue?.queue_running) && Array.isArray(queue.queue_pending)) {
+      const matches = (item: unknown) => Array.isArray(item) && item[1] === promptId;
+      if (checkedQueue && !entry && !queue.queue_running.some(matches) && !queue.queue_pending.some(matches)) {
+        // A render can finish between the history read and the queue read.
+        // A restart can also discard it before we ever observe it in the queue.
+        recheckingHistory = true;
+        continue;
       }
-    }
+      checkedQueue = true;
+    } else checkedQueue = false;
 
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    await wait(POLL_INTERVAL_MS, undefined, { signal });
   }
-
-  throw new ComfyUiError(
-    504,
-    "comfyui_generation_timeout",
-    "ComfyUI did not finish the image in time.",
-  );
 }
 
 /** Download one saved image. */
@@ -273,19 +366,21 @@ export async function readComfyUiImage(
   baseUrl: string,
   image: ComfyUiImageRef,
   timeoutMs = 60_000,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const query = new URLSearchParams({
     filename: image.filename,
     subfolder: image.subfolder,
     type: image.type,
   });
-  const response = await request(baseUrl, `/view?${query.toString()}`, { timeoutMs });
-  if (!response.ok) {
-    throw new ComfyUiError(
-      response.status,
-      "comfyui_image_unreadable",
-      "ComfyUI would not return the image it just made.",
-    );
-  }
-  return Buffer.from(await response.arrayBuffer());
+  return request(baseUrl, `/view?${query.toString()}`, async response => {
+    if (!response.ok) {
+      throw new ComfyUiError(
+        response.status,
+        "comfyui_image_unreadable",
+        "ComfyUI would not return the image it just made.",
+      );
+    }
+    return await responseBytes(response, MAX_IMAGE_BYTES);
+  }, { timeoutMs, signal });
 }

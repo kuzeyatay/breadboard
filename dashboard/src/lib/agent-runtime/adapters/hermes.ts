@@ -109,6 +109,12 @@ function withAliasedTurn(session: HermesSessionState, raw: RawHermesEvent): RawH
 
 /** Waits between asking Hermes again for a steer it momentarily rejected. */
 const STEER_RETRY_DELAYS_MS = [150, 250, 400, 600];
+/** How often a held steer asks again while its run is still working. */
+const STEER_HOLD_INTERVAL_MS = 200;
+/** A held steer is given back to the follow-up queue after this long. */
+const STEER_HOLD_LIMIT_MS = 30 * 60_000;
+/** Hermes answers 4010 when the session has no agent that can take a steer. */
+const HERMES_STEER_UNSUPPORTED_CODE = 4010;
 
 interface HermesSessionState extends RuntimeSession {
   liveSessionId: string;
@@ -614,6 +620,7 @@ export class HermesRuntimeAdapter implements AgentRuntime {
       "agent_loop_run",
       "multisim",
       "messaging_send",
+      "followups",
       "save_memory",
       "memory_query",
       "workflow_propose",
@@ -784,6 +791,7 @@ export class HermesRuntimeAdapter implements AgentRuntime {
     // and makes Hermes budget context against an unrelated sentinel model.
     const runtimeModel = modelIdentity.model;
     input.onPreparationPhase?.('model_identity');
+    let modelSwitched = false;
     if (runtimeModel !== session.model) {
       // The model id alone. Hermes rejects a `--provider custom` suffix here
       // ("Unknown provider 'custom'") because bare `custom` is a billing class,
@@ -798,12 +806,17 @@ export class HermesRuntimeAdapter implements AgentRuntime {
         value: runtimeModel,
       });
       session.model = runtimeModel;
+      modelSwitched = true;
     }
     const requestedReasoning = input.variant?.trim();
     input.onPreparationPhase?.('model_config');
+    // Hermes's switch_model re-reads reasoning from config.yaml, which has no
+    // effort, so a model switch silently dropped the chat's effort to none and
+    // every later call answered in ~2 s without thinking (2026-12-03, 11:15
+    // turn: "reasoning_config resolved for gpt-6.2-sol: None"). Re-send it.
     if (
       requestedReasoning &&
-      requestedReasoning !== session.reasoningEffort
+      (modelSwitched || requestedReasoning !== session.reasoningEffort)
     ) {
       await this.client.request("config.set", {
         session_id: session.liveSessionId,
@@ -894,27 +907,55 @@ export class HermesRuntimeAdapter implements AgentRuntime {
         ? [{ content_base64: imageBase64(attachment.dataUrl), filename: attachment.name }]
         : [],
     );
-    const params = {
-      session_id: session.liveSessionId,
-      text: hermesPromptText(input.text, input.attachments),
-      ...(images.length ? { images } : {}),
-      // Breadboard owns the follow-up queue and its run identities. Hermes
-      // must not start a hidden successor during its agent-build window.
-      queue_if_unavailable: false,
-      ...(input.messageId ? { expected_turn_id: runtimeTurnIdFor(session, input.messageId) } : {}),
-    };
+    const text = hermesPromptText(input.text, input.attachments);
     // Hermes takes a steer only while a model request or a tool batch is in
-    // flight. Between the two (a tool batch just returned, context is being
-    // compressed, the agent is still being built) it answers "rejected" for a
-    // moment, with every provider. Ask again briefly before giving the
-    // message up to the follow-up queue, where it waits for the whole turn.
+    // flight. Everywhere else in a working turn it answers "rejected": the
+    // prompt is still being prepared and has not been submitted, the agent is
+    // being built, a tool batch just returned, context is being compressed.
+    // None of those mean the turn cannot be steered, only that it cannot be
+    // steered this instant. A caller that can say whether its run is still
+    // alive (`isCurrent`) has the steer held and offered again until Hermes
+    // takes it or the run ends; only then does the message go to the
+    // follow-up queue. Without `isCurrent` the wait stays brief.
+    const holdUntil = Date.now() + STEER_HOLD_LIMIT_MS;
     for (let attempt = 0; ; attempt += 1) {
-      const result = await this.client.request<{ status?: string }>("session.redirect", params);
+      if (input.isCurrent && !input.isCurrent()) return false;
+      let result: { status?: string } | undefined;
+      try {
+        result = await this.client.request<{ status?: string }>("session.redirect", {
+          // Read per attempt: a runtime recreated mid-wait has a new live
+          // session, and a prompt Hermes folded into a running turn gets its
+          // alias only once prompt.submit is acknowledged.
+          session_id: session.liveSessionId,
+          text,
+          ...(images.length ? { images } : {}),
+          // Breadboard owns the follow-up queue and its run identities. Hermes
+          // must not start a hidden successor during its agent-build window.
+          queue_if_unavailable: false,
+          ...(input.messageId ? { expected_turn_id: runtimeTurnIdFor(session, input.messageId) } : {}),
+        });
+      } catch (error) {
+        if (!(error instanceof HermesRpcErrorResponse) || error.code !== HERMES_STEER_UNSUPPORTED_CODE) throw error;
+        // "No agent that can take a steer" is also what a session answers
+        // before its first agent exists. Held, it is asked again like any
+        // other refusal; an agent that truly cannot be steered just means the
+        // message is delivered when the run ends, as the next turn.
+        if (!input.isCurrent) return false;
+        result = { status: "rejected" };
+      }
       if (result?.status === "redirected") {
         session.redirectGeneration = (session.redirectGeneration ?? 0) + 1;
         return true;
       }
       if (result?.status !== "rejected") break;
+      if (input.isCurrent) {
+        if (Date.now() >= holdUntil) return false;
+        await new Promise((resolve) => setTimeout(resolve,
+          STEER_RETRY_DELAYS_MS[attempt] !== undefined
+            ? Math.min(STEER_RETRY_DELAYS_MS[attempt], STEER_HOLD_INTERVAL_MS)
+            : STEER_HOLD_INTERVAL_MS));
+        continue;
+      }
       if (attempt >= STEER_RETRY_DELAYS_MS.length) return false;
       await new Promise((resolve) => setTimeout(resolve, STEER_RETRY_DELAYS_MS[attempt]));
     }

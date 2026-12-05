@@ -8,6 +8,7 @@ struct ShutdownState {
     requested: bool,
     first_origin: FirstShutdownOrigin,
     accepting_work: bool,
+    quiesced: bool,
     store: Option<Weak<JobStore>>,
 }
 
@@ -50,9 +51,20 @@ impl ShutdownCoordinator {
     }
 
     pub(crate) fn open_admission(&self) -> Result<(), AdmissionOpenError> {
+        self.open_store_admission(false)
+    }
+
+    pub(crate) fn resume_admission(&self) -> Result<(), AdmissionOpenError> {
+        self.open_store_admission(true)
+    }
+
+    fn open_store_admission(&self, resume_quiesced: bool) -> Result<(), AdmissionOpenError> {
         let mut state = self.lock();
         if state.requested {
             return Err(AdmissionOpenError::ShutdownRequested);
+        }
+        if state.quiesced && !resume_quiesced {
+            return Ok(());
         }
         let store = state
             .store
@@ -63,6 +75,7 @@ impl ShutdownCoordinator {
             .open_accepting_work()
             .map_err(|_| AdmissionOpenError::Unavailable)?;
         state.accepting_work = true;
+        state.quiesced = false;
         drop(state);
         self.changed.notify_all();
         Ok(())
@@ -126,14 +139,18 @@ impl ShutdownCoordinator {
         // recount to cover a submission racing the first observation.
         let activity = store.maintenance_activity().map_err(|_| AdmissionOpenError::Unavailable)?;
         if activity != (0, 0) { return Ok(activity); }
+        let was_accepting = state.accepting_work;
         store.pause_accepting_work();
         state.accepting_work = false;
-        let activity = store.maintenance_activity().map_err(|_| AdmissionOpenError::Unavailable)?;
-        if activity != (0, 0) {
+        let activity = store.maintenance_activity().map_err(|_| AdmissionOpenError::Unavailable);
+        if activity == Ok((0, 0)) {
+            state.quiesced = true;
+        } else if was_accepting {
             store.open_accepting_work().map_err(|_| AdmissionOpenError::Unavailable)?;
             state.accepting_work = true;
+            self.changed.notify_all();
         }
-        Ok(activity)
+        activity
     }
 
     /// Linearizes every worker CreateProcess boundary against shutdown.
@@ -237,6 +254,18 @@ mod tests {
         );
         assert!(!coordinator.is_accepting_work());
         assert_eq!(coordinator.quiesce(), Err(AdmissionOpenError::Unavailable));
+    }
+
+    #[test]
+    fn ready_reconciliation_cannot_resume_a_maintenance_pause() {
+        let coordinator = ShutdownCoordinator::default();
+        coordinator.lock().quiesced = true;
+        assert_eq!(coordinator.open_admission(), Ok(()));
+        assert!(!coordinator.is_accepting_work());
+        assert_eq!(coordinator.resume_admission(), Err(AdmissionOpenError::Unavailable));
+        assert!(coordinator.lock().quiesced);
+        assert!(coordinator.request_shutdown());
+        assert_eq!(coordinator.resume_admission(), Err(AdmissionOpenError::ShutdownRequested));
     }
 
     #[test]

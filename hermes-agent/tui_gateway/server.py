@@ -5098,11 +5098,11 @@ def _agent_cbs(sid: str) -> dict:
         "notice_clear_callback": lambda key: _emit(
             "notification.clear", sid, {"key": key}
         ),
-        "clarify_callback": lambda q, c: _block(
+        "clarify_callback": lambda q, c, *, wait_for_user=False: _block(
             "clarify.request",
             sid,
             {"question": q, "choices": c},
-            timeout=_clarify_timeout_seconds(),
+            timeout=None if wait_for_user else _clarify_timeout_seconds(),
         ),
         # read_terminal tool (desktop GUI): same blocking bridge as clarify — the
         # renderer answers terminal.read.respond with the serialized buffer.
@@ -5856,7 +5856,7 @@ def _make_agent(
     _pr = _load_provider_routing()
     return AIAgent(
         model=model,
-        max_iterations=_cfg_max_turns(cfg, 90),
+        max_iterations=_cfg_max_turns(cfg, 500),
         provider=runtime.get("provider"),
         base_url=runtime.get("base_url"),
         api_key=runtime.get("api_key"),
@@ -11660,6 +11660,9 @@ def _run_prompt_submit(
             _start_inflight_turn(session, text)
         agent = session["agent"]
         agent.tool_access = dict(session.get("tool_access") or {})
+        if _session_source(session) == "breadboard":
+            from tools.plan_mode import configure_plan_questions
+            configure_plan_questions(agent)
         guardrails = session.get("tool_loop_guardrails")
         if isinstance(guardrails, dict):
             from agent.tool_guardrails import ToolCallGuardrailConfig, ToolCallGuardrailController
@@ -17867,7 +17870,7 @@ def _(rid, params: dict) -> dict:
             {
                 "title": "Agent",
                 "rows": [
-                    ["Max Turns", str(_cfg_max_turns(cfg, 90))],
+                    ["Max Turns", str(_cfg_max_turns(cfg, 500))],
                     ["Toolsets", ", ".join(cfg.get("enabled_toolsets", [])) or "all"],
                     ["Verbose", str(cfg.get("verbose", False))],
                 ],

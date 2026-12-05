@@ -1,0 +1,310 @@
+[
+ {
+  "id": 29333006,
+  "question": "can you make it so that the threshold is constant but i can change the wights, instead of changing the bias,",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders change the weights and keep the threshold at 1, but they move a 2D decision boundary rather than tilting the blue plane promised in the answer."
+ },
+ {
+  "id": 29333008,
+  "question": "what is that dotted line?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The sliders show how changing either weight moves the decision boundary in the input plane and changes which inputs give output 1."
+ },
+ {
+  "id": 29333018,
+  "question": "can you make one wher ei can also change the weight? but decioson plane stays z=0",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders change a 2D line where the score is zero, but the companion doesn't show the tilting score plane or the fixed decision plane at z = 0."
+ },
+ {
+  "id": 29333072,
+  "question": "in 3 space, like the previous examples",
+  "shape": null,
+  "usefulness": "ESSENTIAL",
+  "why": "The reader can tilt the score plane in 3D and compare each corner's predicted output with its OR or XOR target."
+ },
+ {
+  "id": 29333201,
+  "question": "so its the line where two planes meet?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change either weight and see how the boundary moves in the input plane, or see why it disappears when both weights are zero."
+ },
+ {
+  "id": 29333203,
+  "question": "is that a hyperplane?",
+  "shape": null,
+  "usefulness": "DECORATIVE",
+  "why": "The fixed plot shows the 2D line the answer already describes, but it doesn't show how that line relates to the two planes in 3D."
+ },
+ {
+  "id": 29333275,
+  "question": "is that a hyperplane?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The sliders let the reader see how changing the weights moves or tilts the hyperplane in the 2D input space."
+ },
+ {
+  "id": 29333281,
+  "question": "why and how does that work?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change the weights or inputs and see how the decision boundary, selected point, score, and output respond."
+ },
+ {
+  "id": 29333489,
+  "question": "im confused i dont get it",
+  "shape": null,
+  "usefulness": "DECORATIVE",
+  "why": "The toggle repeats the two error calculations and changes the color of the same point, but it never shows the line move."
+ },
+ {
+  "id": 29333499,
+  "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+  "shape": "text_switcher",
+  "usefulness": "HELPFUL",
+  "why": "The reader can click Step at their own pace and see the example count rise with each click while the epoch count rises only after every fourth click."
+ },
+ {
+  "id": 29333521,
+  "question": "explain this connection more deeply",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The sliders let readers change the OR model's bias and weights and see how the four residuals can stay nonzero even when all three correction totals cancel."
+ },
+ {
+  "id": 29333527,
+  "question": "based on https://isl.stanford.edu/~widrow/papers/j2005thinkingabout.pd can you write me an essay about Widrow and Hoff’s motivation for inve",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The slider shows weights for a new example, but it doesn't say that the disturbance must be uncorrelated with both input readings for those weights to be optimal."
+ },
+ {
+  "id": 29333535,
+  "question": "whats the deal with coorelation stuff?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can enter their own pairs of zero-centered readings and see how each new product changes the lag-1 autocorrelation estimate."
+ },
+ {
+  "id": 29333774,
+  "question": "In the curse of dimensionality, why does a tiny box around a point need to cover almost the whole range of every feature once there are many",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change the feature count or the share of data to keep and see how much of each feature's range the box must cover."
+ },
+ {
+  "id": 29333776,
+  "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The dots show how mismatch counts translate into distance, but the sliders keep the feature count fixed and let \"Near\" move farther away than \"Far.\""
+ },
+ {
+  "id": 29333778,
+  "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The shaded ruler correctly changes with dimension, but the percentage label is 100 times too large because the value is multiplied by 100 before percent formatting."
+ },
+ {
+  "id": 29333780,
+  "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The bar shrinks as you add dimensions, but the \"1,000 points\" label sits at the midpoint, where the scale should read 500."
+ },
+ {
+  "id": 29333782,
+  "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can move a point across the line and see exactly where the perceptron switches from Class B to Class A."
+ },
+ {
+  "id": 29333784,
+  "question": "How does the learning rate change how a perceptron's weights move each step?",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The slider calculates the right weight change, but the dot labeled \"new weight\" stays fixed while the arrow tip moves."
+ },
+ {
+  "id": 29333790,
+  "question": "Plan my December 13 trip from Eindhoven to Budapest around the 17:40 flight.",
+  "shape": "text_switcher",
+  "usefulness": "REDUNDANT",
+  "why": "The stop selector shows the same times and instructions already in the itinerary."
+ },
+ {
+  "id": 29333821,
+  "question": "Use a small numeric example to show why adding an independent feature shrinks the nearby set.",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders show when B drops out of the nearby set, but the bar labels make it look as if the added feature applies only to B."
+ },
+ {
+  "id": 29333823,
+  "question": "what is curse of dimensionality here https://youtu.be/BbYV8UfMJSA?si=vIMFY0YN7DSF6LHR",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The chart uses the correct formula, but the cards multiply the side fraction by the number of dimensions, so at the default settings they predict 200 points instead of 10."
+ },
+ {
+  "id": 29333831,
+  "question": "dont understand this bit, and the covers theorem",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can switch labels on the same four points and see why a horizontal line separates the rows but the shared midpoint makes the diagonal split impossible."
+ },
+ {
+  "id": 29333833,
+  "question": "explain this",
+  "shape": "static_sketch",
+  "usefulness": "CONFUSING",
+  "why": "The sketch puts (-1,0) and (3,4) equally far from the vertical boundary, even though their scores are 1 and 3 units from zero, respectively."
+ },
+ {
+  "id": 29333839,
+  "question": "how does it relate to the perceptron? keep it short",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The tilt slider rotates the line, but selecting 1D or 3D only changes the label on the same 2D drawing, so it doesn't show what adding a feature changes."
+ },
+ {
+  "id": 29333847,
+  "question": "what is the curse of dimensionality? i dont get it, show me",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders and chart show how the average changes, but the example card keeps showing a 4-by-4 grid even when the controls specify a different number of features or ranges."
+ },
+ {
+  "id": 29333851,
+  "question": "why do we do that",
+  "shape": null,
+  "usefulness": "DECORATIVE",
+  "why": "The fixed sketch labels positive and negative scores but doesn't show how normalization changes their magnitudes while preserving their signs."
+ },
+ {
+  "id": 29333853,
+  "question": "how is this true? u is in 3space not 2space",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders keep the third coordinate at 1, but the dot moves horizontally and vertically instead of along the labeled x₁ and x₂ directions."
+ },
+ {
+  "id": 29333855,
+  "question": "bro u is not x1,x2,1 are you dumb we just discussed that it was w1,w2,b where tehse are numbers tyhat satisfy convergence",
+  "shape": null,
+  "usefulness": "DECORATIVE",
+  "why": "The fixed sketch puts the line and weight vector side by side, but it doesn't show how \\(w_1\\), \\(w_2\\), and \\(b\\) determine the line."
+ },
+ {
+  "id": 29333861,
+  "question": "so am i right",
+  "shape": null,
+  "usefulness": "DECORATIVE",
+  "why": "The sketch marks the four pairs but doesn't show their score heights, and the generic perceptron image isn't tied to the visualizer's formula."
+ },
+ {
+  "id": 29333869,
+  "question": "why is the weight vector (w1, w2) perpendicular to the perceptron's decision boundary? i dont get it. keep it short",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The sliders let the reader see the weight vector and boundary turn together as the weights change, while changing the bias shifts the boundary without turning it."
+ },
+ {
+  "id": 29333871,
+  "question": "why is the weight vector perpendicular to the decision boundary? i dont get it, keep it short",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "You can change the weights and see the vector and boundary rotate together while staying perpendicular, or change the bias to slide the boundary without turning it."
+ },
+ {
+  "id": 29333873,
+  "question": "and what does the bias b change? one or two sentences",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The slider lets the reader change the bias and watch the boundary slide while its slope stays fixed."
+ },
+ {
+  "id": 29333881,
+  "question": "since we are in 3d, and the decision boundary is actually the decison plane, then the margin is the length of the smallest input vector wher",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can move the training point or change the decision line and see how the shortest perpendicular step and its length change."
+ },
+ {
+  "id": 29333885,
+  "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "Moving the training point in the cross-section shows why the perpendicular step to the plane is shorter than the step that stays in the input slice."
+ },
+ {
+  "id": 29333887,
+  "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change the weights and bias to see how the four inputs' 3D distances and minimum margin change, while the plot shows the decision boundary in the 2D slice."
+ },
+ {
+  "id": 29333889,
+  "question": "how",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The slider lets the reader try positive, negative, and zero starting scores and see how each changes the direction and length of the step to the plane."
+ },
+ {
+  "id": 29333891,
+  "question": "so what does that number tell us",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "Moving the slider lets the reader see how changing the score moves the point across the boundary and changes its distance from zero."
+ },
+ {
+  "id": 29333897,
+  "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders show how the perpendicular component changes, but at \\(a=0\\) the companion reports \\(\\cos\\theta=0\\) even though the angle is undefined."
+ },
+ {
+  "id": 29333910,
+  "question": "is this the same as u dot a where u is the unit vector of v ?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change the point's coordinates, see which side of the plotted line it falls on, and get the signed and shortest distances to the plane."
+ },
+ {
+  "id": 29333912,
+  "question": "how to find the minimum distance between a pint and a plane",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can enter their own point, get its distance to the example plane, and see which side of the plane it lies on."
+ },
+ {
+  "id": 29333919,
+  "question": "explain what the hell is going in in here",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "The reader can change the learning rate, margin, or mistake count and see how each affects the guaranteed minimum progress along \\(u\\)."
+ },
+ {
+  "id": 29333921,
+  "question": "okay so? what do i do with that value? what does that value tell me?",
+  "shape": null,
+  "usefulness": "HELPFUL",
+  "why": "Changing the learning rate lets the reader see how far the first OR update moves the weights along \\(u\\)."
+ },
+ {
+  "id": 29333927,
+  "question": "explain and derive the perceptron convergence theorem, with proof",
+  "shape": null,
+  "usefulness": "CONFUSING",
+  "why": "The sliders calculate the bound, but they also let the margin exceed the maximum input length and display zero updates for a setting no nonempty dataset can satisfy."
+ }
+]

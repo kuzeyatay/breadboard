@@ -2,7 +2,7 @@ import db from "../db.ts";
 import { dashboardDataDir } from "../runtime-paths.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { GardenFileStore, type GardenFileScope } from "./store.ts";
-import { GARDEN_FILE_IMPORT_LIMIT } from "./types.ts";
+import { GARDEN_FILE_IMPORT_LIMIT, type GardenFileEntry } from "./types.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { recoverMixedFolderOperations } from "./mixed-folders.ts";
 
@@ -25,6 +25,10 @@ export function gardenFiles(): GardenFileStore {
       target[method] = (scope, ...rest) => {
         const result = original(scope, ...rest);
         void import("../office/quartz-mirror.ts").then(({ scheduleOfficeMirrors }) => scheduleOfficeMirrors(store!, scope)).catch(() => undefined);
+        // A Spaces copy of a document attached from disk writes each save back to that file.
+        if (method === "save" || method === "restoreVersion") {
+          void import("../spaces/local-file-links.ts").then(({ mirrorSpacesFileToLocal }) => mirrorSpacesFileToLocal(store!, scope, result as GardenFileEntry)).catch(() => undefined);
+        }
         return result;
       };
     }

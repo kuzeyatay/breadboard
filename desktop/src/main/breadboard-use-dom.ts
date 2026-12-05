@@ -2,29 +2,38 @@
 // supply data only; the agent cannot submit JavaScript or arbitrary selectors.
 export function breadboardDomOperation(input: {
   action: string; snapshotId: string; ref?: string; text?: string; direction?: string;
-  checked?: boolean; offset?: number;
+  checked?: boolean; offset?: number; x?: number; y?: number; step?: boolean;
 }) {
   const scope = window as unknown as {
-    __bbUse?: { id: string; nodes: Map<string, Element> };
+    // Refs per snapshot id. A helper agent and its parent may each hold a snapshot
+    // of the same page; any action changes the page and clears them all.
+    __bbUse?: Map<string, Map<string, Element>>;
     __bbUseCursor?: { host: HTMLElement; timer: number };
   };
   // A page-local visual cursor. Chromium input is addressed to this page;
   // neither this marker nor its movement touches the Windows mouse pointer.
   // Closed shadow DOM keeps its artwork out of page text and control refs.
-  const mark = (element: Element) => {
-    const rect = element.getBoundingClientRect();
-    const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
-    const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
-    if (right <= left || bottom <= top) return;
-    if (scope.__bbUseCursor) {
-      clearTimeout(scope.__bbUseCursor.timer);
-      scope.__bbUseCursor.host.remove();
+  // The cursor lives on while the agent keeps using it, gliding between
+  // points (a drag sends its own dense path, so it steps without easing).
+  const place = (x: number, y: number, mode: "glide" | "step" = "glide", linger = 2000) => {
+    const current = scope.__bbUseCursor;
+    if (current?.host.isConnected) {
+      clearTimeout(current.timer);
+      current.host.style.transition = mode === "glide" ? "left 160ms ease-out, top 160ms ease-out" : "none";
+      current.host.style.left = `${Math.round(x)}px`;
+      current.host.style.top = `${Math.round(y)}px`;
+      current.timer = window.setTimeout(() => {
+        current.host.remove();
+        if (scope.__bbUseCursor === current) delete scope.__bbUseCursor;
+      }, linger);
+      return;
     }
+    if (current) clearTimeout(current.timer);
     const host = document.createElement("div");
     host.setAttribute("data-breadboard-agent-cursor", "");
     host.setAttribute("aria-hidden", "true");
     host.inert = true;
-    host.style.cssText = `all:initial;position:fixed;left:${Math.round((left + right) / 2)}px;top:${Math.round((top + bottom) / 2)}px;width:0;height:0;pointer-events:none;z-index:2147483647;`;
+    host.style.cssText = `all:initial;position:fixed;left:${Math.round(x)}px;top:${Math.round(y)}px;width:0;height:0;pointer-events:none;z-index:2147483647;`;
     const shadow = host.attachShadow({ mode: "closed" });
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     // Cua's default pointer artwork (MIT; see computer-use-overlay/LICENSE.cua.txt), with
@@ -49,13 +58,26 @@ export function breadboardDomOperation(input: {
     scope.__bbUseCursor = { host, timer: window.setTimeout(() => {
       host.remove();
       if (scope.__bbUseCursor?.host === host) delete scope.__bbUseCursor;
-    }, 2000) };
+    }, linger) };
+  };
+  const mark = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+    const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+    if (right <= left || bottom <= top) return;
+    place((left + right) / 2, (top + bottom) / 2);
   };
   // Only the bridge can request these internal operations (not agent input).
   if (input.action === "cursor_hide" || input.action === "cursor_show") {
     if (scope.__bbUseCursor) scope.__bbUseCursor.host.style.visibility = input.action === "cursor_hide" ? "hidden" : "visible";
     return { performed: true };
   }
+  if (input.action === "cursor_move") {
+    if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) throw new Error("A cursor point is required.");
+    place(input.x!, input.y!, input.step ? "step" : "glide", 4000);
+    return { performed: true };
+  }
+  if (input.action === "viewport") return { width: innerWidth, height: innerHeight };
   const visible = (el: Element) => {
     const rect = el.getBoundingClientRect();
     const css = getComputedStyle(el);
@@ -122,7 +144,10 @@ export function breadboardDomOperation(input: {
         ...(el instanceof HTMLSelectElement ? { options: Array.from(el.options).map(o => ({ value: o.value, label: o.label, disabled: o.disabled || (o.parentElement instanceof HTMLOptGroupElement && o.parentElement.disabled) })) } : {}),
       };
     });
-    scope.__bbUse = { id: input.snapshotId, nodes };
+    const store = scope.__bbUse instanceof Map ? scope.__bbUse : new Map<string, Map<string, Element>>();
+    store.set(input.snapshotId, nodes);
+    while (store.size > 4) store.delete(store.keys().next().value as string);
+    scope.__bbUse = store;
     return { snapshotId: input.snapshotId, text: (document.body?.innerText || "").slice(0, 20000), elements,
       totalElements: controls.length, offset, nextOffset: offset + elements.length < controls.length ? offset + elements.length : null };
   }
@@ -134,8 +159,9 @@ export function breadboardDomOperation(input: {
   }
   let el: Element | undefined;
   if (input.ref) {
-    if (scope.__bbUse?.id !== input.snapshotId) throw new Error("Snapshot expired. Take another snapshot.");
-    el = scope.__bbUse.nodes.get(input.ref);
+    const nodes = scope.__bbUse instanceof Map ? scope.__bbUse.get(input.snapshotId) : undefined;
+    if (!nodes) throw new Error("Snapshot expired. Take another snapshot.");
+    el = nodes.get(input.ref);
     if (!el?.isConnected || !visible(el)) throw new Error("Control changed. Take another snapshot.");
     if (disabled(el)) throw new Error("This control is disabled.");
   }

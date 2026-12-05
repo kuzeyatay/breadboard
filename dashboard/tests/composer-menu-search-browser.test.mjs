@@ -52,7 +52,7 @@ test('plus searches additions, slash opens capabilities, and typed commands show
   let slackConnected = true;
   page.on('pageerror', error=>errors.push(error.message));
   const catalog = {groups:{
-    skills:[ready('docx','Documents'),ready('pdf','PDF'),ready('xlsx','Spreadsheets'),ready('write-like-me','Writing style'),ready('goal','Goal mode'),ready('plan-mode','Plan mode'),ready('missing','Not installed','skill',{installed:false})],
+    skills:[ready('docx','Documents'),ready('pdf','PDF'),ready('xlsx','Spreadsheets'),ready('write-like-me','Writing style'),ready('goal','Goal mode'),ready('plan','Plan mode'),ready('missing','Not installed','skill',{installed:false})],
     mcp:[ready('gmail','Gmail','mcp',{connected:true}),ready('calendar','Google Calendar','mcp',{connected:true}),ready('github','GitHub','mcp',{connected:true}),ready('disconnected','Disconnected app','mcp',{connected:false,healthy:false}),ready('disabled','Disabled app','mcp',{connected:true,enabled:false})],
     prompts:[],agents:[]},capability:{mode:'knowledge',expiresAt:null,taskScoped:false}};
   await page.route('http://composer.test/**', async route => {
@@ -147,7 +147,7 @@ test('plus searches additions, slash opens capabilities, and typed commands show
   await draft.press('Enter');
   assert.equal(await draft.inputValue(),'/docx Keep my draft');
   assert.equal(await page.evaluate(()=>window.sends||0),0);
-  for (const query of ['goal','plan-mode','gmail','github']) {
+  for (const query of ['goal','plan','default','gmail','github']) {
     await draft.fill(`/${query}`);
     await page.getByRole('option').filter({hasText:`/${query}`}).waitFor();
   }

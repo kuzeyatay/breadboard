@@ -66,6 +66,7 @@ interface QuartzInlineSelectionReference {
 }
 
 interface ChatMessage {
+  planMode?: boolean;
   id?: string;
   clientMessageId?: string;
   branchGroupId?: string;
@@ -169,6 +170,7 @@ function mergeRuntimeMetadata(
     metadata.internalAgentContinuation = true;
   }
   if (message.clientMessageId) metadata.clientMessageId = message.clientMessageId;
+  if (message.role === "user" && typeof message.planMode === "boolean") metadata.planMode = message.planMode;
   if (message.branchGroupId) metadata.branchGroupId = message.branchGroupId;
   if (message.clarificationAnswer === true) {
     metadata.clarificationAnswer = true;
@@ -414,6 +416,7 @@ function normalizeMessages(value: unknown): ChatMessage[] | null {
       ...(role === "user" && record.internalAgentContinuation === true
         ? { internalAgentContinuation: true }
         : {}),
+      ...(role === "user" && typeof record.planMode === "boolean" ? { planMode: record.planMode } : {}),
       ...(role === "user" && record.clarificationAnswer === true
         ? { clarificationAnswer: true }
         : {}),

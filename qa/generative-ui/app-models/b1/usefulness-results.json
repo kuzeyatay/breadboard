@@ -1,0 +1,89 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333008",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a line in an existing picture is",
+   "question": "what is that dotted line?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 3
+  },
+  {
+   "id": "real-29333203",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no definition question",
+   "question": "is that a hyperplane?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333499",
+   "expect": [
+    "none"
+   ],
+   "note": "definition check; the real view was a click counter",
+   "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333521",
+   "expect": [
+    "none"
+   ],
+   "note": "asks for a deeper explanation in words",
+   "question": "explain this connection more deeply",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333535",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a concept is about",
+   "question": "whats the deal with coorelation stuff?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333549",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question",
+   "question": "why squared werror instead of normal error? or norm of the error",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 9
+  }
+ ]
+}

@@ -68,6 +68,28 @@ function fixture(t) {
   globalThis.recFixture=state;return state;
 }
 
+test('initiative surfaces a current commitment before old recurring checkboxes or automatic work records', async t => {
+  const { db } = fixture(t);
+  db.exec(`ALTER TABLE plan_tasks ADD COLUMN source TEXT DEFAULT 'manual';
+    ALTER TABLE plan_tasks ADD COLUMN created_at TEXT DEFAULT '2026-01-01';
+    UPDATE plan_tasks SET updated_at='2026-01-01';
+    INSERT INTO plan_tasks(id,user_id,project_id,title,due_date,updated_at,source) VALUES
+      (5,1,1,'Monthly payment','2026-01-31','2026-01-01','assistant'),
+      (6,1,1,'Monthly payment','2026-02-28','2026-01-01','assistant'),
+      (7,1,1,'Monthly payment','2026-03-31','2026-01-01','assistant'),
+      (8,1,1,'Check parts','2026-04-04','2026-01-01','manual'),
+      (9,1,1,'Reopened expense question','2026-01-15','2026-04-01','manual'),
+      (10,1,1,'Automatic run record',NULL,'2026-04-01','agent_run'),
+      (11,1,1,'Distant renewal','2026-07-01','2026-01-01','manual'),
+      (12,1,1,'Prepare the bench',NULL,'2026-04-01','assistant');`);
+  const day = { localDate:'2026-04-01', localTime:'12:00' };
+  const evidence = await sources.readRecommendationEvidence(1, day, { initiative:true, recall:false });
+  assert.deepEqual(evidence.filter(e=>e.source==='task').map(e=>e.title), ['Check parts','Reopened expense question','Prepare the bench']);
+  const previous = await sources.readRecommendationEvidence(1, { ...day, localDate:'2026-03-31' }, { initiative:true });
+  assert.ok(!previous.some(e=>e.title==='Monthly payment'));
+  assert.ok(previous.some(e=>e.title==='Check parts'));
+});
+
 test('web search suggestions use permitted browser captures and the account’s visited Breadboard pages', async t => {
   const state = fixture(t);
   let reads = 0;

@@ -376,9 +376,7 @@ impl ServiceEngine {
     pub(crate) fn mark_ready_published(&self) -> Result<(), ServiceEngineError> {
         self.ready_published.store(true, Ordering::Release);
         if required_startup_services_are_ready(&self.statuses, &self.required_startup_services) {
-            self.shutdown.open_admission().map_err(|_| {
-                ServiceEngineError::Controller("runtime admission stayed closed".into())
-            })?;
+            open_runtime_admission_if_running(&self.shutdown)?;
         }
         Ok(())
     }
@@ -644,13 +642,12 @@ fn required_startup_services_are_ready(
         })
 }
 
-fn open_runtime_admission_during_reconciliation(
+fn open_runtime_admission_if_running(
     shutdown: &ShutdownCoordinator,
 ) -> Result<(), ServiceEngineError> {
     match shutdown.open_admission() {
-        // Shutdown can close admission while the controller is finishing a
-        // normal tick whose service snapshot is still Ready. The serialized
-        // coordinator proves that this outcome cannot reopen the gate.
+        // Shutdown can win while ready is being published or while a controller
+        // tick is finishing. The coordinator keeps the gate closed in both cases.
         Ok(()) | Err(AdmissionOpenError::ShutdownRequested) => Ok(()),
         Err(AdmissionOpenError::Unavailable) => Err(ServiceEngineError::Controller(
             "runtime admission stayed closed".into(),
@@ -1204,9 +1201,7 @@ impl ServiceController {
             match commands.recv_timeout(CONTROLLER_TICK) {
                 Ok(ControllerCommand::Acquire { service_id, reply }) => {
                     if let Err(error) = self.handle_acquire(service_id, reply) {
-                        self.shutdown.request_shutdown();
-                        let cleanup = self.shutdown_bounded().err();
-                        return Err(join_controller_errors(error, cleanup, ControllerOperation::Acquire));
+                        return self.drain_after_error(error, ControllerOperation::Acquire);
                     }
                 }
                 Ok(ControllerCommand::AcquireWorkerDependency {
@@ -1217,30 +1212,22 @@ impl ServiceController {
                     if let Err(error) =
                         self.handle_worker_dependency_acquire(dependency, worker_instance_id, reply)
                     {
-                        self.shutdown.request_shutdown();
-                        let cleanup = self.shutdown_bounded().err();
-                        return Err(join_controller_errors(error, cleanup, ControllerOperation::WorkerDependencyAcquire));
+                        return self.drain_after_error(error, ControllerOperation::WorkerDependencyAcquire);
                     }
                 }
                 Ok(ControllerCommand::Release { lease_id, reply }) => {
                     if let Err(error) = self.handle_release(lease_id, reply) {
-                        self.shutdown.request_shutdown();
-                        let cleanup = self.shutdown_bounded().err();
-                        return Err(join_controller_errors(error, cleanup, ControllerOperation::Release));
+                        return self.drain_after_error(error, ControllerOperation::Release);
                     }
                 }
                 Ok(ControllerCommand::ReleaseWorkerDependency { lease_id, reply }) => {
                     if let Err(error) = self.handle_release(lease_id, reply) {
-                        self.shutdown.request_shutdown();
-                        let cleanup = self.shutdown_bounded().err();
-                        return Err(join_controller_errors(error, cleanup, ControllerOperation::WorkerDependencyRelease));
+                        return self.drain_after_error(error, ControllerOperation::WorkerDependencyRelease);
                     }
                 }
                 Ok(ControllerCommand::Retry { service_id, reply }) => {
                     if let Err(error) = self.handle_retry(service_id, reply) {
-                        self.shutdown.request_shutdown();
-                        let cleanup = self.shutdown_bounded().err();
-                        return Err(join_controller_errors(error, cleanup, ControllerOperation::Retry));
+                        return self.drain_after_error(error, ControllerOperation::Retry);
                     }
                 }
                 Ok(ControllerCommand::ReconcileGateway {
@@ -1287,11 +1274,21 @@ impl ServiceController {
                 }
             }
             if let Err(error) = self.drive_once(false) {
-                self.shutdown.request_shutdown();
-                let cleanup = self.shutdown_bounded().err();
-                return Err(join_controller_errors(error, cleanup, ControllerOperation::Drive));
+                return self.drain_after_error(error, ControllerOperation::Drive);
             }
         }
+    }
+
+    fn drain_after_error(
+        &mut self,
+        error: ServiceEngineError,
+        operation: ControllerOperation,
+    ) -> Result<(), String> {
+        // A lifecycle request closes the store while a controller tick can still
+        // be admitting work. The first requester is recorded under the gate lock.
+        let already_shutting_down = !self.shutdown.request_shutdown();
+        let cleanup = self.shutdown_bounded();
+        finish_controller_drain(error, operation, already_shutting_down, cleanup)
     }
 
     fn handle_acquire(
@@ -2142,13 +2139,13 @@ impl ServiceController {
                 job_id
             } else {
                 let payload = reconciliation_payload(&snapshot)?;
-                let job = self.registry.submit_runtime_job(
+                let Some(job) = admitted_schedule_job(self.registry.submit_runtime_job(
                     &self.store,
                     &self.paths,
                     &self.scheduler_authority,
                     &context,
                     &payload,
-                )?;
+                ))? else { return Ok(()); };
                 self.store.bind_runtime_schedule_reconciliation_job(
                     &snapshot.schedule_id,
                     epoch,
@@ -2348,13 +2345,13 @@ impl ServiceController {
                 break;
             };
             let payload = occurrence_payload(&occurrence)?;
-            let job = if occurrence.schedule_id == "learn-recovery" {
+            let submission = if occurrence.schedule_id == "learn-recovery" {
                 self.registry.submit_job(
                     &self.store,
                     &self.paths,
                     &self.scheduler_context,
                     &payload,
-                )?
+                )
             } else {
                 self.registry.submit_runtime_job(
                     &self.store,
@@ -2362,8 +2359,9 @@ impl ServiceController {
                     &self.scheduler_authority,
                     &self.scheduler_context,
                     &payload,
-                )?
+                )
             };
+            let Some(job) = admitted_schedule_job(submission)? else { return Ok(()); };
             self.store
                 .bind_runtime_schedule_occurrence_job(&occurrence, &job.job_id, now_ms)?;
             advanced += 1;
@@ -3653,7 +3651,7 @@ impl ServiceController {
             && required_startup_services_are_ready(&self.statuses, &self.required_startup_services)
             && !self.shutdown.is_accepting_work()
         {
-            open_runtime_admission_during_reconciliation(&self.shutdown)?;
+            open_runtime_admission_if_running(&self.shutdown)?;
         }
         self.reconcile_held_leases(&snapshots)
     }
@@ -4626,6 +4624,32 @@ where
     }
 }
 
+// A lifecycle pause can close admission after the scheduler selected a due
+// occurrence. It stays pending until bound, so the next open tick can submit it.
+fn admitted_schedule_job(result: Result<JobRecord, RegistryError>) -> Result<Option<JobRecord>, ServiceEngineError> {
+    match result {
+        Ok(job) => Ok(Some(job)),
+        Err(RegistryError::Store(StoreError::AdmissionClosed)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn finish_controller_drain(
+    error: ServiceEngineError,
+    operation: ControllerOperation,
+    already_shutting_down: bool,
+    cleanup: Result<(), ServiceEngineError>,
+) -> Result<(), String> {
+    if already_shutting_down && matches!(
+        error,
+        ServiceEngineError::JobStore(StoreError::AdmissionClosed)
+            | ServiceEngineError::Store(DurableServiceStoreError::Store(StoreError::AdmissionClosed))
+    ) {
+        return cleanup.map_err(|error| controller_error(&error, ControllerOperation::ShutdownDrain));
+    }
+    Err(join_controller_errors(error, cleanup.err(), operation))
+}
+
 fn join_controller_errors(
     error: ServiceEngineError,
     cleanup: Option<ServiceEngineError>,
@@ -5181,14 +5205,14 @@ mod tests {
         let shutdown = ShutdownCoordinator::default();
         assert!(shutdown.request_shutdown());
 
-        assert!(open_runtime_admission_during_reconciliation(&shutdown).is_ok());
+        assert!(open_runtime_admission_if_running(&shutdown).is_ok());
         assert!(!shutdown.is_accepting_work());
     }
 
     #[test]
     fn unavailable_admission_still_fails_closed_during_reconciliation() {
         let shutdown = ShutdownCoordinator::default();
-        let error = open_runtime_admission_during_reconciliation(&shutdown).unwrap_err();
+        let error = open_runtime_admission_if_running(&shutdown).unwrap_err();
 
         assert_eq!(
             error.to_string(),
@@ -5450,6 +5474,26 @@ mod tests {
 
         reservations.reserve(source, &endpoints).unwrap();
         assert!(reservations.is_reserved(source));
+    }
+
+    #[test]
+    fn scheduled_admission_can_defer_only_when_the_store_closed_its_gate() {
+        assert!(matches!(admitted_schedule_job(Err(RegistryError::Store(StoreError::AdmissionClosed))), Ok(None)));
+        let invalid = RegistryError::Store(StoreError::InvalidInput("bad schedule".into()));
+        assert!(matches!(admitted_schedule_job(Err(invalid)), Err(ServiceEngineError::Registry(_))));
+    }
+
+    #[test]
+    fn admission_closed_during_requested_shutdown_still_requires_a_successful_drain() {
+        let closed = || ServiceEngineError::JobStore(StoreError::AdmissionClosed);
+        let nested = ServiceEngineError::Store(DurableServiceStoreError::Store(StoreError::AdmissionClosed));
+        let failure = || ServiceEngineError::Invariant("failed physical drain");
+        let operation = ControllerOperation::Drive;
+        assert!(finish_controller_drain(closed(), operation, true, Ok(())).is_ok());
+        assert!(finish_controller_drain(nested, operation, true, Ok(())).is_ok());
+        assert_eq!(finish_controller_drain(closed(), operation, false, Ok(())), Err(closed().to_string()));
+        assert_eq!(finish_controller_drain(failure(), operation, true, Ok(())), Err(failure().to_string()));
+        assert_eq!(finish_controller_drain(closed(), operation, true, Err(failure())), Err(failure().to_string()));
     }
 
     #[test]

@@ -253,7 +253,7 @@ export function writePnpmShims(toolsDir: string, corepack: string, execPath: str
  * run card's frame stays blank. Found by framing one.
  */
 export function installEnvironment(toolsDir: string, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = { ...source };
+  const env = classroomProcessEnvironment(source);
   // This is another Next app. The dashboard's serialized standalone config
   // bypasses its config loader and has no generateBuildId function; inherited
   // worker and dotenv sentinels likewise belong only to the parent process.
@@ -425,7 +425,7 @@ async function perform(): Promise<void> {
   writePnpmShims(toolsDir, manager.entry, process.execPath, manager.prefix.length > 0);
 
   // The running server holds files open on Windows; it restarts on the next run.
-  stopService();
+  await stopService();
   if (fs.existsSync(destination)) fs.renameSync(destination, previous);
   try {
     fs.renameSync(staging, destination);

@@ -214,6 +214,32 @@ test("undo brings back what the agent modified or deleted", () => {
   );
 });
 
+test("undo retries blocked files without depending on an unrelated checkout and restores working-tree line endings", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-undo-retry-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const gitAt = (...args) => execFileSync("git", ["-C", root, ...args], { windowsHide: true });
+  gitAt("init", "--initial-branch=main");
+  fs.writeFileSync(path.join(root, ".gitattributes"), "*.ts text eol=crlf\n");
+  const file = path.join(root, "existing.ts");
+  const added = path.join(root, "added.ts");
+  fs.writeFileSync(file, "const count = 1;\r\n");
+  const before = snapshot.captureAgentEditsSnapshot(root);
+  fs.writeFileSync(file, "const count = 2;\r\n");
+  fs.writeFileSync(added, "export const added = true;\r\n");
+  const after = snapshot.captureAgentEditsSnapshot(root);
+  assert.ok(before && after);
+  const ref = { before, after };
+  gitAt("init", "broken-untracked-repository");
+  fs.writeFileSync(file, "const count = 3;\r\n");
+  assert.deepEqual(snapshot.undoAgentEdits(root, ref), {restored:["added.ts"],skipped:["existing.ts"]});
+  assert.equal(fs.readFileSync(file,"utf8"), "const count = 3;\r\n");
+  assert.equal(fs.existsSync(added), false);
+  fs.writeFileSync(file, "const count = 2;\r\n");
+  assert.deepEqual(snapshot.undoAgentEdits(root, ref), {restored:["added.ts","existing.ts"],skipped:[]});
+  assert.equal(fs.readFileSync(file,"utf8"), "const count = 1;\r\n");
+  assert.deepEqual(snapshot.undoAgentEdits(root, ref), {restored:["added.ts","existing.ts"],skipped:[]});
+});
+
 test("a repository without git degrades to no undo instead of failing", () => {
   const plain = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-agent-edits-plain-"));
   try {

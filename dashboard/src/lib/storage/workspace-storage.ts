@@ -7,7 +7,28 @@ import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { managedPath, ensureManagedDirectory, fileIdentity, allocatedBytes, releaseDisposableFile } from "./filesystem.ts";
 import { DAY_MS, STORAGE_POLICY } from "./policy.ts";
 import { nativeWorkspaceFile } from "./workspace-native.ts";
+import { ensureImmutableFileSchema } from "./immutable-files.ts";
 import { runtimeProcessPath, sameRuntimePath } from "../../../scripts/runtime-v2-paths.mjs";
+
+/**
+ * The upload object holding these exact bytes, if one exists and is unchanged
+ * since it was hashed. A chat attachment's workspace copy is archived into this
+ * store, while the upload itself already lives in `storage/objects`: without
+ * this, every archived attachment was stored twice. Both stores are immutable
+ * (restores copy out into a private file), so one inode can serve both names.
+ * The native helper still re-verifies the shared bytes before any removal.
+ */
+async function uploadTwin(db: Database.Database, root: string, sha256: string, bytes: number): Promise<{ absolute: string; identity: string } | null> {
+  ensureImmutableFileSchema(db);
+  const row = db.prepare("SELECT relative_path,identity,byte_length,modified_ms FROM storage_file_objects WHERE sha256=?").get(sha256) as
+    { relative_path: string; identity: string; byte_length: number; modified_ms: number } | undefined;
+  if (!row || row.byte_length !== bytes || row.relative_path.replaceAll("\\", "/") !== `storage/objects/${sha256.slice(0, 2)}/${sha256}`) return null;
+  try {
+    const absolute = await managedPath(root, row.relative_path), stat = await fs.promises.lstat(absolute, { bigint: true });
+    if (!stat.isFile() || fileIdentity(stat) !== row.identity || Number(stat.size) !== bytes || Number(stat.mtimeMs) !== row.modified_ms) return null;
+    return { absolute, identity: row.identity };
+  } catch { return null; }
+}
 
 const prefix = "runtime/hermes-workspaces/";
 const installed = new WeakSet<Database.Database>();
@@ -235,12 +256,15 @@ export async function collectWorkspaceStorage(db:Database.Database,root:string,s
     if(row.relative_path!==`storage/workspace-objects/${row.sha256}.blob` || !/^[a-f0-9]{64}$/u.test(row.sha256))continue;
     try {
       const target=await managedPath(root,row.relative_path),stat=await fs.promises.lstat(target,{bigint:true});
-      if(!stat.isFile() || stat.nlink!==BigInt(1))continue;
+      if(!stat.isFile())continue;
+      // A name shared with its upload object releases no bytes: the upload keeps them.
+      const shared=stat.nlink!==BigInt(1);
+      if(shared && (await uploadTwin(db,root,row.sha256,Number(stat.size)))?.identity!==fileIdentity(stat))continue;
       // No await between the reference check and unlink. Producers/restore
       // commit references in this same SQLite database before releasing leases.
       db.transaction(()=>{
         if(db.prepare("SELECT 1 FROM storage_workspace_inputs WHERE sha256=?").get(row.sha256))return;
-        fs.unlinkSync(target);db.prepare("DELETE FROM storage_workspace_objects WHERE sha256=?").run(row.sha256);released+=allocatedBytes(stat);
+        fs.unlinkSync(target);db.prepare("DELETE FROM storage_workspace_objects WHERE sha256=?").run(row.sha256);if(!shared)released+=allocatedBytes(stat);
       }).immediate();
     } catch(error) {
       if((error as NodeJS.ErrnoException).code==="ENOENT")db.prepare("DELETE FROM storage_workspace_objects WHERE sha256=? AND NOT EXISTS(SELECT 1 FROM storage_workspace_inputs WHERE sha256=?)").run(row.sha256,row.sha256);
@@ -339,16 +363,20 @@ export class WorkspaceStorageWorker {
     // Register the canonical name before publication; a crash can leave either
     // the object or its scratch file, both discoverable without a startup scan.
     db.prepare("INSERT OR IGNORE INTO storage_workspace_objects VALUES(?,?,?,?,?)").run(hash,object,row.byte_length,allocatedBytes(temporaryStat),Date.now());
+    // An attachment whose upload is already stored becomes a second name for
+    // that upload object instead of a second copy of its bytes.
+    const twin=await uploadTwin(db,root,hash,row.byte_length);
     let created=false;
-    try { await fs.promises.link(path.join(root,current.temporary),path.join(root,object));created=true; }
+    try { await fs.promises.link(twin?.absolute ?? path.join(root,current.temporary),path.join(root,object));created=!twin; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=="EEXIST") throw error; }
     await fs.promises.unlink(path.join(root,current.temporary));this.current=null;
     db.prepare("DELETE FROM storage_workspace_scratch WHERE relative_path=?").run(current.temporary);
     let stored=await fs.promises.lstat(await managedPath(root,object),{bigint:true});
-    if (!stored.isFile() || stored.nlink!==BigInt(1) || Number(stored.size)!==row.byte_length) throw new Error("Invalid workspace archive object");
+    const shared=!!twin && fileIdentity(stored)===twin.identity;
+    if (!stored.isFile() || (stored.nlink!==BigInt(1) && !shared) || Number(stored.size)!==row.byte_length) throw new Error("Invalid workspace archive object");
     if(created)await nativeWorkspaceFile({root,path:path.join(root,object),identity:String(stored.ino),hash,action:"compress",signal}).catch(()=>0);
     stored=await fs.promises.lstat(await managedPath(root,object),{bigint:true});
-    const objectBytes=await nativeWorkspaceFile({root,path:path.join(root,object),identity:String(stored.ino),action:"inspect",signal});
+    const objectBytes=shared?0:await nativeWorkspaceFile({root,path:path.join(root,object),identity:String(stored.ino),action:"inspect",signal});
     db.prepare("UPDATE storage_workspace_objects SET allocated_bytes=? WHERE sha256=?").run(objectBytes,hash);
     const holder=randomUUID();if(!coldWorkspace(db,row.workspace_key) || !claim(db,row.workspace_key,holder)) return 0;
     try {
@@ -356,10 +384,94 @@ export class WorkspaceStorageWorker {
       durable(db,()=>{
         db.prepare("INSERT INTO storage_workspace_inputs(relative_path,workspace_key,sha256,modified_ms,created_at) VALUES(?,?,?,?,?)").run(row.relative_path,row.workspace_key,hash,row.modified_ms,Date.now());
       });
-      const released=await nativeWorkspaceFile({root,path:target,object:path.join(root,object),hash,identity:String(stat.ino),action:"deduplicate",newObject:created,signal});
+      const released=await nativeWorkspaceFile({root,path:target,object:path.join(root,object),hash,identity:String(stat.ino),action:"deduplicate",newObject:created,sharedObject:shared,signal});
       db.prepare("UPDATE storage_workspace_inputs SET state='archived',source_bytes=? WHERE relative_path=? AND sha256=?").run(released,row.relative_path,hash);
       this.nextOperation=Date.now()+(created?8:2)*row.byte_length/STORAGE_POLICY.ioBytesPerSecond*1000;
       return Math.max(0,released-(created?objectBytes:0));
     } finally { release(db,row.workspace_key,holder); }
+  }
+}
+
+/**
+ * Backfill for archives made before uploads were reused: an archive object
+ * that is a separate copy of an upload object becomes a second name for it.
+ * Lossless by construction: both files are compared byte for byte (paced like
+ * every other storage read), both identities are rechecked, and the swap is a
+ * single rename of a fresh link over the archive name, so the name always holds
+ * the same bytes. A mismatch leaves both files exactly as they were.
+ */
+export class WorkspaceTwinWorker {
+  private current: { sha256: string; archive: string; archiveIdentity: string; twin: { absolute: string; identity: string };
+    a: FileHandle; b: FileHandle; offset: number; size: number; allocated: number; nextRead: number;
+    archiveModified: bigint; twinModified: bigint } | null = null;
+  private cursor = "";
+  private restingUntil = 0;
+  async step(db: Database.Database, root: string, shouldYield: () => boolean, now = Date.now()): Promise<number> {
+    ensureWorkspaceStorage(db);
+    if (!this.current) {
+      if (now < this.restingUntil) return 0;
+      ensureImmutableFileSchema(db);
+      const rows = db.prepare(`SELECT o.sha256,o.relative_path,o.byte_length FROM storage_workspace_objects o
+        JOIN storage_file_objects f ON f.sha256=o.sha256 WHERE o.sha256>? ORDER BY o.sha256 LIMIT 8`).all(this.cursor) as
+        Array<{ sha256: string; relative_path: string; byte_length: number }>;
+      if (!rows.length) { this.cursor = ""; this.restingUntil = now + DAY_MS; return 0; }
+      for (const row of rows) {
+        if (shouldYield()) return 0;
+        this.cursor = row.sha256;
+        if (row.relative_path !== `storage/workspace-objects/${row.sha256}.blob` || !/^[a-f0-9]{64}$/u.test(row.sha256)) continue;
+        try {
+          const archive = await managedPath(root, row.relative_path), stat = await fs.promises.lstat(archive, { bigint: true });
+          const twin = await uploadTwin(db, root, row.sha256, Number(stat.size));
+          if (!stat.isFile() || !twin || Number(stat.size) !== row.byte_length) continue;
+          if (fileIdentity(stat) === twin.identity) { db.prepare("UPDATE storage_workspace_objects SET allocated_bytes=0 WHERE sha256=?").run(row.sha256); continue; }
+          if (stat.nlink !== BigInt(1)) continue;
+          const a = await fs.promises.open(archive, "r");
+          let b: FileHandle, twinStat;
+          try { b = await fs.promises.open(twin.absolute, "r"); twinStat = await b.stat({ bigint: true }); } catch { await a.close(); continue; }
+          this.current = { sha256: row.sha256, archive, archiveIdentity: fileIdentity(stat), twin, a, b, offset: 0, size: Number(stat.size), allocated: allocatedBytes(stat), nextRead: Date.now(),
+            archiveModified: stat.mtimeNs, twinModified: twinStat.mtimeNs };
+          break;
+        } catch { continue; }
+      }
+      if (!this.current) return 0;
+    }
+    const current = this.current;
+    const left = Buffer.allocUnsafe(256 * 1024), right = Buffer.allocUnsafe(256 * 1024);
+    let readThisSlice = 0;
+    try {
+      while (current.offset < current.size) {
+        if (shouldYield() || readThisSlice >= 2 * 1024 ** 2) return 0;
+        if (Date.now() < current.nextRead) { await new Promise(resolve => setTimeout(resolve, Math.min(25, current.nextRead - Date.now()))); continue; }
+        const [x, y] = await Promise.all([current.a.read(left, 0, left.length, current.offset), current.b.read(right, 0, right.length, current.offset)]);
+        if (!x.bytesRead || x.bytesRead !== y.bytesRead || !left.subarray(0, x.bytesRead).equals(right.subarray(0, y.bytesRead))) { await this.close(); return 0; }
+        current.offset += x.bytesRead; readThisSlice += x.bytesRead;
+        current.nextRead = Date.now() + 2 * x.bytesRead / STORAGE_POLICY.ioBytesPerSecond * 1000;
+      }
+      await this.close();
+      const archive = fs.lstatSync(current.archive, { bigint: true, throwIfNoEntry: false });
+      const twin = fs.lstatSync(current.twin.absolute, { bigint: true, throwIfNoEntry: false });
+      if (!archive || !twin || fileIdentity(archive) !== current.archiveIdentity || fileIdentity(twin) !== current.twin.identity
+        || archive.nlink !== BigInt(1) || Number(archive.size) !== current.size || Number(twin.size) !== current.size
+        || archive.mtimeNs !== current.archiveModified || twin.mtimeNs !== current.twinModified) return 0;
+      // Synchronous from here: the collector, the only other remover of
+      // archive names, runs in this same process and cannot interleave.
+      const link = `${current.archive}.${randomUUID()}.twin`;
+      let released = 0;
+      try {
+        db.transaction(() => {
+          if (!db.prepare("SELECT 1 FROM storage_workspace_objects WHERE sha256=?").get(current.sha256)) return;
+          fs.linkSync(current.twin.absolute, link);
+          if (fileIdentity(fs.lstatSync(link, { bigint: true })) !== current.twin.identity) throw new Error("Upload object changed before sharing");
+          fs.renameSync(link, current.archive);
+          db.prepare("UPDATE storage_workspace_objects SET allocated_bytes=0 WHERE sha256=?").run(current.sha256);
+          released = current.allocated;
+        }).immediate();
+      } finally { try { fs.unlinkSync(link); } catch {} }
+      return released;
+    } catch { await this.close(); return 0; }
+  }
+  private async close(): Promise<void> {
+    const current = this.current; this.current = null; if (!current) return;
+    await current.a.close().catch(() => {}); await current.b.close().catch(() => {});
   }
 }

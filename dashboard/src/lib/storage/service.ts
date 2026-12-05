@@ -11,17 +11,17 @@ import { acquireStorageLease, ensureStorageSchema, sqliteSpace, storageSettings 
 import { DAY_MS, STORAGE_POLICY, type StorageMaintenanceResult } from "./policy.ts";
 import { enqueueImmutableCandidate, ensureImmutableFileSchema, ImmutableFileWorker, collectImmutableFiles, shareFreshImmutableUpload } from "./immutable-files.ts";
 import { deduplicatePdfRevision, ensurePdfObjectSchema } from "./pdf-revisions.ts";
-import { cleanScratch } from "./scratch.ts";
+import { cleanScratch, SharedTempSweeper } from "./scratch.ts";
 import { migratePdfViewCaptures } from "../conversations/pdf-view-captures.ts";
 import { indexAttachmentReferences, attachmentIndexComplete } from "./attachment-references.ts";
 import { learnWorkspaceGardenSlugs, pruneSupersededLearnBuildWorkspaces } from "../learn-build-workspace.ts";
 import { readStorageCompaction, requestStorageCompaction } from "./compaction-state.ts";
-import { WorkspaceStorageWorker, enqueueWorkspaceCandidate, workspaceStorageStatus, collectWorkspaceStorage } from "./workspace-storage.ts";
+import { WorkspaceStorageWorker, WorkspaceTwinWorker, enqueueWorkspaceCandidate, workspaceStorageStatus, collectWorkspaceStorage } from "./workspace-storage.ts";
 import { ColdFileScan, ColdFileWorker, coldFileStatus, enqueueColdFile } from "./cold-files.ts";
 
 /** Per idle tick; the desktop gives each tick request 10 s. */
 const VECTOR_FILL_BUDGET_MS = 6_000;
-const state = globalThis as typeof globalThis & { breadboardStorageScanner?: StorageScanner; breadboardImmutableWorker?: ImmutableFileWorker; breadboardColdWorker?: ColdPayloadWorker; breadboardWorkspaceWorker?: WorkspaceStorageWorker; breadboardColdFileWorker?: ColdFileWorker; breadboardColdFileScan?: ColdFileScan; breadboardStoragePhase?: number; breadboardStorageGarden?: number };
+const state = globalThis as typeof globalThis & { breadboardStorageScanner?: StorageScanner; breadboardImmutableWorker?: ImmutableFileWorker; breadboardColdWorker?: ColdPayloadWorker; breadboardWorkspaceWorker?: WorkspaceStorageWorker; breadboardWorkspaceTwinWorker?: WorkspaceTwinWorker; breadboardTempSweeper?: SharedTempSweeper; breadboardColdFileWorker?: ColdFileWorker; breadboardColdFileScan?: ColdFileScan; breadboardStoragePhase?: number; breadboardStorageGarden?: number };
 const workspaceScanState = globalThis as typeof globalThis & { breadboardWorkspaceScanner?: StorageScanner };
 
 const chatUsage = new WeakMap<StorageScanner, ChatUsage>();
@@ -129,6 +129,11 @@ export async function runStorageMaintenance(input: { action: "tick" | "clean" | 
         const scratch=await cleanScratch(root,shouldYield,now);
         result.filesRemoved+=scratch.filesRemoved; result.bytesReleased+=scratch.bytesReleased;
       }
+      if (!shouldYield()) {
+        state.breadboardTempSweeper ??= new SharedTempSweeper(STORAGE_POLICY.temporaryDays);
+        const temp=await state.breadboardTempSweeper.step(root,shouldYield,now);
+        result.filesRemoved+=temp.filesRemoved; result.bytesReleased+=temp.bytesReleased;
+      }
       const volume = await fs.promises.statfs(root);
       const reserved = volume.bavail * volume.bsize >= STORAGE_POLICY.reserveBytes;
       // Over budget, compressing cold workspace files in place takes every other
@@ -179,6 +184,12 @@ export async function runStorageMaintenance(input: { action: "tick" | "clean" | 
           result.bytesReleased+=await state.breadboardWorkspaceWorker.step(db,root,shouldYield,input.signal);
           result.continueSoon||=state.breadboardWorkspaceWorker.pending;
           if (!shouldYield()) result.bytesReleased+=await collectWorkspaceStorage(db,root,shouldYield);
+          // Needs no scratch space: it turns a duplicate archive copy into a
+          // second name for the identical upload object.
+          if (!shouldYield()) {
+            state.breadboardWorkspaceTwinWorker ??= new WorkspaceTwinWorker();
+            result.bytesReleased+=await state.breadboardWorkspaceTwinWorker.step(db,root,shouldYield);
+          }
         }
       } else if (!reserved) {
         result.skipped.push("Compression is waiting for 2 GiB of free space.");

@@ -114,6 +114,23 @@ test("a new session clears day-old stranded profiles but keeps recent ones and u
   assert.equal(fs.existsSync(unrelated), true);
 });
 
+test("a new session clears profiles whose browser has exited without waiting a day", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-spotify-unlocked-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const exited = createSpotifySessionProfile(root, 7);
+  const running = createSpotifySessionProfile(root, 7);
+  const spawning = createSpotifySessionProfile(root, 7);
+  fs.writeFileSync(path.join(running.directory, "lockfile"), "");
+  const minutesAgo = new Date(Date.now() - 10 * 60 * 1_000);
+  for (const profile of [exited, running]) fs.utimesSync(profile.directory, minutesAgo, minutesAgo);
+  const current = createSpotifySessionProfile(root, 7);
+  for (let i = 0; i < 100 && fs.existsSync(exited.directory); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(fs.existsSync(exited.directory), false, "no lock: its browser is gone");
+  assert.equal(fs.existsSync(running.directory), true, "a locked profile still belongs to a browser");
+  assert.equal(fs.existsSync(spawning.directory), true, "a fresh profile may not have taken its lock yet");
+  assert.equal(fs.existsSync(current.directory), true);
+});
+
 test("each audio browser owns a fresh profile even when an earlier browser survives", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-spotify-session-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

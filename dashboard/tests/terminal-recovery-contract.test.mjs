@@ -51,3 +51,32 @@ test("resource denial carries measured headroom and never retries a possibly sta
     assert.match(result.stderr, started ? /stopped the Terminal/ : /prevented.*starting/);
   }
 });
+
+test("a delegated subagent's command does not cancel the parent's running command", async () => {
+  process.env.BREADBOARD_TERMINAL_SLICE_MS = "1000";
+  const authority = {userId: 1, gardenId: null, conversationId: "conv_subagent_slot_test"};
+  const jobs = new Map();
+  const cancelled = [];
+  let next = 0;
+  const job = (jobId, state) => ({jobId, jobType: "terminal-command", workerKind: "terminal-command-node",
+    resourceClass: "document-processing", state, ...authority, startedAt: Date.now()});
+  const runtimeControl = {
+    async submit() { const id = `slot-${++next}`; jobs.set(id, "running"); return job(id, "running"); },
+    async inspect(_a, id) { return job(id, jobs.get(id)); },
+    async readOutput() { throw new Error("not ready"); },
+    async cancel(_a, id) { cancelled.push(id); jobs.set(id, "cancelled"); return job(id, "cancelled"); },
+  };
+  const run = (agentKey) => runAuthorizedTerminalCommand("pwd", {runtimeSessionId: 9910, runtimeAuthority: authority, runtimeControl, agentKey});
+  try {
+    const parent = await run(undefined);
+    assert.equal(parent.running, true);
+    await run("subagent-a");
+    await run("subagent-b");
+    assert.deepEqual(cancelled, [], "subagents keep separate slots from the parent and each other");
+    await run(undefined);
+    assert.deepEqual(cancelled, ["slot-1"], "the same agent's next command still replaces its own");
+  } finally {
+    delete process.env.BREADBOARD_TERMINAL_SLICE_MS;
+    for (const [id, state] of jobs) if (state === "running") jobs.set(id, "cancelled");
+  }
+});

@@ -452,6 +452,12 @@ test("a killed speech install reads as stopped rather than as progress", () => {
     isAlive: alive,
   });
   assert.equal(overdue.stalled, true);
+  for (const updatedAt of ["unreadable", "2099-01-01T00:00:00Z"]) {
+    const invalid = parseStartupStatus(JSON.stringify({ ...installing, updatedAt }), {
+      now: at("2026-08-03T08:21:18.000Z"), isAlive: alive,
+    });
+    assert.equal(invalid.stalled, true);
+  }
 
   // Fresh timestamp but no such process: killed a moment ago.
   const orphaned = parseStartupStatus(JSON.stringify(installing), {

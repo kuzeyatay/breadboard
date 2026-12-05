@@ -312,6 +312,7 @@ function Get-BreadboardExactIdentity {
 }
 
 function Write-BreadboardSample {
+  param([bool]$IncludeListeners = $false)
   $performance = New-Object BreadboardCommandObserverPerformanceInfo+PERFORMANCE_INFORMATION
   $performance.cb = [Runtime.InteropServices.Marshal]::SizeOf($performance)
   if (-not [BreadboardCommandObserverPerformanceInfo]::GetPerformanceInfo(
@@ -323,7 +324,19 @@ function Write-BreadboardSample {
 
   $page = [uint64]$performance.PageSize
   $snapshot = @(Get-BreadboardExactProcessSnapshot)
+  $listeners = @()
   try {
+    if ($IncludeListeners) {
+      # Retain process handles during the listener lookup so a captured PID
+      # cannot be recycled between observing the process and observing its port.
+      $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{
+          localAddress = [string]$_.LocalAddress
+          port = [uint16]$_.LocalPort
+          ownerPid = [int]$_.OwningProcess
+        }
+      })
+    }
     $processes = @($snapshot | ForEach-Object {
       [pscustomobject]@{
         pid = $_.pid
@@ -348,6 +361,7 @@ function Write-BreadboardSample {
     physicalAvailableMb = ([uint64]$performance.PhysicalAvailable * $page) / 1MB
     processCount = [uint32]$performance.ProcessCount
     processes = $processes
+    listeningPorts = $listeners
   }
 }
 
@@ -355,7 +369,7 @@ if ($Mode -eq 'terminate-exact-trees') {
   try {
     $payload = [Console]::In.ReadLine()
     if ($null -eq $payload -or $payload.Length -gt 1048576) { throw 'invalid_payload' }
-    $requested = @($payload | ConvertFrom-Json)
+    [object[]]$requested = ConvertFrom-Json -InputObject $payload
     $result = Invoke-BreadboardExactTreeTermination -RequestedIdentities $requested
     $result | ConvertTo-Json -Compress
     if ($result.status -ne 'complete') { exit 1 }
@@ -368,9 +382,9 @@ if ($Mode -eq 'terminate-exact-trees') {
 
 while (($request = [Console]::In.ReadLine()) -ne $null) {
   if ($request -eq 'close') { break }
-  if ($request -eq 'sample') {
+  if ($request -eq 'sample' -or $request -eq 'sample-with-listeners') {
     try {
-      Write-BreadboardSample | ConvertTo-Json -Compress -Depth 4
+      Write-BreadboardSample -IncludeListeners ($request -eq 'sample-with-listeners') | ConvertTo-Json -Compress -Depth 4
     } catch {
       [pscustomobject]@{ error = 'sample_failed' } | ConvertTo-Json -Compress
     }
@@ -397,7 +411,7 @@ while (($request = [Console]::In.ReadLine()) -ne $null) {
     try {
       $payload = $request.Substring(10)
       if ($payload.Length -gt 1048576) { throw 'invalid_payload' }
-      $requested = @($payload | ConvertFrom-Json)
+      [object[]]$requested = ConvertFrom-Json -InputObject $payload
       Invoke-BreadboardExactTreeTermination -RequestedIdentities $requested |
         ConvertTo-Json -Compress
     } catch {

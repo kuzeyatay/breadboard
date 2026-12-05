@@ -405,30 +405,43 @@ export function useLegacyAgentActivity(restored?: {
     const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
     if (!sessionId || !runId || !trimmed) return false;
 
-    const response = await fetch(`/api/hermes/sessions/${sessionId}/steer`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        runId,
-        text: trimmed,
-        attachments: attachmentsForRequest(attachments),
-        textSelection,
-        clientRequestId,
-      }),
+    const requestBody = JSON.stringify({
+      runId,
+      text: trimmed,
+      attachments: attachmentsForRequest(attachments),
+      textSelection,
+      clientRequestId,
     });
-    const body = (await response.json().catch(() => ({}))) as {
-      accepted?: boolean;
-      code?: string;
-      error?: string | { message?: string };
-    };
-    if (response.status === 409 &&
-        (body.code === "run_not_active" || body.code === "steer_unavailable")) return false;
-    if (!response.ok || body.accepted !== true) {
-      const message =
-        typeof body.error === "string"
-          ? body.error
-          : body.error?.message ?? "Could not steer the active response.";
-      throw new Error(message);
+    // The server holds the request until the runtime takes the correction or
+    // the run ends. Nothing here is an error for the person: a steer that is
+    // not applied resolves false and the message is sent as the next turn. A
+    // dropped connection is retried under the same request id, which the
+    // server applies at most once.
+    for (let attempt = 0; ; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch(`/api/hermes/sessions/${sessionId}/steer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: requestBody,
+        });
+      } catch {
+        if (attempt >= 2) return false;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      const body = (await response.json().catch(() => ({}))) as {
+        accepted?: boolean;
+        code?: string;
+      };
+      if (response.ok && body.accepted === true) break;
+      // An earlier attempt is still holding the correction for this run.
+      if (response.status === 409 && body.code === "steer_pending" &&
+          attempt < 600 && runtimeRunId.current === runId) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        continue;
+      }
+      return false;
     }
     return true;
   }, []);

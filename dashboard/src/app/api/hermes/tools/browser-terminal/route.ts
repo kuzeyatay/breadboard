@@ -26,7 +26,8 @@ export async function POST(request: Request) {
       || runtimeExternalSessionId(session) !== verified.token.hermesSessionId) {
       throw new ApiError(403, "browser_session_denied", "Only the linked Terminal conversation can access this page.");
     }
-    if (!getActiveRuntimeRun(session.id)) throw new ApiError(409, "browser_run_required", "A current Terminal run is required.");
+    const run = getActiveRuntimeRun(session.id);
+    if (!run) throw new ApiError(409, "browser_run_required", "A current Terminal run is required.");
     const access = getBrowserTerminalContext(session.id);
     if (!access) throw new ApiError(409, "browser_not_linked", "Send a message from the Terminal beside the browser page to connect it.");
     const body = await readJsonBody(request, 4096);
@@ -42,6 +43,11 @@ export async function POST(request: Request) {
     }
     const page = await readBrowserTerminal(access, args.action as "read" | "screenshot" | "scroll",
       args.direction as "up" | "down" | "top" | "bottom", args.surface as "page" | "app" | undefined);
+    if (args.action === "screenshot" && args.attachToReply === true) {
+      const { attachScreenshot } = await import("@/lib/hermes/screenshot-artifact.ts");
+      const artifact = await attachScreenshot(page, session, run, conversation.public_id, "browser_terminal");
+      return NextResponse.json({ ok: true, data: { ...page, artifact } });
+    }
     return NextResponse.json({ ok: true, data: page });
   } catch (error) {
     return apiErrorResponse(error);

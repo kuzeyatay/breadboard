@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { closeStagedImports } from "./staged-import-closure.mjs";
+import { closeStagedImports, computedSourceEntries } from "./staged-import-closure.mjs";
 
 function tree(root, files) {
   for (const [relative, contents] of Object.entries(files)) {
@@ -19,6 +19,23 @@ function fixture(t) {
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   return { repoRoot: path.join(base, "repo"), stagingRoot: path.join(base, "app-services") };
 }
+
+test("gateway and scheduler URL helpers expose their runtime package imports to staging", t => {
+  const { repoRoot, stagingRoot } = fixture(t);
+  tree(repoRoot, {
+    "scripts/gateway.mjs": 'import(moduleUrl(sourceRoot, "lib/whatsapp/status.ts"));',
+    "scripts/scheduler.mjs": "import(sourceUrl(sourceRoot, 'lib/review/scheduler.ts'));",
+    "scripts/invalid.mjs": 'import(moduleUrl(sourceRoot, "../outside.ts"));',
+  });
+  tree(stagingRoot, {
+    "worker-src/lib/whatsapp/status.ts": 'import QRCode from "qrcode";',
+    "worker-src/lib/review/scheduler.ts": 'import "node:fs";',
+  });
+  const entries = computedSourceEntries(path.join(repoRoot, "scripts"));
+  assert.deepEqual(entries, ["lib/review/scheduler.ts", "lib/whatsapp/status.ts"]);
+  const result = closeStagedImports({ repoRoot, stagingRoot, entryFiles: entries.map(entry => "worker-src/" + entry) });
+  assert.deepEqual(result.unresolvedBare, ["qrcode <- worker-src/lib/whatsapp/status.ts"]);
+});
 
 test("a staged worker's missing imports are staged from the checkout, transitively", (t) => {
   const { repoRoot, stagingRoot } = fixture(t);

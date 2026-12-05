@@ -2201,6 +2201,7 @@ fn service_snapshot_tx(
     }
     let bounded_restart_pending = service.lifecycle_state == ServiceLifecycleState::Failed
         && service.retry_required
+        && !service.acquisition_closed
         && service.restart_attempts_in_window < service.max_restarts;
     let state = match (service.lifecycle_state, admission_denial.is_some()) {
         (ServiceLifecycleState::AvailableButStopped | ServiceLifecycleState::Failed, true) => {
@@ -4303,9 +4304,9 @@ mod tests {
                 AdmissionPolicy::for_runtime_mode(RuntimeMode::Hot),
                 || {
                     Ok(SystemCommit {
-                        // The Hot reserve is 2,304 MiB at this commit limit;
+                        // The Hot reserve is 2,267 MiB at this commit limit;
                         // equality after Hermes' 1,536 MiB estimate must fail.
-                        total_mb: 40_221 - 3_840,
+                        total_mb: 40_221 - 3_803,
                         limit_mb: 40_221,
                     })
                 },
@@ -4315,8 +4316,8 @@ mod tests {
             panic!("real commit pressure must still reject Hermes")
         };
         assert_eq!(denial.resource, "windows_commit");
-        assert_eq!(denial.required_headroom_mb, 3_840);
-        assert_eq!(denial.available_headroom_mb, 3_840);
+        assert_eq!(denial.required_headroom_mb, 3_803);
+        assert_eq!(denial.available_headroom_mb, 3_803);
         assert_eq!(active_service_reservations(&store), 1);
         assert_eq!(active_service_leases(&store, "spotify-playback"), 1);
         assert_eq!(active_service_leases(&store, "hermes"), 0);
@@ -5002,6 +5003,27 @@ mod tests {
         assert_eq!(active_service_reservations(&store), 0);
         assert_eq!(outbox_count(&store, Some("superseded")), 1);
         assert_eq!(outbox_count(&store, Some("pending")), 0);
+    }
+
+    #[test]
+    fn shutdown_after_missing_prerequisites_cannot_wait_for_an_unlaunched_retry() {
+        let (_directory, store) = store();
+        let registration = registration("search");
+        let _lease = acquire(&store, &registration, "lease_1", 100);
+        let claim = store.claim_next_durable_service_intent(100, 101).unwrap().unwrap();
+        store.finish_claimed_durable_service_start_preparation_failure(claim, 102).unwrap();
+        let retry = store.durable_service_snapshot("search").unwrap();
+        assert_eq!(retry.status.state, RuntimeServiceState::Starting);
+        assert_eq!(store.begin_durable_service_shutdown(110).unwrap(), 0);
+        let closed = store.durable_service_snapshot("search").unwrap();
+        assert!(closed.acquisition_closed);
+        assert_eq!(closed.status.state, RuntimeServiceState::Failed);
+        assert_eq!(closed.status.last_error.as_deref(), Some(SERVICE_PREPARATION_FAILURE_MESSAGE));
+        assert_eq!(closed.active_leases + closed.pending_leases, 0);
+        assert!(matches!(
+            store.retained_durable_service_authority_phase("search", closed.generation),
+            Err(DurableServiceStoreError::RetainedLaunchNotFound { .. })
+        ));
     }
 
     #[test]

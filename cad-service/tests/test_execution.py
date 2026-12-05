@@ -6,11 +6,12 @@ prove the service does what its contract says.
 """
 
 import struct
+import subprocess
+import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from breadboard_cad.executor import execute
+from breadboard_cad.executor import MAX_CAPTURED_OUTPUT, _wait_for_worker, execute
 from breadboard_cad.models import BuildRequest
 from breadboard_cad.validation import passed
 
@@ -79,6 +80,65 @@ def build(source, **overrides):
 
 
 class ExecutionTest(unittest.TestCase):
+    def test_worker_progress_logs_remain_bounded_and_preserve_decoded_text(self):
+        import tracemalloc
+
+        message = b"cad \xe2\x82\xac \xf0\x9f\x99\x82\n"
+        count = 150_000
+        worker = ("import os; data = bytes.fromhex('" + message.hex() + "') * 100; "
+                  "\nfor _ in range(" + str(count // 100) + "):\n os.write(1, data); os.write(2, data)"
+                  "\nos.write(2, bytes([0xc3]))")
+        process = subprocess.Popen([sys.executable, "-c", worker], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        tracemalloc.start()
+        try:
+            stdout, stderr, timed_out = _wait_for_worker(process, 30_000)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertFalse(timed_out)
+        self.assertEqual(process.returncode, 0)
+        text = message.decode()
+        prefix = (text * (MAX_CAPTURED_OUTPUT // len(text) + 1))[:MAX_CAPTURED_OUTPUT]
+        omitted = len(text) * count - MAX_CAPTURED_OUTPUT
+        self.assertEqual(stdout, prefix + f"\n… ({omitted} more characters)")
+        self.assertEqual(stderr, prefix + f"\n… ({omitted + 1} more characters)")
+        self.assertLess(peak, 2 * 1024**2)
+
+    @unittest.skipUnless(sys.platform == "win32", "checks the Windows process handle")
+    def test_timeout_reaps_the_geometry_interpreter_behind_the_launcher(self):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        child = "import os,time; print(os.getpid(),flush=True); time.sleep(15)"
+        launcher = "import subprocess,sys; subprocess.run([sys.executable,'-c',sys.argv[1]],check=True)"
+        popen = subprocess.Popen
+        handles = []
+
+        def spawn(argv, **kwargs):
+            if "breadboard_cad.worker" not in argv:
+                return popen(argv, **kwargs)
+            parent = popen([sys.executable, "-c", launcher, child], **kwargs)
+            handle = kernel.OpenProcess(0x00100000, False, int(parent.stdout.readline()))
+            self.assertTrue(handle)
+            handles.append(handle)
+            return parent
+
+        try:
+            with patch("breadboard_cad.executor.subprocess.Popen", side_effect=spawn):
+                result = build(BOX, exports=[], timeoutMs=1_000)
+            self.assertEqual(result.result.failure.code, "execution_timeout")
+            self.assertEqual(len(handles), 1)
+            self.assertEqual(kernel.WaitForSingleObject(handles[0], 1000), 0)
+        finally:
+            for handle in handles:
+                kernel.CloseHandle(handle)
+
     def test_a_valid_box_builds_measures_and_exports(self):
         outcome = build(BOX, expectations={"expectedSolidCount": 1, "boundingBox": {"x": 40, "y": 30, "z": 10}})
         result = outcome.result
@@ -95,19 +155,18 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual({"step", "stl", "glb"}, set(outcome.files))
 
     def test_a_native_crash_is_rejected_even_after_writing_a_result(self):
-        class CrashedWorker:
-            returncode = -1073741819
+        popen = subprocess.Popen
+        worker = ("import os,pathlib,sys; pathlib.Path(sys.argv[1]).write_text('{\"ok\":true}'); "
+                  "os.write(2,b'kernel failed'); os._exit(7)")
+        def crashed_worker(argv, **kwargs):
+            return popen([sys.executable, "-c", worker, argv[-1]], **kwargs)
 
-            def __init__(self, argv, **_kwargs):
-                Path(argv[-1]).write_text('{"ok":true}', encoding="utf-8")
-
-            def communicate(self, timeout=None):  # noqa: ARG002 - subprocess-compatible fake
-                return b"", b""
-
-        with patch("breadboard_cad.executor.subprocess.Popen", CrashedWorker):
+        with patch("breadboard_cad.executor.subprocess.Popen", side_effect=crashed_worker):
             outcome = build(BOX, exports=[])
         self.assertFalse(outcome.result.ok)
         self.assertEqual(outcome.result.failure.code, "worker_crashed")
+        self.assertIn("after writing a result", outcome.result.failure.message)
+        self.assertEqual(outcome.result.stderr, "kernel failed")
         self.assertEqual(outcome.files, {})
 
     def test_step_and_stl_are_nonempty_and_parseable(self):

@@ -197,19 +197,24 @@ export function cadServiceListening(
 async function call(
   endpoint: Endpoint,
   path: string,
-  init: { method: "GET" | "POST"; body?: unknown; timeoutMs: number; signal?: AbortSignal },
+  init: { method: "GET" | "POST"; body?: unknown; timeoutMs: number; signal?: AbortSignal; readiness?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), init.timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const onAbort = () => controller.abort();
-  init.signal?.addEventListener("abort", onAbort);
+  if (init.signal?.aborted) onAbort();
+  else init.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    controller.signal.throwIfAborted();
     const perform = async () => {
+      controller.signal.throwIfAborted();
+      timer = setTimeout(() => controller.abort(), init.timeoutMs);
       const response = await fetch(`${endpoint.baseUrl}${path}`, {
         method: init.method,
         headers: {
           authorization: `Bearer ${endpoint.secret}`,
+          ...(init.readiness ? { "X-Breadboard-Readiness": "1" } : {}),
           ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
@@ -280,12 +285,12 @@ export async function cadServiceHealth(
       );
     }
   }
-  return readCadServiceHealth(env, 5_000);
+  return readCadServiceHealth(env, true);
 }
 
 async function readCadServiceHealth(
   env: NodeJS.ProcessEnv,
-  timeoutMs: number,
+  checkListener = false,
 ): Promise<CadHealth> {
   const endpoint = cadServiceEndpoint(env);
   if (!endpoint) {
@@ -294,9 +299,13 @@ async function readCadServiceHealth(
       "The CAD service has no address or shared secret configured.",
     );
   }
+  if (checkListener) {
+    await call(endpoint, "/health", { method: "GET", readiness: true, timeoutMs: 5_000 }, env);
+  }
+  // Allow the server's five-minute cold kernel check to finish and report its result.
   const payload = (await call(endpoint, "/health", {
     method: "GET",
-    timeoutMs,
+    timeoutMs: 315_000,
   }, env)) as Partial<CadHealth>;
   return {
     status: payload.status === "ok" ? "ok" : "degraded",
@@ -315,7 +324,11 @@ export async function ensureCadServiceReady(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CadHealth> {
   // Only an actual run may start the service and wait for a cold kernel import.
-  return withServiceLease("cad", "cad-preflight", () => readCadServiceHealth(env, 150_000), env);
+  const health = await withServiceLease("cad", "cad-preflight", () => readCadServiceHealth(env), env);
+  if (health.status !== "ok") {
+    throw new CadServiceError("engine_unavailable", health.detail || "The CAD service could not load its kernel.");
+  }
+  return health;
 }
 
 /**

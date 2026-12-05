@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { CLAUDE_PROVIDER } from "./claude-provider.ts";
 import os from "node:os";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
@@ -43,15 +44,11 @@ export interface CliproxyProviderSpec {
 
 export const CLIPROXY_PROVIDERS: readonly CliproxyProviderSpec[] = [
   {
-    id: "claude",
-    label: "Claude",
+    ...CLAUDE_PROVIDER,
     // Shared settings metadata only. Claude branches to the official CLI
     // before this legacy management endpoint can be used.
     endpoint: "anthropic-auth-url",
     filePrefixes: ["claude-", "anthropic-"],
-    flow: "redirect",
-    vendorLabel: "Anthropic",
-    description: "Your Claude Pro or Max subscription.",
   },
   // ChatGPT is deliberately absent. CLIProxyAPI can sign into it
   // (`codex-auth-url`), but ChatMock already owns that account through its own
@@ -207,7 +204,8 @@ api-keys:
 debug: false
 usage-statistics-enabled: false
 logging-to-file: false
-request-retry: 3
+# ChatMock owns quota cooldowns and moves the request to another model.
+request-retry: 0
 max-retry-interval: 30
 
 remote-management:
@@ -259,6 +257,10 @@ export interface CliproxyAccount {
   resetAt?: number;
 }
 
+export function cliproxyCredentialProvider(file: string) {
+  return CLIPROXY_PROVIDERS.find(provider => provider.filePrefixes.some(prefix => file.startsWith(prefix)));
+}
+
 /**
  * Signed-in accounts, read from the credential files in auth-dir. CLIProxyAPI
  * writes one file per account; the filename prefix identifies the provider and
@@ -276,9 +278,7 @@ export function readCliproxyAccounts(): CliproxyAccount[] {
   const accounts: CliproxyAccount[] = [];
   for (const file of files) {
     if (!file.endsWith(".json")) continue;
-    const spec = CLIPROXY_PROVIDERS.find((provider) =>
-      provider.filePrefixes.some((prefix) => file.startsWith(prefix)),
-    );
+    const spec = cliproxyCredentialProvider(file);
     if (!spec) continue;
 
     const prefix = spec.filePrefixes.find((candidate) => file.startsWith(candidate)) ?? "";

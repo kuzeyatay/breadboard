@@ -8,6 +8,7 @@ import { RecallError } from "./errors.ts";
 import { normalizeExcludedWindows, type RecallSettings } from "./policy.ts";
 import type { SupervisedServiceLifecycleState } from "../supervisor-control.ts";
 import { runtimeControlTransports } from "../runtime-control-transport.ts";
+import { readRuntimeResponseJson } from "../runtime-response-json.ts";
 
 if (typeof window !== "undefined") {
   throw new Error("Recall Runtime control is server-only.");
@@ -140,42 +141,6 @@ function endpoint(env: NodeJS.ProcessEnv): RuntimeEndpoint {
   return { origin: url.origin, token };
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const declared = response.headers.get("content-length");
-  if (
-    declared !== null &&
-    (!/^\d+$/u.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)
-  ) {
-    throw new Error("Recall Runtime returned an oversized response.");
-  }
-  if (!response.body)
-    throw new Error("Recall Runtime returned an empty response.");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error("Recall Runtime returned an oversized response.");
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new Error("Recall Runtime returned invalid JSON.");
-  }
-}
-
 function validateUserId(userId: number): void {
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     throw new RecallError("invalid_input", { detail: "invalid Recall owner" });
@@ -214,7 +179,7 @@ async function post(
   }
   let value: unknown;
   try {
-    value = await readBoundedJson(response);
+    value = await readRuntimeResponseJson(response, MAX_RESPONSE_BYTES, "Recall Runtime");
   } catch (cause) {
     throw new RecallError("engine_unavailable", {
       detail: "managed Recall Runtime response was invalid",

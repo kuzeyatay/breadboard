@@ -51,6 +51,7 @@ import {
 import { getRecallSettings, recallDb, updateRecallSettings, type RecallSettings } from "./settings.ts";
 import { recallEarlierDays, storeRecallDailySummaries } from "./daily-summaries.ts";
 import { searchStoredScreenHistory } from "./stored-screen-history.ts";
+import { scheduleActivityMemory } from "./activity-memory.ts";
 
 export interface RecallStatus {
   /** Feature switch — false disables the tab, the routes, and the tools. */
@@ -470,7 +471,11 @@ export async function autoStartRecallCapture(
   const runtimeStatus = await observedRecallRuntimeStatus(userId);
   const state = projectRecallProcessState(runtimeStatus, managed);
   const install = installState(config);
-  if (config.enabled && settings.captureEnabled) scheduleDailySummaries(config);
+  if (config.enabled && settings.captureEnabled) {
+    scheduleDailySummaries(config);
+    // Screen activity becomes short-term, then long-term memory (activity-memory.ts).
+    scheduleActivityMemory(userId);
+  }
 
   if (runtimeStatus?.desiredState === "running" && runtimeStatus.storageIssue
     && runtimeStatus.storageIssue !== "history-needs-repair") {

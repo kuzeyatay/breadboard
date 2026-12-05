@@ -1,0 +1,1367 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "real-29333008",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a line in an existing picture is",
+   "question": "what is that dotted line?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333203",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no definition question",
+   "question": "is that a hyperplane?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333499",
+   "expect": [
+    "none"
+   ],
+   "note": "definition check; the real view was a click counter",
+   "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333521",
+   "expect": [
+    "none"
+   ],
+   "note": "asks for a deeper explanation in words",
+   "question": "explain this connection more deeply",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333535",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a concept is about",
+   "question": "whats the deal with coorelation stuff?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333549",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question",
+   "question": "why squared werror instead of normal error? or norm of the error",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333719",
+   "expect": [
+    "none"
+   ],
+   "note": "asks how to write notes",
+   "question": "how do i take a note of this? what do i write in my notebook?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333776",
+   "expect": [
+    "view"
+   ],
+   "note": "says they cannot picture a distance changing",
+   "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the feature count to see how nearest and farthest distances change in absolute and relative terms."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 29,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([header, controls, plane, results, note])\n$features = 1000\nheader = Col([Title(\"Nearest and farthest neighbours\", \"lg\"), Text(\"Move the slider and watch both points move away from you. Compare the gap in distance units with the gap as a percentage of the nearer distance.\", \"sm\")], 2)\ncontrols = Slider($features, 10, 2000, 10, \"Number of features\")\nspread = 30 * @Sqrt($features / 1000)\nnear = @Sqrt($features / 2 - spread)\nfar = @Sqrt($features / 2 + spread)\ngap = far - near\nplane = Plot([PlotSegment(0, 0, near, 0, null, \"muted\"), PlotSegment(near, 0, far, 0, null, \"ink\"), PlotPoint(0, 0, \"You\", \"muted\"), PlotPoint(near, 0, null, \"chart1\"), PlotPoint(far, 0, null, \"chart4\")], -2, 35, -1.5, 1.5, \"Straight-line distance from you\", null, \"Nearest and farthest neighbours on a fixed distance scale\")\nresults = Table([\"Measure\", \"Value\"], [[Text(\"Nearest\", \"sm\", \"chart1\"), @Format(near, \"number\", 1)], [Text(\"Farthest\", \"sm\", \"chart4\"), @Format(far, \"number\", 1)], [\"Absolute gap\", @Format(gap, \"number\", 2)], [\"Gap as a share of the nearer distance\", @Format(@Percent(gap, near), \"percent\", 1)]])\nnote = Caption(\"This illustration starts with 470 and 530 mismatches at 1,000 features. It scales their offsets from half the feature count by the square root of the feature count, as coin-flip variability does. It does not simulate a cloud or predict its exact nearest and farthest distances.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets you see both example neighbours move farther away on a fixed scale as you add features, while the gap shrinks as a percentage of the nearer distance."
+   }
+  },
+  {
+   "id": "real-29333778",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "three computed widths; inputs to change are defensible",
+   "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the dimension and box width to see how quickly the fraction of points inside changes."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 36,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How box width affects the share of points inside\", \"lg\"), controls, results, picture, Caption(\"The dashed line marks the 1% target. The dot shows your current width and the expected share of points inside.\")])\n$dimension = \"100\"\n$width = 95.5\ndimensions = [{value: \"1\", label: \"1 dimension\"}, {value: \"10\", label: \"10 dimensions\"}, {value: \"100\", label: \"100 dimensions\"}]\nd = $dimension == \"1\" ? 1 : ($dimension == \"10\" ? 10 : 100)\ntotal = 1000\ntarget = 10 / total\ntargetWidth = 100 * @Pow(target, 1 / d)\ninside = @Pow($width / 100, d)\ncontrols = Col([SegmentedControl($dimension, dimensions), Slider($width, 0, 100, 0.1, \"Box width along each feature\", \"%\"), Button(\"Set width for about 10 points\", @Set($width, @Round(targetWidth, 1)), \"outline\", null, \"sm\")], 3)\nresults = Row([Badge(@Format(100 * inside, \"percent\", 2) + \" expected inside\", \"info\"), Badge(@Format(total * inside, \"number\", 2) + \" of \" + @Format(total, \"number\", 0) + \" points on average\")], 2, null, null, true)\nsamples = @Sort(@Concat(@Each(@Range(0, 77), \"i\", {width: 100 * i / 76}), [{width: $width}, {width: targetWidth}]), \"width\")\ncurve = @Each(samples, \"s\", [s.width, 100 * @Pow(s.width / 100, d)])\npicture = Plot([PlotCurve(curve, null, \"chart1\"), PlotLine(0, 1, -100 * target, \"1% target\", \"muted\", null, true), PlotPoint($width, 100 * inside, null, \"chart4\")], 0, 100, 0, 100, \"Width along each feature (%)\", \"Expected share inside (%)\", \"Expected share of points inside as box width changes\", true)"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The adjustable graph shows why the box must cover almost the entire range of each feature in 100 dimensions to keep about 10 of the 1,000 points."
+   }
+  },
+  {
+   "id": "real-29333780",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to picture how a share shrinks with dimensions",
+   "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the dimension and watch the fraction of points inside the fixed-radius ball shrink."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 27,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Same radius, less space inside\", \"lg\"), Text(\"Move the slider to add dimensions. The radius stays at 0.5.\"), slider, readout, trend, Caption(\"The bars show the expected share for evenly spread points. Fractional counts are averages, not parts of a point.\")])\n$dimension = 1\nslider = Slider($dimension, 1, 100, 1, \"Dimensions\")\nextent = @Max([10, $dimension])\nrows = @Each(@Range(1, extent + 1), \"d\", {dimension: d + \"\", share: 100 * @Exp((d % 2 == 0 ? @Ln(3.14159265 / 4) : 0) + @Sum(@Each(@Range(d % 2 == 0 ? 4 : 3, d + 1, 2), \"k\", @Ln(3.14159265 / (2 * k)))))})\nselected = rows[$dimension - 1].share\nexpected = selected * 10\nreadout = Row([Badge(selected < 0.000001 ? \"Less than 0.000001% inside\" : @Format(selected, \"percent\", selected >= 1 ? 1 : selected >= 0.01 ? 2 : 6) + \" inside\", \"info\"), Badge(expected < 0.00001 ? \"Fewer than 0.00001 per 1,000 on average\" : @Format(expected, \"number\", expected >= 1 ? 1 : 5) + \" per 1,000 on average\")], 2, null, null, true)\ntrend = Chart(\"bar\", @Each(@Take(rows, $dimension), \"r\", {Dimensions: r.dimension, \"Inside (%)\": r.share}), \"Dimensions\", [\"Inside (%)\"], null, false, 240)"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader add dimensions and watch the bars shrink while the radius stays fixed at 0.5."
+   }
+  },
+  {
+   "id": "real-29333782",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they do not get how a line separates classes",
+   "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Move the line and watch points switch predicted classes as the line crosses them.",
+    "figures": [
+     "perceptron decision boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 17,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Move the decision boundary\", \"md\"), Text(\"Change the cutoff and watch the same three points switch predictions.\", \"sm\"), slider, plane, key, readout])\n$cutoff = 5\nslider = Slider($cutoff, 3, 7, 0.25, \"Cutoff for x + y\")\nplane = Plot(@Concat([PlotLine(1, 1, -$cutoff, \"x + y = \" + $cutoff, \"muted\")], @Each(points, \"p\", PlotPoint(p.x, p.y, \"(\" + p.x + \", \" + p.y + \")\", p.x + p.y >= $cutoff ? \"chart1\" : \"chart4\"))), -0.5, 6, -0.5, 7.5, \"x\", \"y\", \"A movable decision boundary and three fixed points colored by predicted class\")\nkey = Row([Text([Icon(\"circle\", \"sm\", \"chart1\"), \" Class A: at or above the cutoff\"], \"sm\"), Text([Icon(\"circle\", \"sm\", \"chart4\"), \" Class B: below the cutoff\"], \"sm\")], 3, null, null, true)\nreadout = Col(@Each(points, \"p\", Text(\"(\" + p.x + \", \" + p.y + \"): sum \" + (p.x + p.y) + \" → Class \" + (p.x + p.y >= $cutoff ? \"A\" : \"B\") + (p.x + p.y == $cutoff ? \" (on the line)\" : \"\"), \"sm\")), 1)\npoints = [{x: 2, y: 2}, {x: 2, y: 3}, {x: 2, y: 4}]"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the cutoff shifts the line and recolors the answer's three points, so the reader can see exactly when each prediction changes."
+   }
+  },
+  {
+   "id": "real-29333784",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "how a rate changes a step; a slider is defensible",
+   "question": "How does the learning rate change how a perceptron's weights move each step?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333831",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "says they do not understand; spatial topic",
+   "question": "dont understand this bit, and the covers theorem",
+   "decision": {
+    "kind": "none",
+    "reason": "short_followup"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333847",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be shown a spatial idea",
+   "question": "what is the curse of dimensionality? i dont get it, show me",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the dimension and see how quickly the fraction of points near the center shrinks."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How much space is near the center?\", \"lg\"), intro, controls, result, picture, note])\n$d = 1\nintro = Text(\"Keep the 10 bins per feature. Call a point near the center if it lands in one of the middle two bins on every feature. Assume points are spread uniformly.\")\ncontrols = Slider($d, 1, 10, 1, \"Number of features\")\ntotal = @Pow(10, $d)\ncentral = @Pow(2, $d)\nresult = Col([Title(@Format(@Percent(central, total), \"percent\", $d) + \" near the center\", \"xl\"), Caption(@Format(central) + \" central bins out of \" + @Format(total) + \" equally sized bins\")], 1)\npicture = Chart(\"bar\", @Each(@Range(1, $d + 1), \"d\", {features: d + \"\", \"Near center (%)\": @Percent(@Pow(2, d), @Pow(10, d))}), \"features\", [\"Near center (%)\"], null, false, 220)\nnote = Caption(\"Each bar shows one more feature than the previous bar. Each extra feature keeps just 2 of 10 bins, so the fraction near the center drops to one fifth of what it was.\")"
+   },
+   "judged": {
+    "usefulness": "CONFUSING",
+    "why": "The slider shows how the middle two bins per feature make up a shrinking share of the space, but it doesn't show how much of that space the answer's 100 data points can cover."
+   }
+  },
+  {
+   "id": "real-29333851",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question words answer",
+   "question": "why do we do that",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333861",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no confirmation; the real view was a fixed sketch plus a searched 'diagram'",
+   "question": "so am i right",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333885",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they still do not understand a geometric quantity",
+   "question": "i still dont udnerstand margin, especially what it is in 3 space, i cannot connect the formula to what you say it means",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Rotate a 3D decision plane and move a point to see how the formula measures perpendicular distance.",
+    "figures": [
+     "SVM margin planes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Rotate the plane and move the point\", \"lg\"), intro, controls, plane, readout])\n$angle = 45\n$x1 = 2\nintro = Text(\"This is the x₂ = 0 slice of 3D space. Rotate the plane about the x₂-axis and slide a along x₃ = 1. The dashed step can leave that line; the blue step can't.\", \"sm\")\ncontrols = Col([Slider($angle, 0, 60, 1, \"Plane rotation from x₁ = 0\", \"°\"), Slider($x1, -1, 3, 0.1, \"Point a: x₁ coordinate\")], 2)\nc = @Cos(@Rad($angle))\ns = @Sin(@Rad($angle))\nscore = c * $x1 - s\nfootX = $x1 - score * c\nfootZ = 1 + score * s\nblueX = s / c\nplane = Plot([PlotLine(c, -s, 0, \"Plane cut\", \"muted\"), PlotLine(0, 1, -1, \"x₃ = 1\", \"faint\"), PlotSegment($x1, 1, blueX, 1, null, \"info\"), PlotSegment($x1, 1, footX, footZ, null, \"purple\", true), PlotPoint(blueX, 1, \"Blue landing\", \"info\", true), PlotPoint(footX, footZ, \"Dashed landing\", \"purple\", true), PlotPoint($x1, 1, \"a\", \"ink\")], -2, 4, -2, 3, \"x₁\", \"x₃\", \"Slice at x₂ = 0 showing the perpendicular step to the plane and the blue step along x₃ = 1\")\nreadout = Col([Text(\"Unit normal u = (\" + @Round(c, 3) + \", 0, \" + @Round(0 - s, 3) + \"). Signed score u · a = \" + @Round(score, 3) + \".\", \"sm\"), Text(\"Dashed distance |u · a| = \" + @Round(@Abs(score), 3) + \". Blue distance = \" + @Round(@Abs($x1 - blueX), 3) + \".\", \"sm\"), Caption(@Abs(score) < 0.000001 ? \"a is on the plane. Both steps have length zero.\" : score > 0 ? \"The score is positive: the dashed step goes opposite u.\" : \"The score is negative: the dashed step goes along u.\")], 1)"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the point or rotating the plane lets the reader see how the perpendicular step and the blue step change, while the live readout shows why the absolute dot product gives the dashed length."
+   }
+  },
+  {
+   "id": "real-29333887",
+   "expect": [
+    "none"
+   ],
+   "note": "one computed number",
+   "question": "can you tell me the margin for w1=1, w2=1 and b=-0.5",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333889",
+   "expect": [
+    "none"
+   ],
+   "note": "one-word follow-up; the real view was a slider over a made-up score",
+   "question": "how",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333891",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a number means",
+   "question": "so what does that number tell us",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333897",
+   "expect": [
+    "none"
+   ],
+   "note": "asks whether another formula would help",
+   "question": "what about wrining this in the cos formula of the dot product would that help me understand?",
+   "decision": {
+    "kind": "none",
+    "reason": "picture_not_asked"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333912",
+   "expect": [
+    "none",
+    "view"
+   ],
+   "note": "a formula derivation; a picture is defensible but not needed",
+   "question": "how to find the minimum distance between a pint and a plane",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "point-to-plane distance"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "point-to-plane distance"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "real-29333921",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what to do with a value",
+   "question": "okay so? what do i do with that value? what does that value tell me?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333927",
+   "expect": [
+    "none"
+   ],
+   "note": "a proof; math-heavy text reads best as text",
+   "question": "explain and derive the perceptron convergence theorem, with proof",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "essay",
+   "expect": [
+    "none"
+   ],
+   "note": "writing task",
+   "question": "Write me a 600 word essay on why the printing press mattered for the Reformation.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "code",
+   "expect": [
+    "none"
+   ],
+   "note": "code help",
+   "question": "Why does my Python loop print the same lambda value three times?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "feelings",
+   "expect": [
+    "none"
+   ],
+   "note": "emotional topic",
+   "question": "I failed my exam today and I feel like I'm not cut out for engineering at all.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "plan",
+   "expect": [
+    "none"
+   ],
+   "note": "a schedule a table already covers; the real one came back as tabs over the same text",
+   "question": "Plan my Saturday: gym at 9, lunch with Sam at 12:30 across town, and I need three hours to finish my report before 18:00.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "fact",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a fact about a landmark; a photo of it is defensible, a view is not",
+   "question": "When did the Berlin Wall fall and why did it happen that night?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "compare",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a comparison a table covers; photos of the two phones are defensible",
+   "question": "Should I get the Pixel 9 or the iPhone 16 for mostly taking photos of my kids indoors?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "mortgage",
+   "expect": [
+    "view"
+   ],
+   "note": "numbers the reader will want to set to their own",
+   "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Adjust the interest rate and compare monthly payments and total interest over 30 years."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Compare mortgage rates\", \"lg\"), Caption(\"€320,000 over 30 years\"), control, comparison, summary])\n$rate = 3.9\ncontrol = Slider($rate, 3.4, 4.4, 0.01, \"Annual interest rate\", \"%\", [{value: 3.4, label: \"3.4%\"}, {value: 3.9, label: \"3.9%\"}, {value: 4.4, label: \"4.4%\"}])\nprincipal = 320000\nmonths = 30 * 12\nbaseline = @Payment(principal, 3.9 / 12, months)\nselected = @Payment(principal, $rate / 12, months)\nrows = @Each([{name: \"Baseline\", rate: 3.9}, {name: \"Your rate\", rate: $rate}], \"r\", {name: r.name, rate: r.rate, monthly: @Payment(principal, r.rate / 12, months)})\ncomparison = Table([\"Scenario\", \"Rate\", \"Monthly payment\", \"Total interest\"], @Each(rows, \"r\", [r.name, @Format(r.rate, \"percent\", 2), @Format(r.monthly, \"currency\", 2, \"EUR\"), @Format(r.monthly * months - principal, \"currency\", 0, \"EUR\")]))\ndifference = selected - baseline\nsummary = Text($rate == 3.9 ? \"Move the slider to see how much you would save or pay extra.\" : \"Compared with 3.9%, you'd pay \" + @Format(@Abs(difference), \"currency\", 2, \"EUR\") + ($rate > 3.9 ? \" more\" : \" less\") + \" per month and \" + @Format(@Abs(difference * months), \"currency\", 0, \"EUR\") + ($rate > 3.9 ? \" more\" : \" less\") + \" in interest over 30 years.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader test rates between 3.4% and 4.4% and see how each rate changes the monthly payment and total interest compared with 3.9%."
+   }
+  },
+  {
+   "id": "recipe",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "scaling a recipe is recomputing; plain text is acceptable",
+   "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Set the guest count to recalculate all four ingredient amounts instantly."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 14,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Scale your pancake recipe\", \"lg\"), Input($guests, \"Number of guests\", \"number\"), amounts, note])\n$guests = 4\nguests = @Max([1, @Floor(@Default($guests, 4))])\nscale = guests / 4\ningredients = [{name: \"Flour\", amount: 250, unit: \"g\"}, {name: \"Milk\", amount: 500, unit: \"ml\"}, {name: \"Eggs\", amount: 2, unit: \"\"}, {name: \"Butter\", amount: 30, unit: \"g\"}]\namounts = Table([\"Ingredient\", \"For \" + @Plural(guests, \"guest\")], @Each(ingredients, \"i\", [i.name, i.name == \"Eggs\" ? @Format(@Ceil(i.amount * scale), \"number\") : @Format(i.amount * scale, \"number\", 2) + \" \" + i.unit]))\nnote = guests % 2 == 1 ? Caption(\"Eggs rounded up from \" + @Format(2 * scale, \"number\", 1) + \".\") : null"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can enter their guest count and get all four scaled ingredient amounts, with the egg count rounded up when needed."
+   }
+  },
+  {
+   "id": "quiz",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be quizzed",
+   "question": "Quiz me on the capitals of the Nordic countries.",
+   "decision": {
+    "kind": "view",
+    "value": "practice",
+    "does": "Enter each capital and get feedback before moving to the next country."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 16,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Nordic capitals quiz\", \"lg\"), $step < total ? quiz : done])\n$step = 0\n$answer = \"\"\n$checked = false\n$score = 0\ntotal = @Count(countries)\ncurrent = countries[$step]\nentry = @Lower(@Trim($answer))\ncorrect = entry == @Lower(current.capital) || (current.country == \"Iceland\" && entry == \"reykjavik\")\nquiz = Col([Caption(\"Question \" + ($step + 1) + \" of \" + total), Title(\"What is the capital of \" + current.country + \"?\", \"md\"), $checked ? Text(\"Your answer: \" + $answer, \"sm\") : Input($answer, \"Capital\", \"text\", \"Enter the city\"), $checked ? Text(correct ? \"Correct: \" + current.capital + \".\" : \"The correct answer is \" + current.capital + \".\", \"md\", correct ? \"success\" : \"danger\") : Caption(\"Check your answer before moving on.\"), $checked ? next : check], 3)\ncheck = Button(\"Check answer\", Action([@Set($score, $score + (correct ? 1 : 0)), @Set($checked, true)]), \"solid\", null, null, null, entry == \"\")\nnext = Button($step + 1 == total ? \"See results\" : \"Next country\", Action([@Set($step, $step + 1), @Reset($answer, $checked)]))\ndone = Col([Text(\"You got \" + $score + \" out of \" + total + \" correct.\"), Button(\"Try again\", @Reset($step, $answer, $checked, $score), \"outline\")], 3)\ncountries = [{country: \"Denmark\", capital: \"Copenhagen\"}, {country: \"Finland\", capital: \"Helsinki\"}, {country: \"Iceland\", capital: \"Reykjavík\"}, {country: \"Norway\", capital: \"Oslo\"}, {country: \"Sweden\", capital: \"Stockholm\"}]"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can answer one question per Nordic country, get immediate feedback, and see a final score."
+   }
+  },
+  {
+   "id": "chart",
+   "expect": [
+    "view"
+   ],
+   "note": "asks for a chart of data the answer holds",
+   "question": "How has the world population grown since 1950? Show me a chart.",
+   "decision": {
+    "kind": "view",
+    "value": "data",
+    "does": "Trace world population since 1950 and compare growth across decades."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 22,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"World population, 1950 to 2020\", \"lg\"), metric, plot, note])\n$metric = \"Population\"\nmetric = SegmentedControl($metric, [\"Population\", \"Decade gain\", \"Decade growth\"])\nplot = $metric == \"Population\" ? Chart(\"line\", population, \"year\", [\"Population (billions)\"]) : Chart(\"bar\", growth, \"decade\", [$metric == \"Decade gain\" ? \"Gain (billions)\" : \"Growth (%)\"])\nnote = Caption($metric == \"Population\" ? \"Population in billions, rounded to one decimal place.\" : $metric == \"Decade gain\" ? \"Billions of people added over each decade, based on the rounded totals.\" : \"Percent increase over the full decade, not per year. Calculated from the rounded totals.\")\npopulation = [{year: \"1950\", \"Population (billions)\": 2.5}, {year: \"1960\", \"Population (billions)\": 3.0}, {year: \"1970\", \"Population (billions)\": 3.7}, {year: \"1980\", \"Population (billions)\": 4.4}, {year: \"1990\", \"Population (billions)\": 5.3}, {year: \"2000\", \"Population (billions)\": 6.1}, {year: \"2010\", \"Population (billions)\": 7.0}, {year: \"2020\", \"Population (billions)\": 7.8}]\ntotals = @Each(population, \"p\", p[\"Population (billions)\"])\ngrowth = @Each(@Range(1, @Count(population)), \"i\", {decade: population[i - 1].year + \"-\" + population[i].year, \"Gain (billions)\": @Round(totals[i] - totals[i - 1], 1), \"Growth (%)\": @Round(@Change(totals[i], totals[i - 1]), 1)})"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader gets the requested chart of world population from 1950 to 2020 and can switch between total population, people added per decade, and percentage growth per decade."
+   }
+  },
+  {
+   "id": "budapest",
+   "expect": [
+    "photos"
+   ],
+   "note": "named places with a well-known look",
+   "question": "What should I see in Budapest in one day?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Fisherman's Bastion",
+     "Széchenyi Chain Bridge",
+     "Hungarian Parliament Building",
+     "Széchenyi Thermal Bath",
+     "Gellért Hill",
+     "Castle Hill"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "Fisherman's Bastion",
+    "Széchenyi Chain Bridge",
+    "Hungarian Parliament Building",
+    "Széchenyi Thermal Bath",
+    "Gellért Hill",
+    "Castle Hill"
+   ],
+   "candidates": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Castle Hill",
+     "from": "web",
+     "name": "Castle Hill",
+     "url": "https://chrisgin.com/wp-content/uploads/2019/05/CastleHill_00814-1.jpg",
+     "source": "chrisgin.com",
+     "href": "https://chrisgin.com/product/castlehill_00814/",
+     "detail": "Castle Hill Dawn - NZ Landscape Prints for Sale"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "animal",
+   "expect": [
+    "photos"
+   ],
+   "note": "asks what an animal looks like",
+   "question": "What does a capybara look like and how big does it get?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "capybara"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "capybara"
+   ],
+   "candidates": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "food",
+   "expect": [
+    "photos"
+   ],
+   "note": "named dishes",
+   "question": "What are the must-try dishes in Lisbon?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Pastel de nata",
+     "Bacalhau à Brás",
+     "Bifana",
+     "caldo verde"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 4,
+   "names": [
+    "Pastel de nata",
+    "Bacalhau à Brás",
+    "Bifana",
+    "caldo verde"
+   ],
+   "candidates": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "tracker",
+   "expect": [
+    "gadget"
+   ],
+   "note": "a tool to keep",
+   "question": "Make me a habit tracker for drinking water, reading and stretching.",
+   "decision": {
+    "kind": "gadget"
+   },
+   "kind": "gadget",
+   "decideSeconds": 4
+  },
+  {
+   "id": "mortgage-followup",
+   "expect": [
+    "none"
+   ],
+   "note": "a view was shown one turn ago and nothing new is asked to be seen",
+   "question": "And what would it cost me per month if the rate went up to 5 percent instead?",
+   "decision": {
+    "kind": "none",
+    "reason": "recent_view"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "engine",
+   "expect": [
+    "view"
+   ],
+   "note": "a mechanism with stages and moving parts, not asked to be shown",
+   "question": "How do the four strokes of a petrol engine cycle work, and what do the piston and valves do in each? Short answer.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through the four strokes and watch the piston move and each valve open or close.",
+    "figures": [
+     "four-stroke engine cycle"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 28,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Four strokes of a petrol engine\", \"md\"), stages, engine, Caption(description)])\n$stroke = \"Intake\"\nstages = SegmentedControl($stroke, [\"Intake\", \"Compression\", \"Power\", \"Exhaust\"], true)\nintakeOpen = $stroke == \"Intake\"\nexhaustOpen = $stroke == \"Exhaust\"\ndown = intakeOpen || $stroke == \"Power\"\npistonY = down ? 116 : 86\nintakeY = intakeOpen ? 68 : 59\nexhaustY = exhaustOpen ? 68 : 59\nmotionTip = down ? pistonY + 47 : pistonY - 5\nmotionTail = down ? pistonY + 20 : pistonY + 22\nmotionHead = down ? \"147,163 143,157 151,157\" : \"147,81 143,87 151,87\"\nflow = intakeOpen ? \"M27 48 H76 V81 L91 94 M83 93 L91 94 L90 86\" : exhaustOpen ? \"M151 79 L164 68 V48 H213 M207 44 L213 48 L207 52\" : \"\"\nengine = Svg([Path(\"M52 167 V59 H65 M87 59 H153 M175 59 H188 V167\", null, \"ink\", 2), Path(\"M27 37 H87 V59 M27 59 H65 M213 37 H153 V59 M213 59 H175\", null, \"muted\", 1.5), SvgText(\"Intake valve\", 14, 17, 10, \"ink\"), SvgText(\"Exhaust valve\", 226, 17, 10, \"ink\", \"end\"), Line(53, 21, 76, 33, \"muted\", 1), Line(185, 21, 164, 33, \"muted\", 1), Line(76, 33, 76, intakeY, \"ink\", 2), Line(65, intakeY, 87, intakeY, intakeOpen ? \"chart1\" : \"ink\", 3), Line(164, 33, 164, exhaustY, \"ink\", 2), Line(153, exhaustY, 175, exhaustY, exhaustOpen ? \"chart4\" : \"ink\", 3), SvgText(\"Spark plug\", 120, 35, 9, \"ink\", \"middle\"), Line(120, 40, 120, 64, \"ink\", 3), Path(\"M120 65 L116 71 L122 70 L118 76\", null, \"warning\", 2, $stroke == \"Compression\" ? 1 : 0), Path(flow, null, intakeOpen ? \"chart1\" : \"chart4\", 2), Rect(54, pistonY, 132, 17, \"#DCE6EF\", \"ink\", 1.5, 2), SvgText(\"Piston\", 120, pistonY + 12, 10, \"ink\", \"middle\"), Line(120, pistonY + 17, 120, pistonY + 46, \"ink\", 4), Line(147, motionTail, 147, motionTip, \"chart2\", 2), Polygon(motionHead, \"chart2\")], \"0 0 240 173\", \"Cylinder cross-section showing piston direction and which valve is open\")\ndescription = intakeOpen ? \"The piston moves down, drawing in air through the open intake valve. The exhaust valve is closed.\" : $stroke == \"Compression\" ? \"The piston moves up and squeezes the mixture. Both valves are closed. The spark plug ignites the mixture near the top.\" : down ? \"The hot gases expand and push the piston down. Both valves stay closed.\" : \"The piston moves up and pushes the burnt gases out through the open exhaust valve. The intake valve is closed.\""
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching strokes lets the reader see which way the piston moves, which valves open, and when the spark fires."
+   }
+  },
+  {
+   "id": "steps-not-mechanism",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows have no shape: a list is the right form",
+   "question": "How do I renew my Dutch passport as an adult living in Eindhoven, and how long does it take?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "heart",
+   "expect": [
+    "view"
+   ],
+   "note": "a cycle with chambers and valves that open and close",
+   "question": "How does blood flow through the heart during one heartbeat? Which valves are open when?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through one heartbeat to see where blood moves and which valves are open or closed at each stage.",
+    "figures": [
+     "cardiac cycle",
+     "heart valve anatomy"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 29,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, control, heart, summary])\n$phase = \"Diastole\"\ntitle = Title(\"One heartbeat\", \"md\")\ncontrol = SegmentedControl($phase, [\"Diastole\", \"Systole\"])\nfilling = $phase == \"Diastole\"\ninColor = filling ? \"chart1\" : \"muted\"\noutColor = filling ? \"muted\" : \"chart2\"\nflow = filling ? [Line(75, 43, 75, 111, inColor, 3), Polygon(\"70,108 80,108 75,116\", inColor), Line(245, 43, 245, 111, inColor, 3), Polygon(\"240,108 250,108 245,116\", inColor)] : [Line(75, 144, 75, 219, outColor, 3), Polygon(\"70,216 80,216 75,224\", outColor), Line(245, 144, 245, 219, outColor, 3), Polygon(\"240,216 250,216 245,224\", outColor)]\nheart = Svg(@Concat(parts, flow), \"0 0 320 262\", \"Blood flow and valve positions during \" + $phase)\nparts = [Rect(10, 12, 130, 40, \"surface\", \"muted\", 1, 1, 8), Rect(180, 12, 130, 40, \"surface\", \"muted\", 1, 1, 8), SvgText(\"Right atrium\", 75, 34, 13, \"ink\", \"middle\"), SvgText(\"Left atrium\", 245, 34, 13, \"ink\", \"middle\"), Line(62, 70, filling ? 69 : 88, 70, inColor, 3), Line(81, 70, 88, 70, inColor, 3), Line(232, 70, filling ? 239 : 258, 70, inColor, 3), Line(251, 70, 258, 70, inColor, 3), SvgText(\"Tricuspid: \" + (filling ? \"open\" : \"closed\"), 75, 94, 12, \"ink\", \"middle\"), SvgText(\"Mitral: \" + (filling ? \"open\" : \"closed\"), 245, 94, 12, \"ink\", \"middle\"), Rect(10, 106, 130, 51, filling ? \"info\" : \"success\", \"muted\", 1, 1, 8), Rect(180, 106, 130, 51, filling ? \"info\" : \"success\", \"muted\", 1, 1, 8), SvgText(\"Right ventricle\", 75, 135, 13, \"ink\", \"middle\"), SvgText(\"Left ventricle\", 245, 135, 13, \"ink\", \"middle\"), Line(62, 178, filling ? 88 : 69, 178, outColor, 3), Line(81, 178, 88, 178, outColor, 3), Line(232, 178, filling ? 258 : 239, 178, outColor, 3), Line(251, 178, 258, 178, outColor, 3), SvgText(\"Pulmonary: \" + (filling ? \"closed\" : \"open\"), 75, 202, 12, \"ink\", \"middle\"), SvgText(\"Aortic: \" + (filling ? \"closed\" : \"open\"), 245, 202, 12, \"ink\", \"middle\"), Rect(10, 225, 130, 29, \"surface\", \"muted\", 1, 1, 8), Rect(180, 225, 130, 29, \"surface\", \"muted\", 1, 1, 8), SvgText(\"Pulmonary artery\", 75, 244, 13, \"ink\", \"middle\"), SvgText(\"Aorta\", 245, 244, 13, \"ink\", \"middle\")]\nsummary = Text(filling ? \"Blood flows from the atria into the relaxed ventricles. At the end, the atria contract and top up the ventricles.\" : \"After the mitral and tricuspid valves close, the aortic and pulmonary valves open and the ventricles push blood into the arteries.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between diastole and systole lets the reader see which valves open and trace where blood flows in each phase."
+   }
+  },
+  {
+   "id": "relay",
+   "expect": [
+    "view"
+   ],
+   "note": "a device whose parts move between two states",
+   "question": "How does an electromechanical relay switch a circuit on and off?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Toggle coil power and watch the armature move, opening one contact and closing the other.",
+    "figures": [
+     "relay contact diagram",
+     "relay coil and armature"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 24,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Relay switch\", \"md\"), SegmentedControl($power, [\"Coil off\", \"Coil on\"]), drawing, Caption(on ? \"The core pulls the armature down. The contacts touch and the load turns on.\" : \"The spring lifts the armature. The contacts separate and the load turns off.\")])\n$power = \"Coil off\"\non = $power == \"Coil on\"\ntip = on ? 88 : 62\ncolor = on ? \"chart1\" : \"muted\"\ndrawing = Svg([Line(22, 126, 62, 126, color, 2), Line(62, 126, 62, 144, color, 2), Line(62, 144, 90, 144, color, 2), Rect(90, 98, 25, 82, on ? \"info\" : \"faint\", \"ink\", 1), Path(\"M90 144 C72 144 72 133 91 133 H114 C133 133 133 143 114 143 H91 C72 143 72 153 91 153 H114 C133 153 133 163 114 163 H91 C72 163 72 173 91 173 H115 H136 V126 H161\", null, color, 2), Line(22, 44, 43, 44, \"ink\", 2), Line(43, 44, 181, tip, \"ink\", 5), Circle(43, 44, 4, \"ink\"), Line(181, 96, 220, 96, \"ink\", 2), Circle(181, tip, 4, color), Circle(181, 96, 4, color), Polyline(\"71,18 71,24 67,28 75,32 67,36 75,40 71,\" + (on ? 53 : 47), null, \"muted\", 2), Line(62, 18, 80, 18, \"muted\", 2), SvgText(\"Spring\", 47, 13, 10, \"muted\"), SvgText(\"Armature\", 108, 40, 10, \"ink\"), SvgText(\"Contacts\", 177, 115, 10, \"ink\"), SvgText(\"Coil\", 143, 156, 10, color), SvgText(\"Iron core\", 102, 194, 10, \"ink\", \"middle\"), SvgText(\"Control circuit\", 22, 114, 10, color), SvgText(\"Switched circuit\", 17, 81, 10, \"ink\")], \"0 0 240 201\", \"A spring-loaded relay armature moves toward the iron core and closes the contacts when the coil is powered\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can toggle the coil and see the armature move, bringing the two contacts together or pulling them apart."
+   }
+  },
+  {
+   "id": "moon",
+   "expect": [
+    "view"
+   ],
+   "note": "positions that change through a cycle",
+   "question": "Why does the Moon have phases? Walk me through new moon, first quarter, full moon and last quarter.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the Moon along its orbit and compare its sunlit half with what you see from Earth.",
+    "figures": [
+     "Moon phases diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"The Moon from orbit and from Earth\", \"lg\"), control, picture, current])\n$phase = \"New moon\"\ncontrol = SegmentedControl($phase, [\"New moon\", \"First quarter\", \"Full moon\", \"Last quarter\"], true)\nturn = $phase == \"New moon\" ? 0 : $phase == \"First quarter\" ? 1 : $phase == \"Full moon\" ? 2 : 3\nangle = turn * 3.14159265 / 2\nmx = 3 * @Cos(angle)\nmy = 3 * @Sin(angle)\nr = 0.62\nscan = @Range(-20, 21)\norbitLight = @Each(scan, \"i\", PlotSegment(mx, my + r * i / 20, mx + r * @Sqrt(1 - @Pow(i / 20, 2)), my + r * i / 20, null, \"chart3\"))\nnearEdge = turn == 3 ? -1 : 1\nvisibleLight = turn == 0 ? [] : @Each(scan, \"i\", PlotSegment(6.6 + nearEdge * @Cos(angle) * r * @Sqrt(1 - @Pow(i / 20, 2)), r * i / 20, 6.6 + nearEdge * r * @Sqrt(1 - @Pow(i / 20, 2)), r * i / 20, null, \"chart3\"))\nsystem = [PlotCircle(0, 0, 3, null, \"muted\", true), PlotPoint(0, 0, \"Earth\", \"chart1\"), PlotVector(-2.2, 0, \"Sunlight\", \"chart3\", 3.6, 4), PlotCircle(mx, my, r, \"Moon\", \"ink\"), PlotCircle(6.6, 0, r, \"View from Earth\", \"ink\")]\npicture = Plot(@Concat(@Concat(orbitLight, visibleLight), system), -4.5, 9.2, -4.3, 4.7, \"\", \"\", \"Orbit viewed from above, with the Moon's appearance from Earth shown separately on the right. Sunlight comes from the right.\")\ncurrent = Text(turn == 0 ? \"The lit side faces away from us, so we see none of it.\" : turn == 1 ? \"We see the right half lit.\" : turn == 2 ? \"The whole lit side faces us.\" : \"We see the left half lit.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching phases lets the reader see how the Moon's position in orbit changes which part of its sunlit half is visible from Earth."
+   }
+  },
+  {
+   "id": "rectifier",
+   "expect": [
+    "view"
+   ],
+   "note": "current taking different paths in each half cycle",
+   "question": "How does a bridge rectifier turn AC into DC? Which diodes conduct in each half cycle?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Switch between AC half-cycles to trace the conducting diode pair and see why load current keeps the same direction.",
+    "figures": [
+     "bridge rectifier circuit",
+     "full-wave rectified waveform"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "buildSeconds": 47,
+   "build": {
+    "outcome": "invalid"
+   }
+  },
+  {
+   "id": "lever",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "a simple machine with numbers to change; text is acceptable",
+   "question": "How does a lever make lifting easier? If I push 1 m from the pivot and the load is 0.25 m from it, how much force do I need for 200 N?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the push point and watch how the force needed to lift the load changes.",
+    "figures": [
+     "lever force diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 25,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Move the push point\", \"md\"), Slider($arm, 0.25, 1.5, 0.05, \"Effort arm\", \" m\"), lever, result])\n$arm = 1\npivotX = 87\nbeamY = 76\nscale = 88\nloadArm = 0.25\nload = 200\neffort = load * loadArm / $arm\nloadX = pivotX - loadArm * scale\npushX = pivotX + $arm * scale\nloadTop = beamY - load * 0.22\npushTop = beamY - effort * 0.22\nlever = Svg([Line(38, beamY, 225, beamY, \"ink\", 4), Polygon(pivotX + \",79 \" + (pivotX - 10) + \",98 \" + (pivotX + 10) + \",98\", \"muted\"), SvgText(\"Pivot\", pivotX, 111, 9, \"ink\", \"middle\"), Line(loadX, loadTop, loadX, beamY - 5, \"chart4\", 2), Polygon((loadX - 4) + \",70 \" + (loadX + 4) + \",70 \" + loadX + \",76\", \"chart4\"), SvgText(\"Load: 200 N\", loadX, loadTop - 6, 9, \"chart4\", \"middle\"), Line(pushX, pushTop, pushX, beamY - 5, \"chart1\", 2), Polygon((pushX - 4) + \",70 \" + (pushX + 4) + \",70 \" + pushX + \",76\", \"chart1\"), SvgText(\"Effort\", pushX, pushTop - 6, 9, \"chart1\", \"middle\"), Line(loadX, 123, pivotX, 123, \"chart4\", 1), Line(pivotX, 123, pushX, 123, \"chart1\", 1), Line(loadX, 120, loadX, 126, \"chart4\", 1), Line(pivotX, 120, pivotX, 126, \"muted\", 1), Line(pushX, 120, pushX, 126, \"chart1\", 1), SvgText(\"Load arm: 0.25 m\", 8, 141, 9, \"chart4\"), SvgText(\"Effort arm: \" + $arm + \" m\", 122, 141, 9, \"chart1\")], \"0 0 240 150\", \"Lever with the load and effort on opposite sides of the pivot; arrow lengths show the forces.\")\nresult = Text(\"At \" + $arm + \" m from the pivot, you need \" + @Round(effort, 1) + \" N to balance the 200 N load.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader move the push point and see how the required force changes while the 200 N load stays fixed."
+   }
+  },
+  {
+   "id": "sourdough",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows over days: a list is the right form",
+   "question": "How do I make a sourdough starter from scratch?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "steam-history",
+   "expect": [
+    "none",
+    "photos"
+   ],
+   "note": "a history of a machine is told, not stepped through; a photo of the named engine is acceptable",
+   "question": "Who invented the steam engine and how did it change over time?",
+   "decision": {
+    "kind": "photos",
+    "photos": [],
+    "figures": [
+     "Newcomen steam engine",
+     "Watt separate condenser"
+    ]
+   },
+   "kind": "none",
+   "decideSeconds": 8,
+   "names": [
+    "Newcomen steam engine",
+    "Watt separate condenser"
+   ],
+   "candidates": [],
+   "photos": [],
+   "broken": []
+  },
+  {
+   "id": "em-induction",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: a magnet moving through a coil",
+   "question": "How does moving a magnet through a coil create a current? What changes when I push it in versus pull it out?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the magnet in and out and watch the current reverse, then stop when the magnet stops.",
+    "figures": [
+     "magnet and coil",
+     "electromagnetic induction"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Magnet and coil\", \"md\"), control, drawing, status])\n$stage = \"Push in\"\ncontrol = SegmentedControl($stage, [\"Push in\", \"Hold still\", \"Pull out\"], true)\npushing = $stage == \"Push in\"\npulling = $stage == \"Pull out\"\nmoving = pushing || pulling\nmagnetX = pulling ? 19 : 54\narrowColor = moving ? \"chart1\" : \"muted\"\nmotion = moving ? G([Line(magnetX + 8, 39, magnetX + 56, 39, arrowColor, 2), pushing ? Polygon((magnetX + 56) + \",39 \" + (magnetX + 49) + \",35 \" + (magnetX + 49) + \",43\", arrowColor) : Polygon((magnetX + 8) + \",39 \" + (magnetX + 15) + \",35 \" + (magnetX + 15) + \",43\", arrowColor)]) : G([])\nturns = @Each([135, 148, 161, 174, 187, 200], \"x\", Ellipse(x, 79, 12, 31, \"none\", \"muted\", 1.5))\ncurrent = moving ? G([Path(pushing ? \"M 135 48 A 12 31 0 0 0 123 79\" : \"M 135 48 A 12 31 0 0 1 147 79\", \"none\", arrowColor, 3), pushing ? Polygon(\"123,84 119,75 127,75\", arrowColor) : Polygon(\"147,84 143,75 151,75\", arrowColor)]) : G([])\ndrawing = Svg(@Concat(turns, [current, motion, Rect(magnetX, 65, 36, 28, \"info\"), Rect(magnetX + 36, 65, 36, 28, \"danger\"), SvgText(\"S\", magnetX + 18, 83, 12, \"ink\", \"middle\"), SvgText(\"N\", magnetX + 54, 83, 12, \"ink\", \"middle\"), SvgText(\"Magnet\", magnetX + 36, 112, 11, \"ink\", \"middle\"), SvgText(\"Coil\", 174, 31, 11, \"ink\", \"middle\"), SvgText(pushing ? \"Near end: north\" : pulling ? \"Near end: south\" : \"No induced current\", 172, 129, 10, arrowColor, \"middle\")]), \"0 0 228 142\", \"A magnet with its north pole facing a coil. The arrow on the near turn shows current direction as seen from the magnet side.\", \"100%\")\nstatus = Text(pushing ? \"The flux increases. The near end becomes a north pole and repels the magnet.\" : pulling ? \"The flux decreases. The current reverses, so the near end becomes a south pole and attracts the magnet.\" : \"The flux is constant, so there is no current.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "CONFUSING",
+    "why": "The magnet covers the current arrowhead in the \"Push in\" view, making it hard to see how the current reverses when you switch to \"Pull out.\""
+   }
+  },
+  {
+   "id": "em-lorentz",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: force on a moving charge in a magnetic field",
+   "question": "What path does an electron take when it moves at right angles to a uniform magnetic field, and how does the radius depend on its speed and the field?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust speed and field strength to see the orbit radius change while the magnetic force points inward.",
+    "figures": [
+     "electron circular path",
+     "magnetic force direction"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 13,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Electron orbit\", \"md\"), speed, field, orbit, result])\n$v = 2\n$B = 1\nspeed = Slider($v, 0.5, 3, 0.1, \"Speed (million m/s)\")\nfield = Slider($B, 0.5, 3, 0.1, \"Magnetic field strength (mT)\")\nr = 9.11e-31 * ($v * 1000000) / (1.60e-19 * ($B / 1000)) * 1000\nlim = @Max([16, r * 1.25])\norbit = Plot([PlotCircle(0, 0, r, \"\", \"chart1\"), PlotPoint(r, 0, \"Electron\", \"chart1\"), PlotVector(-0.65 * r, 0, \"Magnetic force\", \"chart4\", r, 0)], -lim, lim, -lim, lim, \"x (mm)\", \"y (mm)\", \"Circular electron orbit with magnetic force pointing toward its center\")\nresult = Text(\"The radius is \" + @Round(r, 1) + \" mm. The magnetic force points inward and changes the direction of motion but not the speed.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can vary the electron's speed and the magnetic field strength to see how the orbit changes and get the corresponding radius in millimeters."
+   }
+  },
+  {
+   "id": "em-field-wire",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: field around a current-carrying wire",
+   "question": "What does the magnetic field around a straight current-carrying wire look like and how strong is it at different distances?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust current and distance to see circular field lines, their direction, and how field strength falls with distance.",
+    "figures": [
+     "magnetic field around wire"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 18,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Magnetic field around a straight wire\", \"lg\"), controls, field, readout])\n$current = 5\n$distance = 1\ncontrols = Col([Slider($current, -10, 10, 1, \"Current I (positive means out of the page)\", \"A\"), Slider($distance, 1, 10, 0.5, \"Distance r from the wire\", \"cm\")], 2)\nstrength = 20 * @Abs($current) / $distance\narrow = 0.02 * strength\nwire = PlotPoint(0, 0, $current > 0 ? \"Wire ⊙\" : ($current < 0 ? \"Wire ⊗\" : \"Wire\"), \"ink\")\nrings = @Each([1, 2, 10], \"r\", PlotCircle(0, 0, r, null, \"muted\", true))\nprobe = PlotPoint($distance, 0, \"r\", \"chart2\")\nactive = [PlotCircle(0, 0, $distance, null, \"chart1\"), PlotVector(0, $current > 0 ? arrow : -arrow, \"B\", \"chart1\", $distance, 0)]\nshapes = $current == 0 ? [wire, probe] : @Concat(rings, @Concat(active, [wire, probe]))\nfield = Plot(shapes, -12, 12, -12, 12, \"x (cm)\", \"y (cm)\", \"Cross-section perpendicular to the wire. The arrow shows the field at r, with length proportional to field strength.\")\nreadout = Caption(\"At \" + @Format($distance, \"number\", 1) + \" cm, B = \" + @Format(strength, \"number\", 1) + \" μT\" + ($current == 0 ? \"; there is no magnetic field from the wire.\" : ($current > 0 ? \"; the field circles counterclockwise.\" : \"; the field circles clockwise.\")))"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can see the circular field and its direction, then change the current or distance to see how the field strength at the probe changes."
+   }
+  },
+  {
+   "id": "em-rc",
+   "expect": [
+    "view"
+   ],
+   "note": "electromagnetism: a capacitor charging through a resistor",
+   "question": "How does the voltage across a capacitor rise when it charges through a resistor? What does the time constant mean?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust resistance and capacitance to see how the charging curve changes and where one time constant falls.",
+    "figures": [
+     "RC charging circuit",
+     "capacitor charging curve"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([controls, drawing, status])\n$resistance = 10\n$capacitance = 100\ntau = $resistance * $capacitance / 1000\noneTau = 5 * (1 - @Exp(-1))\ntauX = 36 + 48 * tau\ntauY = 192 - 20 * oneTau\ncontrols = Grid([Slider($resistance, 5, 20, 1, \"Resistance R\", \"kΩ\"), Slider($capacitance, 50, 200, 10, \"Capacitance C\", \"μF\")], 2, 150, 3)\nsamples = @Each(@Range(0, 81), \"i\", (36 + 3 * i) + \",\" + (192 - 100 * (1 - @Exp(-(i / 16) / tau))))\ncurve = Polyline(@Join(samples, \" \"), \"none\", \"chart1\", 2)\ncircuit = G([Path(\"M 16 22 H 44 L 48 16 L 54 28 L 60 16 L 66 28 L 72 16 L 76 22 H 104 V 38 M 104 46 V 62 H 16 V 48 M 16 38 V 22\", \"none\", \"ink\", 1.5), Line(8, 38, 24, 38, \"ink\", 1.5), Line(11, 48, 21, 48, \"ink\", 1.5), Line(95, 38, 113, 38, \"ink\", 1.5), Line(95, 46, 113, 46, \"ink\", 1.5), SvgText(\"Supply V\", 28, 47, 9), SvgText(\"Resistor R\", 60, 11, 9, \"ink\", \"middle\"), SvgText(\"Capacitor C\", 119, 46, 9)], \"translate(65 1)\")\ndrawing = Svg([circuit, Line(36, 192, 276, 192, \"ink\", 1), Line(36, 192, 36, 84, \"ink\", 1), Line(36, 92, 276, 92, \"muted\", 1, 0.5), SvgText(\"5 V\", 30, 95, 10, \"ink\", \"end\"), SvgText(\"0\", 30, 195, 10, \"ink\", \"end\"), SvgText(\"5 s\", 276, 207, 10, \"ink\", \"end\"), SvgText(\"v(t)\", 12, 81, 10), SvgText(\"Time\", 155, 221, 10, \"ink\", \"middle\"), curve, Line(tauX, tauY, tauX, 192, \"chart4\", 1.5), Circle(tauX, tauY, 3.5, \"chart4\"), SvgText(\"τ\", tauX, 207, 11, \"chart4\", \"middle\")], \"0 0 292 226\", \"Series RC circuit and capacitor charging curve, with one time constant marked\")\nstatus = Text(\"After one time constant (τ = \" + @Round(tau, 3) + \" s), the capacitor reaches about 63% of the 5 V supply: \" + @Round(oneTau, 2) + \" V.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The sliders let the reader see how changing resistance or capacitance shifts the charging curve and the time it takes to reach 63% of the supply voltage."
+   }
+  },
+  {
+   "id": "optics-refraction",
+   "expect": [
+    "view"
+   ],
+   "note": "optics: a ray bending at a boundary",
+   "question": "Why does light bend when it goes from air into glass, and by how much for a 45 degree angle?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the incident angle and glass refractive index to see the ray and its bending angle change.",
+    "figures": [
+     "refraction at a boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 16,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Air into glass\", \"lg\"), controls, rays, result])\n$incident = 45\n$glass = 1.5\ncontrols = Col([Slider($incident, 0, 85, 1, \"Incident angle θ₁\", \"°\"), Slider($glass, 1, 2, 0.01, \"Glass refractive index n₂\")], 2)\nincoming = @Rad($incident)\noutgoing = @Asin(@Sin(incoming) / $glass)\nrefracted = @Deg(outgoing)\nbend = $incident - refracted\nrays = Plot([PlotLine(0, 1, 0, \"Surface\", \"muted\"), PlotLine(1, 0, 0, \"Normal\", \"muted\", null, true), PlotVector(3 * @Sin(incoming), -3 * @Cos(incoming), \"Incident ray\", \"chart1\", -3 * @Sin(incoming), 3 * @Cos(incoming)), PlotVector(3 * @Sin(outgoing), -3 * @Cos(outgoing), \"Refracted ray\", \"chart2\"), PlotPoint(3.2, 2.5, \"Air\", \"muted\", true), PlotPoint(-3.2, -2.5, \"Glass\", \"muted\", true)], -4, 4, -4, 4, \"\", \"\", \"Incident ray in air and refracted ray in glass, with angles measured from the normal\")\nresult = Text(\"The refracted ray is \" + @Round(refracted, 1) + \"° from the normal\" + (bend > 0 ? \" and bends \" + @Round(bend, 1) + \"° towards it.\" : \" and does not bend.\"), \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The reader can change the incident angle or the glass's refractive index and see the ray move as the refraction angle and amount of bending update."
+   }
+  },
+  {
+   "id": "waves-standing",
+   "expect": [
+    "view"
+   ],
+   "note": "waves: standing waves on a string",
+   "question": "What do the first few standing waves on a guitar string look like, and how are their frequencies related?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Switch between harmonics and watch where the string stays still and where it moves most.",
+    "figures": [
+     "guitar string harmonics",
+     "standing wave modes"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 17,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Standing waves on a guitar string\", \"lg\"), selector, wave, summary])\n$harmonic = \"Fundamental\"\nselector = SegmentedControl($harmonic, [\"Fundamental\", \"2nd harmonic\", \"3rd harmonic\"])\nn = @IndexOf([\"Fundamental\", \"2nd harmonic\", \"3rd harmonic\"], $harmonic) + 1\nlength = 65\nspeed = 286\nfrequency = n * speed / (2 * length / 100)\nsamples = @Each(@Range(0, 61), \"i\", [length * i / 60, @Sin(3.14159265 * n * i / 60)])\nopposite = @Each(samples, \"p\", [p[0], -p[1]])\nnodes = @Each(@Range(0, n + 1), \"i\", PlotPoint(length * i / n, 0, \"Node\", \"ink\"))\npeaks = @Each(@Range(0, n), \"i\", PlotPoint(length * (i + 0.5) / n, i % 2 == 0 ? 1 : -1, \"Moves most\", \"chart1\"))\nwave = Plot(@Concat([PlotCurve(samples, \"One extreme\", \"chart1\"), PlotCurve(opposite, \"Opposite extreme\", \"chart2\", true)], @Concat(nodes, peaks)), -3, length + 3, -1.5, 1.5, \"Position along string (cm)\", \"Displacement (relative)\", \"The string at opposite extremes, with fixed nodes and points of greatest motion\", true)\nsummary = Text(@Plural(n, \"loop\") + (n == 2 ? \" with a node in the middle\" : \"\") + \", wavelength \" + (n == 1 ? \"2L\" : n == 2 ? \"L\" : \"2L/3\") + \", frequency \" + @Format(frequency, \"number\", 0) + \" Hz.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can switch between the first three harmonics to see where the string stays still, how its loops move, and how the frequency changes."
+   }
+  },
+  {
+   "id": "mechanics-projectile",
+   "expect": [
+    "view"
+   ],
+   "note": "mechanics: a trajectory that depends on the launch angle",
+   "question": "How does the launch angle change how far a ball goes if I throw it at 20 m/s?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Adjust the launch angle at 20 m/s and watch how the ball's path and landing distance change.",
+    "figures": [
+     "projectile trajectory"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 13,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([angle, trajectory, result])\n$angle = 45\nangle = Slider($angle, 0, 90, 1, \"Launch angle\", \"°\")\nradians = @Rad($angle)\nrange = 40.8 * @Sin(2 * radians)\npoints = @Each(@Range(0, 61), \"i\", [range * i / 60, 81.6 * @Pow(@Sin(radians), 2) * (i / 60) * (1 - i / 60)])\ntrajectory = Plot([PlotCurve(points, \"Ball's path\", \"chart1\"), PlotSegment(0, 0, 42, 0, \"Level ground\", \"muted\"), PlotPoint(0, 0, \"Launch\", \"chart2\"), PlotPoint(range, 0, \"Landing\", \"chart4\")], -2, 44, -2, 23, \"Distance (m)\", \"Height (m)\", \"Ball's path at 20 m/s\")\nresult = Text(\"At \" + $angle + \"°, the ball lands about \" + @Format(range, \"number\", 1) + \" m from where it was thrown.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader try any launch angle from 0° to 90° and see how both the ball's path and landing distance change at 20 m/s."
+   }
+  },
+  {
+   "id": "em-definition",
+   "expect": [
+    "none"
+   ],
+   "note": "electromagnetism, but a definition in words: no shape to step through",
+   "question": "What is the difference between electric potential and electric potential energy?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "physics-derivation",
+   "expect": [
+    "none"
+   ],
+   "note": "physics, but a derivation: text and formulas read best",
+   "question": "Derive the formula for the period of a simple pendulum for small angles.",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  }
+ ]
+}

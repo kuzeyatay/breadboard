@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
+import NavbarPath from "@/app/components/navbar-path";
 import CalendarClient from "./calendar/calendar-client";
 import type { DueTaskChip } from "./calendar/calendar-views";
 import PlanBoard from "./plan-board";
@@ -439,6 +440,7 @@ export default function PlanClient({
           <PlanIcon className="h-4 w-4" />
           Plan
         </Link>
+        <NavbarPath items={view === "calendar" ? [{ label: "Plan", href: "/plan" }, { label: "Calendar", href: "/plan?view=calendar" }] : [{ label: "Plan", href: "/plan" }]} />
 
         <button
           type="button"

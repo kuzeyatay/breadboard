@@ -1,0 +1,290 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "food",
+   "expect": [
+    "photos"
+   ],
+   "note": "named dishes",
+   "question": "What are the must-try dishes in Lisbon?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Pastel de nata",
+     "Bacalhau à Brás",
+     "Bifana",
+     "caldo verde"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 5,
+   "names": [
+    "Pastel de nata",
+    "Bacalhau à Brás",
+    "Bifana",
+    "caldo verde"
+   ],
+   "candidates": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Pastel de nata",
+     "from": "wikipedia",
+     "name": "Pastel de nata",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/500px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Pastel_de_nata",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Pasteis_de_Belem.jpg/1280px-Pasteis_de_Belem.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bacalhau à Brás",
+     "from": "wikipedia",
+     "name": "Bacalhau à Brás",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/500px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bacalhau_%C3%A0_Br%C3%A1s",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/Bacalhau_a_Bras.jpg/1280px-Bacalhau_a_Bras.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Bifana",
+     "from": "wikipedia",
+     "name": "Bifana",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/500px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Bifana",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Porto-style_Bifana_sandwich_with_egg.jpg/1280px-Porto-style_Bifana_sandwich_with_egg.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "caldo verde",
+     "from": "wikipedia",
+     "name": "caldo verde",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/500px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Caldo_verde",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Caldo_verde.jpg/1280px-Caldo_verde.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "tracker",
+   "expect": [
+    "gadget"
+   ],
+   "note": "a tool to keep",
+   "question": "Make me a habit tracker for drinking water, reading and stretching.",
+   "decision": {
+    "kind": "gadget"
+   },
+   "kind": "gadget",
+   "decideSeconds": 4
+  },
+  {
+   "id": "mortgage-followup",
+   "expect": [
+    "none"
+   ],
+   "note": "a view was shown one turn ago and nothing new is asked to be seen",
+   "question": "And what would it cost me per month if the rate went up to 5 percent instead?",
+   "decision": {
+    "kind": "none",
+    "reason": "recent_view"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "engine",
+   "expect": [
+    "view"
+   ],
+   "note": "a mechanism with stages and moving parts, not asked to be shown",
+   "question": "How do the four strokes of a petrol engine cycle work, and what do the piston and valves do in each? Short answer.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through the cycle to see the piston move and each valve open or close.",
+    "figures": [
+     "four-stroke engine cycle"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 41,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([stages, engine, Caption(description)])\n$stroke = \"Intake\"\nstages = SegmentedControl($stroke, [\"Intake\", \"Compression\", \"Power\", \"Exhaust\"], true)\nintake = $stroke == \"Intake\"\nexhaust = $stroke == \"Exhaust\"\ndown = intake || $stroke == \"Power\"\nintakeLift = intake ? 7 : 0\nexhaustLift = exhaust ? 7 : 0\npistonY = intake ? 106 : $stroke == \"Compression\" ? 77 : $stroke == \"Power\" ? 126 : 92\narrowEnd = pistonY + (down ? 41 : -23)\narrowStart = pistonY + (down ? 22 : -6)\narrowBase = arrowEnd + (down ? -6 : 6)\nintakeFlow = G([Path(\"M 27 38 H 62 Q 75 38 75 53 V 68\", null, \"chart1\", 2), Polygon(\"71,64 79,64 75,72\", \"chart1\")], null, intake ? 1 : 0)\nexhaustFlow = G([Path(\"M 165 73 V 53 Q 165 38 178 38 H 210\", null, \"chart4\", 2), Polygon(\"205,34 205,42 213,38\", \"chart4\")], null, exhaust ? 1 : 0)\nengine = Svg([Path(\"M 24 30 H 93 M 24 46 H 57 V 175 M 93 47 H 151 M 151 30 H 218 M 218 46 H 183 V 175\", null, \"ink\", 2), Line(93, 30, 93, 47, \"ink\"), Line(151, 30, 151, 47, \"ink\"), intakeFlow, exhaustFlow, Line(70, 24 + intakeLift, 70, 47 + intakeLift, \"chart1\", 2), Line(61, 47 + intakeLift, 79, 47 + intakeLift, \"chart1\", 4), Line(170, 24 + exhaustLift, 170, 47 + exhaustLift, \"chart4\", 2), Line(161, 47 + exhaustLift, 179, 47 + exhaustLift, \"chart4\", 4), Line(120, 27, 120, 53, \"ink\", 3), Rect(59, pistonY, 122, 18, \"faint\", \"ink\", 2, 1, 2), SvgText(\"Piston\", 105, pistonY + 13, 10, \"ink\", \"middle\"), Line(143, arrowStart, 143, arrowEnd, \"ink\", 2), Polygon(\"143,\" + arrowEnd + \" 139,\" + arrowBase + \" 147,\" + arrowBase, \"ink\"), SvgText(\"Intake valve\", 8, 14, 10, \"chart1\"), SvgText(\"Spark plug\", 120, 14, 10, \"ink\", \"middle\"), SvgText(\"Exhaust valve\", 232, 14, 10, \"chart4\", \"end\")], \"0 0 240 180\", \"Petrol engine cylinder showing piston direction and valve positions during \" + $stroke)\ndescription = intake ? \"The piston moves down, drawing in air through the open intake valve. The exhaust valve is closed.\" : $stroke == \"Compression\" ? \"The piston moves up and squeezes the mixture. Both valves are closed. The spark plug ignites the mixture near the top.\" : $stroke == \"Power\" ? \"The hot gases expand and push the piston down. Both valves stay closed.\" : \"The piston moves up and pushes the burnt gases out through the open exhaust valve. The intake valve is closed.\""
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between strokes lets the reader see which way the piston moves, which valves open, and where gases flow."
+   }
+  },
+  {
+   "id": "steps-not-mechanism",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows have no shape: a list is the right form",
+   "question": "How do I renew my Dutch passport as an adult living in Eindhoven, and how long does it take?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "heart",
+   "expect": [
+    "view"
+   ],
+   "note": "a cycle with chambers and valves that open and close",
+   "question": "How does blood flow through the heart during one heartbeat? Which valves are open when?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through a heartbeat to see blood flow change as each valve opens or closes.",
+    "figures": [
+     "cardiac cycle",
+     "heart valve anatomy"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Blood flow in one heartbeat\", \"md\"), stages, heart, current])\n$stage = \"Diastole\"\nstages = SegmentedControl($stage, [\"Diastole\", \"Systole\"], true)\nfilling = $stage == \"Diastole\"\ninletGap = filling ? 8 : 0\noutletGap = filling ? 0 : 8\ninletColor = filling ? \"success\" : \"muted\"\noutletColor = filling ? \"muted\" : \"success\"\nheart = Svg(@Concat(@Concat(rightSide, leftSide), flow), \"0 0 360 204\", filling ? \"Blood flows from both atria into the ventricles through the open mitral and tricuspid valves.\" : \"Blood flows from both ventricles into the arteries through the open aortic and pulmonary valves.\")\nrightSide = [Rect(79, 10, 87, 52, \"surface\", \"chart1\", 2, 1, 8), Rect(79, 111, 87, 70, \"surface\", \"chart1\", 2, 1, 8), SvgText(\"Right atrium\", 122, 34, 11, \"ink\", \"middle\"), SvgText(\"Right ventricle\", 122, 163, 11, \"ink\", \"middle\"), Line(122, 62, 122, 111, \"faint\", 16), Line(101, 83, 122 - inletGap, 83, inletColor, 3), Line(122 + inletGap, 83, 143, 83, inletColor, 3), SvgText(\"Tricuspid\", 96, 87, 10, inletColor, \"end\"), Line(18, 135, 79, 135, \"faint\", 16), Line(54, 117, 54, 135 - outletGap, outletColor, 3), Line(54, 135 + outletGap, 54, 153, outletColor, 3), SvgText(\"Pulmonary\", 54, 110, 10, outletColor, \"middle\"), SvgText(\"Pulmonary artery\", 8, 195, 11, \"ink\")]\nleftSide = [Rect(194, 10, 87, 52, \"surface\", \"chart4\", 2, 1, 8), Rect(194, 111, 87, 70, \"surface\", \"chart4\", 2, 1, 8), SvgText(\"Left atrium\", 238, 34, 11, \"ink\", \"middle\"), SvgText(\"Left ventricle\", 238, 163, 11, \"ink\", \"middle\"), Line(238, 62, 238, 111, \"faint\", 16), Line(217, 83, 238 - inletGap, 83, inletColor, 3), Line(238 + inletGap, 83, 259, 83, inletColor, 3), SvgText(\"Mitral\", 264, 87, 10, inletColor), Line(281, 135, 342, 135, \"faint\", 16), Line(306, 117, 306, 135 - outletGap, outletColor, 3), Line(306, 135 + outletGap, 306, 153, outletColor, 3), SvgText(\"Aortic\", 306, 110, 10, outletColor, \"middle\"), SvgText(\"Aorta\", 352, 195, 11, \"ink\", \"end\")]\nflow = filling ? [Line(122, 46, 122, 125, \"chart1\", 3), Polygon(\"116,122 128,122 122,132\", \"chart1\"), Line(238, 46, 238, 125, \"chart4\", 3), Polygon(\"232,122 244,122 238,132\", \"chart4\")] : [Line(111, 135, 23, 135, \"chart1\", 3), Polygon(\"26,129 26,141 16,135\", \"chart1\"), Line(249, 135, 337, 135, \"chart4\", 3), Polygon(\"334,129 334,141 344,135\", \"chart4\")]\ncurrent = Caption(filling ? \"The ventricles relax, and blood flows from the atria into the ventricles.\" : \"The left ventricle pushes blood into the aorta and the right ventricle pushes blood into the pulmonary artery.\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between filling and pumping lets the reader see which valves open and follow the direction of blood flow on both sides of the heart."
+   }
+  },
+  {
+   "id": "relay",
+   "expect": [
+    "view"
+   ],
+   "note": "a device whose parts move between two states",
+   "question": "How does an electromechanical relay switch a circuit on and off?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Toggle coil power and watch the armature move, changing which contacts complete the circuit.",
+    "figures": [
+     "relay contact diagram",
+     "relay coil and armature"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Relay contacts\", \"md\"), SegmentedControl($power, [\"Coil off\", \"Coil on\"]), relay, status])\n$power = \"Coil off\"\non = $power == \"Coil on\"\ntipY = on ? 83 : 56\ncontactY = tipY + 4\nspringY = (48 + tipY) / 2\nmagnet = on ? \"chart1\" : \"muted\"\nswitched = on ? \"success\" : \"muted\"\nrelay = Svg([Path(\"M 35 48 L 16 48 L 16 163 L 224 163 L 224 93 L 172 93\", \"none\", switched, 2), Circle(224, 128, 9, on ? \"success\" : \"surface\", switched, 2), SvgText(\"Load\", 212, 131, 9, switched, \"end\"), Rect(69, 84, 48, 36, \"surface\", magnet, 2), Path(\"M 43 112 H 67 C 61 87 79 87 77 112 C 71 87 89 87 87 112 C 81 87 99 87 97 112 C 91 87 109 87 107 112 C 101 87 119 87 117 112 H 137\", \"none\", magnet, 2), Circle(43, 112, 2, magnet), Circle(137, 112, 2, magnet), SvgText(\"Coil\", 43, 103, 9, magnet, \"middle\"), SvgText(\"Iron core\", 93, 132, 9, magnet, \"middle\"), SvgText(\"Control circuit\", 90, 146, 9, magnet, \"middle\"), Line(94, 24, 94, 30, \"ink\", 1.5), Polyline(\"94,30 90,\" + (30 + (springY - 30) * 0.2) + \" 98,\" + (30 + (springY - 30) * 0.4) + \" 90,\" + (30 + (springY - 30) * 0.6) + \" 98,\" + (30 + (springY - 30) * 0.8) + \" 94,\" + springY, \"none\", \"ink\", 1.5), SvgText(\"Spring\", 94, 20, 9, \"ink\", \"middle\"), Line(35, 48, 172, tipY, \"ink\", 4), Circle(35, 48, 4, \"ink\"), SvgText(\"Armature\", 140, 43, 9, \"ink\", \"middle\"), Rect(166, contactY - 4, 12, 4, switched), Rect(166, 87, 12, 6, switched), SvgText(\"Contacts\", 154, 108, 9, switched, \"middle\"), SvgText(\"Switched circuit\", 174, 178, 9, switched, \"middle\")], \"0 0 240 184\", \"An iron core and coil pull the hinged armature down to close the contacts; a spring lifts it when coil power is off.\")\nstatus = Text(on ? \"The core pulls the armature down. The contacts touch and the load turns on.\" : \"The spring lifts the armature. The contacts separate and the load turns off.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Toggling coil power lets the reader see the armature move, the contacts touch or separate, and the load switch on or off."
+   }
+  },
+  {
+   "id": "moon",
+   "expect": [
+    "view"
+   ],
+   "note": "positions that change through a cycle",
+   "question": "Why does the Moon have phases? Walk me through new moon, first quarter, full moon and last quarter.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the Moon around Earth and compare its sunlit half with the portion visible from Earth.",
+    "figures": [
+     "Moon phase diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 23,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([stages, orbit, current])\n$phase = \"New moon\"\nstages = SegmentedControl($phase, [\"New moon\", \"First quarter\", \"Full moon\", \"Last quarter\"], true)\nquarter = @IndexOf([\"New moon\", \"First quarter\", \"Full moon\", \"Last quarter\"], $phase)\nangle = @Rad(90 * quarter)\nmx = @Round(3 * @Cos(angle), 8)\nmy = @Round(3 * @Sin(angle), 8)\nsamples = @Range(0, 61)\nsunlit = @Each(samples, \"i\", [mx + 0.53 * @Cos(@Rad(-90 + 3 * i)), my + 0.53 * @Sin(@Rad(-90 + 3 * i))])\nvisible = @Each(samples, \"i\", [mx + 0.69 * @Cos(angle + @Rad(90 + 3 * i)), my + 0.69 * @Sin(angle + @Rad(90 + 3 * i))])\norbit = Plot([PlotCircle(0, 0, 3, null, \"faint\", true), PlotPoint(0, 0, \"Earth\", \"chart1\"), PlotVector(-1.1, 0, \"Light from Sun\", \"warning\", 5.7, 0), PlotCircle(mx, my, 0.53, \"Moon\", \"muted\"), PlotCurve(sunlit, \"Sunlit half\", \"warning\"), PlotCurve(visible, \"Earth-facing half\", \"chart1\", true)], -4.5, 6, -4.3, 4.3, null, null, \"Moon orbit viewed from above, not to scale. The solid gold arc marks the sunlit half; the dashed blue arc marks the half facing Earth.\")\ndescriptions = [\"The lit side faces away from us, so we see none of it.\", \"We see the right half lit.\", \"The whole lit side faces us.\", \"We see the left half lit.\"]\ncurrent = Text(descriptions[quarter], \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching phases moves the Moon around Earth and shows how much of its sunlit half faces Earth at each position."
+   }
+  },
+  {
+   "id": "rectifier",
+   "expect": [
+    "view"
+   ],
+   "note": "current taking different paths in each half cycle",
+   "question": "How does a bridge rectifier turn AC into DC? Which diodes conduct in each half cycle?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Switch AC polarity to trace current through the conducting diode pair and see why load current keeps its direction.",
+    "figures": [
+     "bridge rectifier circuit"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 29,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([control, bridge, trace], 2)\n$phase = \"Positive half cycle\"\ncontrol = SegmentedControl($phase, [\"Positive half cycle\", \"Negative half cycle\"], true)\npositive = $phase == \"Positive half cycle\"\npair12 = positive ? \"chart1\" : \"muted\"\npair34 = positive ? \"muted\" : \"chart1\"\nbridge = Svg([Path(\"M120 32 L184 96 M56 96 L120 160\", null, pair12, 2), Path(\"M120 160 L184 96 M56 96 L120 32\", null, pair34, 2), d1, d2, d3, d4, Path(\"M184 96 H142 L138 91 L132 101 L126 91 L120 101 L114 91 L108 101 L102 91 L98 96 H56\", null, \"chart1\", 2), Polygon(\"72,96 80,92 80,100\", \"chart1\"), Circle(120, 32, 3, \"ink\"), Circle(120, 160, 3, \"ink\"), Circle(56, 96, 3, \"ink\"), Circle(184, 96, 3, \"ink\"), SvgText(\"Top AC terminal (\" + (positive ? \"+\" : \"−\") + \")\", 120, 19, 11, \"ink\", \"middle\"), SvgText(\"Bottom AC terminal (\" + (positive ? \"−\" : \"+\") + \")\", 120, 181, 11, \"ink\", \"middle\"), SvgText(\"Load\", 120, 119, 11, \"ink\", \"middle\"), SvgText(\"+\", 197, 100, 13, \"ink\"), SvgText(\"−\", 43, 100, 13, \"ink\", \"end\"), SvgText(\"D1\", 169, 57, 11, pair12), SvgText(\"D2\", 71, 142, 11, pair12, \"end\"), SvgText(\"D3\", 169, 142, 11, pair34), SvgText(\"D4\", 71, 57, 11, pair34, \"end\")], \"0 0 240 193\", \"Bridge rectifier with the conducting diode pair highlighted and load current pointing left\")\nd1 = G([Polygon(\"-7,-6 -7,6 5,0\", pair12), Line(5, -7, 5, 7, pair12, 2)], \"translate(152 64) rotate(45)\")\nd2 = G([Polygon(\"-7,-6 -7,6 5,0\", pair12), Line(5, -7, 5, 7, pair12, 2)], \"translate(88 128) rotate(45)\")\nd3 = G([Polygon(\"-7,-6 -7,6 5,0\", pair34), Line(5, -7, 5, 7, pair34, 2)], \"translate(152 128) rotate(-45)\")\nd4 = G([Polygon(\"-7,-6 -7,6 5,0\", pair34), Line(5, -7, 5, 7, pair34, 2)], \"translate(88 64) rotate(-45)\")\ntrace = Text(positive ? \"Current flows through D1, the load, and back through D2.\" : \"Current flows through D3, the load in the same direction as before, and back through D4.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching half cycles shows the AC polarity reverse and the conducting diode pair change while the current arrow through the load keeps pointing the same way."
+   }
+  }
+ ]
+}

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
+import NavbarPath from "@/app/components/navbar-path";
 import CalendarEventEditor, {
   draftToPayload,
   type EventDraft,
@@ -581,6 +582,7 @@ export default function CalendarClient({
             Calendar
           </Link>
         )}
+        {!embedded && <NavbarPath items={[{ label: "Plan", href: "/plan" }, { label: "Calendar", href: "/plan?view=calendar" }]} />}
 
         <div className="relative z-10 flex items-center gap-1">
           <button

@@ -26,7 +26,7 @@ function transcriptProjection(surface, messages) {
   const scope = { messages, supersededDelegationAssistantIndices,
     supersededDelegationAssistants: supersededDelegationAssistantIndices(messages),
     inlinedCourseCorrections:{hiddenMessageIndices:new Set()},runInFlight:false,lastAssistantIndex:messages.length-1,
-    isClarificationAnswerMessage:()=>false,externalAgentCardContent:message=>message.content };
+    isClarificationAnswerMessage:()=>false,isSteerMessage:()=>false,externalAgentCardContent:message=>message.content };
   return new Function(...Object.keys(scope), `${javascript}\nreturn projection(messages);`)(...Object.values(scope));
 }
 
@@ -162,6 +162,21 @@ test("a delivered answer is not re-run for a failed read, and a retry hides ever
   for (const summary of ['Get-Content a > b', 'Remove-Item out.docx', 'npm run build', '']) {
     assert.equal(readOnlyTaskTool({ toolName: 'terminal_execute_command', summary }), false, summary);
   }
+  // PDF answer, 2026-12-04: a failed environment probe that starts with an
+  // assignment re-ran the delivered answer as a second, unrequested turn.
+  const probe = '$c=Get-Command python,pdftotext,curl.exe -ErrorAction SilentlyContinue; $c | Select-Object Name,Source; python -m pip show pypdf PyMuPDF pdfplumber requests';
+  assert.equal(readOnlyTaskTool({ toolName: 'terminal_execute_command', operation: probe, summary: 'Tool failed' }), true);
+  assert.deepEqual(taskRecoveryCheckpoint({ status: 'completed', completedTextAnswer: true, turn: 0,
+    tools: [{ toolName: 'terminal_execute_command', success: false, operation: probe,
+      failure: { code: 'task_tool_failed', message: 'Tool failed' } }] }), {});
+  for (const operation of ['node --version', 'Get-ChildItem x 2>$null', 'git status && git log -1', 'pip list | findstr pypdf']) {
+    assert.equal(readOnlyTaskTool({ toolName: 'terminal_execute_command', operation }), true, operation);
+  }
+  // One write anywhere in the command keeps recovery.
+  for (const operation of ['$c=Get-Command python; pip install pypdf', 'Get-Content a | Set-Content b',
+    '$x = npm run build', 'git status; npm version patch', 'Get-Content run.ps1 | iex', 'Get-Content a > b']) {
+    assert.equal(readOnlyTaskTool({ toolName: 'terminal_execute_command', operation }), false, operation);
+  }
   assert.equal(readOnlyTaskTool({ toolName: 'computer_use', summary: 'list_windows failed' }), true);
   assert.equal(readOnlyTaskTool({ toolName: 'computer_use', summary: 'click 3' }), false);
   // A failed write still keeps its recovery after an answer.
@@ -210,4 +225,22 @@ test("a failed retry shows one failure for the request, and never hides a delive
     user('recovery:r1', true), answer('recovery:r1', 'The action was not approved.', true)])], [1]);
   assert.deepEqual([...supersededDelegationAssistantIndices([user('q', false), answer('q', 'Here is your inbox.', false),
     user('recovery:r1', true), answer('recovery:r1', 'Could not save.', true)])], []);
+});
+
+test('a task-recovery continuation reads as one reply with a single action row', async () => {
+  const { continuedAssistantIndices } = await import('../src/lib/hermes/super-agent-activity.ts');
+  const user = (cid, internal, content = 'use CleverHumanizer until everything passes') =>
+    ({ role: 'user', content, clientMessageId: cid, internalAgentContinuation: internal });
+  const answer = (cid, content, extra = {}) => ({ role: 'assistant', content, clientMessageId: cid, ...extra });
+  const chain = [user('q1', false), answer('q1', 'I submitted the first paragraph.'),
+    user('recovery:r1', true), answer('recovery:r1', 'I tried the detector on that paragraph.'),
+    user('recovery:r2', true), answer('recovery:r2', '', { pending: true })];
+  // Only the last part keeps its actions, even while the continuation is still running.
+  assert.deepEqual([...continuedAssistantIndices(chain)].sort(), [1, 3]);
+  // A new question from the person starts a new reply.
+  assert.deepEqual([...continuedAssistantIndices([user('q1', false), answer('q1', 'one'),
+    user('q2', false, 'next question'), answer('q2', 'two')])], []);
+  // A delegation hand-back that is not a recovery turn keeps both rows as before.
+  assert.deepEqual([...continuedAssistantIndices([user('q1', false), answer('q1', 'launched'),
+    user('handback', true), answer('handback', 'synthesis')])], []);
 });

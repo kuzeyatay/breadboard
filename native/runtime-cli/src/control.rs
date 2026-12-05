@@ -986,7 +986,7 @@ where
             }
         }
         ("POST", "/v1/lifecycle/resume") => {
-            match shutdown.open_admission() {
+            match shutdown.resume_admission() {
                 Ok(()) => write_control_response(stream, 200, "OK", b"{\"ok\":true}")?,
                 Err(_) => write_control_response(stream, 503, "Service Unavailable",
                     b"{\"error\":\"maintenance-unavailable\"}")?,

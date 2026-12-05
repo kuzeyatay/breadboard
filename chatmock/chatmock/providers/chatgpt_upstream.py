@@ -12,7 +12,7 @@ from flask import request as flask_request
 
 from ..accounts import ChatGptAccount, note_account_exhausted, select_account
 from ..config import BASE_INSTRUCTIONS, GPT5_CODEX_INSTRUCTIONS
-from ..limits import record_rate_limits_from_response, spent_window_message
+from ..limits import council_handshake_pressure, record_rate_limits_from_response, spent_window_message
 from ..model_telemetry import _create_quota_account_handoff
 from .. import usage_ledger
 from ..model_registry import allowed_efforts_for_model, normalize_model_name, uses_codex_instructions
@@ -219,6 +219,32 @@ def _exception_status_code(exc: BaseException) -> int | None:
     return _status_code(getattr(response, "status_code", None)) or _status_code(
         getattr(exc, "status_code", None)
     )
+
+
+def _handshake_failure_code(exc: BaseException, status: int) -> str:
+    if status == 401:
+        return "handshake_unauthorized"
+    if status != 403:
+        return "connection_failed"
+    # Keep only a known category. The headers and error page may contain
+    # cookies, account identifiers or request-specific challenge tokens.
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) or {}
+    pairs = headers.raw_items() if hasattr(headers, "raw_items") else headers.items()
+    if any(k.lower() == "cf-mitigated" and v.lower() == "challenge" for k, v in pairs):
+        return "handshake_challenge"
+    body = getattr(response, "body", None)
+    if isinstance(body, (bytes, bytearray)) and 0 < len(body) <= 16_384:
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            data = None
+        error = data.get("error") if isinstance(data, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        if code in ("insufficient_permissions", "insufficient_scope", "permission_denied",
+                    "account_deactivated", "workspace_deactivated", "unsupported_country_region_territory"):
+            return code
+    return "handshake_forbidden"
 
 
 def _websocket_close_code(exc: BaseException) -> int | None:
@@ -610,6 +636,7 @@ class ChatGptUpstreamProvider:
                     elapsed_seconds=max(0.0, self._clock() - started_at),
                 )
             try:
+                council_handshake_pressure.started()
                 upstream_ws = connect_upstream_websocket(
                     build_upstream_websocket_url(),
                     headers,
@@ -628,6 +655,8 @@ class ChatGptUpstreamProvider:
                         elapsed_seconds=max(0.0, self._clock() - started_at),
                     ) from exc
                 status = _exception_status_code(exc) or 502
+                if status == 403:
+                    council_handshake_pressure.refused()
                 self._note_quota(account, status)
                 replacement = self._replacement_account(
                     account,
@@ -658,7 +687,7 @@ class ChatGptUpstreamProvider:
                     phase="connect",
                     partial_output=False,
                     replay_safe=True,
-                    code="connection_failed",
+                    code=_handshake_failure_code(exc, status),
                     elapsed_seconds=max(0.0, self._clock() - started_at),
                 ) from exc
 

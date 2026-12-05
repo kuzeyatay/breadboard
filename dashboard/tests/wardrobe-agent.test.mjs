@@ -267,7 +267,7 @@ test("the bridge serves the endpoint the clone posts to, and forwards the rest",
   assert.match(cloneApiSource, /result\.data\?\.\[0\]\?\.b64_json/);
   assert.match(bridgeSource, /b64_json: generated\.buffer\.toString\("base64"\)/);
   // Everything else is relayed, which is what keeps `/responses` on ChatMock.
-  assert.match(bridgeSource, /await forward\(request, raw, upstreamUrl, path, response\)/);
+  assert.match(bridgeSource, /await forward\(request, raw, upstreamUrl, path, response, controller\.signal\)/);
 });
 
 test("the bridge refuses a caller without its own token", () => {

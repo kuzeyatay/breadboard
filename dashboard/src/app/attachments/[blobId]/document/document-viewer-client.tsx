@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import NavbarPath from "@/app/components/navbar-path";
 import ChatMarkdown from "@/app/components/chat-markdown";
 import FastReadReader from "@/app/components/fastread-reader";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
-import { startNavigationProgress } from "@/app/components/navigation-progress";
 
 interface Props {
   /** The name the message kept, already reduced to a name. */
@@ -199,7 +198,6 @@ export default function DocumentViewerClient({
   fastRead = false,
   showNavbarFlowers = true,
 }: Props) {
-  const router = useRouter();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const matchesRef = useRef<Range[]>([]);
@@ -366,11 +364,6 @@ export default function DocumentViewerClient({
 
   useEffect(() => clearMatches, [clearMatches]);
 
-  const goBack = useCallback(() => {
-    startNavigationProgress();
-    router.back();
-  }, [router]);
-
   const hasText = markdown.trim().length > 0;
 
   return (
@@ -382,18 +375,7 @@ export default function DocumentViewerClient({
 
       <header className="breadboard-flower-navbar relative flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
-          <button
-            type="button"
-            onClick={goBack}
-            className="rounded-md border border-gray-800 px-3 py-1.5 text-xs text-gray-400 transition-colors hover:border-gray-600 hover:text-white"
-          >
-            Back
-          </button>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold text-white">{fileName}</h1>
-          </div>
-        </div>
+        <NavbarPath heading items={[{ label: fileName, href: "" }]} />
         <div className="relative z-10 flex flex-wrap items-center gap-2">
           {description ? (
             <span className="px-1 text-xs text-gray-500">Contains {description}</span>

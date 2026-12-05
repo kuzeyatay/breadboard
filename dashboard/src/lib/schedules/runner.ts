@@ -37,7 +37,7 @@ import {
 } from "../hermes/session-service.ts";
 import type { ScheduledChatJobRow } from "./store.ts";
 import { scheduledBotPrompt } from "./bot.ts";
-import { scheduledReminderText } from "./types.ts";
+import { scheduledReminderSentence, scheduledReminderText } from "./types.ts";
 import db from "../db.ts";
 import {
   isCheckinPrompt,
@@ -244,7 +244,24 @@ export async function runScheduledChatJob(
 
   try {
     if (job.delivery_mode === "reminder") {
-      const reminder = scheduledReminderText(job.prompt);
+      let reminder = scheduledReminderText(job.prompt);
+      if (job.delivery_channel === "telegram" || job.delivery_channel === "whatsapp") {
+        // Said in Breadboard's own words. The plain sentence is sent instead
+        // if the background model is slow or unavailable, so it is never late.
+        reminder = scheduledReminderSentence(job.prompt);
+        try {
+          const { writeForOwner } = await import("../telegram/owner-thread.ts");
+          reminder = (await writeForOwner(job.user_id, {
+            event:
+              "A reminder the owner asked you to give them is due right now. Remind them, the way you would nudge a friend who asked you to.",
+            facts: { whatTheyAskedToBeRemindedOf: job.prompt.trim().slice(0, 1_000) },
+            fallback: reminder,
+            deadlineMs: 8_000,
+          })).text;
+        } catch {
+          // Keep the plain sentence.
+        }
+      }
       let phoneError: string | null = null;
       if (job.delivery_channel) {
         try {

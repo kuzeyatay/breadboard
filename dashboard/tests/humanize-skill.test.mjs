@@ -111,6 +111,12 @@ test("the sentences people actually write select the skill", () => {
     "reword the summary so it sounds like a person wrote it",
     "clean up this section, it's full of AI slop",
     "make it less ai-sounding",
+    // 2026-12-02: these reached the model with no skill and were rewritten by hand.
+    "make this paragraph sound less like an AI wrote it",
+    "change this so it looks like a normal student wrote it",
+    "make the document look student made",
+    "can you change this ai sounding text",
+    "rewrite it so it reads like it was written by a real person",
   ]) {
     assert.equal(selects(text), true, `should select: ${text}`);
   }
@@ -134,6 +140,8 @@ test("it stays out of turns that only mention humanizers", () => {
     "rewrite the intro",
     "make this shorter",
     "fix the grammar in this paragraph",
+    "fix the AI-generated code in utils.ts",
+    "summarise this article written by a student",
     // A detector question deserves the assistant's own words first.
     "will this pass Turnitin if I humanize it",
     "make this undetectable by GPTZero",
@@ -241,12 +249,11 @@ test("nothing here promises what a rewriter cannot deliver", () => {
   assert.match(skillMarkdown, /\*\*not\*\* a detector-beating tool/i);
   assert.match(skillMarkdown, /"undetectable"/);
   assert.match(skillMarkdown, /not evidence about authorship/i);
-  // And it tells the model to report both scores and the reverted count.
-  assert.match(skillMarkdown, /Show the rewrite\. State both scores\. Report reverted sections\./);
-  assert.match(skillMarkdown, /When the two scores are equal, relay `scores\.note`/);
-  assert.match(skillMarkdown, /not comparable to a detector probability/i);
-  assert.match(toolRoute, /note: scores\.tied/);
-  assert.match(toolRoute, /not comparable to an AI-detector probability/);
+  // 2026-12-02: scores stay out of the answer unless asked; when asked, the
+  // overall before/after with the one-detector caveat.
+  assert.ok(skillMarkdown.includes("Do **not** quote the scores unless the person asks"));
+  assert.ok(skillMarkdown.includes("one local detector's opinion"));
+  assert.ok(toolRoute.includes("presentHumanizerCheck(result.report)"));
 });
 
 test("the skill explains that the response action creates a humanized retry branch", () => {
@@ -255,4 +262,20 @@ test("the skill explains that the response action creates a humanized retry bran
   assert.match(skillMarkdown, /selectable branch/i);
   assert.doesNotMatch(skillMarkdown, /style score below the new branch/i);
   assert.match(skillMarkdown, /Nothing is saved/);
+});
+
+test("the skill is a rewrite-check loop that stops, keeps facts, and returns a file as a file", () => {
+  // 2026-12-02: the local model was removed; /humanize is the agent's loop.
+  for (const step of ["## The loop", "humanize_check", "Revise only what the check lists", "after three checks", "unresolved fact flag"]) {
+    assert.ok(skillMarkdown.includes(step), step);
+  }
+  assert.doesNotMatch(skillMarkdown, /humanize_text/);
+  // The failure it locks out: three turns of "still downloading" / "kept
+  // unchanged", a reversed finding, and no humanized Word file at the end.
+  assert.match(skillMarkdown, /one turn, one finished result/);
+  assert.match(skillMarkdown, /humanized \*\*copy\*\* of that file/);
+  assert.match(skillMarkdown, /Never overwrite the original/);
+  assert.match(skillMarkdown, /You are the judge/);
+  assert.match(skillMarkdown, /"fits well" →\s+"too small"/);
+  assert.match(skillMarkdown, /do the whole rewrite\s+yourself and deliver it in this turn/);
 });

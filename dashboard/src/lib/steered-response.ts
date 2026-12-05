@@ -4,6 +4,9 @@ export interface CourseCorrectionBoundary {
   id: string;
   content: string;
   offset: number;
+  bubbleRef?: (node: HTMLElement | null) => void;
+  /** Shown at once; the runtime has not taken this steer yet. */
+  pending?: boolean;
   /** Progress notes written before this steer, when the row recorded it. */
   noteIndex?: number;
   textSelection?: ChatTextSelectionReference;

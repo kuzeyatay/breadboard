@@ -47,10 +47,12 @@ export interface ClassroomDocument {
   createdAt: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return isRecord(value) ? value : {};
 }
 
 function text(value: unknown, fallback = ""): string {
@@ -79,8 +81,16 @@ async function request(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
-export async function health(baseUrl: string): Promise<{ version: string }> {
-  const data = await envelope(await request(`${baseUrl}/api/health`, { cache: "no-store" }));
+export async function health(baseUrl: string, signal?: AbortSignal): Promise<{ version: string }> {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const response = await request(`${baseUrl}/api/health`, {
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const data = await envelope(response);
+  if (data.success !== true || data.status !== "ok" || !text(data.version)) {
+    throw new Error("OpenMAIC returned an invalid health response.");
+  }
   return { version: text(data.version) };
 }
 
@@ -111,13 +121,18 @@ export async function readClassroomJob(
     }),
   );
   const status = text(data.status);
+  if ((data.jobId !== undefined && data.jobId !== jobId) ||
+      (status !== "queued" && status !== "running" && status !== "succeeded" && status !== "failed")) {
+    throw new Error("OpenMAIC returned an invalid classroom job status.");
+  }
+  const done = status === "succeeded" || status === "failed";
+  if (data.done !== undefined && data.done !== done) {
+    throw new Error("OpenMAIC returned inconsistent classroom completion information.");
+  }
   const result = record(data.result);
   return {
-    jobId: text(data.jobId, jobId),
-    status:
-      status === "queued" || status === "running" || status === "succeeded" || status === "failed"
-        ? status
-        : "running",
+    jobId,
+    status,
     step: text(data.step),
     progress: count(data.progress),
     message: text(data.message),
@@ -131,7 +146,7 @@ export async function readClassroomJob(
         }
       : null,
     error: text(data.error) || null,
-    done: data.done === true || status === "succeeded" || status === "failed",
+    done,
   };
 }
 
@@ -149,10 +164,14 @@ export async function readClassroom(
       )
     ).classroom,
   );
+  if (!isRecord(data.stage) || !Array.isArray(data.scenes) ||
+      (data.id !== undefined && data.id !== classroomId)) {
+    throw new Error("OpenMAIC returned an incomplete or mismatched classroom document.");
+  }
   return {
-    id: text(data.id, classroomId),
-    stage: record(data.stage),
-    scenes: Array.isArray(data.scenes) ? data.scenes : [],
+    id: classroomId,
+    stage: data.stage,
+    scenes: data.scenes,
     createdAt: text(data.createdAt),
   };
 }

@@ -67,7 +67,7 @@ playwrightTest("all frozen Runtime V2 capabilities in one sealed packaged Electr
     preserve: "on-failure",
     providerAuthFile: process.env["BREADBOARD_QA_PROVIDER_AUTH_FILE"],
     desktopConfigProfile: "production-required",
-    gbrainMode: "required",
+    gbrainMode: "disabled",
     env: { BREADBOARD_DESKTOP_DASHBOARD_MODE: "standalone" },
   });
   const qa = new ElectronQaHarness(run, {

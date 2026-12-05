@@ -65,6 +65,10 @@ provides_tools:
   - research_status
   - agent_launch
   - messaging_send
+  - coding_sessions_list
+  - coding_session_send
+  - coding_session_read
+  - coding_session_start
   - mcp_call
   - recall_status
   - recall_search
@@ -150,6 +154,6 @@ provides_tools:
   - save_memory
   - skill_lesson
   - bot_memory
-  - humanize_text
+  - humanize_check
   - humanize_status
   - agent_loop_run

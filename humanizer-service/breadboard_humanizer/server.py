@@ -1,104 +1,67 @@
 """The humanizer's loopback HTTP surface.
 
-Standard library, for the same reason the ColPali and CAD services next door
-are: three endpoints, one caller (Breadboard's own server, over 127.0.0.1, with
-a per-launch bearer) and no browser clients. A web framework would add
-dependencies and attack surface without adding anything.
+Since 2026-12-02 there is no rewriting model here. The agent writes rewrites
+itself (the /humanize skill's loop); this service is the local judge it loops
+on: a pinned AI-text detector and the fact/meaning/style checks.
 
-Logging discipline is a hard rule here rather than a preference. This process
-sees whole documents a person wrote or asked for, and the one thing it must
-never do is write any of them down. Every log line below is a request id, a
-count, a duration or a category name. There is no code path that logs text.
+  GET  /health   detector state, versions
+  POST /check    {original, rewrite} -> per-paragraph scores and flags
+  POST /detect   {texts} -> P(machine-written) per text
+  POST /humanize 410: the local rewriter was removed
+
+Standard library, one caller (Breadboard's own server over 127.0.0.1 with a
+per-launch bearer). Logging discipline is a hard rule: every log line is a
+count, a duration or a category name; no code path logs text.
 """
 
 from __future__ import annotations
 
 import hmac
 import json
+import os
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from typing import Any
 
-from . import (
-    DEFAULT_MAX_CHUNK_TOKENS,
-    DEFAULT_MODEL_ID,
-    DEFAULT_MODEL_REVISION,
-    MAX_REQUEST_BYTES,
-    SERVICE_VERSION,
-)
-from .model import Humanizer, ModelError, ModelNotInstalledError
-from .pipeline import CancelledError, PipelineError, humanize
-from .schemas import (
-    CancelRequest,
-    ChunkCounts,
-    HealthResponse,
-    HumanizeRequest,
-    HumanizeResponse,
-    PreservationReport,
-    PreservationWarning,
-    TimingReport,
-)
-
-#: One rewrite at a time. Two beam searches on a 6 GB card is an out-of-memory
-#: error in somebody's chat; on a CPU it is two rewrites that are each half as
-#: fast. Neither is worth the concurrency, so the second caller is told it is
-#: busy rather than queued behind an unbounded wait.
-_INFERENCE_LOCK = threading.BoundedSemaphore(1)
-
-#: Request ids the caller has asked to abandon. Checked between chunks.
-_cancelled: set[str] = set()
-_cancelled_lock = threading.Lock()
-#: Bounded so a caller that cancels everything cannot grow this without limit.
-_MAX_TRACKED_CANCELLATIONS = 256
+from . import DEFAULT_IDLE_UNLOAD_SECONDS, MAX_REQUEST_BYTES, SERVICE_VERSION
+from .checker import check_rewrite
+from .detector import DETECTOR_LABEL, DETECTOR_REVISION, AIDetector
+from .schemas import CheckRequest, DetectRequest, HealthResponse
 
 #: How much of an over-sized body is read and thrown away before the connection
 #: is simply dropped. Nothing is kept; this only buys the caller a real 413.
 MAX_DRAIN_BYTES = 16 * 1024 * 1024
 
-
-def request_cancelled(request_id: str) -> bool:
-    with _cancelled_lock:
-        return request_id in _cancelled
-
-
-def mark_cancelled(request_id: str) -> None:
-    with _cancelled_lock:
-        if len(_cancelled) >= _MAX_TRACKED_CANCELLATIONS:
-            _cancelled.clear()
-        _cancelled.add(request_id)
-
-
-def clear_cancelled(request_id: str) -> None:
-    with _cancelled_lock:
-        _cancelled.discard(request_id)
+REMOVED_DETAIL = (
+    "Breadboard no longer runs a local rewriting model. The agent writes the rewrite "
+    "and checks it with humanize_check."
+)
 
 
 def log(event: str, **fields: Any) -> None:
-    """Structured, and structurally incapable of carrying user text.
-
-    Callers pass counts and categories. Nothing in this module ever passes a
-    document, a chunk, a placeholder or a literal.
-    """
+    """Structured, and structurally incapable of carrying user text."""
     payload = " ".join(str(key) + "=" + str(value) for key, value in fields.items())
     sys.stdout.write("[humanizer] " + event + (" " + payload if payload else "") + "\n")
     sys.stdout.flush()
+
+
+def _version(package: str) -> str:
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return ""
 
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "BreadboardHumanizer/" + SERVICE_VERSION
     protocol_version = "HTTP/1.1"
     secret: str = ""
-    model: Humanizer
-    #: The chunk budget used when a request does not name one. Configurable
-    #: through BREADBOARD_HUMANIZER_MAX_CHUNK_TOKENS so a machine with a
-    #: different tolerance does not need a client change.
-    max_chunk_tokens: int = DEFAULT_MAX_CHUNK_TOKENS
+    #: The local AI-text detector behind every score; None disables scoring.
+    detector: Any = None
 
-    # The supervisor captures our stdout; per-request access logs would bury
-    # the structured lines above, and BaseHTTPRequestHandler puts the request
-    # path in them.
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
@@ -129,12 +92,14 @@ class _Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return None, "empty_body"
         if length > max_bytes:
-            # Discard it in bounded pieces rather than buffering it. Answering
-            # without reading at all resets the connection on Windows, so the
-            # caller sees a broken socket instead of the 413 that would have
-            # told them what was wrong; buffering it would make the size limit
-            # a memory limit that does not work. Neither: read and drop.
-            self._drain(length)
+            # Read and drop in bounded pieces: answering without reading resets
+            # the connection on Windows, buffering makes the limit useless.
+            remaining = min(length, MAX_DRAIN_BYTES)
+            while remaining > 0:
+                chunk = self.rfile.read(min(65_536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
             return None, "request_too_large"
         raw = self.rfile.read(length)
         try:
@@ -143,62 +108,51 @@ class _Handler(BaseHTTPRequestHandler):
             return None, "invalid_json"
         return (parsed, "") if isinstance(parsed, dict) else (None, "invalid_json")
 
-    def _drain(self, length: int) -> None:
-        """Read and discard an over-sized body, up to a hard stop."""
-        remaining = min(length, MAX_DRAIN_BYTES)
-        while remaining > 0:
-            chunk = self.rfile.read(min(65_536, remaining))
-            if not chunk:
-                return
-            remaining -= len(chunk)
-
     # -- routes -----------------------------------------------------------
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:  # noqa: N802
         if self.path.split("?")[0] != "/health":
             self._send(404, {"error": "not_found"})
             return
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
-
-        model = self.model
-        probe = model.probe()
-        installed = model.installed()
-        busy = not _INFERENCE_LOCK.acquire(blocking=False)
-        if not busy:
-            _INFERENCE_LOCK.release()
-
-        broken = bool(probe.get("error")) or bool(model.load_error)
+        detector = self.detector
+        state = detector_state(detector)
+        installed = bool(detector is not None and detector.installed())
+        loaded = bool(detector is not None and detector.loaded)
+        progress = getattr(detector, "install_progress", None) if detector is not None else None
         response = HealthResponse(
-            status="degraded" if broken else ("busy" if busy else "ok"),
-            modelState=(
-                "loaded" if model.loaded else ("installed_not_loaded" if installed else "not_installed")
-            ),
+            status="degraded" if state == "error" else "ok",
+            modelState="loaded" if loaded else ("installed_not_loaded" if installed else "not_installed"),
             serviceVersion=SERVICE_VERSION,
             pythonVersion=sys.version.split()[0],
-            torchVersion=probe.get("torch", ""),
-            transformersVersion=probe.get("transformers", ""),
-            cudaVersion=probe.get("cuda", ""),
-            modelId=model.model_id,
-            modelRevision=model.model_revision,
-            device=model.device if model.loaded else probe.get("device", "unknown"),
-            dtype=model.dtype,
-            modelLoaded=model.loaded,
+            torchVersion=_version("torch"),
+            transformersVersion=_version("transformers"),
+            cudaVersion="",
+            modelId=DETECTOR_LABEL,
+            modelRevision=DETECTOR_REVISION,
+            device=detector.device if detector is not None else "unloaded",
+            dtype="",
+            modelLoaded=loaded,
             modelInstalled=installed,
-            busy=busy,
-            detail=probe.get("error", "") or model.load_error,
+            busy=False,
+            detail=(
+                detector_install_detail(progress)
+                if state in {"installing", "error"} and not installed
+                else (detector.load_error if detector is not None else "")
+            ),
+            detectorState=state,
         )
         self._send(200, response.model_dump(by_alias=True, mode="json"))
 
-    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0]
-        if route not in {"/humanize", "/cancel"}:
+        if route not in {"/check", "/detect", "/humanize", "/cancel"}:
             self._send(404, {"error": "not_found"})
             return
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
-
         payload, reason = self._read_body()
         if payload is None:
             if reason == "request_too_large":
@@ -206,191 +160,176 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             self._send(413 if reason == "request_too_large" else 400, {"error": reason})
             return
-
-        if route == "/cancel":
-            try:
-                cancel = CancelRequest.model_validate(payload)
-            except Exception as error:
-                self._send(422, {"error": "invalid_request", "detail": str(error)[:2_000]})
-                return
-            mark_cancelled(cancel.request_id)
-            log("cancel", request=cancel.request_id)
-            self._send(200, {"cancelled": True})
+        if route in {"/humanize", "/cancel"}:
+            self._send(410, {"error": "humanizer_removed", "detail": REMOVED_DETAIL})
             return
+        if route == "/detect":
+            self._handle_detect(payload)
+            return
+        self._handle_check(payload)
 
+    def _ready_detector(self) -> tuple[Any, dict[str, Any] | None]:
+        """The detector if it can score now, else (None, why-not payload)."""
+        detector = self.detector
+        if detector is None:
+            return None, {"error": "detector_disabled", "detail": "The AI-text detector is switched off."}
+        if not detector.installed():
+            progress = detector.start_install()
+            if progress and progress.get("error"):
+                return None, {"error": "detector_install_failed", "detail": detector_install_detail(progress)}
+            # Still downloading: callers may wait and ask again.
+            return None, {
+                "error": "detector_installing",
+                "detail": detector_install_detail(progress),
+                "retryAfterSeconds": 15,
+            }
+        return detector, None
+
+    def _handle_check(self, payload: dict[str, Any]) -> None:
         try:
-            request = HumanizeRequest.model_validate(payload)
+            request = CheckRequest.model_validate(payload)
         except Exception as error:
             self._send(422, {"error": "invalid_request", "detail": str(error)[:2_000]})
             return
+        started = time.monotonic()
+        detector, unavailable = self._ready_detector()
+        try:
+            report = check_rewrite(request.original, request.rewrite, detector)
+        except Exception as error:  # noqa: BLE001 - flags still matter without scores
+            log("detector_failed", category=type(error).__name__)
+            report = check_rewrite(request.original, request.rewrite, None)
+            unavailable = {"error": "detector_unavailable", "detail": type(error).__name__}
+        report["detector"] = {
+            "model": DETECTOR_LABEL,
+            "revision": DETECTOR_REVISION,
+            "device": detector.device if detector is not None else "unloaded",
+            "unavailable": unavailable,
+        }
+        log(
+            "check",
+            paragraphs=len(report["paragraphs"]),
+            revise=len(report["revise"]),
+            ms=int((time.monotonic() - started) * 1000),
+        )
+        self._send(200, report)
 
-        if not _INFERENCE_LOCK.acquire(blocking=False):
-            log("busy", request=request.request_id)
-            self._send(503, {"error": "humanizer_busy"})
+    def _handle_detect(self, payload: dict[str, Any]) -> None:
+        try:
+            request = DetectRequest.model_validate(payload)
+        except Exception as error:
+            self._send(422, {"error": "invalid_request", "detail": str(error)[:2_000]})
+            return
+        detector, unavailable = self._ready_detector()
+        if detector is None:
+            self._send(409, unavailable or {})
             return
         try:
-            self._handle_humanize(request)
-        except ModelNotInstalledError:
-            log("model_not_installed", request=request.request_id)
-            self._send(409, {"error": "humanizer_model_not_installed"})
-        except CancelledError:
-            log("cancelled", request=request.request_id)
-            self._send(499, {"error": "humanizer_cancelled"})
-        except PipelineError as error:
-            log("invalid_input", request=request.request_id, category=type(error).__name__)
-            self._send(422, {"error": "humanizer_invalid_input", "detail": str(error)[:500]})
-        except ModelError as error:
-            log("inference_failed", request=request.request_id, category=type(error).__name__)
-            self._send(503, {"error": "humanizer_model_unavailable", "detail": str(error)[:500]})
-        except Exception as error:  # noqa: BLE001 - a crash must still answer
-            log("service_error", request=request.request_id, category=type(error).__name__)
-            self._send(500, {"error": "humanizer_service_error", "detail": type(error).__name__})
-        finally:
-            clear_cancelled(request.request_id)
-            _INFERENCE_LOCK.release()
-
-    def _handle_humanize(self, request: HumanizeRequest) -> None:
-        model = self.model
-        started = time.monotonic()
-        load_started = time.monotonic()
-        already_loaded = model.loaded
-        # Touching the tokenizer is what loads the model, and timing it
-        # separately is the difference between "the model is slow" and "the
-        # model was cold", which are different problems.
-        model.count_tokens("")
-        load_ms = 0 if already_loaded else int((time.monotonic() - load_started) * 1000)
-
-        # An explicit budget wins; otherwise the service's configured default,
-        # which is what the environment variable sets.
-        budget = (
-            request.max_chunk_tokens
-            if "max_chunk_tokens" in request.model_fields_set
-            else self.max_chunk_tokens
+            scores = detector.score(request.texts)
+        except Exception as error:  # noqa: BLE001
+            log("detector_failed", category=type(error).__name__)
+            self._send(503, {"error": "detector_unavailable", "detail": type(error).__name__})
+            return
+        self._send(
+            200,
+            {
+                "model": DETECTOR_LABEL,
+                "revision": DETECTOR_REVISION,
+                "device": detector.device,
+                "scores": [score.as_dict() for score in scores],
+            },
         )
-        result = humanize(
-            request.text,
-            model,
-            max_chunk_tokens=budget,
-            should_cancel=lambda: request_cancelled(request.request_id),
-        )
-        total_ms = int((time.monotonic() - started) * 1000)
-
-        response = HumanizeResponse(
-            requestId=request.request_id,
-            status="complete" if result.preservation_passed else "preservation_failed",
-            modelId=model.model_id,
-            modelRevision=model.model_revision,
-            device=model.device,
-            dtype=model.dtype,
-            originalText=result.original_text,
-            rewrittenText=result.rewritten_text,
-            chunks=ChunkCounts(
-                total=result.total_chunks,
-                rewritten=result.rewritten_chunks,
-                reverted=result.reverted_chunks,
-            ),
-            preservation=PreservationReport(
-                passed=result.preservation_passed,
-                warnings=[
-                    PreservationWarning.model_validate(warning.as_dict())
-                    for warning in result.warnings
-                ],
-            ),
-            timingMs=TimingReport(
-                load=load_ms, inference=result.inference_ms, total=total_ms
-            ),
-        )
-        log(
-            "humanize",
-            request=request.request_id,
-            chars=len(request.text),
-            chunks=result.total_chunks,
-            rewritten=result.rewritten_chunks,
-            reverted=result.reverted_chunks,
-            preserved=result.preservation_passed,
-            model=model.model_id,
-            device=model.device,
-            dtype=model.dtype,
-            ms=total_ms,
-        )
-        self._send(200, response.model_dump(by_alias=True, mode="json"))
 
 
-def build_handler(
-    secret: str, model: Humanizer, max_chunk_tokens: int = DEFAULT_MAX_CHUNK_TOKENS
-) -> type[_Handler]:
-    """A handler class bound to one secret and one model.
-
-    Class attributes rather than a constructor because that is the shape
-    `BaseHTTPRequestHandler` imposes; the tests subclass this the same way.
-    """
-    return type(
-        "_BoundHandler",
-        (_Handler,),
-        {"secret": secret, "model": model, "max_chunk_tokens": max_chunk_tokens},
-    )
+def detector_state(detector: Any) -> str:
+    if detector is None:
+        return "not_installed"
+    if detector.installed():
+        return "error" if detector.load_error else "ready"
+    progress = detector.install_progress
+    if progress and progress.get("error"):
+        return "error"
+    return "installing" if progress else "not_installed"
 
 
-def preload_model(model: Humanizer) -> bool:
-    """Load an installed model before the service announces readiness.
+def detector_install_detail(progress: dict[str, Any] | None) -> str:
+    if progress and progress.get("error"):
+        return str(progress["error"])
+    return "The local AI-text detector is downloading (about 1.7 GB). Scores appear once it finishes."
 
-    An absent or broken checkpoint remains a health state rather than a process
-    crash. That keeps this optional leaf from preventing Breadboard startup,
-    while an installed checkpoint is warm by the time the startup sequence
-    considers the service ready.
-    """
-    if not model.installed():
-        log("preload_skipped", reason="model_not_installed")
-        return False
-    log("preload_started", model=model.model_id)
+
+def build_handler(secret: str, detector: Any = None) -> type[_Handler]:
+    """A handler class bound to one secret and one detector."""
+    return type("_BoundHandler", (_Handler,), {"secret": secret, "detector": detector})
+
+
+def _unload_when_idle(detector: AIDetector, idle_seconds: float) -> None:
+    """Give the 1.7 GB classifier's memory back after a quiet spell."""
+    while True:
+        time.sleep(max(5.0, min(60.0, idle_seconds / 4)))
+        if detector.loaded and time.monotonic() - detector.last_used > idle_seconds:
+            detector.unload()
+            log("detector_unloaded", reason="idle")
+
+
+def _watch_runtime_stop(server: ThreadingHTTPServer) -> None:
+    if os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") != "true" or sys.stdin is None:
+        return
     try:
-        # Counting an empty input exercises the real tokenizer/model loader
-        # without running generation or handling any user text.
-        model.count_tokens("")
-    except Exception as error:  # noqa: BLE001 - exposed through /health
-        log("preload_failed", category=type(error).__name__)
-        return False
-    log("preload_complete", model=model.model_id, device=model.device, dtype=model.dtype)
-    return True
+        # Only the stop reader owns this pipe. Native Windows libraries and
+        # child interpreters can block on stdin while the reader waits on it.
+        stdin_fd = sys.stdin.fileno()
+        with open(os.devnull, "rb", buffering=0) as empty_input:
+            control = os.fdopen(os.dup(stdin_fd), "rb", buffering=0)
+            try:
+                os.dup2(empty_input.fileno(), stdin_fd)
+            except OSError:
+                control.close()
+                raise
+    except (OSError, ValueError):
+        return
+
+    def wait_for_stop() -> None:
+        with control:
+            try:
+                record = control.readline(1025)
+                if len(record) > 1024 or not record.endswith(b"\n"):
+                    return
+                command = json.loads(record)
+            except (OSError, ValueError, RecursionError):
+                return
+        if (
+            isinstance(command, dict)
+            and command.keys() == {"type", "force"}
+            and command["type"] == "stop"
+            and command["force"] is False
+        ):
+            server.shutdown()
+
+    try:
+        threading.Thread(target=wait_for_stop, name="runtime-stop", daemon=True).start()
+    except RuntimeError:
+        control.close()
+        print("Runtime shutdown listener unavailable", file=sys.stderr, flush=True)
 
 
 def serve(
     host: str,
     port: int,
     secret: str,
-    model_id: str = DEFAULT_MODEL_ID,
-    model_revision: str = DEFAULT_MODEL_REVISION,
     device: str = "auto",
     idle_seconds: float | None = None,
-    max_chunk_tokens: int = DEFAULT_MAX_CHUNK_TOKENS,
-    preload: bool = False,
 ) -> None:
-    from . import DEFAULT_IDLE_UNLOAD_SECONDS
-    from .model import BartHumanizer
-
-    model = BartHumanizer(
-        model_id=model_id,
-        model_revision=model_revision,
-        device=device,
-        idle_seconds=DEFAULT_IDLE_UNLOAD_SECONDS if idle_seconds is None else idle_seconds,
-    )
-    if preload:
-        preload_model(model)
-    server = ThreadingHTTPServer(
-        (host, port), build_handler(secret, model, max_chunk_tokens)
-    )
+    # Installed on first use (a /check or /detect request), never at startup.
+    detector = AIDetector(device=device)
+    idle = DEFAULT_IDLE_UNLOAD_SECONDS if idle_seconds is None else idle_seconds
+    if idle > 0:
+        threading.Thread(target=_unload_when_idle, args=(detector, idle), daemon=True).start()
+    server = ThreadingHTTPServer((host, port), build_handler(secret, detector))
     server.daemon_threads = True
-    log(
-        "listening",
-        host=host,
-        port=port,
-        model=model_id,
-        revision=model_revision,
-        device=device,
-        chunk_tokens=max_chunk_tokens,
-    )
+    log("listening", host=host, port=server.server_port, detector=DETECTOR_REVISION[:12], device=device)
     try:
+        _watch_runtime_stop(server)
         server.serve_forever()
     finally:
-        model.unload()
+        detector.unload()
         server.server_close()

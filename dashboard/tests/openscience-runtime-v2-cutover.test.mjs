@@ -124,6 +124,10 @@ test("an already-cancelled OpenScience prompt cannot submit and a missing transc
   }), e => e === reason);
   assert.equal(fetch.mock.callCount(), 0);
   await assert.rejects(listMessages(connection, "session_test"), /503/u);
+  if (process.platform === "win32") {
+    fetch.mock.mockImplementation(async () => new Response("ENAMETOOLONG", { status: 500 }));
+    await assert.rejects(listMessages(connection, "session_test"), /shorter Breadboard data directory/u);
+  }
 });
 
 function openscienceServer(workspace, { hang = false } = {}) {

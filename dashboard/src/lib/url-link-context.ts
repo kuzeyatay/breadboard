@@ -244,11 +244,15 @@ async function fetchPublicUrl(
   url: URL,
   accept: string,
   redirectCount = 0,
+  anonymous = false,
 ): Promise<Response> {
   await assertPublicUrl(url);
+  if (anonymous && (url.username || url.password || (url.port && !["80", "443"].includes(url.port)))) {
+    throw new Error("Public discovery needs an uncredentialed URL on a standard web port");
+  }
 
   const response = await fetchWithTimeout(url, {
-    headers: headersForUrl(url, accept),
+    headers: anonymous ? { Accept: accept, "User-Agent": "breadboard-link-context" } : headersForUrl(url, accept),
     redirect: "manual",
   });
 
@@ -261,7 +265,7 @@ async function fetchPublicUrl(
       throw new Error("Too many redirects");
     }
     const redirected = new URL(response.headers.get("location") ?? "", url);
-    return fetchPublicUrl(redirected, accept, redirectCount + 1);
+    return fetchPublicUrl(redirected, accept, redirectCount + 1, anonymous);
   }
 
   return response;
@@ -388,10 +392,29 @@ async function parsePdfBuffer(buffer: Buffer): Promise<string> {
   }
 }
 
-async function fetchReadableUrl(url: URL): Promise<{ title: string; content: string }> {
+function pageLinks(html: string, base: URL) {
+  const found = new Map<string, string>();
+  for (const match of html.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const label = htmlToText(match[3]).replace(/\s+/gu, " ").trim().slice(0, 100);
+    if (!label || match[2].startsWith("#")) continue;
+    try {
+      const target = new URL(decodeHtmlEntities(match[2]), base);
+      target.hash = "";
+      if (!["http:", "https:"].includes(target.protocol) || target.username || target.password || target.href === base.href) continue;
+      if (!found.has(target.href)) found.set(target.href, label);
+    } catch { /* An invalid anchor provides no research lead. */ }
+    if (found.size >= 45) break;
+  }
+  return Array.from(found, ([url, title]) => ({ url, title }));
+}
+
+export async function fetchReadableUrl(url: URL, options: { anonymous?: boolean } = {}): Promise<{
+  title: string; content: string; links?: Array<{ title: string; url: string }>;
+}> {
   const response = await fetchPublicUrl(
     url,
     "text/html,application/xhtml+xml,application/pdf,text/plain,application/json,application/xml,text/markdown,*/*;q=0.5",
+    0, options.anonymous,
   );
   if (!response.ok) {
     throw new Error(`Link returned ${response.status}`);
@@ -413,6 +436,7 @@ async function fetchReadableUrl(url: URL): Promise<{ title: string; content: str
     return {
       title,
       content: truncate(htmlToText(text), maxDocumentChars()),
+      ...(options.anonymous ? { links: pageLinks(text, new URL(response.url || url.href)) } : {}),
     };
   }
 

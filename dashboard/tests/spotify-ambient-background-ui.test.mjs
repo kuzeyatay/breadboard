@@ -20,14 +20,15 @@ test("Spotify lighting keeps paused album colors and returns to the default back
       window.readPalette = paletteFromCover;
       function App() {
         const appearance = usePageAppearance('ambient-test', 'new-tab');
-        const [active,setActive] = React.useState(true);
+        const preparing = location.search === '?preparing';
+        const [active,setActive] = React.useState(!preparing);
         window.setActive = setActive;
         return <SpotifyAmbientProvider><div className={home.surface + ' browser-home-widget-surface'} data-wallpaper-ready="true" data-wallpaper-tone={appearance.theme}>
           <div id="backdrop" className={'browser-start-page ' + home.backdrop} data-spotify-ambient={appearance.ambientBackground || undefined}>
             {appearance.ambientBackground && <Background theme={appearance.theme} spotifyColors={appearance.spotifyBackground} randomColors={appearance.randomColorsBackground}/>}
           </div>
           <div id="rings" aria-hidden="true" className={'browser-start-page ' + home.rings}/>
-          <div style={{position:'relative',zIndex:2,padding:24}}><BrowserDock active={active} openPanel={null} setPanelOpen={()=>{}}/></div>
+          <div style={{position:'relative',zIndex:2,padding:24}}><BrowserDock active={active} preparing={preparing && !active} openPanel={null} setPanelOpen={()=>{}}/></div>
           <h1 style={{position:'relative',textAlign:'center',fontSize:52,marginTop:100,color:'var(--browser-wallpaper-foreground)'}}>Terminal</h1>
           <PageAppearance page="new-tab" ownerKey="ambient-test" initialOpen/>
         </div></SpotifyAmbientProvider>;
@@ -72,6 +73,10 @@ test("Spotify lighting keeps paused album colors and returns to the default back
     let joining;
     const joinStatus = Promise.withResolvers();
     let joinReads = 0;
+    let spare;
+    let spareReadHeld = false;
+    const spareStarted = Promise.withResolvers();
+    const releaseSpare = Promise.withResolvers();
     await context.route("https://ambient.test/**", async route => {
       const url = new URL(route.request().url());
       if (url.pathname === "/app.js") return route.fulfill({ contentType: "text/javascript", body: script });
@@ -85,6 +90,12 @@ test("Spotify lighting keeps paused album colors and returns to the default back
       }
       if (url.pathname.endsWith("/engine")) return route.fulfill({ json: engine });
       if (url.pathname === "/api/browser/spotify") {
+        if (route.request().frame().page() === spare && !spareReadHeld) {
+          spareReadHeld = true;
+          spareStarted.resolve();
+          await releaseSpare.promise;
+          return route.fulfill({ json: { connected: true, status: "connected", history: [], playback: null, engine, savedTrack: false } });
+        }
         statusRequests++;
         if (route.request().frame().page() === joining) { joinReads++; await joinStatus.promise; }
         return route.fulfill({ json: { connected, status: connected ? "connected" : "not_connected", history: [], playback, engine, savedTrack: false } });
@@ -177,6 +188,23 @@ test("Spotify lighting keeps paused album colors and returns to the default back
       await expect(joinedDock.locator(".browser-spotify-copy strong")).toHaveText("Color Study");
       assert.deepEqual(await joining.evaluate(()=>[window.coverSamples,window.pausedWrites]),[0,0]);
     } finally { joinStatus.resolve(); await joining.close(); }
+    // A prepared tab may finish an older, empty cloud read after a peer pauses a different song.
+    spare = await context.newPage();
+    try {
+      await spare.goto("https://ambient.test/?preparing");
+      await spareStarted.promise;
+      await emit({track:{...track,name:"Paused in another tab"}});
+      const spareTitle = spare.locator(".browser-spotify-copy strong");
+      await expect(spareTitle).toHaveText("Paused in another tab");
+      releaseSpare.resolve();
+      await expect(spare.locator(".browser-spotify-dock")).toHaveAttribute("data-loading","false");
+      await spare.evaluate(()=>window.setActive(true));
+      await expect(spareTitle).toHaveText("Paused in another tab");
+      await expect(spare.locator(".browser-spotify-summary-open")).toBeDisabled();
+      await expect(spare.locator('#backdrop [data-spotify-background]')).toHaveCSS("opacity","1");
+      await expect(page.locator(".browser-spotify-copy strong")).toHaveText("Paused in another tab");
+    } finally { releaseSpare.resolve(); await spare.close(); }
+    await emit({track});
     await page.getByRole('button', {name: 'Customize appearance'}).click();
     await expect(page.getByText('Following Color Study · Test Artist · Paused')).toBeVisible();
     await page.getByRole('button', {name: 'Close appearance'}).click();

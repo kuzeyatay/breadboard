@@ -1,0 +1,266 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "mortgage",
+   "expect": [
+    "view"
+   ],
+   "note": "numbers the reader will want to set to their own",
+   "question": "What would a 320,000 euro mortgage cost me per month at 3.9 percent over 30 years, and how much does the rate matter?",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Adjust the interest rate and compare monthly payments and total interest over 30 years."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 19,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, controls, results, paymentChart])\n$rate = 3.9\ntitle = Title(\"Explore the interest rate\", \"md\")\ncontrols = Slider($rate, 3.4, 4.4, 0.1, \"Interest rate\", \"%\", [{value: 3.4, label: \"3.4%\"}, {value: 3.9, label: \"3.9%\"}, {value: 4.4, label: \"4.4%\"}])\npayment = @Payment(320000, $rate / 12, 360)\ntotalInterest = payment * 360 - 320000\nresults = Row([Card([Col([Caption(\"Monthly payment\"), Title(@Format(payment, \"currency\", 0, \"EUR\"), \"lg\")], 1)]), Card([Col([Caption(\"Total interest over 30 years\"), Title(@Format(totalInterest, \"currency\", 0, \"EUR\"), \"lg\")], 1)])], 3)\npaymentChart = Chart(\"line\", @Each([3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4, 4.1, 4.2, 4.3, 4.4], \"r\", {rate: r + \"%\", payment: @Payment(320000, r / 12, 360)}), \"rate\", [\"payment\"], \"number\", false, 220)"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The slider lets the reader see how rates between the examples change the monthly payment and total interest, while the chart shows the trend across the full range."
+   }
+  },
+  {
+   "id": "recipe",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "scaling a recipe is recomputing; plain text is acceptable",
+   "question": "I have a pancake recipe for 4 people: 250 g flour, 500 ml milk, 2 eggs, 30 g butter. Let me scale it for any number of guests.",
+   "decision": {
+    "kind": "view",
+    "value": "explore",
+    "does": "Set the guest count and get the scaled amounts for each ingredient."
+   },
+   "kind": "none",
+   "decideSeconds": 4,
+   "buildSeconds": 21,
+   "build": {
+    "outcome": "dropped",
+    "why": "not useful: confusing (second reader: The calculator scales the recipe, but it shows fractional eggs for odd guest counts instead of rounding up as the answer says, and silently caps the count at 100.)",
+    "review": "CONFUSING"
+   }
+  },
+  {
+   "id": "quiz",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to be quizzed",
+   "question": "Quiz me on the capitals of the Nordic countries.",
+   "decision": {
+    "kind": "view",
+    "value": "practice",
+    "does": "Answer capital-city questions one at a time and check each response."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 46,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([title, prompt, answerBox, controls, status])\n$index = 0\n$answer = \"\"\n$checked = false\ncountries = [\"Denmark\", \"Finland\", \"Iceland\", \"Norway\", \"Sweden\"]\ncapitals = [\"Copenhagen\", \"Helsinki\", \"Reykjavík\", \"Oslo\", \"Stockholm\"]\ntitle = Title(\"Nordic capitals\", \"lg\")\nprompt = Text(\"What is the capital of \" + countries[$index] + \"?\", \"md\", null, \"semibold\")\ntrimmed = @Trim($answer)\ncorrect = @Replace(@Lower(trimmed), \"í\", \"i\") == @Replace(@Lower(capitals[$index]), \"í\", \"i\")\nanswerBox = $checked ? Text(\"Your answer: \" + trimmed) : Input($answer, \"Your answer\", \"text\", \"Type a capital\")\ncheck = Button(\"Check answer\", @Set($checked, true), \"solid\", null, null, null, $checked || trimmed == \"\")\nnext = Button($index == 4 ? \"Start again\" : \"Next country\", Action([@Set($index, $index == 4 ? 0 : $index + 1), @Set($answer, \"\"), @Set($checked, false)]), \"outline\", null, null, null, !$checked)\ncontrols = Row([check, next], 2)\nstatus = $checked ? Card([Text(correct ? \"Correct. \" + capitals[$index] + \" is the capital of \" + countries[$index] + \".\" : \"Not quite. The answer is \" + capitals[$index] + \".\", \"sm\", correct ? \"success\" : \"warning\")], \"soft\") : Caption(\"Enter a capital, then check your answer.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The reader can type a capital for each of the five Nordic countries and get immediate feedback."
+   }
+  },
+  {
+   "id": "chart",
+   "expect": [
+    "view"
+   ],
+   "note": "asks for a chart of data the answer holds",
+   "question": "How has the world population grown since 1950? Show me a chart.",
+   "decision": {
+    "kind": "view",
+    "value": "data",
+    "does": "Compare world population across years to see how it has grown."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 29,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([title, control, chart, note])\n$count = 8\ntitle = Title(\"World population by year\", \"lg\")\ncontrol = Slider($count, 2, 8, 1, \"Showing 1950 through \" + population[$count - 1].year, \"data points\")\nchart = Chart(\"line\", @Take(population, $count), \"year\", [\"billions\"], \"number\", false, 240)\nnote = Caption(\"Population is shown in billions. The figures are rounded.\")\npopulation = [{year: \"1950\", billions: 2.5}, {year: \"1960\", billions: 3.0}, {year: \"1970\", billions: 3.7}, {year: \"1980\", billions: 4.4}, {year: \"1990\", billions: 5.3}, {year: \"2000\", billions: 6.1}, {year: \"2010\", billions: 7.0}, {year: \"2020\", billions: 7.8}]"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The companion provides the requested chart, showing how world population rose from 2.5 billion in 1950 to 7.8 billion in 2020, with a slider to focus on earlier decades."
+   }
+  },
+  {
+   "id": "budapest",
+   "expect": [
+    "photos"
+   ],
+   "note": "named places with a well-known look",
+   "question": "What should I see in Budapest in one day?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "Fisherman's Bastion",
+     "Széchenyi Chain Bridge",
+     "Hungarian Parliament Building",
+     "Széchenyi Thermal Bath",
+     "Gellért Hill"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 8,
+   "names": [
+    "Fisherman's Bastion",
+    "Széchenyi Chain Bridge",
+    "Hungarian Parliament Building",
+    "Széchenyi Thermal Bath",
+    "Gellért Hill"
+   ],
+   "candidates": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "Fisherman's Bastion",
+     "from": "wikipedia",
+     "name": "Fisherman's Bastion",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/500px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Fisherman's_Bastion",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Hal%C3%A1szb%C3%A1stya_2017.jpg/1280px-Hal%C3%A1szb%C3%A1stya_2017.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Chain Bridge",
+     "from": "wikipedia",
+     "name": "Széchenyi Chain Bridge",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/500px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Sz%C3%A9chenyi_Chain_Bridge",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg/1280px-Sz%C3%A9chenyi_Chain_Bridge_in_Budapest_at_night.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Hungarian Parliament Building",
+     "from": "wikipedia",
+     "name": "Hungarian Parliament Building",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/500px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Hungarian_Parliament_Building",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg/1280px-Hungarian_Parliament_Building_from_across_the_Danube%2C_2025-01-11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+     "subject": "Széchenyi Thermal Bath",
+     "from": "web",
+     "name": "Széchenyi Thermal Bath",
+     "url": "https://tse4.mm.bing.net/th/id/OIP.CWuKW1cPlxZ564tdZcHo2wHaE8?r=0&pid=Api",
+     "source": "nothingfamiliar.com",
+     "href": "https://www.nothingfamiliar.com/szechenyi-thermal-bath-in-budapest/",
+     "detail": "Széchenyi Thermal Bath: How to Visit the Best Bath in Budapest"
+    },
+    {
+     "subject": "Gellért Hill",
+     "from": "wikipedia",
+     "name": "Gellért Hill",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/500px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Gell%C3%A9rt_Hill",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Gell%C3%A9rtHillSkyline.jpg/1280px-Gell%C3%A9rtHillSkyline.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  },
+  {
+   "id": "animal",
+   "expect": [
+    "photos"
+   ],
+   "note": "asks what an animal looks like",
+   "question": "What does a capybara look like and how big does it get?",
+   "decision": {
+    "kind": "photos",
+    "photos": [
+     "capybara"
+    ]
+   },
+   "kind": "photos",
+   "decideSeconds": 7,
+   "names": [
+    "capybara"
+   ],
+   "candidates": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "photos": [
+    {
+     "subject": "capybara",
+     "from": "wikipedia",
+     "name": "capybara",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/500px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+     "source": "Wikipedia",
+     "href": "https://en.wikipedia.org/wiki/Capybara",
+     "full": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/71/Capybaracropped.jpg/1280px-Capybaracropped.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
+   ],
+   "broken": []
+  }
+ ]
+}

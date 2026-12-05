@@ -17,7 +17,7 @@ export function evaluateHumanizerCandidate(
 ): EvaluatedHumanizerCandidate {
   return {
     result,
-    scores: scoreReview(result.originalText, result.rewrittenText),
+    scores: scoreReview(result.originalText, result.rewrittenText, result.detector),
     integrity: reviewRewriteIntegrity(result.originalText, result.rewrittenText),
   };
 }
@@ -28,7 +28,8 @@ export function humanizerCandidateIsImprovement(
   return (
     candidate.result.originalText !== candidate.result.rewrittenText &&
     candidate.integrity.passed &&
-    !candidate.scores.tied &&
+    // Under the detector a tie is the normal reading (see auto-humanize.ts).
+    (!candidate.scores.tied || candidate.scores.scorer === "detector") &&
     !candidate.scores.worsened
   );
 }

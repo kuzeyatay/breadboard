@@ -27,17 +27,33 @@ export async function runRequestedStorageCompaction(host: CompactionHost): Promi
     writeStorageCompaction(host.dataRoot, { ...state, phase: "running", retryAfter: undefined });
     stopped = await host.stop();
     if (!stopped) throw new Error("The runtime has not exited; databases were left untouched.");
+    if (!host.idle()) { defer("Waiting for another idle maintenance window."); return; }
     const result = await new Promise<{ bytesReleased: number; deferred: string[] }>((resolve, reject) => {
       const child = spawn(path.join(host.binDir, "breadboard-runtime.exe"), ["--storage-compact", host.dataRoot, host.appRoot, host.runtimeRoot],
         { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       let output = "", failure = "", interrupted = false;
-      const abort = () => { interrupted = true; child.kill(); };
-      const idle = setInterval(() => { if (!host.idle()) abort(); }, 250);
+      let nextSignalAt = 0;
+      const abort = () => {
+        interrupted = true;
+        if (Date.now() < nextSignalAt) return;
+        nextSignalAt = Date.now() + 5_000;
+        try { child.kill(); } catch { /* Keep ownership and retry until close is observed. */ }
+      };
+      const idle = setInterval(() => { if (interrupted || !host.idle()) abort(); }, 250);
       const timeout = setTimeout(abort, 30 * 60_000);
-      child.stdout.on("data", chunk => { output += chunk; if (output.length > 64 * 1024) abort(); });
+      child.stdout.on("data", chunk => {
+        if (interrupted) return;
+        if (output.length + chunk.length > 64 * 1024) { abort(); return; }
+        output += chunk;
+      });
+      child.stdout.on("error", abort);
+      child.stderr.on("error", () => { /* Exit and the receipt report completion. */ });
       child.stderr.on("data", chunk => { failure = (failure + chunk).slice(-4096); });
       const clear = () => { clearInterval(idle); clearTimeout(timeout); };
-      child.once("error", error => { clear(); reject(error); });
+      child.on("error", error => {
+        if (!child.pid) { clear(); reject(error); }
+        else abort(); // A failed signal does not prove that the database owner exited.
+      });
       child.once("close", code => {
         clear();
         if (interrupted) { reject(new Error("Compaction interrupted; the recoverable swap will be checked on restart.")); return; }

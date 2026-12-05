@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
 import type { CommandLine, WebContents } from "electron";
+import { atomicWriteFile } from "./atomic-file";
 
 const RUN_ID = /^job_[0-9a-f]{64}$/u;
 const DEVTOOLS_ACTIVE_PORT = "DevToolsActivePort";
@@ -328,15 +329,5 @@ export function writeBrowserAgentSessionReceipt(
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
     throw new Error("The browser-agent session directory is invalid.");
   }
-  const temporary = `${filePath}.pending.${process.pid}`;
-  try {
-    fs.writeFileSync(temporary, `${JSON.stringify(receipt)}\n`, {
-      encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
-    });
-    fs.renameSync(temporary, filePath);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
+  atomicWriteFile(filePath, `${JSON.stringify(receipt)}\n`);
 }

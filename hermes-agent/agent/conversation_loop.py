@@ -6415,6 +6415,63 @@ def run_conversation(
                     final_response = None
                     continue
 
+                # ── Codex-style Stop hook ──────────────────────────────
+                # Codex runs its Stop hooks every time the model ends a turn;
+                # a hook that blocks adds its reason as a prompt and the SAME
+                # turn continues (codex-rs core/src/session/turn.rs). Breadboard
+                # uses it to check the answer against the request, so "I did
+                # step one" keeps working inside this reply instead of ending
+                # it. Bounded per turn like Codex's stop_hook_active.
+                _stop_nudge = None
+                _stop_attempt = getattr(agent, "_pre_stop_blocks", 0)
+                try:
+                    from agent.verify_hooks import max_stop_hook_blocks
+                    from hermes_cli.plugins import get_pre_stop_continue_message, has_hook
+
+                    if (
+                        has_hook("pre_stop")
+                        and _stop_attempt < max_stop_hook_blocks()
+                        and (final_response or "").strip()
+                        and not getattr(agent, "_delegate_depth", 0)
+                    ):
+                        _stop_nudge = get_pre_stop_continue_message(
+                            session_id=getattr(agent, "session_id", None) or "",
+                            task_id=effective_task_id or "",
+                            final_response=final_response,
+                            messages=messages,
+                            attempt=_stop_attempt,
+                        )
+                except Exception:
+                    logger.debug("pre_stop hook check failed", exc_info=True)
+                    _stop_nudge = None
+
+                if _stop_nudge:
+                    agent._pre_stop_blocks = _stop_attempt + 1
+                    final_msg["finish_reason"] = "stop_hook_continue"
+                    # Same handling as pre_verify: the attempted answer is real
+                    # content, shown as an interim message inside this reply;
+                    # only the nudge is synthetic and stripped from history.
+                    agent._emit_interim_assistant_message(final_msg)
+                    messages.append(final_msg)
+                    try:
+                        agent._flush_messages_to_session_db(messages, conversation_history)
+                    except Exception:
+                        logger.debug("pre_stop interim flush failed", exc_info=True)
+                    messages.append({
+                        "role": "user",
+                        "content": _stop_nudge,
+                        "_pre_verify_synthetic": True,
+                    })
+                    agent._session_messages = messages
+                    logger.info("pre_stop hook kept the turn going (block %d)",
+                                agent._pre_stop_blocks)
+                    _pending_verification_response = final_response
+                    _pending_verification_response_previewed = (
+                        agent._interim_content_was_streamed(final_response or "")
+                    )
+                    final_response = None
+                    continue
+
                 # ── Kanban worker terminal-tool stop guard ─────────────
                 # Workers must end with kanban_complete / kanban_block.
                 # Models sometimes narrate the next step ("Let me write the

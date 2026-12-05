@@ -42,6 +42,18 @@ def max_verify_nudges(config: Optional[dict[str, Any]] = None) -> int:
         return DEFAULT_MAX_VERIFY_NUDGES
 
 
+DEFAULT_MAX_STOP_HOOK_BLOCKS = 4
+
+
+def max_stop_hook_blocks(config: Optional[dict[str, Any]] = None) -> int:
+    """Bound on ``pre_stop`` blocks per turn (>= 0); 0 turns the Stop hook off."""
+    raw = _agent_cfg(config).get("max_stop_hook_blocks")
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_STOP_HOOK_BLOCKS
+
+
 def coding_verify_guidance(config: Optional[dict[str, Any]] = None) -> Optional[str]:
     """Return the optional guidance appended to verification-stop nudges."""
     if not is_truthy_value(_agent_cfg(config).get("verify_guidance", True), default=True):

@@ -45,7 +45,17 @@ test("garden_grep finds every line with the term, in authorized Gardens only", a
     userId, surface: "garden_chat", hermesSessionId: "grep", gardenId: "math", activeGardenId: ids.math,
     allowedGardenIds: [ids.math, ids.ml], allowedTools: ["garden_grep"],
   });
-  const grep = (args) => executeGardenTool({ rawToken: token, tool: "garden_grep", args });
+  const grep = (args, signal) => executeGardenTool({ rawToken: token, tool: "garden_grep", args, signal });
+
+  // Both entry points must release the worker when the chat cancels a search.
+  for (const scope of ["active", "all"]) {
+    const controller = new AbortController();
+    const cancelled = grep({ pattern: "hyperplane", scope }, controller.signal);
+    controller.abort(new Error("Chat cancelled the search"));
+    const result = await cancelled;
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Chat cancelled the search/);
+  }
 
   const active = await grep({ pattern: "hyperplane" });
   assert.equal(active.ok, true);
@@ -63,4 +73,17 @@ test("garden_grep finds every line with the term, in authorized Gardens only", a
   assert.equal((await grep({ pattern: "eigenvalue" })).data.totalMatches, 0);
   assert.equal((await grep({ pattern: "(", regex: true })).ok, false);
   assert.equal((await grep({ pattern: " " })).ok, false);
+
+  const folder = path.join(root, "content", "math", "sources");
+  fs.writeFileSync(path.join(folder, "boundary.md"), "x".repeat(65_535) + "\r\n" +
+    "# A section\r\n" + "𝑉 measured boundary\r\n".repeat(10));
+  const boundary = (await grep({ pattern: "𝑉 measured boundary" })).data;
+  assert.equal(boundary.totalMatches, 10);
+  assert.deepEqual(boundary.matches.map(m => m.line), [3, 4, 5, 6, 7, 8]);
+  assert.equal(boundary.matches[0].under, "A section");
+  assert.equal(boundary.moreInFiles[0].matches, 10);
+  fs.writeFileSync(path.join(folder, "open-header.md"), "---\r\n# An ordinary rule\r\nStill searchable.\n");
+  const malformed = (await grep({ pattern: "Still searchable" })).data.matches[0];
+  assert.equal(malformed.line, 3);
+  assert.equal(malformed.under, "An ordinary rule");
 });

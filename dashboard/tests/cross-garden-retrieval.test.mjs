@@ -50,6 +50,25 @@ test("the open Garden is searched in full, another Garden only for passages nami
   assert.deepEqual(absent.notInGardens, ["eigenvalue"]);
 });
 
+test("a slow background refresh is queued once across repeated chat turns", async t => {
+  const database = createEphemeralRetrievalDatabase();
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const other = { slug: "slow-index", name: "Slow index", rootPath: content };
+  let reads = 0;
+  const request = () => retrieveAcrossGardens({ database, query: "term", primary: [], embeddingProvider: null,
+    others: [{ ...other, async resolve() { reads++; started.resolve(); await release.promise; return other; } }] });
+  t.after(() => { release.resolve(); database.close(); });
+  await request();
+  await started.promise;
+  const later = Date.now() + 120_000;
+  t.mock.method(Date, "now", () => later);
+  await request();
+  release.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+});
+
 test("an unchanged Garden is not re-read; a changed one is", async () => {
   const database = createEphemeralRetrievalDatabase();
   let reads = 0;

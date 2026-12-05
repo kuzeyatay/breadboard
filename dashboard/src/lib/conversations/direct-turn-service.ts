@@ -56,6 +56,10 @@ import {
 } from "../responses-stream-text.ts";
 import type { HermesSurface } from "../hermes/config.ts";
 import { personalTurnPrompt } from "../personal-context/resolve.ts";
+import { earlierChatContext, looksPersonal } from "./history-recall.ts";
+import { MEMORY_TOOLS_GUIDE, memoryToolsForResponses, runMemoryTool } from "./memory-tools.ts";
+import { activityMemoryAllowed } from "../recall/activity-memory.ts";
+import { permitted as personalContextPermitted } from "../personal-context/resolve.ts";
 import { answerFeedbackContext } from "../hermes/answer-signals.ts";
 import { ApiError } from "../hermes/route-core.ts";
 import {
@@ -147,6 +151,19 @@ export function abortDirectProviderTurn(
 
 /** History depth sent to the provider. The store caps this at 30. */
 const HISTORY_MESSAGES = 20;
+/** Most model responses in one turn that may ask for a memory lookup. */
+const MEMORY_TOOL_ROUNDS = 3;
+
+/** The thinking line shown while a memory lookup runs: ` for "dog vet visits"`. */
+function memoryLookupLabel(call: { name: string; arguments: string }): string {
+  try {
+    const args = JSON.parse(call.arguments) as { query?: unknown };
+    if (call.name === "read_chat") return " (reading an earlier chat)";
+    return typeof args.query === "string" && args.query.trim() ? ` for "${args.query.trim().slice(0, 80)}"` : "";
+  } catch {
+    return "";
+  }
+}
 
 export interface StartDirectTurnInput {
   request: Request;
@@ -651,6 +668,13 @@ export async function startDirectProviderTurn(
   };
 
   let stream: AsyncIterable<ResponseStreamEvent>;
+  // Set when this turn may search memory again (memory-tools.ts): what the
+  // stream loop needs to answer the model's memory calls and continue.
+  let memoryFollowUp: null | {
+    client: OpenAI;
+    body: ResponseCreateParamsStreaming;
+    query: Parameters<typeof runMemoryTool>[2];
+  } = null;
   try {
     const previousMessages = listRecentConversationMessages(input.conversation.id, HISTORY_MESSAGES)
       .filter(message => message.client_message_id !== input.clientMessageId);
@@ -662,6 +686,15 @@ export async function startDirectProviderTurn(
       baseURL,
       apiKey: process.env.OPENAI_API_KEY || "local",
     });
+    // What the user told Breadboard in other chats (history-recall.ts). Agent
+    // mode off is the default for many people, and this path had no memory of
+    // other chats at all. Started first so its model call overlaps the lookups
+    // below.
+    const earlierChats = input.internalAgentContinuation ? Promise.resolve("") : earlierChatContext({
+      userId: input.conversation.user_id, conversationId: input.conversation.id, surface: input.surface,
+      gardenId: input.conversation.default_garden_id, query: requestText, personalize: input.personalize === true,
+      temporary: input.conversation.temporary, internal: input.internalAgentContinuation,
+    }).catch(() => "");
     const personalContext = await personalTurnPrompt({
       userId:input.conversation.user_id, conversationId:input.conversation.id, surface:input.surface,
       gardenId:input.conversation.default_garden_id, query:requestText, personalize:input.personalize === true,
@@ -684,6 +717,19 @@ export async function startDirectProviderTurn(
           priorRequests: previousMessages.filter(message => message.role === "user").slice(-5).map(message => message.content),
           selection: input.textSelection?.quote,
         }).catch(() => null);
+    const earlierContext = await earlierChats;
+    // A request about the user's own past may search memory again before it
+    // answers (memory-tools.ts): the recall block above is one search, made
+    // before the model has thought about the question.
+    const memoryQuery = {
+      userId: input.conversation.user_id, conversationId: input.conversation.id, surface: input.surface,
+      gardenId: input.conversation.default_garden_id, query: requestText, personalize: input.personalize === true,
+      temporary: input.conversation.temporary, internal: input.internalAgentContinuation,
+    };
+    const memoryTools = !input.internalAgentContinuation && personalContextPermitted(memoryQuery)
+      && (Boolean(earlierContext) || looksPersonal(requestText))
+      ? memoryToolsForResponses(activityMemoryAllowed(input.conversation.user_id))
+      : null;
     const requestBody = {
       model,
       instructions: directSystemPrompt(
@@ -704,7 +750,9 @@ export async function startDirectProviderTurn(
       )
         + (feedback ? "\n\n" + feedback : "")
         + (gardenGrounding?.context ? "\n\n" + gardenGrounding.context : "")
-        + (personalContext ? "\n\n"+personalContext+"\nThis turn can explain the supplied evidence. It cannot use tools or perform actions." : "")
+        + (earlierContext ? "\n\n" + earlierContext : "")
+        + (memoryTools ? "\n\n" + MEMORY_TOOLS_GUIDE : "")
+        + (personalContext ? "\n\n"+personalContext+`\nThis turn can explain the supplied evidence. It cannot ${memoryTools ? "use tools other than the memory lookups, or " : "use tools or "}perform actions.` : "")
         + (attachments.some(item => item.type === "image") ? "\n\n" + imageAnnotationPrompt(attachments, reservation.userMessage) : "")
         + "\n\n" + await browserTerminalPrompt(input.surface !== "quartz_ai" ? input.browserAccess : undefined, false, { userId: input.conversation.user_id }),
       input: [
@@ -713,6 +761,7 @@ export async function startDirectProviderTurn(
       ],
       stream: true,
       store: false,
+      ...(memoryTools ? { tools: memoryTools } : {}),
       ...(effort !== "none"
         ? {
             reasoning: {
@@ -722,9 +771,16 @@ export async function startDirectProviderTurn(
           }
         : {}),
     } satisfies ResponseCreateParamsStreaming;
+    if (memoryTools) memoryFollowUp = { client, body: requestBody, query: memoryQuery };
     const result = await client.responses.create(requestBody, {
       signal: providerAbort.signal,
-    }).withResponse();
+    }).withResponse().catch(async (error: unknown) => {
+      // A provider that rejects the memory tools (HTTP 400) still answers
+      // from the recall block above; the lookups are an extra, not the turn.
+      if (!memoryFollowUp || providerAbort.signal.aborted || (error as { status?: number })?.status !== 400) throw error;
+      memoryFollowUp = null;
+      return client.responses.create({ ...requestBody, tools: undefined }, { signal: providerAbort.signal }).withResponse();
+    });
     stream = result.data;
     responseHeaders = result.response.headers;
   } catch (error) {
@@ -799,7 +855,20 @@ export async function startDirectProviderTurn(
       const answerRecovery = createResponseTextRecovery();
       const thinkingRecovery = createResponseTextRecovery();
       try {
-        for await (const event of stream) {
+        // Memory lookups (memory-tools.ts): when the model asks for one, run
+        // it, then continue the same answer with the result. Bounded rounds;
+        // the last round offers no tools, so it has to answer.
+        let current: AsyncIterable<ResponseStreamEvent> = stream;
+        let continued: ResponseCreateParamsStreaming["input"] = memoryFollowUp
+          ? [...(memoryFollowUp.body.input as unknown as unknown[])] as ResponseCreateParamsStreaming["input"]
+          : [];
+        for (let round = 0; ; round += 1) {
+        const calls: Array<{ call_id: string; name: string; arguments: string }> = [];
+        for await (const event of current) {
+          if (event.type === "response.output_item.done" && event.item.type === "function_call") {
+            calls.push({ call_id: event.item.call_id, name: event.item.name, arguments: event.item.arguments });
+            continue;
+          }
           if ("response" in event && typeof event.response?.model === "string" && event.response.model.trim()) {
             answerModel = event.response.model;
           }
@@ -850,6 +919,34 @@ export async function startDirectProviderTurn(
                 ? response.error.message
                 : "The model provider ended the response with an error.";
           }
+        }
+        if (!calls.length || !memoryFollowUp || failure || activeDirectTurn.stopRequested) break;
+        const outputs: unknown[] = [];
+        for (const call of calls) {
+          const note = `\n\nLooking through memory${memoryLookupLabel(call)}…\n`;
+          reasoning += note;
+          emit({ type: "thinking", text: note });
+          const output = await runMemoryTool(call.name, call.arguments, memoryFollowUp.query);
+          outputs.push(
+            { type: "function_call", call_id: call.call_id, name: call.name, arguments: call.arguments },
+            { type: "function_call_output", call_id: call.call_id, output },
+          );
+        }
+        persistAssistantProgress({ conversationId: input.conversation.id, clientMessageId: input.clientMessageId, reasoning });
+        continued = [...(continued as unknown as unknown[]), ...outputs] as ResponseCreateParamsStreaming["input"];
+        const last = round + 1 >= MEMORY_TOOL_ROUNDS;
+        const followUp = memoryFollowUp;
+        current = await followUp.client.responses.create(
+          { ...followUp.body, ...(last ? { tools: undefined } : {}), input: continued },
+          { signal: providerAbort.signal },
+        ).catch((error: unknown) => {
+          if (last || providerAbort.signal.aborted || (error as { status?: number })?.status !== 400) throw error;
+          // Rejected with tools attached: finish the answer without them.
+          return followUp.client.responses.create(
+            { ...followUp.body, tools: undefined, input: continued },
+            { signal: providerAbort.signal },
+          );
+        });
         }
       } catch (error) {
         if (!activeDirectTurn.stopRequested) {

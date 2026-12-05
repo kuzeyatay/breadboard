@@ -167,3 +167,27 @@ shares the exact same values with the dashboard process.
 
 The Electron build packages the pinned `hermes-agent` checkout, `hermes-config`,
 and `hermes-skills`; it does not package or provision the retired runtime clone.
+
+## Tool results: limitations and waiting
+
+Every Breadboard tool result can carry two shared signals. Use them instead of
+burying a limitation in a field only the model might notice.
+
+- `tell_the_user` (a sentence or a list), `degraded` (a sentence or
+  `{detail}`), `unavailable` (a sentence or `{detail}`): part of the job did
+  not happen. The Breadboard plugin hoists these to the top of the result, the
+  runtime prompt tells the agent to say them in one plain sentence, and
+  `lib/hermes/tool-notices.ts` appends any the final answer left out
+  (`withToolNotices`, applied in `emitStableAnswer`). Arrays of codes, `null`
+  and `false` are ignored.
+- `pending: { detail, retryAfterSeconds }`: nothing was done yet because a
+  dependency is still downloading or starting, and asking again is safe. The
+  plugin's `_call_breadboard` waits and calls again inside the same tool call
+  (budget `BREADBOARD_PENDING_WAIT_SECONDS`, default 600; Stop interrupts it),
+  so the agent's turn stays active instead of ending with "it is downloading".
+  Past the budget the last result returns with a `tell_the_user` notice.
+  Paths outside the plugin wait themselves (for example
+  `humanizerCheckWhenReady`).
+
+A hard failure the agent recovered from needs only the one line about what it
+used instead; one it could not get past is always said.

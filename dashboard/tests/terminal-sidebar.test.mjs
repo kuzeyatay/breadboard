@@ -147,7 +147,7 @@ test("a typed draft appears in the rail before its first turn is saved", () => {
     /!temporaryChat &&\s*activeChatId === null &&\s*\(input\.trim\(\)\.length > 0 \|\| draftMessages !== null\)/,
   );
   assert.match(sidebar, /pending\?: boolean;/);
-  assert.match(sidebar, /!chat\.pending \? \(/);
+  assert.match(sidebar, /!chat\.pending && !chat\.defaultBotContacted && chat\.titlePrefix !== PRIMARY_ORIGIN_LABEL \? \(/);
   assert.match(sidebar, /const workableRecents = recents\.filter\(\(chat\) => !chat\.pending\);/);
   assert.match(terminal, /activeChatId=\{pendingChatId \?\? session\.sessionId\}/);
 });
@@ -285,7 +285,7 @@ test("the rail freezes its order while a rename input is open", () => {
   // blurs it — and blur commits a half-typed title. The frozen list holds the
   // order still for the few seconds of typing, and the freeze follows the
   // input's mounted life so every way out releases it.
-  assert.match(sidebar, /const visibleChats = frozen \? frozen\.chats : chats;/);
+  assert.match(sidebar, /const allChats = frozen \? frozen\.chats : chats;/);
   assert.match(sidebar, /if \(renaming\) setFrozen\(\{ chatId, chats: liveChats\.current \}\);/);
   assert.match(sidebar, /onRenamingChange\(chat\.id, true\);/);
   assert.match(sidebar, /return \(\) => onRenamingChange\(chat\.id, false\);/);

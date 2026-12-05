@@ -110,16 +110,16 @@ export function parseInstallStatus(
   // ordinary Settings polls use the bounded heartbeat age.
   const writerGone =
     pid !== null && pid > 0 && options.isAlive ? !options.isAlive(pid) : false;
-  const overdue =
+  const recent =
     Number.isFinite(updatedAtMs) &&
-    now - updatedAtMs > INSTALL_HEARTBEAT_GRACE_MS;
+    Math.abs(now - updatedAtMs) <= INSTALL_HEARTBEAT_GRACE_MS;
 
   return {
     phase: parsed.phase as RecallInstallPhase,
     message: parsed.message,
     updatedAt: parsed.updatedAt,
     startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : null,
-    stalled: !SETTLED_PHASES.has(parsed.phase) && (writerGone || overdue),
+    stalled: !SETTLED_PHASES.has(parsed.phase) && (writerGone || !recent),
   };
 }
 

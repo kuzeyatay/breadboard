@@ -86,7 +86,13 @@ rather than paraphrasing it as a generic failure:
 
 ## Do not send unprompted
 
-Only send when the user asked for something to be sent. Never use this to report
-your own progress, to notify them that a long task finished, or to nudge them
-about an unanswered question. An unexpected message on someone's phone is a
-different thing from a line of text in a chat they are already reading.
+In an ordinary chat turn, only send when the user asked for something to be
+sent. Never use this tool to report your own progress, to notify them that a
+long task finished, or to nudge them about an unanswered question. An unexpected
+message on someone's phone is a different thing from a line of text in a chat
+they are already reading.
+
+Two things are not covered by this rule, and neither is yours to do by hand:
+when this turn carries an `attention_alerts` instruction, follow it; and
+Breadboard's own reminders, finished-work notes and discoveries on Telegram are
+written and sent by Breadboard itself, not through this tool.

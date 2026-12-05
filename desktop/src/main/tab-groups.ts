@@ -21,8 +21,20 @@ export function normalizeTabGroups<T extends GroupedTab>(host: GroupedHost<T>): 
   }
   const groups = new Map(host.groups.map(group => [group.id, group]));
   for (const tab of host.tabs) if (tab.groupId && !groups.has(tab.groupId)) delete tab.groupId;
+  const checked = new Set<string>();
   for (const group of host.groups) {
-    if (group.parentId && (!groups.has(group.parentId) || isInTabGroup(host.groups, group.parentId, group.id))) delete group.parentId;
+    if (checked.has(group.id)) continue;
+    const path = new Set<string>();
+    let current = group;
+    while (!checked.has(current.id)) {
+      if (path.has(current.id)) { delete current.parentId; break; }
+      path.add(current.id);
+      if (!current.parentId) break;
+      const parent = groups.get(current.parentId);
+      if (!parent) { delete current.parentId; break; }
+      current = parent;
+    }
+    for (const id of path) checked.add(id);
   }
   // Place each subtree at its first member, keeping the order of its direct
   // tabs and child subtrees. Each group is inserted into its parent only once.
@@ -31,14 +43,22 @@ export function normalizeTabGroups<T extends GroupedTab>(host: GroupedHost<T>): 
   const blocks = new Map<string, Block>();
   const directCounts = new Map<string, number>();
   function blockFor(id: string): Block {
-    const existing = blocks.get(id);
-    if (existing) return existing;
-    const block: Block = [];
-    blocks.set(id, block);
-    const parent = groups.get(id)?.parentId;
-    if (id === AI_TAB_GROUP_ID && !parent) root.unshift(block);
-    else (parent ? blockFor(parent) : root).push(block);
-    return block;
+    const missing: string[] = [];
+    let cursor: string | undefined = id;
+    while (cursor && !blocks.has(cursor)) {
+      missing.push(cursor);
+      cursor = groups.get(cursor)?.parentId;
+    }
+    let parent = cursor ? blocks.get(cursor)! : root;
+    while (missing.length) {
+      const group = missing.pop()!;
+      const block: Block = [];
+      blocks.set(group, block);
+      if (group === AI_TAB_GROUP_ID && parent === root) root.unshift(block);
+      else parent.push(block);
+      parent = block;
+    }
+    return parent;
   }
   for (const tab of host.tabs) {
     if (!tab.groupId) { root.push(tab); continue; }
@@ -46,13 +66,13 @@ export function normalizeTabGroups<T extends GroupedTab>(host: GroupedHost<T>): 
     directCounts.set(tab.groupId, (directCounts.get(tab.groupId) ?? 0) + 1);
   }
   const ordered: T[] = [];
-  function append(block: Block) {
-    for (const entry of block) {
-      if (Array.isArray(entry)) append(entry);
-      else ordered.push(entry);
-    }
+  const pending = root.reverse();
+  while (pending.length) {
+    const entry = pending.pop()!;
+    if (Array.isArray(entry)) {
+      for (let index = entry.length - 1; index >= 0; index--) pending.push(entry[index]!);
+    } else ordered.push(entry);
   }
-  append(root);
   host.tabs = ordered;
   if (groups.get(AI_TAB_GROUP_ID)?.parentId) positionAiTabGroup(host);
   host.groups = host.groups.filter(group => group.id === AI_TAB_GROUP_ID || blocks.has(group.id));

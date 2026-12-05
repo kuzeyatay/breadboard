@@ -1,5 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { renameRuntimeFileSync } from "./runtime-v2-atomic-file.mjs";
 import { sameRuntimePath, runtimePathWithin, runtimeProcessPath } from "./runtime-v2-paths.mjs";
 
 // Opaque runtime filesystem access prevents Next from tracing mutable installs
@@ -28,8 +29,10 @@ const PAYLOAD_FILES = {
   "runtime-v2/toolchains/vlm-ocr-models": ["HunyuanOCR-Q8_0.gguf", "mmproj-HunyuanOCR-Q8_0.gguf"],
   "runtime-v2/toolchains/voicebox": ["voicebox-server.exe"],
   "runtime-v2/toolchains/claude-code": ["claude.exe"],
-  "runtime-v2/toolchains/codex": ["codex.exe"],
-  "runtime-v2/toolchains/resource2skill-frames": [".breadboard-resource2skill-frames-ready"],
+  "runtime-v2/toolchains/codex": ["codex.exe", "codex-code-mode-host.exe", "codex-command-runner.exe", "codex-windows-sandbox-setup.exe", "rg.exe"],
+  "runtime-v2/toolchains/resource2skill-frames": [".breadboard-resource2skill-frames-ready",
+    "skills_library/blender/animation/basic_looping_transform_animation_bf599794/frame_00_stage_20pct.jpg",
+    "skills_library/web/typography/responsive_art_direction_resolution_swit_cecc4118/thumbnail.jpg"],
   "runtime-v2/toolchains/comfyui": ["main.py"],
   "runtime-v2/toolchains/openmaic": [".next/BUILD_ID", "packages/@openmaic/generation/dist/index.js", "public/vendor/maic-importer/index.js"],
   "hyperframes-cli": ["node_modules/hyperframes/bin/hyperframes.mjs"],
@@ -134,6 +137,21 @@ export function managedVenvRoot(dataRoot, serviceId, environment = process.env) 
   return managedPayloadRoot(dataRoot, `runtime-v2/services/${serviceId}/.venv`, environment);
 }
 
+/** A desktop release ships this compiled MCP and its dependencies under the application root. */
+export function packagedGoogleImagesRoot(appRoot) {
+  const root = directAncestors(appRoot, path.join(appRoot, "mcp-google-images-search"));
+  if (fs.existsSync(path.join(root, "package-lock.json"))) return null;
+  const receipt = directAncestors(root, path.join(root, "BREADBOARD_SOURCE_COMMIT"));
+  const stat = fs.lstatSync(receipt, {throwIfNoEntry:false});
+  if (!stat?.isFile() || stat.size > 64 || !/^[a-f0-9]{40}$/u.test(fs.readFileSync(receipt, "utf8").trim())) return null;
+  for (const relative of ["src/index.js", "package.json", "node_modules/@modelcontextprotocol/sdk/package.json",
+    "node_modules/winston/package.json", "node_modules/zod/package.json"]) {
+    const file = directAncestors(root, path.join(root, relative));
+    if (!fs.lstatSync(file, {throwIfNoEntry:false})?.isFile()) return null;
+  }
+  return root;
+}
+
 /** New model downloads follow the sealed bulk preference. This only returns
  * fixed cache paths; it never moves existing models or changes user state. */
 export function managedModelCacheEnvironment(dataRoot, environment = process.env) {
@@ -177,8 +195,21 @@ export function markManagedPayloadReady(dataRoot, relative, environment = proces
   const target = managedPayloadTarget(dataRoot, relative, environment);
   const metadata = fs.lstatSync(target, { throwIfNoEntry: false });
   if (!metadata?.isDirectory()) return;
+  writeReadyMarker(target, relative);
+}
+
+/** Publish the receipt with the staged directory in the same rename. */
+export function markStagedManagedPayloadReady(target, relative) {
+  payloadParts(relative);
+  if (!managedPayloadFilesPresent(target, relative)) throw new Error("The staged dependency is incomplete.");
+  writeReadyMarker(target, relative);
+}
+
+function writeReadyMarker(target, relative) {
   const marker = directAncestors(target, path.join(target, BULK_READY_MARKER));
   const temporary = path.join(target, `${BULK_READY_MARKER}.${randomUUID()}.tmp`);
-  fs.writeFileSync(temporary, JSON.stringify({version: 1, relative, verifiedAt: new Date().toISOString()}), {flag: "wx", mode: 0o600});
-  try { fs.renameSync(temporary, marker); } finally { fs.rmSync(temporary, {force: true}); }
+  try {
+    fs.writeFileSync(temporary, JSON.stringify({version: 1, relative, verifiedAt: new Date().toISOString()}), {flag: "wx", mode: 0o600});
+    renameRuntimeFileSync(temporary, marker, {rename: fs.renameSync});
+  } finally { fs.rmSync(temporary, {force: true}); }
 }

@@ -28,6 +28,7 @@ import {
   getRuntimeRun,
   getSteerRequest,
   parseRuntimeRunDispatch,
+  reopenSteerRequest,
   reserveSteerRequest,
 } from "@/lib/hermes/run-store.ts";
 
@@ -116,8 +117,20 @@ export async function POST(
     ) {
       throw new ApiError(409, "run_not_active", "That run is no longer active.");
     }
+    // A steer that was being held when the person's page reloaded comes back
+    // under the same request id. The runtime never took it, and its run is
+    // still working, so this request takes over its delivery.
+    const reopened = Boolean(
+      existing &&
+        existing.status === "failed" &&
+        existing.run_id === runId &&
+        existing.content === requestContent &&
+        requestedRun.status === "active" &&
+        getActiveRuntimeRun(session.row.id)?.id === runId &&
+        reopenSteerRequest(existing.id),
+    );
     const reserved = existing
-      ? { request: existing, created: false }
+      ? { request: existing, created: reopened }
       : reserveSteerRequest({
           runtimeSessionId: session.row.id,
           runId,
@@ -189,6 +202,14 @@ export async function POST(
         messageId: dispatch.clientMessageId
           ? hermesMessageId(dispatch.clientMessageId)
           : undefined,
+        // A working turn has moments it cannot take a steer (its prompt is
+        // still being prepared, a tool batch just returned). The runtime holds
+        // the correction through those and applies it at the first opening,
+        // for as long as this run is the session's active one and the person
+        // is still waiting on this request.
+        isCurrent: () =>
+          !request.signal.aborted &&
+          getActiveRuntimeRun(session.row.id)?.id === runId,
       });
       if (!accepted) {
         failSteerRequest(reserved.request.id, "steer_unavailable");

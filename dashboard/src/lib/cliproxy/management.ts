@@ -1,6 +1,7 @@
 import {
   cliproxyApiKey,
   cliproxyBaseUrl,
+  cliproxyCredentialProvider,
   cliproxyManagementKey,
   cliproxyManagementUrl,
   cliproxyProvider,
@@ -22,6 +23,8 @@ import {
 } from "../claude-code.ts";
 import { RuntimeJobControlError } from "../supervisor-control.ts";
 import { RuntimeAuthorityUnavailableError } from "../runtime-v2/authority-error.ts";
+import { CLAUDE_PROVIDER } from "./claude-provider.ts";
+import { serializeCliproxyOperation } from "./operations.ts";
 
 /**
  * Subscription authentication coordinator. Gemini, Kimi and Grok use
@@ -66,33 +69,36 @@ export class CliproxyRequestError extends Error {
   }
 }
 
+async function fetchProxyJson(url: string | URL, init: RequestInit, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    const response = await fetch(url, { ...init, cache: "no-store", signal: requestSignal });
+    const payload: unknown = await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    requestSignal.throwIfAborted();
+    return { response, payload };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new CliproxyUnavailableError(error);
+  }
+}
+
 async function managementFetch(
   path: string,
-  method: "GET" | "DELETE" | "PATCH" = "GET",
-  body?: Record<string, unknown>,
+  options: { method?: "GET" | "DELETE" | "PATCH"; body?: Record<string, unknown>; signal?: AbortSignal } = {},
 ): Promise<unknown> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  let response: Response;
-  try {
-    response = await fetch(`${cliproxyManagementUrl()}${path}`, {
-      method,
-      headers: {
-        "X-Management-Key": cliproxyManagementKey(),
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } catch (error) {
-    throw new CliproxyUnavailableError(error);
-  } finally {
-    clearTimeout(timeout);
-  }
-
-  const payload = await response.json().catch(() => null);
+  const { method = "GET", body, signal } = options;
+  const { response, payload } = await fetchProxyJson(`${cliproxyManagementUrl()}${path}`, {
+    method,
+    headers: {
+      "X-Management-Key": cliproxyManagementKey(),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }, signal);
   if (!response.ok) {
     const detail =
       payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
@@ -139,7 +145,7 @@ export async function startLogin(
   // `is_webui=true` asks CLIProxyAPI to host the OAuth callback itself, so the
   // redirect lands back on the local proxy rather than needing a Breadboard route.
   const query = spec.flow === "device" ? "" : "?is_webui=true";
-  const payload = (await managementFetch(`/${spec.endpoint}${query}`)) as {
+  const payload = (await managementFetch(`/${spec.endpoint}${query}`, { signal })) as {
     url?: unknown;
     state?: unknown;
     flow?: unknown;
@@ -178,6 +184,7 @@ export async function isLoginComplete(
   try {
     const payload = (await managementFetch(
       `/get-auth-status?state=${encodeURIComponent(state)}`,
+      { signal },
     )) as { status?: unknown } | null;
     return payload?.status === "ok";
   } catch (error) {
@@ -228,7 +235,11 @@ export async function deleteAccount(
   ) {
     throw new CliproxyRequestError(400, "That is not a credential this panel manages.");
   }
-  await managementFetch(`/auth-files?name=${encodeURIComponent(name)}`, "DELETE");
+  const provider = cliproxyCredentialProvider(name);
+  await serializeCliproxyOperation(`accounts:${provider?.id ?? name}`, async () => {
+    signal?.throwIfAborted();
+    await managementFetch(`/auth-files?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+  });
 }
 
 /**
@@ -259,20 +270,25 @@ export async function activateAccount(file: string, userId?: number, signal?: Ab
   ) {
     throw new CliproxyRequestError(400, "That is not a credential this panel manages.");
   }
-  const accounts = readCliproxyAccounts();
-  const chosen = accounts.find((account) => account.file === name);
-  if (!chosen) throw new CliproxyRequestError(404, "That account is not signed in.");
-
-  await managementFetch("/auth-files/status", "PATCH", { name, disabled: false });
-  for (const sibling of accounts) {
-    if (sibling.provider !== chosen.provider || sibling.file === name || !sibling.active) {
-      continue;
+  const provider = cliproxyCredentialProvider(name);
+  if (!provider) throw new CliproxyRequestError(404, "That account is not signed in.");
+  await serializeCliproxyOperation(`accounts:${provider.id}`, async () => {
+    signal?.throwIfAborted();
+    const accounts = readCliproxyAccounts();
+    if (!accounts.some(account => account.file === name)) {
+      throw new CliproxyRequestError(404, "That account is not signed in.");
     }
-    await managementFetch("/auth-files/status", "PATCH", {
-      name: sibling.file,
-      disabled: true,
-    });
-  }
+    // Once the first write starts, finish the switch even if its tab closes.
+    // Each proxy request still has its own deadline.
+    await managementFetch("/auth-files/status", { method: "PATCH", body: { name, disabled: false } });
+    for (const sibling of accounts) {
+      if (sibling.provider === provider.id && sibling.file !== name && sibling.active) {
+        await managementFetch("/auth-files/status", {
+          method: "PATCH", body: { name: sibling.file, disabled: true },
+        });
+      }
+    }
+  });
 }
 
 /** Last path segment, treating both separators as such on every platform. */
@@ -325,34 +341,17 @@ export function cliproxyModelIdsFromPayload(payload: unknown): string[] {
 }
 
 /** Model ids the proxy can currently serve, i.e. what the signed-in accounts grant. */
-async function listCliproxyModels(): Promise<string[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  let response: Response;
-  try {
-    const catalogUrl = new URL(`${cliproxyBaseUrl()}/models`);
-    // CLIProxyAPI treats any client_version query as a fresh rich-catalog
-    // request. This matters immediately after Google OAuth: the minimal endpoint
-    // may still hold the small bootstrap list and used to overwrite every
-    // Gemini model Breadboard had already discovered.
-    catalogUrl.searchParams.set("client_version", "breadboard");
-    response = await fetch(catalogUrl, {
-      headers: { Authorization: `Bearer ${cliproxyApiKey()}` },
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } catch (error) {
-    throw new CliproxyUnavailableError(error);
-  } finally {
-    clearTimeout(timeout);
-  }
-
+async function listCliproxyModels(signal?: AbortSignal): Promise<string[]> {
+  const catalogUrl = new URL(`${cliproxyBaseUrl()}/models`);
+  // Ask for the fresh rich catalog immediately after sign-in.
+  catalogUrl.searchParams.set("client_version", "breadboard");
+  const { response, payload } = await fetchProxyJson(catalogUrl, {
+    headers: { Authorization: `Bearer ${cliproxyApiKey()}` },
+  }, signal);
   if (!response.ok) {
     throw new CliproxyRequestError(response.status, `HTTP ${response.status}`);
   }
-  return cliproxyModelIdsFromPayload(
-    await response.json().catch(() => null),
-  );
+  return cliproxyModelIdsFromPayload(payload);
 }
 
 /**
@@ -395,12 +394,13 @@ export async function listModels(userId: number, signal?: AbortSignal): Promise<
   let proxyModels: string[] = [];
   let proxyError: unknown;
   try {
-    proxyModels = await listCliproxyModels();
+    proxyModels = await listCliproxyModels(signal);
   } catch (error) {
     proxyError = error;
   }
 
   const claudeStatus = await claudeStatusPromise;
+  signal?.throwIfAborted();
   const models = proxyModels.filter((model) => !isClaudeCodeModel(model));
   if (claudeStatus.loggedIn) models.push(...CLAUDE_CODE_MODELS);
 
@@ -430,7 +430,25 @@ export interface CliproxyStatus {
   error: string | null;
 }
 
-/** Everything the settings panel needs in one call. */
+/** Claude's account and setup state is available even without CLIProxyAPI. */
+export async function readClaudeSubscriptionStatus(userId: number, signal?: AbortSignal): Promise<CliproxyStatus> {
+  const status = await readClaudeStatusContained(userId, signal);
+  const serving = status.accounts.find(account => account.resetAt <= Date.now());
+  const accounts = status.accounts.map((profile, index) => ({
+    provider: CLAUDE_PROVIDER.id, label: CLAUDE_PROVIDER.label, vendorLabel: CLAUDE_PROVIDER.vendorLabel,
+    file: claudeProfileFile(profile.id), account: profile.email ?? "Signed in",
+    connectedAt: profile.connectedAt, active: serving?.id === profile.id,
+    preferred: index === 0, resetAt: profile.resetAt,
+  }));
+  return {
+    installed: status.installed, running: status.loggedIn,
+    claudeInstalled: status.installed, claudeStatusError: status.statusError,
+    baseUrl: cliproxyBaseUrl(),
+    providers: [{ ...CLAUDE_PROVIDER, connected: accounts.length > 0 }],
+    accounts, models: status.loggedIn ? [...CLAUDE_CODE_MODELS] : [], error: status.error,
+  };
+}
+
 export async function readStatus(userId: number, signal?: AbortSignal): Promise<CliproxyStatus> {
   // Legacy proxy-owned Claude credentials are deliberately ignored. They are
   // left on disk (never destroy a user's credential implicitly), but Claude's
@@ -439,13 +457,13 @@ export async function readStatus(userId: number, signal?: AbortSignal): Promise<
     (account) => account.provider !== "claude",
   );
   const proxyInstalled = isCliproxyInstalled();
-  const claudeStatusPromise = readClaudeStatusContained(userId, signal);
+  const claudeStatusPromise = readClaudeSubscriptionStatus(userId, signal);
 
   let proxyModels: string[] = [];
   let proxyRunning = false;
   let error: string | null = null;
   try {
-    proxyModels = await listCliproxyModels();
+    proxyModels = await listCliproxyModels(signal);
     proxyRunning = true;
   } catch (caught) {
     error =
@@ -457,25 +475,17 @@ export async function readStatus(userId: number, signal?: AbortSignal): Promise<
   }
 
   const claudeStatus = await claudeStatusPromise;
-  const serving = claudeStatus.accounts.find(account => account.resetAt <= Date.now());
-  for (const [index, profile] of claudeStatus.accounts.entries()) {
-    accounts.push({
-      provider: "claude", label: "Claude", vendorLabel: "Anthropic",
-      file: claudeProfileFile(profile.id), account: profile.email ?? "Signed in",
-      connectedAt: profile.connectedAt, active: serving?.id === profile.id,
-      preferred: index === 0, resetAt: profile.resetAt,
-    });
-  }
-
+  signal?.throwIfAborted();
+  accounts.push(...claudeStatus.accounts);
   const models = proxyModels.filter((model) => !isClaudeCodeModel(model));
-  if (claudeStatus.loggedIn) models.push(...CLAUDE_CODE_MODELS);
-  const running = proxyRunning || claudeStatus.loggedIn;
+  models.push(...claudeStatus.models);
+  const running = proxyRunning || claudeStatus.running;
   const installed = proxyInstalled || claudeStatus.installed;
 
   return {
     installed,
     claudeInstalled: claudeStatus.installed,
-    claudeStatusError: claudeStatus.statusError,
+    claudeStatusError: claudeStatus.claudeStatusError,
     running,
     baseUrl: cliproxyBaseUrl(),
     providers: CLIPROXY_PROVIDERS.map((provider) => ({

@@ -180,9 +180,9 @@ const EMBED_BATCH_TIMEOUT_MS = 120_000;
 
 /** Embed through ChatMock's local model, the same one every retrieval path uses. */
 async function embedThroughChatmock(texts: string[], signal?: AbortSignal): Promise<TopologyEmbeddingResponse> {
-  const timeout = AbortSignal.timeout(EMBED_BATCH_TIMEOUT_MS);
   const { vectors, model } = await embedTexts(texts, embeddingSettings(), {
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal,
+    timeoutMs: EMBED_BATCH_TIMEOUT_MS,
   });
   return { model, dimension: vectors[0]?.length ?? 0, vectors };
 }

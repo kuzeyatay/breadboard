@@ -88,7 +88,7 @@ export function parseStartupStatus(
   const updatedAtMs = Date.parse(parsed.updatedAt);
   const pid = optionalCount(parsed.pid);
   const writerGone = pid !== null && pid > 0 ? !isAlive(pid) : false;
-  const overdue = Number.isFinite(updatedAtMs) && now - updatedAtMs > HEARTBEAT_GRACE_MS;
+  const recent = Number.isFinite(updatedAtMs) && Math.abs(now - updatedAtMs) <= HEARTBEAT_GRACE_MS;
 
   return {
     phase: parsed.phase,
@@ -99,6 +99,6 @@ export function parseStartupStatus(
     totalSteps: optionalCount(parsed.totalSteps),
     detail: optionalString(parsed.detail),
     progress: optionalProgress(parsed.progress),
-    stalled: !SETTLED_STARTUP_PHASES.has(parsed.phase) && (writerGone || overdue),
+    stalled: !SETTLED_STARTUP_PHASES.has(parsed.phase) && (writerGone || !recent),
   };
 }

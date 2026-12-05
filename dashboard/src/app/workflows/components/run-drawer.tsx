@@ -5,13 +5,9 @@
 
 import { useEffect, useState } from "react";
 import { spacesEditHref } from "@/lib/office/types";
+import { readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_DESCRIPTION, SPACES_ROOT_NAME as ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
 import { useRunStore } from "../stores/run-store";
 import { useWorkflowStore } from "../stores/workflow-store";
-
-/** Shared with the Spaces page, so a result goes where new Spaces files go. */
-const WORKSPACE_KEY = "breadboard:office:workspace";
-const ROOT_NAME = "Root";
-const NO_WORKSPACE = "none";
 
 type Workspace = { slug: string; name: string };
 type SavedFile = { id: string; gardenId: string; name: string };
@@ -31,9 +27,11 @@ function writeStorage(key: string, value: string): void {
 function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: string }) {
   const workflowName = useWorkflowStore((state) => state.name);
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
+  const [workspaceLoadFailed, setWorkspaceLoadFailed] = useState(false);
+  const [workspaceLoadAttempt, setWorkspaceLoadAttempt] = useState(0);
   const [workspace, setWorkspace] = useState("");
   const [title, setTitle] = useState("");
-  const [state, setState] = useState<{ status: "idle" | "saving" | "saved" | "error"; error?: string; file?: SavedFile }>({ status: "idle" });
+  const [state, setState] = useState<{ status: "idle" | "saving" | "saved" | "error"; error?: string; file?: SavedFile & { gardenName: string } }>({ status: "idle" });
 
   useEffect(() => {
     setState({ status: "idle" });
@@ -42,41 +40,48 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/clusters", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.json())
-      .then((body: { clusters?: Array<{ slug?: unknown; name?: unknown }> }) => {
-        const list = (body.clusters ?? []).flatMap((garden) =>
-          typeof garden.slug === "string" && typeof garden.name === "string" ? [{ slug: garden.slug, name: garden.name }] : []);
-        setWorkspaces(list);
-        const remembered = readStorage(WORKSPACE_KEY);
-        setWorkspace(remembered === NO_WORKSPACE ? "" : list.some((garden) => garden.slug === remembered && garden.name !== ROOT_NAME)
-          ? remembered ?? "" : list.find((garden) => garden.name !== ROOT_NAME)?.slug ?? "");
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    setWorkspaceLoadFailed(false);
+    fetch("/api/clusters", { cache: "no-store", signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("The workspace list could not be loaded.");
+        return response.json();
       })
-      .catch(() => setWorkspaces((current) => current ?? []));
+      .then((body: { clusters?: Array<{ slug?: unknown; name?: unknown }> }) => {
+        if (!Array.isArray(body?.clusters)) throw new Error("The workspace list could not be loaded.");
+        const list = body.clusters.flatMap((garden) =>
+          typeof garden.slug === "string" && typeof garden.name === "string" ? [{ slug: garden.slug, name: garden.name }] : []);
+        if (controller.signal.aborted) return;
+        setWorkspaces(list);
+        setWorkspace(resolveSpacesDestination(list, readSpacesDestination(readStorage(SPACES_WORKSPACE_KEY))));
+      })
+      .catch(() => { if (!controller.signal.aborted) setWorkspaceLoadFailed(true); });
     return () => controller.abort();
-  }, []);
+  }, [workspaceLoadAttempt]);
 
   /** "No workspace" files all live in one Garden called Root, made the first time it is needed. */
-  async function targetWorkspace(): Promise<string> {
-    if (workspace) return workspace;
+  async function targetWorkspace(): Promise<Workspace> {
+    const selected = workspaces?.find(garden => garden.slug === workspace);
+    if (selected) return selected;
     const root = workspaces?.find((garden) => garden.name === ROOT_NAME);
-    if (root) return root.slug;
+    if (root) return root;
     const response = await fetch("/api/clusters", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: ROOT_NAME, description: "Spaces files that belong to no workspace." }),
+      body: JSON.stringify({ name: ROOT_NAME, description: SPACES_ROOT_DESCRIPTION }),
     });
     const body = (await response.json().catch(() => ({}))) as { slug?: string; error?: string };
     if (!response.ok || !body.slug) throw new Error(body.error || "The workspace could not be created.");
-    setWorkspaces((current) => [...(current ?? []), { slug: body.slug!, name: ROOT_NAME }]);
-    return body.slug;
+    const created = { slug: body.slug, name: ROOT_NAME };
+    setWorkspaces((current) => [...(current ?? []), created]);
+    return created;
   }
 
   async function save() {
-    if (state.status === "saving") return;
+    if (state.status === "saving" || workspaces === null) return;
     setState({ status: "saving" });
     try {
-      const gardenId = await targetWorkspace();
+      const { slug: gardenId, name: gardenName } = await targetWorkspace();
       const response = await fetch(`/api/workflows/${encodeURIComponent(workflowId)}/save-output`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -84,7 +89,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
       });
       const body = (await response.json().catch(() => ({}))) as { file?: SavedFile; error?: string };
       if (!response.ok || !body.file) throw new Error(body.error || "The result could not be saved.");
-      setState({ status: "saved", file: body.file });
+      setState({ status: "saved", file: { ...body.file, gardenName } });
     } catch (cause) {
       setState({ status: "error", error: cause instanceof Error ? cause.message : "The result could not be saved." });
     }
@@ -92,11 +97,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
 
   const choose = (slug: string) => {
     setWorkspace(slug);
-    writeStorage(WORKSPACE_KEY, slug || NO_WORKSPACE);
-  };
-  const workspaceName = (slug: string) => {
-    const garden = workspaces?.find((item) => item.slug === slug);
-    return !garden || garden.name === ROOT_NAME ? "No workspace" : garden.name;
+    writeStorage(SPACES_WORKSPACE_KEY, storeSpacesDestination(slug));
   };
 
   return (
@@ -104,7 +105,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
       <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-faint)]">Save to a workspace</h4>
       {state.status === "saved" && state.file ? (
         <p className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink)]">
-          Saved <strong className="font-medium">{state.file.name}</strong> to {workspaceName(state.file.gardenId)}.
+          Saved <strong className="font-medium">{state.file.name}</strong> to {state.file.gardenName === ROOT_NAME ? "No workspace" : state.file.gardenName}.
           <a href={spacesEditHref(state.file)} className="text-[var(--botanical)] underline underline-offset-2">Open it</a>
           <button type="button" onClick={() => setState({ status: "idle" })} className="text-[var(--ink-muted)] underline underline-offset-2">Save again</button>
         </p>
@@ -141,6 +142,9 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
         </div>
       )}
       {state.status === "error" ? <p role="alert" className="mt-1.5 text-xs text-[var(--danger)]">{state.error}</p> : null}
+      {workspaceLoadFailed && <p role="alert" className="mt-1.5 text-xs text-[var(--danger)]">
+        Your workspaces could not be loaded. <button type="button" className="underline underline-offset-2" onClick={() => setWorkspaceLoadAttempt(attempt => attempt + 1)}>Retry</button>
+      </p>}
     </div>
   );
 }

@@ -20,6 +20,10 @@
 //
 // `interactiveAnswers` is a server-only account setting read by
 // lib/generative-ui/openui-generation.ts; absent means on.
+//
+// `steerOnSend` is an account setting (Settings) read by the chat surfaces:
+// on, a message sent while an answer is being written steers that answer at
+// once instead of waiting in the queue. Absent means off.
 
 export const COMPOSER_SWITCH_KEYS = [
   "yoloMode",
@@ -37,6 +41,8 @@ export const COMPOSER_SWITCH_KEYS = [
   "headlessTerminals",
   "memoryExtraction",
   "interactiveAnswers",
+  "codeChangeWidgets",
+  "steerOnSend",
 ] as const;
 
 export type ComposerSwitchKey = (typeof COMPOSER_SWITCH_KEYS)[number];

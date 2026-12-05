@@ -7,6 +7,7 @@ import type { ResolvedPaths } from "./path-resolver";
 import type { DesktopRuntimeConfig } from "./runtime-config";
 import { DEFAULT_BREADBOARD_SKILLS_CATALOG_URL } from "./skills-catalog-config";
 import { dashboardDevNodeOptions } from "./dashboard-heap-budget";
+import { pythonServiceReadiness } from "./health-checker";
 import type { MemoryPolicy } from "./memory-policy";
 import { recallDataDir, recallHome } from "./recall";
 import {
@@ -717,8 +718,8 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
     },
     healthCheck: {
       type: "http",
-      url: `${hermesUrl}/api/status`,
-      expectBodyIncludes: '"version"',
+      url: `${hermesUrl}/api/status/ready`,
+      expectBodyIncludes: '"service":"hermes"',
       timeoutMs: 3_000,
       intervalMs: 750,
     },
@@ -1240,11 +1241,8 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           // data dir — never in resources, and never in the user's documents.
           BREADBOARD_CAD_WORKSPACE: cadWorkspace,
         },
-        // Deliberately no readiness wait: the health endpoint imports
-        // OpenCascade in a child process, which takes several seconds on a cold
-        // cache. Supervising liveness keeps startup honest while the dashboard's
-        // /api/cad/health reports the real state.
-        startupTimeoutMs: 5_000,
+        healthCheck: { ...pythonServiceReadiness(cadUrl, persistent.cadServiceSecret), intervalMs: 750 },
+        startupTimeoutMs: 90_000,
         gracefulShutdownMs: 8_000,
         restartPolicy: "on-failure",
       }
@@ -1284,10 +1282,8 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           BREADBOARD_COLPALI_PORT: String(config.ports.colpali ?? 7733),
           BREADBOARD_COLPALI_HOME: colpaliHome,
         },
-        // No readiness wait, and a short startup timeout: the process binds its
-        // port immediately and imports nothing heavy until the first request.
-        // Waiting on health would mean waiting on `import torch`.
-        startupTimeoutMs: 5_000,
+        healthCheck: { ...pythonServiceReadiness(colpaliUrl, persistent.colpaliServiceSecret), intervalMs: 750 },
+        startupTimeoutMs: 90_000,
         gracefulShutdownMs: 8_000,
         restartPolicy: "on-failure",
       }
@@ -1334,6 +1330,9 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           // Breadboard's mutable data directory so it is never written into
           // application resources and survives an update.
           HF_HOME: humanizerModelCache,
+          ...(process.env.BREADBOARD_HUMANIZER_MODELS_DIR
+            ? { BREADBOARD_HUMANIZER_MODELS_DIR: process.env.BREADBOARD_HUMANIZER_MODELS_DIR }
+            : {}),
           HF_HUB_DISABLE_TELEMETRY: "1",
           DISABLE_TELEMETRY: "1",
           TRANSFORMERS_NO_ADVISORY_WARNINGS: "1",

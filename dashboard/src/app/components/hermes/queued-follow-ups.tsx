@@ -3,9 +3,12 @@
 // Messages typed while a conversation is still working. Every chat surface
 // funnels its composer's mid-run sends here instead of dropping them: the
 // message joins a visible queue above the composer, can be edited, reordered,
-// deleted, or — while a steerable chat turn is active — applied to the working
-// response as a course correction. Whatever is still queued when the run
-// settles is sent as ordinary follow-up messages, oldest first.
+// deleted, or steered: applied to the working response as a course correction.
+// Steer is never refused. A turn that cannot take the correction this instant
+// (its first message is still being dispatched, an agent card owns the run)
+// holds it and shows that it is waiting; if the turn ends first, the message
+// is simply the next one sent. Whatever is still queued when the run settles
+// is sent as ordinary follow-up messages, oldest first.
 //
 // Extracted from the agent runtime panel so the garden workspace chat, the
 // garden assistant, and the knowledge terminal queue and steer exactly the way
@@ -92,7 +95,16 @@ interface Options {
     text: string,
     attachments: readonly ChatAttachment[],
     textSelection?: ChatTextSelectionReference,
+    /** Stable identity of this steer; a retry after a reload reuses it. */
+    requestId?: string,
   ) => Promise<boolean>;
+  /**
+   * `onSteer` takes a correction at any point of a working turn, draws it in
+   * the transcript itself the moment it is called, and holds it until the
+   * runtime can apply it. The queue then calls it as soon as Steer is pressed
+   * and hides the row while it is out, instead of waiting for a run id.
+   */
+  steerHolds?: boolean;
   /** Remove a queued message and restore all of it to this surface's composer. */
   onRestoreDraft: (
     text: string,
@@ -114,6 +126,7 @@ export function useQueuedFollowUps({
   stopping = false,
   externalRunActive = false,
   onSteer,
+  steerHolds = false,
   onRestoreDraft,
   onSendQueued,
 }: Options): {
@@ -121,11 +134,15 @@ export function useQueuedFollowUps({
     text: string,
     attachments?: readonly ChatAttachment[],
     textSelection?: ChatTextSelectionReference,
+    /** `steer`: steer the working answer with it at once, as if Steer were pressed. */
+    options?: { steer?: boolean },
   ) => void;
   headerContent: ReactNode | undefined;
 } {
   const draftKey = useId();
   const queueKey = conversationKey ?? draftKey;
+  const queueKeyRef = useRef(queueKey);
+  queueKeyRef.current = queueKey;
   const queuedFollowUps = useSyncExternalStore(subscribeFollowUps, () => readFollowUps(queueKey), () => emptyFollowUps);
   const setQueuedFollowUps = useCallback((update: (items: QueuedFollowUp[]) => QueuedFollowUp[]) =>
     updateFollowUps(queueKey, update), [queueKey]);
@@ -138,36 +155,18 @@ export function useQueuedFollowUps({
   }, [conversationKey, draftKey]);
   const [deletedFollowUps, setDeletedFollowUps] = useState<DeletedFollowUp[]>([]);
   const queueRef = useRef<HTMLDivElement>(null);
-  const [applyingSteerId, setApplyingSteerId] = useState<string | null>(null);
+  // Steers handed to `onSteer` and not answered yet.
+  const [applyingSteerIds, setApplyingSteerIds] = useState<readonly string[]>([]);
+  const applyingSteerIdsRef = useRef<readonly string[]>([]);
   const [sendingQueuedId, setSendingQueuedId] = useState<string | null>(null);
-  // Steer pressed before the answer had a run to steer: the correction is
-  // held and applied the moment the run registers, instead of being refused.
-  const [armedSteerId, setArmedSteerId] = useState<string | null>(null);
+  // Steer pressed while the turn could not take a correction yet: the request
+  // is held, oldest first, and applied the moment the turn can take it.
+  const [requestedSteerIds, setRequestedSteerIds] = useState<readonly string[]>([]);
   const [draggedQueuedId, setDraggedQueuedId] = useState<string | null>(null);
   const [dragOverQueuedId, setDragOverQueuedId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<
     Extract<ChatAttachment, { type: "image" }> | null
   >(null);
-  // Why the last press of Steer did not steer anything, shown on the row it
-  // was pressed on. Steering can be refused for reasons the person cannot see
-  // — an agent card owns the run, the turn is not one the runtime can
-  // redirect, the answer finished between the press and the request — and a
-  // control that answers a click with nothing at all reads as broken.
-  const [steerNote, setSteerNote] = useState<{
-    id: string;
-    text: string;
-  } | null>(null);
-  const steerNoteTimerRef = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (steerNoteTimerRef.current !== null) {
-        window.clearTimeout(steerNoteTimerRef.current);
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
     if (!previewImage) return;
     function closePreview(event: KeyboardEvent) {
@@ -182,21 +181,12 @@ export function useQueuedFollowUps({
     };
   }, [previewImage]);
 
-  function showSteerNote(id: string, text: string) {
-    if (steerNoteTimerRef.current !== null) {
-      window.clearTimeout(steerNoteTimerRef.current);
-    }
-    setSteerNote({ id, text });
-    steerNoteTimerRef.current = window.setTimeout(() => {
-      steerNoteTimerRef.current = null;
-      setSteerNote(null);
-    }, 8_000);
-  }
-
   const visibleQueued = queuedFollowUps.filter(
     (item) =>
-      item.conversationKey === null ||
-      item.conversationKey === conversationKey,
+      (item.conversationKey === null ||
+        item.conversationKey === conversationKey) &&
+      // A steer the surface is holding is drawn in the transcript already.
+      !(steerHolds && applyingSteerIds.includes(item.id)),
   );
   // Use the conversation at deletion time, including for untagged draft
   // messages, so undo cannot recover another chat's deleted input here.
@@ -213,12 +203,14 @@ export function useQueuedFollowUps({
   }, [previewImage, visibleQueued]);
 
   useEffect(() => {
-    if (runInFlight || applyingSteerId || sendingQueuedId) return;
-    const next = queuedFollowUps.find(
-      (item) =>
-        item.conversationKey === null ||
-        item.conversationKey === conversationKey,
-    );
+    if (runInFlight || applyingSteerIds.length > 0 || sendingQueuedId) return;
+    const mine = (item: QueuedFollowUp) =>
+      item.conversationKey === null ||
+      item.conversationKey === conversationKey;
+    // A message Steer was pressed on was meant for right now: it goes first.
+    const next =
+      queuedFollowUps.find((item) => mine(item) && requestedSteerIds.includes(item.id)) ??
+      queuedFollowUps.find(mine);
     if (!next || !readFollowUps(queueKey).some(item => item.id === next.id)) return;
     setQueuedFollowUps((current) =>
       current.filter((item) => item.id !== next.id),
@@ -228,40 +220,121 @@ export function useQueuedFollowUps({
       setSendingQueuedId(null),
     );
   }, [
-    applyingSteerId,
+    applyingSteerIds,
     conversationKey,
     onSendQueued,
     queuedFollowUps,
     queueKey,
+    requestedSteerIds,
     setQueuedFollowUps,
     runInFlight,
     sendingQueuedId,
   ]);
 
-  // A turn that is still being dispatched can be steered as soon as its run
-  // exists; an agent card's run, or a run being stopped, never can.
-  const steerCanBeArmed =
-    Boolean(onSteer) && runInFlight && !steerableRunActive && !stopping && !externalRunActive;
+  // Whether `onSteer` can be called this instant. A surface that holds its own
+  // steers takes one at any point of a working chat turn; the others need the
+  // run to exist first. An agent card's run, or a run being stopped, never can.
+  const canSteerNow = Boolean(onSteer) && steerableRunActive && !stopping;
+
+  async function deliverSteer(item: QueuedFollowUp) {
+    if (!onSteer || applyingSteerIdsRef.current.includes(item.id)) return;
+    // A steer can outlive the queue it was pressed in: a brand-new chat gets
+    // its conversation while the steer is held, which moves its queued rows
+    // from the draft queue to the conversation's. Settle the row wherever it
+    // lives now, or it would be sent a second time as a follow-up.
+    const settle = (update: (items: QueuedFollowUp[]) => QueuedFollowUp[]) => {
+      for (const key of new Set([queueKey, draftKey, queueKeyRef.current])) {
+        updateFollowUps(key, (current) =>
+          current.some((candidate) => candidate.id === item.id) ? update(current) : current);
+      }
+    };
+    const mark = (ids: readonly string[]) => {
+      applyingSteerIdsRef.current = ids;
+      setApplyingSteerIds(ids);
+    };
+    mark([...applyingSteerIdsRef.current, item.id]);
+    const requestId = item.steerRequestId ?? crypto.randomUUID();
+    if (!item.steerRequestId) {
+      settle((current) => current.map((candidate) =>
+        candidate.id === item.id ? { ...candidate, steerRequestId: requestId } : candidate));
+    }
+    let accepted = false;
+    try {
+      accepted = await onSteer(item.text, item.attachments, item.textSelection, requestId);
+    } catch {
+      // Whatever went wrong, the message is not lost: it stays queued.
+    }
+    if (accepted) {
+      settle((current) => current.filter((candidate) => candidate.id !== item.id));
+    } else {
+      // The turn ended before it could take the correction. The message was
+      // meant for right now, so it is the next one sent.
+      settle((current) => {
+        const index = current.findIndex((candidate) => candidate.id === item.id);
+        const next = [...current];
+        const [row] = next.splice(index, 1);
+        // No longer a steer: an ordinary follow-up from here on.
+        const { steerRequestId: _spent, ...followUp } = row;
+        void _spent;
+        next.unshift(followUp);
+        return next;
+      });
+    }
+    mark(applyingSteerIdsRef.current.filter((id) => id !== item.id));
+  }
 
   useEffect(() => {
-    if (!armedSteerId) return;
-    if (!runInFlight || stopping) {
-      // The turn ended first; the queue sends the message as a follow-up.
-      setArmedSteerId(null);
+    if (requestedSteerIds.length === 0) return;
+    if (!runInFlight) {
+      // The turn ended first; the queue sends these as follow-ups, the
+      // requested ones ahead of the rest.
+      const requested = requestedSteerIds;
+      setRequestedSteerIds([]);
+      setQueuedFollowUps((current) => {
+        const first = requested.flatMap((id) => current.filter((item) => item.id === id));
+        if (first.length === 0) return current;
+        return [
+          ...first.map(({ steerRequestId: _spent, ...followUp }) => { void _spent; return followUp; }),
+          ...current.filter((item) => !requested.includes(item.id)),
+        ];
+      });
       return;
     }
-    if (!steerableRunActive || applyingSteerId) return;
-    const armed = queuedFollowUps.find((item) => item.id === armedSteerId);
-    setArmedSteerId(null);
-    if (armed) void applyQueuedSteer(armed);
-    // applyQueuedSteer is recreated every render and reads only current state.
+    if (!canSteerNow) return;
+    // One at a time unless the surface holds its own steers, which keeps them
+    // in order itself and shows each bubble at once.
+    if (!steerHolds && applyingSteerIds.length > 0) return;
+    const ready = steerHolds ? requestedSteerIds : requestedSteerIds.slice(0, 1);
+    setRequestedSteerIds((current) => current.filter((id) => !ready.includes(id)));
+    for (const id of ready) {
+      const item = queuedFollowUps.find((candidate) => candidate.id === id);
+      if (item) void deliverSteer(item);
+    }
+    // deliverSteer is recreated every render and reads only current state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyingSteerId, armedSteerId, queuedFollowUps, runInFlight, steerableRunActive, stopping]);
+  }, [applyingSteerIds, canSteerNow, queuedFollowUps, requestedSteerIds, runInFlight, steerHolds]);
+
+  // A row that carries a steer identity had Steer pressed on it. After a page
+  // reload that is all that is left of the request, so it is taken up again:
+  // held if the turn cannot take it yet, sent as the next message otherwise.
+  useEffect(() => {
+    const adopted = queuedFollowUps.filter((item) =>
+      item.steerRequestId &&
+      (item.conversationKey === null || item.conversationKey === conversationKey) &&
+      !requestedSteerIds.includes(item.id) &&
+      !applyingSteerIdsRef.current.includes(item.id));
+    if (adopted.length === 0) return;
+    setRequestedSteerIds((current) => [
+      ...current,
+      ...adopted.map((item) => item.id).filter((id) => !current.includes(id)),
+    ]);
+  }, [applyingSteerIds, conversationKey, queuedFollowUps, requestedSteerIds]);
 
   function queueFollowUp(
     text: string,
     attachments: readonly ChatAttachment[] = [],
     textSelection?: ChatTextSelectionReference,
+    options?: { steer?: boolean },
   ) {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
@@ -273,89 +346,62 @@ export function useQueuedFollowUps({
         attachments: [...attachments],
         ...(textSelection ? { textSelection: { ...textSelection } } : {}),
         conversationKey,
+        // A row born with a steer identity is taken up like one Steer was
+        // pressed on: applied at once, or held until the turn can take it.
+        ...(options?.steer && onSteer && runInFlight ? { steerRequestId: crypto.randomUUID() } : {}),
       },
     ]);
   }
 
   /**
-   * Why the working conversation cannot take a course correction right now.
-   * Doubles as the Steer control's tooltip and as the note shown when it is
-   * pressed anyway.
+   * What a held steer is waiting for, shown on its row. Steer is never
+   * refused: a turn that cannot take the correction yet holds it.
    */
-  function steerUnavailableReason(): string {
+  function heldSteerStatus(): string {
     if (externalRunActive && !steerableRunActive) {
       // Only a chat turn can take a mid-run correction; an agent run is
-      // steered by its own card, so this message waits its turn.
-      return "This agent run cannot be steered — the message sends when it finishes.";
+      // steered by its own card, so this message goes in the moment it ends.
+      return "Waiting for the run to finish";
     }
-    if (stopping) {
-      return "This run is stopping — the message sends as soon as it settles.";
-    }
-    if (!onSteer) {
-      return "This conversation cannot steer a working answer — the message sends when it finishes.";
-    }
-    if (!runInFlight) {
-      return "Nothing is running to steer — the message sends in a moment.";
-    }
-    // Agent mode off, or a turn the runtime has not dispatched yet: there is
-    // no run behind the answer for a correction to reach.
-    return "This answer cannot take a course correction — the message sends when the turn finishes.";
+    return "Reading your message";
   }
 
-  async function applyQueuedSteer(item: QueuedFollowUp) {
-    if (applyingSteerId) return;
-    if (steerCanBeArmed) {
-      // Pressing again takes the request back.
-      setSteerNote(null);
-      setArmedSteerId((current) => (current === item.id ? null : item.id));
+  function applyQueuedSteer(item: QueuedFollowUp) {
+    if (applyingSteerIdsRef.current.includes(item.id)) return;
+    if (requestedSteerIds.includes(item.id)) {
+      // Pressing again takes a request that has not gone out yet back.
+      setRequestedSteerIds((current) => current.filter((id) => id !== item.id));
+      setQueuedFollowUps((current) => current.map((candidate) => {
+        if (candidate.id !== item.id || !candidate.steerRequestId) return candidate;
+        const { steerRequestId: _withdrawn, ...plain } = candidate;
+        void _withdrawn;
+        return plain;
+      }));
       return;
     }
-    if (!onSteer || !steerableRunActive || stopping) {
-      showSteerNote(item.id, steerUnavailableReason());
+    if (!runInFlight) return; // The queue is about to send it anyway.
+    if (canSteerNow && (steerHolds || applyingSteerIdsRef.current.length === 0)) {
+      void deliverSteer(item);
       return;
     }
-    setApplyingSteerId(item.id);
-    setSteerNote(null);
-    try {
-      if (await onSteer(item.text, item.attachments, item.textSelection)) {
-        setQueuedFollowUps((current) =>
-          current.filter((candidate) => candidate.id !== item.id),
-        );
-      } else {
-        // The surface refused it — most often the answer settled between the
-        // press and the request. The message stays queued and sends when the
-        // queue drains, which is worth saying rather than leaving the row
-        // looking untouched.
-        showSteerNote(
-          item.id,
-          "The answer moved on before the correction landed — the message sends as a follow-up instead.",
-        );
-      }
-    } catch (steerError) {
-      // The run may have ended first, or the steer request failed; either way
-      // the message stays queued and sends when the queue drains.
-      showSteerNote(
-        item.id,
-        steerError instanceof Error && steerError.message
-          ? steerError.message
-          : "The course correction could not be applied — the message sends as a follow-up instead.",
-      );
-    } finally {
-      setApplyingSteerId(null);
-    }
+    // Remembered with the row, so the request outlives a page reload.
+    const steerRequestId = crypto.randomUUID();
+    setQueuedFollowUps((current) => current.map((candidate) =>
+      candidate.id === item.id ? { ...candidate, steerRequestId } : candidate));
+    setRequestedSteerIds((current) => [...current, item.id]);
   }
 
   function editQueuedFollowUp(item: QueuedFollowUp) {
     setQueuedFollowUps((current) =>
       current.filter((candidate) => candidate.id !== item.id),
     );
-    setSteerNote((current) => (current?.id === item.id ? null : current));
+    setRequestedSteerIds((current) => current.filter((id) => id !== item.id));
     onRestoreDraft(item.text, item.attachments, item.textSelection);
   }
 
   function deleteQueuedFollowUp(item: QueuedFollowUp) {
     const index = queuedFollowUps.findIndex((candidate) => candidate.id === item.id);
-    if (index < 0 || applyingSteerId === item.id) return;
+    if (index < 0 || applyingSteerIds.includes(item.id)) return;
     setDeletedFollowUps((current) => [
       ...current,
       {
@@ -369,7 +415,7 @@ export function useQueuedFollowUps({
     setQueuedFollowUps((current) =>
       current.filter((candidate) => candidate.id !== item.id),
     );
-    setSteerNote((current) => (current?.id === item.id ? null : current));
+    setRequestedSteerIds((current) => current.filter((id) => id !== item.id));
     // The delete button is about to disappear. Keep keyboard focus in this
     // queue, even when its final row is removed, so Ctrl+Z reaches its undo.
     queueRef.current?.focus({ preventScroll: true });
@@ -471,7 +517,8 @@ export function useQueuedFollowUps({
           }}
         >
           {visibleQueued.map((item, index) => {
-            const canSteerNow = Boolean(onSteer) && steerableRunActive && !stopping;
+            const steerApplying = applyingSteerIds.includes(item.id);
+            const steerHeld = steerApplying || requestedSteerIds.includes(item.id);
             const images = item.attachments.filter(
               (
                 attachment,
@@ -583,48 +630,54 @@ export function useQueuedFollowUps({
                   )}
                   <button
                     type="button"
-                    onClick={() => void applyQueuedSteer(item)}
-                    // Unavailable, but never inert: pressing it says why rather
-                    // than swallowing the click. Only a steer already in flight
-                    // takes the control away.
-                    disabled={Boolean(applyingSteerId)}
-                    aria-disabled={!canSteerNow && !steerCanBeArmed}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm transition hover:bg-[var(--paper-surface)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40 ${
-                      canSteerNow || steerCanBeArmed ? "" : "opacity-45"
-                    }`}
-                    aria-label={`Steer the active response with: ${itemDescription}`}
+                    onClick={() => applyQueuedSteer(item)}
+                    // Never inert and never refused: a turn that cannot take
+                    // the correction yet holds it, and the row says so.
+                    disabled={steerApplying}
+                    data-steer-held={steerHeld ? "" : undefined}
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm transition hover:bg-[var(--paper-surface)] hover:text-[var(--ink)] disabled:cursor-default"
+                    aria-label={steerHeld
+                      ? `${heldSteerStatus()}: ${itemDescription}`
+                      : `Steer the active response with: ${itemDescription}`}
                     title={
-                      canSteerNow
-                        ? "Steer the active response"
-                        : steerCanBeArmed
-                          ? "Steer the answer as soon as it starts working"
-                          : steerUnavailableReason()
+                      steerApplying
+                        ? heldSteerStatus()
+                        : steerHeld
+                          ? "Steers the answer as soon as it can take it. Press to take it back."
+                          : canSteerNow
+                            ? "Steer the active response"
+                            : "Steer the answer as soon as it can take it"
                     }
                   >
-                    <svg
-                      className="h-4 w-4"
-                      fill="none"
-                      viewBox="0 0 16 16"
-                      stroke="currentColor"
-                      strokeWidth={1.25}
-                      aria-hidden
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M2 4v1.5A3.5 3.5 0 0 0 5.5 9H14m-3.5-3.5L14 9l-3.5 3.5"
+                    {steerHeld ? (
+                      <span
+                        aria-hidden
+                        className="h-2 w-2 rounded-full bg-[var(--botanical)] motion-safe:animate-pulse"
                       />
-                    </svg>
-                    <span>
-                      {applyingSteerId === item.id
-                        ? "Steering."
-                        : armedSteerId === item.id ? "Steering soon" : "Steer"}
+                    ) : (
+                      <svg
+                        className="h-4 w-4"
+                        fill="none"
+                        viewBox="0 0 16 16"
+                        stroke="currentColor"
+                        strokeWidth={1.25}
+                        aria-hidden
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M2 4v1.5A3.5 3.5 0 0 0 5.5 9H14m-3.5-3.5L14 9l-3.5 3.5"
+                        />
+                      </svg>
+                    )}
+                    <span className={steerHeld ? "thinking-shimmer" : undefined} role={steerHeld ? "status" : undefined}>
+                      {steerHeld ? heldSteerStatus() : "Steer"}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => deleteQueuedFollowUp(item)}
-                    disabled={applyingSteerId === item.id}
+                    disabled={steerApplying}
                     className="rounded-lg p-1.5 transition hover:bg-[var(--paper-surface)] hover:text-[var(--ink)] disabled:opacity-40"
                     aria-label={`Delete queued message: ${itemDescription}`}
                     title="Delete queued message (Ctrl+Z to undo)"
@@ -636,7 +689,7 @@ export function useQueuedFollowUps({
                   <button
                     type="button"
                     onClick={() => editQueuedFollowUp(item)}
-                    disabled={applyingSteerId === item.id}
+                    disabled={steerApplying}
                     className="rounded-lg p-1.5 transition hover:bg-[var(--paper-surface)] hover:text-[var(--ink)] disabled:opacity-40"
                     aria-label={`Edit queued message: ${itemDescription}`}
                     title="Edit queued message"
@@ -645,16 +698,6 @@ export function useQueuedFollowUps({
                   </button>
               </>
             </div>
-            {steerNote?.id === item.id || armedSteerId === item.id ? (
-              <p
-                role="status"
-                className="px-2 pb-1 pl-11 text-xs text-[var(--ink-muted)]"
-              >
-                {armedSteerId === item.id
-                  ? "This steers the answer as soon as it starts working. If the answer finishes first, it sends as a follow-up."
-                  : steerNote?.text}
-              </p>
-            ) : null}
           </div>
             );
           })}

@@ -129,7 +129,6 @@ const dataTraceExcludes = [
   "undefined/**",
   "tests/**",
   "test-results/**",
-  // Local QA screenshots and reports are generated outside the program tree.
   "output/**",
   "neumorphic-before/**",
   "neumorphic-after/**",
@@ -206,6 +205,14 @@ const nextConfig: NextConfig = {
     // dev` fallback runs from memory-mapping/restoring multi-hundred-MB SST
     // compiler snapshots from an earlier session.
     turbopackFileSystemCacheForDev: false,
+    // Scope hoisting merges modules that are always loaded together and names
+    // the merged module after one of them. Two routes (deep-research/runs and
+    // music-producer/runs) each merged conversations/agent-context.ts with
+    // their own modules, both results were named after that file, and the
+    // production build died with "Two or more assets with different content
+    // were emitted to the same output path" (2026-12-04, Next 16.2.3).
+    // Unmerged modules keep their own names, so the collision cannot happen.
+    turbopackScopeHoisting: false,
   },
   // PDFKit reads its built-in AFM fonts and ICC profile relative to its own
   // package directory at runtime. Keep it external so Next does not relocate
@@ -229,7 +236,14 @@ const nextConfig: NextConfig = {
     // database and env files as read-only program resources.
     '/*': dataTraceExcludes,
     '/**': dataTraceExcludes,
-    'next-server': dataTraceExcludes,
+    // Next matches server exclusions anywhere within relative and absolute
+    // paths. Anchor project directories to keep dependencies such as
+    // next/dist/build/output and @edge-runtime/cookies in the server trace.
+    'next-server': dataTraceExcludes.flatMap(pattern =>
+      pattern.endsWith('/**') && !pattern.startsWith('**/')
+        ? ['(?<![\\s\\S])' + pattern, bundlerRoot.replaceAll('\\', '/') + '/' + pattern]
+        : [pattern],
+    ),
     '/api/markdown-images': gardenAssetRouteExcludes,
     '/api/markdown-videos': gardenAssetRouteExcludes,
   },

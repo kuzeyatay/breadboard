@@ -40,6 +40,8 @@ export function gardenChatOriginLabel(input: {
 
 /** Bread inside the Code tab's VS Code: its chats read "Code: <title>" in the Terminal. */
 export const CODE_ORIGIN_LABEL = "Code";
+export const PRIMARY_ORIGIN_LABEL = "Primary";
+export const PRIMARY_CHAT_TITLE = "Bread";
 
 /** Turn context for a chat started from VS Code, so Bread answers as the coding assistant it is there. */
 export function codeOriginPrompt(originLabel: string | null | undefined): string {
@@ -50,6 +52,7 @@ export function codeOriginPrompt(originLabel: string | null | undefined): string
 
 /** Messaging titles already identify their source in the terminal history. */
 export function conversationDisplayTitle(title: string, originLabel?: string): string {
+  if (originLabel === PRIMARY_ORIGIN_LABEL) return PRIMARY_CHAT_TITLE;
   if (
     (!originLabel || ["Terminal", "Telegram", "WhatsApp"].includes(originLabel)) &&
     /^(?:Telegram|WhatsApp)(?:\s*[:·]|$)/i.test(title)

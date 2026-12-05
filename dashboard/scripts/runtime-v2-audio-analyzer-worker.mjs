@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import {
-  canonicalRuntimeInput,
+  canonicalRuntimeInputAsync,
   runRuntimeV2FiniteMcpWorker,
 } from "./runtime-v2-finite-mcp-worker-core.mjs";
 
@@ -90,18 +90,19 @@ function timeoutMs() {
     : 10 * 60_000;
 }
 
-function analyzerArgs(launch) {
+export async function analyzerArgs(launch, signal) {
+  const firstPath = await canonicalRuntimeInputAsync(launch, 0, signal);
   if (launch.request.operation === "compare") {
     return {
       tool: "compare",
       args: {
-        path_a: canonicalRuntimeInput(launch, 0),
-        path_b: canonicalRuntimeInput(launch, 1),
+        path_a: firstPath,
+        path_b: await canonicalRuntimeInputAsync(launch, 1, signal),
       },
     };
   }
   const request = launch.request;
-  const args = { path: canonicalRuntimeInput(launch, 0) };
+  const args = { path: firstPath };
   if (request.analysis !== "info") {
     if (request.resolution !== null) args.resolution = request.resolution;
     if (request.startTime !== null) args.start_time = request.startTime;
@@ -182,7 +183,7 @@ async function executeAudioAnalysis(launch, signal) {
     };
   }
   try {
-    const call = analyzerArgs(launch);
+    const call = await analyzerArgs(launch, signal);
     const result = await client.callTool(
       { name: call.tool, arguments: call.args },
       undefined,

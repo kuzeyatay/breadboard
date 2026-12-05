@@ -235,7 +235,7 @@ const PINNED_WARDROBE_RUNTIME = Object.freeze({
   architecture: "x64",
   source: {
     fileCount: 16,
-    sha256: "AE53F7EA6A10B4F2F4C8483473E25A13579CE5B7E9F85BF0D9144923D98C46A1",
+    sha256: "902F57A1298997C65E18CD5A40BB88BBEB9D61615BBCF454C218431A266A4E76",
   },
   packageManifest: {
     size: 606,
@@ -372,8 +372,8 @@ const PACKAGED_PYTHON_SERVICES = Object.freeze([
     pythonRuntimeSha256: "00AFF22F464AFC3194EF14EE02B5AC3B9AF5819084FE9CC25EB4FB783EC0F55F",
     pythonRuntimeFileCount: 35,
     pythonLicenseSha256: "A4771D2216653FCA4E3472566A762BA8CE5358F6F6599455FE7CFACEB60D14B3",
-    sourceGitTree: "2c7c4171d42476ebb10719c30bc5eec3ea5d7018",
-    sourceSha256: "F76AA08F5650B76CC64DA0F1DCCE498D6C5C51EF050D39FEC403DF0CEB33D2C3",
+    sourceGitTree: "8c8bf7d5f9691de37c2b800dce17f9db2ea7bea2",
+    sourceSha256: "C7BC81D1A55385FAA21085D2EC3A032AAF62ABD5BC93B9DB0C3F808B985DCC4B",
     sourceFileCount: 11,
     pyprojectSha256: "062EE60275B6A65DB9AC6717AFCA300752350CD2A8F834A31B7895F8C80B006F",
     requirementsSha256: "2007C2A50F445ED19EDD602140835536F33E2A0C29BBE94EF4E8682A2CE3F1C3",
@@ -392,8 +392,8 @@ const PACKAGED_PYTHON_SERVICES = Object.freeze([
     pythonRuntimeSha256: "227E429CEEFA8C3D9F37AF5BAB72689D4DD1C09C25C693CF28144F1054D560E5",
     pythonRuntimeFileCount: 34,
     pythonLicenseSha256: "59688D8633CE27B1D8220F223B9520C4E039E4BA6CCCEB345793A74FD5C155B9",
-    sourceGitTree: "d146bb9f81bf7e15fcb0d162ad402cb5948335d1",
-    sourceSha256: "F49FAAEA9A789FDDC6F7C6B31865E0B8EC2F5082E7AA34C69AE40B1F5F795C87",
+    sourceGitTree: "b2a717426bfa1e37193889f485bef8e0add4184e",
+    sourceSha256: "71D25F7D6B1FAC257B5FE7B7B16EA392BEECF7E27FBE2EEF6AAE164E42CD23E5",
     sourceFileCount: 6,
     pyprojectSha256: "C4D4CAAC42C1AACE9227E98C2FB9EF430964EFBF7FF92FDF9C764C13A367A94C",
     requirementsSha256: "AF9BE4D427C2765527E636B46E9A01E7FA7C030B515AF82ECAC5CF80C4674ECE",
@@ -415,8 +415,8 @@ const PACKAGED_PYTHON_SERVICES = Object.freeze([
     pythonRuntimeSha256: "227E429CEEFA8C3D9F37AF5BAB72689D4DD1C09C25C693CF28144F1054D560E5",
     pythonRuntimeFileCount: 34,
     pythonLicenseSha256: "59688D8633CE27B1D8220F223B9520C4E039E4BA6CCCEB345793A74FD5C155B9",
-    sourceGitTree: "d60ab616237fb3d32dbbdd2d0a14c5cc9b448b19",
-    sourceSha256: "2C3C10077FE1E82FDD0FA83AA38A9146E6C28D412C2A2AEAE6A373D8CE27DB15",
+    sourceGitTree: "1fe67f236c8a7ef4e14880df1126ef49d3ac9b92",
+    sourceSha256: "26D011F41AA23A1996A3761C7B4BF15524FBBE45F1B5030A4F1034EBB1E38283",
     sourceFileCount: 8,
     pyprojectSha256: "D4CE90C6D505D706A5A68D1DA1EE3C7F92E7B8D6A68D15A579A67BA483D2E5A7",
     requirementsSha256: "D1E773C7578D36CB1A9AF6DF0581B20C0E6A7BE3BCA288894EBE617344412559",
@@ -1346,6 +1346,10 @@ for (const entry of [
   "brain-graph-read-worker.mjs",
   "learn-worker.mjs",
   "learn-worker-import-hook.mjs",
+  // worker-src/lib/runtime-paths.ts loads these beside the packaged workers.
+  "runtime-v2-bulk-paths.mjs",
+  "runtime-v2-atomic-file.mjs",
+  "runtime-v2-paths.mjs",
   "source-repair-release.mjs",
   "windows-breakaway-process.mjs",
 ]) {
@@ -2334,6 +2338,7 @@ for (const entry of [
   "runtime-v2-quartz-publish-executor.mjs",
   "quartz-publication-contract.mjs",
   "runtime-v2-quartz-static-service.mjs",
+  "runtime-v2-penecho-service.mjs",
   "quartz-canonical-reader-bridge.mjs",
   "quartz-reader-shell.mjs",
   "runtime-v2-background-worker.mjs",
@@ -4934,6 +4939,7 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
       "requirements.txt",
       "folder_paths.py",
       "server.py",
+      "comfy/ldm/models/autoencoder.py",
     ],
   });
 }

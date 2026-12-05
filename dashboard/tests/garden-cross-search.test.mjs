@@ -60,6 +60,20 @@ test("Garden workspace searches and reads other authorized Gardens", async (t) =
   const rawToken = issueCapabilityToken(scope);
   const call = (tool, args, token = rawToken) => executeGardenTool({ rawToken: token, tool, args });
 
+  await t.test("canceling an image search releases the reader for the next authorized search", async () => {
+    const tool = "garden_get_source_figure";
+    for (const args of [{ scope: "all" }, { gardenId: "beta" }]) {
+      const controller = new AbortController();
+      const pending = executeGardenTool({ rawToken, tool, args, signal: controller.signal });
+      setImmediate(() => controller.abort(new Error("Cancelled by reader")));
+      const result = await pending;
+      assert.equal(result.ok, false);
+      assert.match(result.error, /cancelled|aborted/i);
+    }
+    const result = await call(tool, { scope: "all", query: "resonance diagram" });
+    assert.equal(result.data.total, 3);
+  });
+
   await t.test("lists accessible Gardens and keeps local searches in the active Garden", async () => {
     const listed = await call("garden_list", {});
     assert.deepEqual(listed.data.gardens.map((garden) => garden.slug), ["alpha", "beta", "gamma"]);

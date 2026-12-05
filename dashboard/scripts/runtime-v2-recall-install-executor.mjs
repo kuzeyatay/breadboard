@@ -1,5 +1,7 @@
 import { runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
+import { renameRuntimeFileSync } from "./runtime-v2-atomic-file.mjs";
 import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -164,10 +166,10 @@ export function writeRecallInstallStatus(statusPath, value) {
   if (bytes.byteLength > MAX_STATUS_BYTES)
     fail("The Recall install status exceeded its bound.");
   fs.mkdirSync(path.dirname(statusPath), { recursive: true });
-  const temporary = `${statusPath}.worker-${process.pid}.pending`;
+  const temporary = `${statusPath}.worker-${process.pid}-${randomUUID()}.pending`;
   try {
-    fs.writeFileSync(temporary, bytes, { flag: "w", mode: 0o600 });
-    fs.renameSync(temporary, statusPath);
+    fs.writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600 });
+    renameRuntimeFileSync(temporary, statusPath);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -231,7 +233,7 @@ function runNpm(plan, signal, timeoutMs, spawnImpl) {
     );
   }
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let childError;
     let timedOut = false;
     let logTail = "";
     const child = spawnImpl(plan.command, plan.args, {
@@ -250,6 +252,9 @@ function runNpm(plan, signal, timeoutMs, spawnImpl) {
     child.stderr?.setEncoding?.("utf8");
     child.stdout?.on?.("data", collect);
     child.stderr?.on?.("data", collect);
+    // Both streams are diagnostic. Installation checks the pinned files on disk.
+    child.stdout?.on?.("error", () => {});
+    child.stderr?.on?.("error", () => {});
     const terminate = () => {
       try {
         child.kill();
@@ -264,35 +269,42 @@ function runNpm(plan, signal, timeoutMs, spawnImpl) {
       terminate();
     }, timeoutMs);
     timer.unref?.();
-    const done = (error, code) => {
-      if (settled) return;
-      settled = true;
+    child.on("error", error => { childError ??= error; });
+    child.once("close", code => {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       if (signal.aborted) {
         reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
       } else if (timedOut) {
         reject(new DOMException("Recall install timed out", "TimeoutError"));
-      } else if (error) {
-        reject(error);
+      } else if (childError) {
+        reject(childError);
       } else {
         resolve({ code, logTail });
       }
-    };
-    child.once("error", (error) => done(error, null));
-    child.once("close", (code) => done(null, code));
+    });
   });
 }
 
 const RECOVERY_HEADROOM_BYTES = 2 * 1024 ** 3;
 const IO_FAULT_CODES = new Set([10, 13]);
+const DATABASE_FILES = ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm", "db.sqlite-journal"];
 
 function quarantineCode(marker) {
+  let fd;
   try {
-    const code = JSON.parse(fs.readFileSync(marker, "utf8")).sqlite_code;
+    fd = fs.openSync(marker, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_STATUS_BYTES) return null;
+    const bytes = Buffer.alloc(stat.size);
+    const count = fs.readSync(fd, bytes, 0, bytes.length, 0);
+    if (count !== bytes.length) return null;
+    const code = JSON.parse(bytes.toString("utf8")).sqlite_code;
     return Number.isInteger(code) ? code & 0xff : null;
   } catch {
     return null;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* The volume may have disconnected. */ }
   }
 }
 
@@ -325,8 +337,9 @@ export async function databaseIntact(file, options) {
 
 /** "intact" | "damaged" | "unchecked" — only "damaged" may set a history aside. */
 export async function checkDatabase(file, { full = false, signal } = {}) {
-  if (!fs.existsSync(file)) return "unchecked";
+  if (signal?.aborted || !fs.existsSync(file)) return "unchecked";
   const { Worker } = await import("node:worker_threads");
+  if (signal?.aborted) return "unchecked";
   return new Promise((resolve) => {
     const worker = new Worker(INTEGRITY_THREAD, { eval: true, workerData: { file, full } });
     const abort = () => { worker.terminate(); resolve("unchecked"); };
@@ -354,7 +367,16 @@ export function recallQuarantineMarker(home) {
 async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, availableBytes) {
   const marker = recallQuarantineMarker(plan.home);
   const dataDir = path.dirname(marker);
-  const size = ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"].reduce((bytes, file) =>
+  signal.throwIfAborted();
+  requireDirectDirectory(dataDir, "The Recall history directory");
+  const folder = faultArchive(marker);
+  requireDirectDirectory(folder, "The Recall recovery directory");
+  if (fs.lstatSync(path.join(folder, "db.sqlite"), { throwIfNoEntry: false })) {
+    // The database was already moved after a verified corruption. Checking the
+    // now-missing live path would otherwise leave quarantine in place forever.
+    return setAsideFaultedDatabase(dataDir, marker, folder);
+  }
+  const size = DATABASE_FILES.reduce((bytes, file) =>
     bytes + (fs.statSync(path.join(dataDir, file), { throwIfNoEntry: false })?.size ?? 0), 0);
   // The repair holds the original and a rebuilt copy at once. Starting it on a
   // nearly full disk would repeat the fault that caused the quarantine.
@@ -371,16 +393,17 @@ async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, av
   const database = path.join(dataDir, "db.sqlite");
   const full = !IO_FAULT_CODES.has(quarantineCode(marker));
   const verdict = await checkDatabase(database, { full, signal });
+  signal.throwIfAborted();
   if (verdict === "intact") {
-    fs.renameSync(marker, path.join(dataDir, `db.sqlite.quarantine.resolved-${Date.now()}.json`));
+    if (faultArchive(marker) !== folder) fail("Recall's quarantine changed while its history was being checked.");
+    renameRuntimeFileSync(marker, path.join(dataDir, `db.sqlite.quarantine.resolved-${Date.now()}-${randomUUID()}.json`));
     return "Recall's history was checked and is intact. Recording resumes.";
   }
-  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   if (verdict === "unchecked") {
     return "Recall's history could not be checked right now. Breadboard will try again later.";
   }
   if (free < 2 * size + RECOVERY_HEADROOM_BYTES) {
-    return setAsideFaultedDatabase(dataDir, marker);
+    return setAsideFaultedDatabase(dataDir, marker, folder);
   }
   const previousAttempts = new Set(fs.readdirSync(dataDir));
   const result = await runNpm(
@@ -414,8 +437,18 @@ async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, av
       fs.rmSync(attempt, { recursive: true, force: true });
     }
   }
-  if (fs.existsSync(marker)) return setAsideFaultedDatabase(dataDir, marker);
+  if (fs.existsSync(marker)) return setAsideFaultedDatabase(dataDir, marker, folder);
   return "Recall's history was repaired.";
+}
+
+// A retry must find the same destination even after the live database is gone.
+// The engine's quarantine file stays in place until the last move.
+function faultArchive(marker) {
+  const stat = fs.lstatSync(marker, { bigint: true });
+  if (!stat.isFile()) fail("The Recall quarantine marker must be a regular file.");
+  const at = new Date(Number(stat.mtimeMs)).toISOString().replace(/[:.]/gu, "-");
+  const identity = createHash("sha256").update(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mtimeNs}:${stat.size}`).digest("hex").slice(0, 24);
+  return path.join(path.dirname(marker), `damaged-history-${at}-${identity}`);
 }
 
 /**
@@ -425,14 +458,23 @@ async function recoverQuarantinedDatabase(plan, signal, timeoutMs, spawnImpl, av
  * readable by any SQLite tool — but recording no longer stays off forever
  * waiting for a repair the pinned engine cannot perform on Windows.
  */
-function setAsideFaultedDatabase(dataDir, marker) {
-  const folder = path.join(dataDir, `damaged-history-${new Date().toISOString().replace(/[:.]/gu, "-")}`);
-  fs.mkdirSync(folder, { recursive: false });
-  for (const name of ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm"]) {
-    const from = path.join(dataDir, name);
-    if (fs.existsSync(from)) fs.renameSync(from, path.join(folder, name));
+function setAsideFaultedDatabase(dataDir, marker, folder) {
+  if (faultArchive(marker) !== folder) fail("Recall's quarantine changed during recovery.");
+  const existing = fs.lstatSync(folder, { throwIfNoEntry: false });
+  if (!existing) fs.mkdirSync(folder);
+  else if (!existing.isDirectory()) fail("The Recall recovery directory is unavailable.");
+  const moves = [];
+  for (const name of [...DATABASE_FILES, path.basename(marker)]) {
+    const from = path.join(dataDir, name), to = path.join(folder, name);
+    const source = fs.lstatSync(from, { throwIfNoEntry: false });
+    const archived = fs.lstatSync(to, { throwIfNoEntry: false });
+    if ((source && archived) || (source && !source.isFile()) || (archived && !archived.isFile())) {
+      fail(`Recall found a recovery conflict for ${name}. Both locations were preserved.`);
+    }
+    if (!source && !archived && name === "db.sqlite") fail("Recall's damaged database is unavailable.");
+    if (source) moves.push({ from, to });
   }
-  fs.renameSync(marker, path.join(folder, "db.sqlite.quarantine.json"));
+  for (const { from, to } of moves) renameRuntimeFileSync(from, to);
   return `Recall's history was damaged and could not be repaired, so it was set aside in ${path.basename(folder)} and recording starts a new history.`;
 }
 
@@ -463,10 +505,10 @@ export async function executeRecallInstall({
   const working = (message) => {
     clearInterval(heartbeat);
     publish("installing", message);
-    heartbeat = setInterval(
-      () => publish("installing", message),
-      RECALL_STATUS_HEARTBEAT_MS,
-    );
+    heartbeat = setInterval(() => {
+      try { publish("installing", message); }
+      catch { /* Retry temporary storage failures at the next heartbeat. */ }
+    }, RECALL_STATUS_HEARTBEAT_MS);
     heartbeat.unref?.();
   };
   try {

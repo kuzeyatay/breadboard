@@ -22,6 +22,7 @@ import {
 import { attachExternalAgentRun, finishExternalAgentTurn, recordExternalAgentTurn } from "@/lib/conversations/external-agent-turns.ts";
 import { generateAndApplyConversationTitle } from "@/lib/conversations/title-service.ts";
 import { withConversationContext } from "@/lib/conversations/agent-context.ts";
+import { earlierChatContext } from "@/lib/conversations/history-recall.ts";
 import { normalizeChatMessageAttachments } from "@/lib/chat-attachments.ts";
 import { accountGoalModeTurn, activateGoalMode, callGoalModeTool, readGoalModeState } from "@/lib/goal-mode.ts";
 
@@ -82,13 +83,22 @@ export async function POST(request: Request) {
     const goalStartedAt = new Date().toISOString();
 
     const record = chatEditRecorder(conversation.id, clientMessageId, session.activeDirectory);
+    // The same memory a Breadboard turn gets (history-recall.ts): passages
+    // from the user's other chats with dated notes, and short-term screen
+    // memory. Claude Code can search further with the memory_query tool.
+    const memory = await earlierChatContext({
+      userId, conversationId: conversation.id, surface: conversation.surface,
+      gardenId: conversation.default_garden_id, query: task,
+      personalize: settings.composerSwitches.personalize !== false,
+      temporary: conversation.temporary,
+    }).catch(() => "");
     const run = startRun({
       recordChange: record,
       beginCommand: record ? command => beginCommandEdits(command, session.activeDirectory,
         directoryForWorkspaceKey(readHermesConfig(), session.workspaceKey), [], record) : undefined,
       userId,
       task,
-      prompt: withConversationContext(task, conversation, { clientMessageId }),
+      prompt: [memory, withConversationContext(task, conversation, { clientMessageId })].filter(Boolean).join("\n\n"),
       images: attachments.map((attachment) => attachment.dataUrl),
       goal: goal?.objective ?? null,
       model,

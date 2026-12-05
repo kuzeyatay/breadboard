@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * Prepares the selected speech provider in the background. Cloud checks
  * credentials; Local starts Voicebox and warms installed models on startup.
  */
-export async function POST(request?: Request) {
+export async function POST(request: Request) {
   try {
     const userId = await requireUserId();
     const startup = request ? (await request.json().catch(() => null))?.startup === true : false;

@@ -47,6 +47,53 @@ test("validation rejects missing secrets and unsupported versions", () => {
   assert.deepEqual(validatePersistentConfig({ ...valid }), valid);
 });
 
+test("settings saved by Windows editors preserve the original installation", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-settings-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const current = defaultPersistentConfig();
+  const text = JSON.stringify(current);
+  const file = path.join(dir, "desktop-config.json");
+  for (const bytes of [
+    Buffer.from("\ufeff" + text),
+    Buffer.from("\ufeff" + text, "utf16le"),
+    Buffer.from("\ufeff" + text, "utf16le").swap16(),
+  ]) {
+    fs.writeFileSync(file, bytes);
+    assert.deepEqual(loadOrCreatePersistentConfig(dir), current);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), current);
+  }
+});
+
+test("damaged settings are preserved and parser errors omit their contents", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-settings-retry-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "desktop-config.json");
+  const broken = '{"nextAuthSecret":"private-fixture",';
+  fs.writeFileSync(file, broken);
+  assert.throws(() => loadOrCreatePersistentConfig(dir), (error: Error) =>
+    error.message.includes("valid JSON") && !error.message.includes("private-fixture"));
+  assert.equal(fs.readFileSync(file, "utf8"), broken);
+});
+
+test("settings fit the native byte limit or keep the last readable file", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-settings-size-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "desktop-config.json");
+  const config = { ...defaultPersistentConfig(), migratedFrom: "" };
+  const limit = 64 * 1024;
+  config.migratedFrom = "a".repeat(limit - Buffer.byteLength(JSON.stringify(config)));
+  savePersistentConfig(dir, config);
+  const exact = fs.readFileSync(file);
+  assert.equal(exact.length, limit);
+  assert.deepEqual(loadOrCreatePersistentConfig(dir), config);
+  config.migratedFrom += "b";
+  assert.throws(() => savePersistentConfig(dir, config), /size limit/);
+  assert.deepEqual(fs.readFileSync(file), exact);
+  fs.writeFileSync(file, Buffer.from("\ufeff" + exact.toString("utf8"), "utf16le"));
+  assert.deepEqual(loadOrCreatePersistentConfig(dir), JSON.parse(exact.toString("utf8")));
+  assert.deepEqual(fs.readFileSync(file), exact);
+});
+
 test("version 1 configs migrate their runtime secrets to Hermes", () => {
   const current = defaultPersistentConfig();
   const legacyPrefix = ["open", "harness"].join("");
@@ -93,6 +140,32 @@ test("ComfyUI desktop configuration is closed and external URLs are credential-f
   assert.throws(() =>
     validatePersistentConfig({ ...current, comfyUiMode: "ambient" }),
   );
+  for (const suffix of ["/?", "/#", "/foo@bar", "/\u0085", "/" + "é".repeat(450)]) {
+    assert.throws(() => validatePersistentConfig({ ...current, comfyUiExternalUrl: "http://localhost" + suffix }), /comfyUiExternalUrl/);
+  }
+  assert.equal(validatePersistentConfig({ ...current, comfyUiExternalUrl: "HTTP://LOCALHOST:8188/" }).comfyUiExternalUrl, "http://localhost:8188");
+});
+
+test("native-incompatible credentials identify the field and preserve existing settings", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-settings-credential-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "desktop-config.json");
+  const current = defaultPersistentConfig();
+  for (const key of ["nextAuthSecret", "gbrainAdapterSecret", "hermesSessionToken", "hermesToolSecret", "hermesCapabilitySecret", "scriberrPassword"]) {
+    for (const invalid of ["short-private", "z".repeat(1025), " ".padEnd(32, "z"), "é".repeat(32)]) {
+      const original = JSON.stringify({ ...current, [key]: invalid });
+      fs.writeFileSync(file, original);
+      assert.throws(() => loadOrCreatePersistentConfig(dir), (e: Error) => e.message.includes(key) && !e.message.includes(invalid));
+      assert.equal(fs.readFileSync(file, "utf8"), original);
+    }
+    for (const size of [32, 1024]) {
+      assert.doesNotThrow(() => validatePersistentConfig({ ...current, [key]: "~".repeat(size) }));
+    }
+  }
+  assert.throws(() => validatePersistentConfig({ ...current, scriberrUsername: "x\u0085x" }), /scriberrUsername/);
+  assert.throws(() => validatePersistentConfig({ ...current, scriberrUsername: "é".repeat(129) }), /scriberrUsername/);
+  assert.equal(validatePersistentConfig({ ...current, scriberrUsername: "猫" }).scriberrUsername, "猫");
+  assert.doesNotThrow(() => validatePersistentConfig({ ...current, scriberrEnabled: false, scriberrPassword: "external-accounts-are-independent" }));
 });
 
 test("save uses atomic replace and keeps file valid", () => {
@@ -113,6 +186,31 @@ test("atomicWriteFile replaces content wholly", () => {
   atomicWriteFile(file, "first");
   atomicWriteFile(file, "second");
   assert.equal(fs.readFileSync(file, "utf8"), "second");
+});
+
+test("Windows readers briefly locking a settings file do not lose saves or expose partial data", { skip: process.platform !== "win32" }, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-sharing-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "settings.json");
+  atomicWriteFile(file, "previous");
+  const native = require("node:fs") as typeof fs;
+  const rename = native.renameSync;
+  let failures = 2;
+  let expected = "previous";
+  t.mock.method(native, "renameSync", (from: string, to: string) => {
+    if (to === file && failures-- > 0) {
+      assert.equal(fs.readFileSync(file, "utf8"), expected);
+      throw Object.assign(new Error("Sharing violation"), { code: "EPERM" });
+    }
+    rename(from, to);
+  });
+  atomicWriteFile(file, "complete");
+  assert.equal(fs.readFileSync(file, "utf8"), "complete");
+  failures = Infinity;
+  expected = "complete";
+  assert.throws(() => atomicWriteFile(file, "blocked"), { code: "EPERM" });
+  assert.equal(fs.readFileSync(file, "utf8"), expected);
+  assert.deepEqual(fs.readdirSync(dir), ["settings.json"]);
 });
 
 test("log redaction removes every secret", () => {

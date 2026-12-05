@@ -21,6 +21,8 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   generateArtifactImage,
   isGeneratedImageSize,
@@ -53,15 +55,18 @@ function readBody(request: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    request.on("data", (chunk: Buffer) => {
+    const collect = (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error("The request body was too large."));
-        request.destroy();
+        request.removeListener("data", collect);
+        chunks.length = 0;
+        request.resume();
+        reject(Object.assign(new Error("The request body was too large."), { status: 413 }));
         return;
       }
       chunks.push(chunk);
-    });
+    };
+    request.on("data", collect);
     request.on("end", () => resolve(Buffer.concat(chunks)));
     request.on("error", reject);
   });
@@ -118,7 +123,9 @@ async function referencesFromForm(
 async function handleImageEdit(
   raw: Buffer,
   contentType: string,
-  upstreamUrl: string, userId?: number | null
+  upstreamUrl: string,
+  signal: AbortSignal,
+  userId?: number | null,
 ): Promise<{ status: number; body: unknown }> {
   // Node's own multipart parser, reached through the Web body mixin. Writing a
   // boundary splitter by hand here would be a second implementation of something
@@ -145,6 +152,7 @@ async function handleImageEdit(
   }
 
   const generated = await generateArtifactImage({ userId,
+    signal,
     baseURL: upstreamUrl,
     prompt: prompt.trim(),
     sourceImages: references,
@@ -171,6 +179,7 @@ async function forward(
   upstreamUrl: string,
   path: string,
   response: http.ServerResponse,
+  signal: AbortSignal,
 ): Promise<void> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${process.env.OPENAI_API_KEY || "local"}`,
@@ -180,20 +189,26 @@ async function forward(
 
   const upstream = await fetch(`${upstreamUrl}${path}`, {
     method: request.method ?? "POST",
+    signal,
     headers,
     body: raw.byteLength ? new Uint8Array(raw) : undefined,
   });
-  const body = Buffer.from(await upstream.arrayBuffer());
   response.writeHead(upstream.status, {
     "content-type": upstream.headers.get("content-type") ?? "application/json",
     "cache-control": "no-store",
   });
-  response.end(body);
+  if (upstream.body) {
+    const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    await pipeline(stream, response, { signal });
+  } else response.end();
 }
 
 function createServer(apiKey: string, upstreamUrl: string, userId?: number | null): http.Server {
   return http.createServer((request, response) => {
     void (async () => {
+      const controller = new AbortController();
+      const disconnected = () => controller.abort();
+      response.once("close", disconnected);
       try {
         if (bearer(request) !== apiKey) {
           sendError(response, 401, "Unauthorized.");
@@ -209,20 +224,27 @@ function createServer(apiKey: string, upstreamUrl: string, userId?: number | nul
             sendError(response, 400, "Image requests must be multipart form data.");
             return;
           }
-          const result = await handleImageEdit(raw, contentType, upstreamUrl, userId);
+          const result = await handleImageEdit(raw, contentType, upstreamUrl, controller.signal, userId);
           sendJson(response, result.status, result.body);
           return;
         }
 
-        await forward(request, raw, upstreamUrl, path, response);
+        await forward(request, raw, upstreamUrl, path, response, controller.signal);
       } catch (error) {
+        if (response.destroyed || controller.signal.aborted) return;
+        if (response.headersSent) {
+          response.destroy();
+          return;
+        }
         // The provider's own words are what tells a person whether they hit a
         // quota or a model that cannot draw, so they are kept rather than
         // flattened — the clone puts this string straight on the failed stage.
         const message =
           error instanceof Error && error.message ? error.message : "The image request failed.";
         const status = (error as { status?: unknown })?.status;
-        sendError(response, typeof status === "number" ? status : 502, message);
+        sendError(response, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502, message);
+      } finally {
+        response.removeListener("close", disconnected);
       }
     })();
   });
@@ -233,7 +255,8 @@ function createServer(apiKey: string, upstreamUrl: string, userId?: number | nul
  * it was pointed at has changed. Kept on `globalThis` so a dev-server hot reload
  * does not orphan the listener.
  */
-export function ensureImagesBridge(upstreamUrl: string, userId?: number | null): Promise<ImagesBridge> {
+export function ensureImagesBridge(upstreamUrl: string, userId?: number | null, signal?: AbortSignal): Promise<ImagesBridge> {
+  signal?.throwIfAborted();
   const normalized = upstreamUrl.replace(/\/$/, "");
   const existing = bridgeGlobal.__breadboardWardrobeBridge;
   if (existing && existing.upstreamUrl === normalized && existing.userId === userId && existing.server.listening) {
@@ -248,6 +271,11 @@ export function ensureImagesBridge(upstreamUrl: string, userId?: number | null):
   return new Promise<ImagesBridge>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
+      if (signal?.aborted) {
+        server.close();
+        reject(signal.reason);
+        return;
+      }
       const address = server.address() as AddressInfo | null;
       if (!address) {
         server.close();
@@ -260,7 +288,11 @@ export function ensureImagesBridge(upstreamUrl: string, userId?: number | null):
         apiKey,
         upstreamUrl: normalized,
         server,
-        close: closeImagesBridge,
+        close() {
+          server.close();
+          server.closeAllConnections();
+          if (bridgeGlobal.__breadboardWardrobeBridge === state) bridgeGlobal.__breadboardWardrobeBridge = null;
+        },
       };
       bridgeGlobal.__breadboardWardrobeBridge = state;
       resolve(state);
@@ -270,13 +302,7 @@ export function ensureImagesBridge(upstreamUrl: string, userId?: number | null):
 
 export function closeImagesBridge(): void {
   const state = bridgeGlobal.__breadboardWardrobeBridge;
-  if (!state) return;
-  try {
-    state.server.close();
-  } catch {
-    // Already closed.
-  }
-  bridgeGlobal.__breadboardWardrobeBridge = null;
+  state?.close();
 }
 
 export function currentImagesBridge(): ImagesBridge | null {

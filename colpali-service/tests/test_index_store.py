@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from breadboard_colpali.index_store import IndexStore
+from breadboard_colpali.index_store import IndexStore, IndexSuperseded
 
 
 class IndexStoreTest(unittest.TestCase):
@@ -41,6 +41,14 @@ class IndexStoreTest(unittest.TestCase):
         self.assertIsNone(self.store.read("doc_" + "b" * 32))
         self.assertFalse(self.store.exists("doc_" + "b" * 32))
 
+    def test_partial_embedding_cannot_replace_the_previous_complete_index(self):
+        document = "doc_" + "1" * 32
+        vector = np.ones((2, 4), dtype=np.float16)
+        self.store.write(document, "m", [1], [vector])
+        with self.assertRaises(ValueError):
+            self.store.write(document, "m", [1, 2], [vector])
+        self.assertEqual(self.store.read(document).page_numbers, [1])
+
     def test_an_id_that_is_a_path_cannot_escape_the_index_directory(self):
         # The server validates ids before they reach here; this is the second
         # lock on the same door, because the id becomes a filename.
@@ -48,6 +56,17 @@ class IndexStoreTest(unittest.TestCase):
         self.store.write("../escaped", "m", [1], [np.zeros((2, 4), dtype=np.float16)])
         self.assertFalse(outside.exists())
         self.assertTrue((Path(self.directory.name) / "escaped.npz").exists())
+
+    def test_older_index_cannot_overwrite_a_newer_index(self):
+        document = "doc_" + "2" * 32
+        vector = np.ones((2, 4), dtype=np.float16)
+        with self.store.pending_write(document) as older:
+            with self.store.pending_write(document) as newer:
+                self.store.write(document, "current", [1], [vector], token=newer)
+            with self.assertRaises(IndexSuperseded):
+                self.store.write(document, "obsolete", [1], [vector], token=older)
+        self.assertEqual(self.store.read(document).model_id, "current")
+        self.assertEqual(list(Path(self.directory.name).glob("*.tmp")), [])
 
     def test_delete_reports_whether_there_was_anything_to_delete(self):
         self.store.write("doc_" + "c" * 32, "m", [1], [np.zeros((2, 4), dtype=np.float16)])

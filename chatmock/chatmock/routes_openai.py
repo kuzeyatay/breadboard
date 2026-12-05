@@ -16,7 +16,7 @@ from .council.gateway import (
 from .council.unslop import maybe_unslop_instructions, maybe_unslop_messages
 from .fast_mode import resolve_service_tier
 from .external_responses import external_responses_response
-from .limits import record_rate_limits_from_response
+from .limits import council_handshake_pressure, record_rate_limits_from_response
 from .learn_strict_route import LearnStrictRouteError, consume_learn_strict_route
 from .http import build_cors_headers
 from .model_identity import with_resolved_model_identity
@@ -321,6 +321,16 @@ def _chat_completions(payload: Dict[str, Any]) -> Response:
         if verbose:
             _log_json("OUT POST /v1/chat/completions", err)
         return jsonify(err), 400
+
+    if resolved_model.is_chatgpt and request.headers.get("X-Breadboard-Purpose") == "initiative":
+        after = council_handshake_pressure.background_retry_after()
+        if after:
+            response = make_response(jsonify(error={
+                "code": "background_model_busy",
+                "message": "Bread paused this background check while the model service is busy.",
+            }), 503)
+            response.headers["Retry-After"] = str(after)
+            return response
 
     # Breadboard Council kernel: every normal chat request is council-mediated
     # (chatmock_ask -> CouncilRuntime). Tool-calling requests and explicit

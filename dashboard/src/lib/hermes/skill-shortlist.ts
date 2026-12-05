@@ -85,10 +85,13 @@ export const ROUTED_SKILLS: ReadonlySet<string> = new Set([
   "premortem",
   "bullshit-detector",
   "send-to-my-phone",
+  "codex",
+  "claude-code",
   "agent-loop-engineering",
   "interactive-visualizer",
   "interactive-visualizer-in-chat",
   "goal",
+  "plan",
   // A mode switch worn by the whole conversation, not a skill for a request.
   "i-have-adhd",
 ]);

@@ -1,0 +1,204 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "engine",
+   "expect": [
+    "view"
+   ],
+   "note": "a mechanism with stages and moving parts, not asked to be shown",
+   "question": "How do the four strokes of a petrol engine cycle work, and what do the piston and valves do in each? Short answer.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through the four strokes and watch the piston move and each valve open or close.",
+    "figures": [
+     "four-stroke engine cycle"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([selector, engine, summary], 2)\n$stroke = \"Intake\"\nselector = SegmentedControl($stroke, [\"Intake\", \"Compression\", \"Power\", \"Exhaust\"], true)\nintakeOpen = $stroke == \"Intake\"\nexhaustOpen = $stroke == \"Exhaust\"\ndown = intakeOpen || $stroke == \"Power\"\npistonY = down ? 125 : 94\nintakeY = intakeOpen ? 72 : 61\nexhaustY = exhaustOpen ? 72 : 61\narrowStart = down ? pistonY + 19 : pistonY + 39\narrowEnd = down ? pistonY + 39 : pistonY + 19\narrowHead = \"120,\" + arrowEnd + \" 115,\" + (down ? arrowEnd - 7 : arrowEnd + 7) + \" 125,\" + (down ? arrowEnd - 7 : arrowEnd + 7)\nengine = Svg([Path(\"M60 42 H89 V61 M60 56 H77 V61 H66 V171 M180 42 H151 V61 M180 56 H163 V61 H174 V171 M89 61 H151\", null, \"ink\", 2), Line(83, 37, 83, intakeY, \"ink\", 3), Line(157, 37, 157, exhaustY, \"ink\", 3), Line(76, intakeY, 90, intakeY, intakeOpen ? \"chart1\" : \"ink\", 4), Line(150, exhaustY, 164, exhaustY, exhaustOpen ? \"chart2\" : \"ink\", 4), Line(120, 45, 120, 68, \"ink\", 3), Rect(67, pistonY, 106, 13, \"muted\", \"ink\", 2, 2), SvgText(\"Piston\", 120, pistonY + 10, 9, \"surface\", \"middle\"), Line(120, arrowStart, 120, arrowEnd, \"ink\", 2), Polygon(arrowHead, \"ink\"), Path(intakeOpen ? \"M48 49 H72 M68 45 L72 49 L68 53\" : \"\", null, \"chart1\", 2), Path(exhaustOpen ? \"M166 49 H192 M188 45 L192 49 L188 53\" : \"\", null, \"chart2\", 2), SvgText(\"Intake valve\", 52, 16, 10, \"ink\", \"middle\"), SvgText(intakeOpen ? \"Open\" : \"Closed\", 52, 29, 9, intakeOpen ? \"chart1\" : \"muted\", \"middle\"), SvgText(\"Exhaust valve\", 188, 16, 10, \"ink\", \"middle\"), SvgText(exhaustOpen ? \"Open\" : \"Closed\", 188, 29, 9, exhaustOpen ? \"chart2\" : \"muted\", \"middle\"), SvgText(\"Spark plug\", 120, 38, 9, \"ink\", \"middle\")], \"0 0 240 176\", \"Petrol engine during \" + $stroke + \": piston moving \" + (down ? \"down\" : \"up\") + \", intake valve \" + (intakeOpen ? \"open\" : \"closed\") + \", exhaust valve \" + (exhaustOpen ? \"open\" : \"closed\"), \"100%\", 270)\nsummary = Text(intakeOpen ? \"The piston moves down, drawing in air through the open intake valve.\" : $stroke == \"Compression\" ? \"The piston moves up and squeezes the mixture. Both valves are closed.\" : $stroke == \"Power\" ? \"The hot gases expand and push the piston down. Both valves stay closed.\" : \"The piston moves up and pushes the burnt gases out through the open exhaust valve.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching strokes lets the reader see which way the piston moves, which valves open, and where gases enter or leave."
+   }
+  },
+  {
+   "id": "steps-not-mechanism",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows have no shape: a list is the right form",
+   "question": "How do I renew my Dutch passport as an adult living in Eindhoven, and how long does it take?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "heart",
+   "expect": [
+    "view"
+   ],
+   "note": "a cycle with chambers and valves that open and close",
+   "question": "How does blood flow through the heart during one heartbeat? Which valves are open when?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through a heartbeat to see where blood flows and which valves are open at each stage.",
+    "figures": [
+     "cardiac cycle diagram",
+     "heart valve anatomy"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 57,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([control, heart, summary])\n$stage = \"Diastole\"\ncontrol = SegmentedControl($stage, [\"Diastole\", \"Systole\"], true)\nfilling = $stage == \"Diastole\"\ninColor = filling ? \"success\" : \"muted\"\noutColor = filling ? \"muted\" : \"success\"\ninState = filling ? \"open\" : \"closed\"\noutState = filling ? \"closed\" : \"open\"\ninGap = filling ? 8 : 0\noutGap = filling ? 0 : 8\ninFlow = filling ? 1 : 0\noutFlow = filling ? 0 : 1\nheart = Svg([rightSide, leftSide], \"0 0 360 270\", \"Blood flow on both sides of the heart during \" + $stage, \"100%\")\nrightSide = G([SvgText(\"Pulmonary artery\", 88, 18, 12, \"ink\", \"middle\"), Line(88, 44, 88, 25, outColor, 2, outFlow), Polygon(\"84,31 88,24 92,31\", outColor, null, null, outFlow), Line(68, 46, 88 - outGap, 46, outColor, 3), Line(88 + outGap, 46, 108, 46, outColor, 3), SvgText(\"Pulmonary valve: \" + outState, 88, 66, 11, outColor, \"middle\"), Line(88, 105, 88, 74, outColor, 2, outFlow), Polygon(\"84,81 88,74 92,81\", outColor, null, null, outFlow), Rect(16, 105, 144, 45, \"surface\", \"chart1\", 2, 1, 8), SvgText(\"Right ventricle\", 88, 133, 12, \"ink\", \"middle\"), Line(88, 222, 88, 153, inColor, 2, inFlow), Polygon(\"84,160 88,153 92,160\", inColor, null, null, inFlow), Line(68, 182, 88 - inGap, 182, inColor, 3), Line(88 + inGap, 182, 108, 182, inColor, 3), SvgText(\"Tricuspid valve: \" + inState, 97, 204, 11, inColor, \"start\"), Rect(16, 222, 144, 35, \"surface\", \"chart1\", 2, 1, 8), SvgText(\"Right atrium\", 88, 244, 12, \"ink\", \"middle\")], \"translate(0 0)\")\nleftSide = G([SvgText(\"Aorta\", 272, 18, 12, \"ink\", \"middle\"), Line(272, 44, 272, 25, outColor, 2, outFlow), Polygon(\"268,31 272,24 276,31\", outColor, null, null, outFlow), Line(252, 46, 272 - outGap, 46, outColor, 3), Line(272 + outGap, 46, 292, 46, outColor, 3), SvgText(\"Aortic valve: \" + outState, 272, 66, 11, outColor, \"middle\"), Line(272, 105, 272, 74, outColor, 2, outFlow), Polygon(\"268,81 272,74 276,81\", outColor, null, null, outFlow), Rect(200, 105, 144, 45, \"surface\", \"chart4\", 2, 1, 8), SvgText(\"Left ventricle\", 272, 133, 12, \"ink\", \"middle\"), Line(272, 222, 272, 153, inColor, 2, inFlow), Polygon(\"268,160 272,153 276,160\", inColor, null, null, inFlow), Line(252, 182, 272 - inGap, 182, inColor, 3), Line(272 + inGap, 182, 292, 182, inColor, 3), SvgText(\"Mitral valve: \" + inState, 281, 204, 11, inColor, \"start\"), Rect(200, 222, 144, 35, \"surface\", \"chart4\", 2, 1, 8), SvgText(\"Left atrium\", 272, 244, 12, \"ink\", \"middle\")], \"translate(0 0)\")\nsummary = Text(filling ? \"Blood flows from the atria into the relaxed ventricles. At the end, the atria contract and top up the ventricles.\" : \"Pressure closes the mitral and tricuspid valves first. Then the aortic and pulmonary valves open, and blood flows into the aorta and pulmonary artery.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching between diastole and systole lets the reader see which valves open and where blood flows on both sides of the heart."
+   }
+  },
+  {
+   "id": "relay",
+   "expect": [
+    "view"
+   ],
+   "note": "a device whose parts move between two states",
+   "question": "How does an electromechanical relay switch a circuit on and off?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Toggle coil power and watch the armature move, the contacts open or close, and the load current change.",
+    "figures": [
+     "electromechanical relay contacts"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 5,
+   "buildSeconds": 31,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Electromechanical relay\", \"lg\"), toggle, relay, status])\n$power = \"Off\"\ntoggle = SegmentedControl($power, [{value: \"Off\", label: \"Coil power off\"}, {value: \"On\", label: \"Coil power on\"}])\non = $power == \"On\"\ntipY = on ? 112 : 85\nspringY = 76 + (tipY - 76) * (106 - 80) / (200 - 80)\ncoilColor = on ? \"chart1\" : \"muted\"\nloadColor = on ? \"chart2\" : \"muted\"\nrelay = Svg([SvgText(\"Spring\", 106, 19, 10, \"ink\", \"middle\"), Line(94, 26, 118, 26, \"muted\", 2), Polyline(\"106,26 106,32 101,37 111,42 101,47 111,52 101,57 111,62 106,67 106,\" + springY, \"none\", \"muted\", 1.5), SvgText(\"Armature\", 167, 61, 10, \"ink\", \"middle\"), Path(\"M80 76 H18 V198 H94 M106 198 H170 M190 198 H224 V120 H200\", \"none\", loadColor, 2), Line(94, 188, 94, 208, loadColor, 2), Line(106, 192, 106, 204, loadColor, 2), Circle(180, 198, 10, on ? \"warning\" : \"surface\", loadColor, 2), SvgText(\"Load\", 180, 222, 10, loadColor, \"middle\"), Line(80, 76, 200, tipY, loadColor, 4), Circle(80, 76, 4, loadColor), Circle(200, tipY, 4, loadColor), Circle(200, 120, 4, loadColor), SvgText(\"Contacts\", 200, 139, 10, \"ink\", \"middle\"), Rect(132, 124, 18, 53, on ? \"info\" : \"faint\", coilColor, 1, 1, 2), Path(\"M56 172 V137 H124 L158 143 L124 149 L158 155 L124 161 L158 167 H166 V180\", \"none\", coilColor, 2), SvgText(\"Coil\", 99, 156, 10, coilColor, \"end\"), SvgText(\"Iron core\", 141, 188, 9, \"ink\", \"middle\"), SvgText(on ? \"Coil current on\" : \"Coil current off\", 30, 185, 9, coilColor), Polygon(\"57,194 65,198 57,202\", loadColor, null, null, on ? 1 : 0)], \"0 0 240 230\", on ? \"The coil pulls the armature down, closing the contacts so current flows through the load.\" : \"The spring lifts the armature, opening the contacts so no current flows through the load.\")\nstatus = Text(on ? \"The core pulls the armature down. The contacts touch and the load turns on.\" : \"The spring lifts the armature. The contacts separate and the load turns off.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Toggling the coil power lets the reader see the armature move, the contacts meet or separate, and the load turn on or off."
+   }
+  },
+  {
+   "id": "moon",
+   "expect": [
+    "view"
+   ],
+   "note": "positions that change through a cycle",
+   "question": "Why does the Moon have phases? Walk me through new moon, first quarter, full moon and last quarter.",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Step through four orbital positions and compare the Moon's sunlit half with the portion visible from Earth.",
+    "figures": [
+     "Moon phases diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 22,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Moon phases from above\", \"lg\"), control, plane, Caption(\"Gold: sunlit half. Blue dashes: half facing Earth. \" + descriptions[index])])\n$phase = \"New moon\"\nstages = [\"New moon\", \"First quarter\", \"Full moon\", \"Last quarter\"]\ncontrol = SegmentedControl($phase, stages, true)\nindex = @IndexOf(stages, $phase)\nangle = @Rad(90 * index)\nmx = 3 * @Cos(angle)\nmy = 3 * @Sin(angle)\nlit = @Each(@Range(0, 41), \"i\", [mx + 0.43 * @Cos(@Rad(-90 + 180 * i / 40)), my + 0.43 * @Sin(@Rad(-90 + 180 * i / 40))])\nfacing = @Each(@Range(0, 41), \"i\", [mx + 0.54 * @Cos(angle + @Rad(90 + 180 * i / 40)), my + 0.54 * @Sin(angle + @Rad(90 + 180 * i / 40))])\nplane = Plot([PlotCircle(0, 0, 3, null, \"muted\", true), PlotPoint(0, 0, \"Earth\", \"chart1\"), PlotPoint(5, 0, \"Sun\", \"warning\"), PlotVector(-0.9, 0, \"Sunlight\", \"warning\", 5, 1.2), PlotCircle(mx, my, 0.43, \"Moon\", \"ink\"), PlotCurve(lit, null, \"warning\"), PlotCurve(facing, null, \"chart1\", true)], -4, 6, -4, 4, null, null, \"Top-down orbital view, not to scale, with parallel sunlight and eclipses omitted\")\ndescriptions = [\"Its lit side faces away from us, so we see none of it.\", \"We see the right half lit.\", \"The whole lit side faces us.\", \"We see the left half lit.\"]"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching phases lets the reader see the Moon move around Earth while its sunlit half keeps pointing toward the Sun, changing how much of that half faces Earth."
+   }
+  },
+  {
+   "id": "rectifier",
+   "expect": [
+    "view"
+   ],
+   "note": "current taking different paths in each half cycle",
+   "question": "How does a bridge rectifier turn AC into DC? Which diodes conduct in each half cycle?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Switch between AC half cycles to see which diode pair conducts and why the load current keeps its direction.",
+    "figures": [
+     "bridge rectifier circuit",
+     "full-wave rectified waveform"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 33,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Bridge rectifier\", \"md\"), control, circuit, status])\n$phase = \"Positive half cycle\"\ncontrol = SegmentedControl($phase, [\"Positive half cycle\", \"Negative half cycle\"])\npositive = $phase == \"Positive half cycle\"\npair12 = positive ? \"chart1\" : \"muted\"\npair34 = positive ? \"muted\" : \"chart1\"\nangle = @Deg(@Atan2(60, 80))\nd1 = G([Line(-50, 0, -8, 0, pair12), Polygon(\"-8,-6 -8,6 5,0\", pair12), Line(5, -7, 5, 7, pair12), Line(5, 0, 50, 0, pair12)], \"translate(160 55) rotate(\" + angle + \")\")\nd2 = G([Line(-50, 0, -8, 0, pair12), Polygon(\"-8,-6 -8,6 5,0\", pair12), Line(5, -7, 5, 7, pair12), Line(5, 0, 50, 0, pair12)], \"translate(80 115) rotate(\" + angle + \")\")\nd3 = G([Line(-50, 0, -8, 0, pair34), Polygon(\"-8,-6 -8,6 5,0\", pair34), Line(5, -7, 5, 7, pair34), Line(5, 0, 50, 0, pair34)], \"translate(160 115) rotate(\" + (0 - angle) + \")\")\nd4 = G([Line(-50, 0, -8, 0, pair34), Polygon(\"-8,-6 -8,6 5,0\", pair34), Line(5, -7, 5, 7, pair34), Line(5, 0, 50, 0, pair34)], \"translate(80 55) rotate(\" + (0 - angle) + \")\")\nload = G([Path(\"M40 85 H99 L103 80 L109 90 L115 80 L121 90 L127 80 L133 90 L139 80 L143 85 H200\", null, \"chart1\", 2), Line(140, 72, 101, 72, \"chart1\", 2), Polygon(\"96,72 103,68 103,76\", \"chart1\"), SvgText(\"Load\", 120, 103, 10, \"ink\", \"middle\")])\ncircuit = Svg([d1, d2, d3, d4, load, Circle(120, 25, 3, \"ink\"), Circle(120, 145, 3, \"ink\"), Circle(40, 85, 3, \"ink\"), Circle(200, 85, 3, \"ink\"), SvgText(positive ? \"Top AC (+)\" : \"Top AC (−)\", 120, 16, 11, \"ink\", \"middle\"), SvgText(positive ? \"Bottom AC (−)\" : \"Bottom AC (+)\", 120, 162, 11, \"ink\", \"middle\"), SvgText(\"D1\", 174, 48, 11, pair12), SvgText(\"D2\", 65, 132, 11, pair12, \"end\"), SvgText(\"D3\", 174, 132, 11, pair34), SvgText(\"D4\", 65, 48, 11, pair34, \"end\")], \"0 0 240 172\", \"Bridge rectifier with the conducting pair highlighted and load current pointing left\")\nstatus = Text(positive ? \"Current flows from the top AC terminal through D1, right to left through the load, and back through D2.\" : \"Current flows from the bottom AC terminal through D3, right to left through the load, and back through D4.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Switching half cycles highlights the conducting diode pair and shows that current flows through the load in the same direction in both cases."
+   }
+  },
+  {
+   "id": "lever",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "a simple machine with numbers to change; text is acceptable",
+   "question": "How does a lever make lifting easier? If I push 1 m from the pivot and the load is 0.25 m from it, how much force do I need for 200 N?",
+   "decision": {
+    "kind": "view",
+    "value": "mechanism",
+    "does": "Move the push point and see how the required force and travel distance change.",
+    "figures": [
+     "lever force diagram"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 26,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([Title(\"Move the push point\", \"md\"), slider, lever, result])\n$arm = 1\nslider = Slider($arm, 0.25, 1.25, 0.05, \"Effort arm\", \"m\")\nforce = 200 * 0.25 / $arm\nratio = $arm / 0.25\npivotX = 83\nscale = 101\nloadX = pivotX - 0.25 * scale\nhandX = pivotX + $arm * scale\nbeamY = 87\neffortTop = beamY - 16 - 0.19 * force\nlever = Svg([Polygon(\"83,87 70,114 96,114\", \"muted\"), Line(43, beamY, handX + 8, beamY, \"ink\", 4), Circle(pivotX, beamY, 3, \"surface\", \"ink\", 1), Circle(loadX, beamY, 3, \"chart4\"), Line(loadX, 94, loadX, 132, \"chart4\", 2), Polygon((loadX - 4) + \",128 \" + (loadX + 4) + \",128 \" + loadX + \",135\", \"chart4\"), SvgText(\"Load: 200 N\", 57, 151, 10, \"chart4\", \"middle\"), SvgText(\"Pivot\", pivotX + 18, 114, 10, \"muted\"), Circle(handX, beamY, 3, \"chart1\"), Line(handX, effortTop, handX, 79, \"chart1\", 2), Polygon((handX - 4) + \",77 \" + (handX + 4) + \",77 \" + handX + \",84\", \"chart1\"), SvgText(\"Effort: \" + @Format(force, \"number\", 1) + \" N\", handX, effortTop - 7, 10, \"chart1\", \"middle\")], \"0 0 250 162\", \"A lever with the load and effort on opposite sides of the pivot; the effort arrow shortens as the push point moves farther away.\")\nresult = Text(\"You need \" + @Format(force, \"number\", 1) + \" N, and your hand moves \" + (ratio == 1 ? \"as far as the load does.\" : @Format(ratio, \"number\", 1) + \" times as far as the load does.\"), \"sm\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "Moving the push point shows how the required force and the hand's travel distance change while the load stays fixed."
+   }
+  },
+  {
+   "id": "sourdough",
+   "expect": [
+    "none"
+   ],
+   "note": "steps a person follows over days: a list is the right form",
+   "question": "How do I make a sourdough starter from scratch?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  }
+ ]
+}

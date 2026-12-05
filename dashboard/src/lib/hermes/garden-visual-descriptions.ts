@@ -37,7 +37,7 @@ export async function localGardenImage(root: string, gardenSlug: string, imagePa
     const stat = await fs.promises.stat(asset);
     return stat.isFile() && stat.size > 0 ? asset : null;
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes(String((error as NodeJS.ErrnoException).code))) return null;
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EBUSY"].includes(String((error as NodeJS.ErrnoException).code))) return null;
     throw error;
   }
 }
@@ -61,8 +61,13 @@ function descriptionKey(imagePath: string) {
   return createHash("sha256").update(imagePath).digest("hex");
 }
 
-/** Full searches share one catalog; page reads open only their candidate records. */
-export async function loadVisualDescriptions(root: string, imagePaths?: readonly string[]): Promise<VisualDescriptionCache> {
+const savedRecords = new Map<string, { stamp: string; size: number; record: VisualDescription }>();
+const maxSavedBytes = 16 * 1024 * 1024;
+let savedBytes = 0;
+
+/** Full searches reuse unchanged records; page reads open only their candidates. */
+export async function loadVisualDescriptions(root: string, imagePaths?: readonly string[], signal?: AbortSignal): Promise<VisualDescriptionCache> {
+  signal?.throwIfAborted();
   const cache: VisualDescriptionCache = new Map();
   if (imagePaths?.length === 0) return cache;
   const directory = await descriptionDirectory(root, false);
@@ -74,16 +79,34 @@ export async function loadVisualDescriptions(root: string, imagePaths?: readonly
   // Each record is at most 30 KB. Bound open files while avoiding a serial
   // filesystem round trip for every figure in a full-Garden search.
   for (let offset = 0; offset < files.length; offset += 16) {
+    signal?.throwIfAborted();
     await Promise.all(files.slice(offset, offset + 16).map(async file => {
       try {
         const filename = path.join(directory, file);
         const stat = await fs.promises.lstat(filename);
         if (!stat.isFile() || stat.size > 30_000) return;
-        const record = JSON.parse(await fs.promises.readFile(filename, "utf8"));
+        const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+        const saved = imagePaths ? undefined : savedRecords.get(filename);
+        if (saved?.stamp === stamp) {
+          cache.set(saved.record.imagePath, saved.record);
+          return;
+        }
+        const record = JSON.parse(await fs.promises.readFile(filename, { encoding: "utf8", signal }));
         if (record && typeof record.imagePath === "string" && `${descriptionKey(record.imagePath)}.json` === file) {
           cache.set(record.imagePath, record);
+          if (!imagePaths) {
+            // Another caller may have filled this entry while the read was pending.
+            savedBytes -= savedRecords.get(filename)?.size ?? 0;
+            savedRecords.set(filename, { stamp, size: stat.size, record });
+            savedBytes += stat.size;
+            while (savedBytes > maxSavedBytes) {
+              const oldest = savedRecords.keys().next().value!;
+              savedBytes -= savedRecords.get(oldest)!.size;
+              savedRecords.delete(oldest);
+            }
+          }
         }
-      } catch { /* A partial/corrupt cache is not evidence; source context remains usable. */ }
+      } catch { signal?.throwIfAborted(); /* A partial/corrupt cache is not evidence. */ }
     }));
   }
   return cache;
@@ -111,7 +134,7 @@ export async function readVisualDescription(root: string, imagePath: string, ass
     if (record.mtimeMs !== stat.mtimeMs && createHash("sha256").update(await fs.promises.readFile(asset)).digest("hex") !== record.sha256) return null;
     return record;
   } catch (error) {
-    if (error instanceof SyntaxError || ["ENOENT", "ENOTDIR"].includes(String((error as NodeJS.ErrnoException).code))) return null;
+    if (error instanceof SyntaxError || ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EBUSY"].includes(String((error as NodeJS.ErrnoException).code))) return null;
     throw error;
   }
 }

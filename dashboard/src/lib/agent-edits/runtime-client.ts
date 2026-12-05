@@ -287,9 +287,9 @@ export async function runAgentEditsOperation(input: {
     let job = requireJob(
       await submitRuntimeJob(jobAuthority, {
         jobType: JOB_TYPE,
-        idempotencyKey: `agent-edits-v2:${input.userId}:${requestDigest}:${
-          input.operation === "undo" ? "once" : randomUUID()
-        }`,
+        // A new click must get a new attempt after a failed or partial undo.
+        // The worker checks the working files again before making any change.
+        idempotencyKey: `agent-edits-v2:${input.userId}:${requestDigest}:${randomUUID()}`,
         requestPayload,
       }),
       jobAuthority,

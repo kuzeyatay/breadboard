@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import KnowledgeIcon from "./knowledge-icon";
-import { ChartNoAxesColumn, Clapperboard, Hand, LayoutGrid, Palette } from "lucide-react";
+import { ChartNoAxesColumn, Clapperboard, Hand, LayoutGrid, Palette, Settings } from "lucide-react";
 import VSCodeIcon from "./vscode-icon";
 import CrumbsIcon from "./crumbs-icon";
 import {
@@ -666,13 +666,8 @@ function TabGlyph({ kind, privateBrowsing = false }: { kind: DesktopTabKind; pri
           <path d="M5.6 5.4L4 8.9M8.4 5.4L10 8.9" {...STROKE} />
         </svg>
       );
-    case "profile":
-      return (
-        <svg viewBox="0 0 14 14">
-          <circle cx="7" cy="4.8" r="2.4" {...STROKE} />
-          <path d="M2.5 12.3c.6-2.6 2.2-3.8 4.5-3.8s3.9 1.2 4.5 3.8" {...STROKE} />
-        </svg>
-      );
+    case "settings":
+      return <Settings strokeWidth={2} />;
     case "code":
       return <VSCodeIcon />;
     case "gestures":

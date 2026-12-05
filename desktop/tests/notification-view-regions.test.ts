@@ -43,10 +43,22 @@ function fixture() {
   const api=module.exports;
   const stop=api.watchNotificationVisibility(window as never,()=>{});
   const sample=()=>child.stdout.write(JSON.stringify({'1':[{x:200,y:400,width:1200,height:800}]})+'\n');sample();
-  return {root,page,stop,rects:(target:Contents=page)=>JSON.parse(JSON.stringify(api.notificationVisibleRects(window as never,target as WebContents))),
+  return {root,page,stop,child,sample,rects:(target:Contents=page)=>JSON.parse(JSON.stringify(api.notificationVisibleRects(window as never,target as WebContents))),
     advance:(ms:number)=>{now+=ms;sample();},track:(view:TestContentsView)=>api.trackTransparentNotificationView(view as never,'.painted'),
     show:(view:TestView,value:boolean)=>api.setNotificationViewVisible(view as unknown as View,value)};
 }
+
+test('a broken visibility stream invalidates the sample and late output cannot mark a notification as seen', () => {
+  const f = fixture();
+  try {
+    assert.ok(f.rects().length);
+    assert.doesNotThrow(() => f.child.stderr.emit('error', new Error('diagnostics closed')));
+    assert.ok(f.rects().length);
+    assert.doesNotThrow(() => f.child.stdout.emit('error', new Error('pipe closed')));
+    f.sample();
+    assert.deepEqual(f.rects(), []);
+  } finally { f.stop(); }
+});
 
 test('only higher native siblings cover an answer, including later parent containers',()=>{
   const f=fixture(),answer=contents(),parent=new TestView({x:100,y:50,width:300,height:200});

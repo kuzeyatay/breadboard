@@ -5,6 +5,7 @@ import { chatNotificationMessageId, chatNotificationDeliveryId, ensureChatNotifi
 import { ensureLearnNotificationSchema, listPendingLearnNotifications } from "../chat-notifications/learn.ts";
 import { listPendingQuestionNotifications } from "../chat-notifications/questions.ts";
 import { TelegramStore } from "../telegram/store.ts";
+import { senderIsAllowed as telegramSenderIsAllowed } from "../telegram/identity.ts";
 import { resolveTelegramSelfTarget, type SelfTargetResult } from "../messaging/self-target.ts";
 import { WhatsAppStore } from "../whatsapp/store.ts";
 import { normalizeWhatsAppIdentifier, senderIsAllowed as whatsAppSenderIsAllowed } from "../whatsapp/identity.ts";
@@ -89,15 +90,20 @@ export class MessagingNotificationStore {
   private telegramConnection(userId: number) {
     const store = new TelegramStore(this.db);
     const settings = store.settings();
-    if (settings.ownerUserId !== userId) return { linkId: "", chats: [] };
-    return { linkId: settings.botId ?? "", chats: store.allowedPrivateChats(userId, settings.allowedUsers) };
+    if (settings.ownerUserId !== userId) return { linkId: "", chats: [], allowed: [] };
+    return { linkId: settings.botId ?? "", chats: store.allowedPrivateChats(userId, settings.allowedUsers), allowed: settings.allowedUsers };
   }
 
   /** Use the chosen destination for reminders and reviews even if inbox forwarding is off. */
   telegramOwnerTarget(userId: number): SelfTargetResult {
-    const { linkId, chats } = this.telegramConnection(userId);
+    const { linkId, chats, allowed } = this.telegramConnection(userId);
     const preference = this.preference(userId, "telegram");
     if (preference?.recipient && preference.link_id !== linkId && linkId) {
+      return { ok: false, reason: "telegram_choose_owner_chat" };
+    }
+    // Permission to message the bot is not an identity claim on the desktop owner's chat.
+    if (!preference?.recipient && chats.length === 1 && allowed.some(entry =>
+      entry === "*" || !telegramSenderIsAllowed({ senderId: chats[0].chat_id, senderUsername: chats[0].contact_handle }, [entry]))) {
       return { ok: false, reason: "telegram_choose_owner_chat" };
     }
     return resolveTelegramSelfTarget({
@@ -148,7 +154,7 @@ export class MessagingNotificationStore {
     const excluded = this.db.prepare(`SELECT 1 FROM conversation_messages m
       JOIN conversations c ON c.id = m.conversation_id
       WHERE m.id = ? AND c.user_id = ?
-        AND (json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END,
+        AND ((c.origin_label = 'Primary' AND m.status = 'complete') OR json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END,
           '$.externalMessagingChannel') IN ('telegram', 'whatsapp')
           OR (? AND (c.scheduled_chat_job_id IS NULL OR coalesce(m.client_message_id, '') NOT LIKE 'schedule-%')))`);
     const messages = listPendingChatNotifications(this.db, userId).filter(notice => {
@@ -202,7 +208,7 @@ export class MessagingNotificationStore {
   }
 
   /** Called by the native-owned gateway loop, independent of any open browser window. */
-  async deliver(userId: number, channel: NotificationChannel, send: (recipient: string, text: string) => Promise<void>): Promise<void> {
+  async deliver(userId: number, channel: NotificationChannel, send: (recipient: string, text: string, notice: ChatNotificationRecord) => Promise<void>): Promise<void> {
     const initial = this.preference(userId, channel);
     if (initial?.enabled !== 1) return;
     const connection = this.connection(userId, channel);
@@ -226,7 +232,7 @@ export class MessagingNotificationStore {
       `).run(userId, channel, chatNotificationDeliveryId(this.db, userId, notice.id), now + 5 * 60_000, claimId, now).changes;
       if (!claimed) continue;
       try {
-        await send(initial.recipient, formatMessagingNotification(notice));
+        await send(initial.recipient, formatMessagingNotification(notice), notice);
         this.db.prepare("UPDATE messaging_notification_deliveries SET state = 'sent' WHERE claim_id = ?").run(claimId);
         this.db.prepare(`UPDATE messaging_notification_settings SET last_error = NULL, last_sent_at = ?
           WHERE user_id = ? AND channel = ? AND revision = ?`)

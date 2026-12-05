@@ -18,6 +18,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
+import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import path from "node:path";
 import {
   currentProject,
   grantTrust,
@@ -46,28 +48,35 @@ interface ServiceState extends OpenscienceService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardOpenscienceService?: ServiceState | null;
-  __breadboardOpenscienceStarting?: Promise<OpenscienceService> | null;
+  __breadboardOpenscienceLifecycle?: ServiceLifecycle<OpenscienceService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardOpenscienceLifecycle ??= new ServiceLifecycle<OpenscienceService>();
 
 const READY_TIMEOUT_MS = 180_000;
 const READY_POLL_MS = 500;
 
 /** Leave space for the pinned CLI's atomic session record, PID and UUID. */
-const SESSION_TEMP_SUFFIX_LENGTH = "/storage/session/".length + 44 + 1 + 30 + ".json.4294967295.".length + 36 + ".tmp".length;
+const SESSION_TEMP_SUFFIX_LENGTH =
+  "/storage/session/".length + 44 + 1 + 30 + ".json.4294967295.".length + 36 + ".tmp".length;
 
 export function openscienceCliDataDirectory(directory: string): string {
   if (process.platform !== "win32" || directory.length + SESSION_TEMP_SUFFIX_LENGTH < 260) return directory;
   // The CLI rejects extended-length paths. Windows' short name addresses
   // the existing directory, including profiles and sessions written earlier.
-  const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");
-  const getShortPath = koffi.load("kernel32.dll").func("__stdcall", "GetShortPathNameW", "uint32", ["str16", "void *", "uint32"]);
-  const buffer = Buffer.alloc(32_768 * 2);
-  const length: number = getShortPath(directory, buffer, buffer.length / 2);
-  if (length > 0 && length < buffer.length / 2) {
-    const alias = plainOpensciencePath(buffer.toString("utf16le", 0, length * 2));
-    if (alias.length + SESSION_TEMP_SUFFIX_LENGTH < 260) return alias;
+  try {
+    const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");
+    const getShortPath = koffi.load("kernel32.dll").func("__stdcall", "GetShortPathNameW", "uint32", ["str16", "void *", "uint32"]);
+    const buffer = Buffer.alloc(32_768 * 2);
+    const length: number = getShortPath(path.toNamespacedPath(directory), buffer, buffer.length / 2);
+    if (length > 0 && length < buffer.length / 2) {
+      const alias = plainOpensciencePath(buffer.toString("utf16le", 0, length * 2));
+      if (alias.length < directory.length) return alias;
+    }
+  } catch {
+    // A volume or host without short-name support can still fit shorter records.
   }
-  throw new Error("OpenScience cannot save sessions under this Windows profile. Choose a shorter Breadboard data directory.");
+  return directory;
 }
 
 function preparedConfiguration(): { fingerprint: string; models: string[] } {
@@ -96,14 +105,6 @@ function freePort(): Promise<number> {
   });
 }
 
-function stopChild(child: ChildProcess): void {
-  try {
-    child.kill();
-  } catch {
-    // Already gone.
-  }
-}
-
 export function currentService(): OpenscienceService | null {
   const state = runtimeGlobal.__breadboardOpenscienceService;
   if (!state) return null;
@@ -118,31 +119,10 @@ export function currentService(): OpenscienceService | null {
   };
 }
 
-export function stopService(): void {
+export function stopService(): Promise<void> {
   const state = runtimeGlobal.__breadboardOpenscienceService;
-  if (!state) return;
-  stopChild(state.child);
   runtimeGlobal.__breadboardOpenscienceService = null;
-}
-
-async function waitForReady(
-  connection: Connection,
-  child: ChildProcess,
-  log: () => string,
-): Promise<void> {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  for (;;) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `The OpenScience server exited before it was ready. ${log().slice(-400)}`.trim(),
-      );
-    }
-    if (await health(connection)) return;
-    if (Date.now() > deadline) {
-      throw new Error("The OpenScience server did not become ready in time.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-  }
+  return lifecycle.stop(() => lifecycle.retire([state?.child]));
 }
 
 /**
@@ -154,18 +134,24 @@ async function waitForReady(
  * the workspace, and the server refuses any other, so this cannot widen beyond
  * the directory Breadboard made for it.
  */
-async function ensureTrust(connection: Connection): Promise<string> {
-  const project = await currentProject(connection);
-  const status = await trustStatus(connection, project.id);
-  if (status.canExecuteProjectCode) return project.id;
-  const granted = await grantTrust(connection, project.id, status.root);
-  if (!granted.canExecuteProjectCode) {
+async function ensureTrust(connection: Connection, signal: AbortSignal): Promise<string> {
+  const project = await currentProject(connection, signal);
+  if (typeof project?.id !== "string" || !project.id.trim()) {
+    throw new Error("OpenScience returned no workspace project ID.");
+  }
+  const status = await trustStatus(connection, project.id, signal);
+  if (status?.canExecuteProjectCode === true) return project.id;
+  if (status?.canExecuteProjectCode !== false || typeof status.root !== "string" || !status.root.trim()) {
+    throw new Error("OpenScience returned an invalid workspace trust status.");
+  }
+  const granted = await grantTrust(connection, project.id, status.root, signal);
+  if (granted?.canExecuteProjectCode !== true) {
     throw new Error("The OpenScience workspace could not be granted execution rights.");
   }
   return project.id;
 }
 
-async function start(configuration: { fingerprint: string; models: string[] }): Promise<OpenscienceService> {
+async function start(configuration: { fingerprint: string; models: string[] }, startup: ServiceStartup): Promise<OpenscienceService> {
   const launcher = resolveLauncher();
   if (!launcher) {
     throw new Error(
@@ -178,6 +164,7 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
   fs.mkdirSync(dataRoot(), { recursive: true });
 
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const child = spawn(launcher.command, [...launcher.baseArgs, "serve", "--port", String(port)], {
     cwd: workspace,
     windowsHide: true,
@@ -191,6 +178,7 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
     },
   });
 
+  startup.own(child);
   let log = "";
   const collect = (chunk: string) => {
     log = `${log}${chunk}`.slice(-4_000);
@@ -207,25 +195,25 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
   });
 
   const connection: Connection = { baseUrl: `http://127.0.0.1:${port}` };
-  try {
-    await once(child, "spawn");
-    await waitForReady(connection, child, () => log);
-    const projectId = await ensureTrust(connection);
-    const state: ServiceState = {
-      baseUrl: connection.baseUrl,
-      projectId,
-      workspacePath: workspace,
-      models: configuration.models,
-      startedAt: Date.now(),
-      child,
-      configFingerprint: configuration.fingerprint,
-    };
-    runtimeGlobal.__breadboardOpenscienceService = state;
-    return currentService() as OpenscienceService;
-  } catch (error) {
-    stopChild(child);
-    throw error;
+  await once(child, "spawn");
+  await waitForServiceReady(child, startup.signal, READY_TIMEOUT_MS, READY_POLL_MS,
+    "The OpenScience server", () => log, signal => health(connection, signal));
+  const projectId = await ensureTrust(connection, startup.signal);
+  startup.signal.throwIfAborted();
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error("OpenScience exited while preparing workspace trust.");
   }
+  const state: ServiceState = {
+    baseUrl: connection.baseUrl,
+    projectId,
+    workspacePath: workspace,
+    models: configuration.models,
+    startedAt: Date.now(),
+    child,
+    configFingerprint: configuration.fingerprint,
+  };
+  runtimeGlobal.__breadboardOpenscienceService = state;
+  return currentService() as OpenscienceService;
 }
 
 /**
@@ -233,25 +221,17 @@ async function start(configuration: { fingerprint: string; models: string[] }): 
  * it booted with no longer matches what this run needs.
  */
 export async function ensureService(): Promise<OpenscienceService> {
-  const configuration = preparedConfiguration();
-  const existing = runtimeGlobal.__breadboardOpenscienceService;
-  if (existing && existing.configFingerprint === configuration.fingerprint) {
-    const service = currentService();
-    if (service) return service;
-  }
-  if (runtimeGlobal.__breadboardOpenscienceStarting) {
-    // A second authenticated facade may add another declared model while the
-    // first profile is still booting. Re-check the durable fingerprint after
-    // that boot settles instead of handing the second worker a stale service.
-    await runtimeGlobal.__breadboardOpenscienceStarting;
-    return ensureService();
-  }
-  if (existing) stopService();
-  const request = start(configuration).finally(() => {
-    runtimeGlobal.__breadboardOpenscienceStarting = null;
+  return lifecycle.ensure(preparedConfiguration().fingerprint, async startup => {
+    const configuration = preparedConfiguration();
+    const existing = runtimeGlobal.__breadboardOpenscienceService;
+    if (existing && existing.configFingerprint === configuration.fingerprint) return currentService() as OpenscienceService;
+    if (existing) {
+      runtimeGlobal.__breadboardOpenscienceService = null;
+      await lifecycle.retire([existing.child]);
+      startup.signal.throwIfAborted();
+    }
+    return start(configuration, startup);
   });
-  runtimeGlobal.__breadboardOpenscienceStarting = request;
-  return request;
 }
 
 /** Where a run's files land, before a service has been started. */

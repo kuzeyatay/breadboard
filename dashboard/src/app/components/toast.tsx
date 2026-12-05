@@ -17,6 +17,7 @@ import {
   LEARN_NOTIFICATION_ANY_JOB,
   LEARN_NOTIFICATION_OPENED_EVENT,
   activeChatNotificationTargets,
+  isChatNotificationTargetViewed,
   chatNotificationHref,
   chatNotificationUrls,
   chatNotificationKind,
@@ -486,6 +487,8 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
       const detail = (raw as CustomEvent<ChatResponseSeenDetail>).detail;
       if (!detail?.chatId) return;
       for (const target of activeChatNotificationTargets()) {
+        // Finishing on screen is not being read: wait for input while it shows.
+        if (!isChatNotificationTargetViewed(target)) continue;
         if (String(detail.chatId) === target.chatId || String(detail.chatId) === target.conversationId) {
           dismissChatToasts(target);
         }

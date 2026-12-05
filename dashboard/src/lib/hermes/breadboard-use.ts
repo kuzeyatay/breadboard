@@ -15,7 +15,8 @@ export class BreadboardUseError extends Error {
 
 /** Credentials remain between the dashboard and its Electron owner. They
  * never enter the model context, tool arguments, or a browser renderer. */
-export async function executeBreadboardAction(args: Record<string, unknown>, sessionId: string, userId: number, runId = sessionId) {
+/** `agent` names the calling helper agent (empty for the main agent) so each keeps its own page snapshots. */
+export async function executeBreadboardAction(args: Record<string, unknown>, sessionId: string, userId: number, runId = sessionId, agent = "") {
   let access;
   try {
     access = JSON.parse(fs.readFileSync(path.join(dashboardDataDir(), "breadboard-use.json"), "utf8"));
@@ -27,17 +28,26 @@ export async function executeBreadboardAction(args: Record<string, unknown>, ses
     throw new BreadboardUseError(503, "Breadboard's desktop connection is invalid. Restart the app.");
   }
   let response;
-  try {
-    response = await fetch(`http://127.0.0.1:${access.port}/breadboard-use`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${access.token}` },
-      body: JSON.stringify({ args, sessionId, userId, runId }), redirect: "error", signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    throw new BreadboardUseError(503, "Breadboard's desktop did not respond. Check that it is open; inspect state before retrying an action.");
-  }
   let result;
-  try { result = await response.json(); }
-  catch { throw new BreadboardUseError(502, "Breadboard returned an invalid response. Read fresh state before retrying."); }
+  // The desktop runs one page action at a time and refuses a second one with 409
+  // before doing anything. Another chat or a helper agent is usually mid-action,
+  // so wait for it instead of handing the model a failure it gives up on
+  // (CleverHumanizer chat, 2026-12-03: "another action was running").
+  const busyDeadline = Date.now() + 20_000;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(`http://127.0.0.1:${access.port}/breadboard-use`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${access.token}` },
+        body: JSON.stringify({ args, sessionId, userId, runId, ...(agent ? { agent } : {}) }), redirect: "error", signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new BreadboardUseError(503, "Breadboard's desktop did not respond. Check that it is open; inspect state before retrying an action.");
+    }
+    try { result = await response.json(); }
+    catch { throw new BreadboardUseError(502, "Breadboard returned an invalid response. Read fresh state before retrying."); }
+    if (response.status !== 409 || Date.now() >= busyDeadline) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(1_000, 250 * (attempt + 1))));
+  }
   if (!response.ok) {
     throw new BreadboardUseError(response.status, typeof result?.error === "string"
       ? result.error.slice(0, 200) : "Breadboard could not perform this action.");

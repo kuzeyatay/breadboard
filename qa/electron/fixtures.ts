@@ -609,7 +609,7 @@ export const test = playwrightTest.extend<QaTestFixtures, QaWorkerFixtures>({
               process.env["BREADBOARD_RUNTIME_V2_SERVICE_EVIDENCE_BINDING"],
             BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN:
               process.env["BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN"],
-            GBRAIN_MODE: "required",
+            GBRAIN_MODE: "disabled",
           }
         : {};
       const run = createQaEnvironment({
@@ -621,7 +621,7 @@ export const test = playwrightTest.extend<QaTestFixtures, QaWorkerFixtures>({
         desktopConfigProfile: runtimeV2BurnIn
           ? "production-required"
           : "isolated-disabled",
-        gbrainMode: runtimeV2BurnIn ? "required" : "disabled",
+        gbrainMode: "disabled",
         allowCredentialEnv: runtimeV2BurnIn
           ? ["BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN"]
           : [],

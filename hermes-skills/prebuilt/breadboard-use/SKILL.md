@@ -72,12 +72,39 @@ app, browser, or browser-controls target, including background tabs and artifact
 viewers. Captures leave the user's selected tab and keyboard focus unchanged.
 Each call returns the current viewport as an image; scroll and capture again
 for content farther down the page. A text snapshot is not visual evidence.
+When the user asks to see the screenshot in chat, set `attachToReply: true`
+on the screenshot call. Its ready image artifact appears on the current reply.
+Leave the flag off for screenshots used to inspect a page or aim the mouse.
 
 Input stays inside the chosen page and never moves the user's system mouse.
 The blue cursor is a separate visual marker in that page; it stays with
 the agent's tab, ignores the user's mouse movement, and disappears when idle.
 It does not give a second keyboard focus within the same page. Prefer an
 AI-owned background tab when the user is working in the existing page.
+
+## Your own mouse
+
+You have your own mouse in every target, including background AI tabs. Use it
+for anything refs cannot reach: drawing canvases (Google Drawings, Excalidraw,
+Figma, whiteboards), dragging boxes and arrows, sliders, maps, drag-and-drop
+lists and hover menus. Screenshot the target, then pass `x`/`y` (or a `path`)
+in that screenshot's pixels. The screenshot result states its size.
+
+- `mouse_move` hovers, `mouse_click` clicks (`clickCount: 2` double-clicks,
+  `button: "right"` opens context menus), `mouse_wheel` scrolls or zooms at a
+  point (`deltaY`, with `modifiers: ["Control"]` for zoom).
+- `mouse_drag` presses at the first `path` point, moves smoothly through every
+  point and releases at the last. Two points draw a box, line or arrow in a
+  drawing tool or move an object; more points make a freehand stroke.
+- `type_text` types into whatever currently has focus, such as a text box you
+  just created or double-clicked. `press` sends single keys (Delete, Escape).
+
+These events go only to that page. They never move the user's system mouse,
+raise the window, switch the tab or take keyboard focus from the user, so no
+permission is needed and you must not ask the user to hand over the window.
+Do not say that dragging requires switching to the tab. The coordinate frame
+stays valid across several strokes until the page navigates. Screenshot again
+after each step, or every few strokes, to confirm the result and re-aim.
 
 `messaging_send` delivers to the owner's own phone thread only. That tool's
 recipient limit does not limit this browser tool: use the website UI for an
@@ -125,6 +152,11 @@ request to record; a question about recording or a coding request is not one.
 | Replace field text / select an option | `action: "fill"`, `targetId`, `snapshotId`, `ref`, `text` |
 | Press a key | `action: "press"`, `targetId`, `snapshotId`, `key`, optional `ref` to focus first |
 | Scroll | `action: "scroll"`, `targetId`, `snapshotId`, `direction: "up", "down", "top", "bottom"`, optional `ref` |
+| Click at a point | `action: "mouse_click"`, `targetId`, `x`, `y` (screenshot pixels), optional `clickCount`, `button`, `modifiers` |
+| Hover | `action: "mouse_move"`, `targetId`, `x`, `y` |
+| Drag / draw | `action: "mouse_drag"`, `targetId`, `path: [[x1,y1],[x2,y2],...]`, optional `button`, `modifiers` |
+| Wheel at a point | `action: "mouse_wheel"`, `targetId`, `x`, `y`, `deltaY` and/or `deltaX` |
+| Type into focus | `action: "type_text"`, `targetId`, `text` |
 
 Keys: Enter, Escape, Tab, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
 Backspace, Delete. `fill` replaces a text field's contents; on a select it takes

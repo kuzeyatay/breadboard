@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { BOT_EFFORTS, BOT_SHAPES, type BotDefinition, type BotEffort, type BotInput } from "./types.ts";
 import { LEGACY_PREBUILT_PERSONALITIES, PREBUILT_BOTS } from "./presets.ts";
+import { typedByOwnerSql } from "../initiative/gate.ts";
+import type { BotMentionContext } from "./types.ts";
+import { readBotMentionContext } from "./mention-history.ts";
 
 export interface BotMemory { id: number; text: string }
 
@@ -62,7 +65,17 @@ export class BotsStore {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id, bot_id) REFERENCES conversation_bots(user_id, id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS bot_memories_bot ON bot_memories(user_id, bot_id, id);`);
+    CREATE INDEX IF NOT EXISTS bot_memories_bot ON bot_memories(user_id, bot_id, id);
+    CREATE TABLE IF NOT EXISTS bot_chat_mentions (
+      target_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      message_id INTEGER NOT NULL REFERENCES conversation_messages(id) ON DELETE CASCADE,
+      direct INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (target_id, message_id)
+    );
+    CREATE INDEX IF NOT EXISTS bot_chat_mentions_message ON bot_chat_mentions(message_id);`);
+    if (!(db.prepare("PRAGMA table_info(bot_chat_mentions)").all() as { name: string }[]).some(column => column.name === "direct")) {
+      db.exec("ALTER TABLE bot_chat_mentions ADD COLUMN direct INTEGER NOT NULL DEFAULT 1");
+    }
     if (!(db.prepare("PRAGMA table_info(conversation_bots)").all() as { name: string }[]).some((column) => column.name === "effort")) {
       db.exec("ALTER TABLE conversation_bots ADD COLUMN effort TEXT");
     }
@@ -140,11 +153,52 @@ export class BotsStore {
       WHERE c.user_id=? AND c.public_id=?`).get(userId, publicId) as BotRow | undefined;
     return row ? present(row) : null;
   }
+  /** Opening the directory chat and receiving an unsolicited reply both precede first contact. */
+  defaultChatSummaries(userId: number, breadId: number) {
+    const rows = this.db.prepare(`WITH default_chats AS (
+      SELECT id, title AS name, 'bread' AS bot_id FROM conversations WHERE user_id = ? AND id = ?
+      UNION ALL
+      SELECT bc.conversation_id, b.name, b.id FROM bot_chats bc
+      JOIN conversation_bots b ON b.user_id = bc.user_id AND b.id = bc.bot_id
+      WHERE bc.user_id = ? AND b.prebuilt = 1 AND b.archived = 0
+    )
+    SELECT d.id, d.name, d.bot_id, EXISTS (
+      SELECT 1 FROM conversation_messages m WHERE m.conversation_id = d.id AND m.role = 'user'
+        AND ${typedByOwnerSql("m")}
+        AND CASE WHEN json_valid(m.metadata) THEN
+          NOT COALESCE(json_extract(m.metadata, '$.internalAgentContinuation'), 0)
+          AND json_type(m.metadata, '$.chatCoordination') IS NULL
+          AND json_type(m.metadata, '$.delegatedAgentRun') IS NULL
+          AND json_type(m.metadata, '$.goalContinuation') IS NULL
+        ELSE 1 END
+    ) OR EXISTS (SELECT 1 FROM bot_chat_mentions mention WHERE mention.target_id = d.id AND mention.direct = 1)
+    AS contacted FROM default_chats d`).all(userId, breadId, userId) as { id: number; name: string; bot_id: string; contacted: number }[];
+    return new Map(rows.map(row => [row.id, { title: row.name, defaultBotId: row.bot_id, defaultBotContacted: Boolean(row.contacted) }]));
+  }
+  linkMention(userId: number, targetPublicId: string, messageId: number, direct = true) {
+    this.db.prepare(`INSERT INTO bot_chat_mentions(target_id, message_id, direct)
+      SELECT target.id, m.id, ? FROM conversations target
+      JOIN conversation_messages m ON m.id = ? AND m.role = 'user'
+      JOIN conversations source ON source.id = m.conversation_id AND source.user_id = target.user_id
+      WHERE target.user_id = ? AND target.public_id = ? AND target.id <> source.id
+        AND source.temporary = 0 AND source.buzz_room_id IS NULL
+      ON CONFLICT(target_id, message_id) DO UPDATE SET direct = MAX(direct, excluded.direct)`).run(Number(direct), messageId, userId, targetPublicId);
+  }
+  mentionContext(userId: number, chatId: string, query = ""): BotMentionContext[] {
+    return readBotMentionContext(this.db, userId, chatId, query);
+  }
   chat(userId: number, botId: string, create: (name: string) => { id: number; public_id: string }): string {
     return this.db.transaction(() => {
+      if (PREBUILT_BOTS.some(bot => bot.id === botId) &&
+          !this.db.prepare("SELECT 1 FROM conversation_bots WHERE user_id = ? AND id = ?").get(userId, botId)) {
+        this.seed(userId);
+      }
       const bot = this.get(userId, botId);
-      const current = this.db.prepare(`SELECT c.public_id FROM bot_chats b JOIN conversations c ON c.id=b.conversation_id AND c.user_id=b.user_id WHERE b.user_id=? AND b.bot_id=?`).get(userId, botId) as { public_id: string } | undefined;
-      if (current) return current.public_id;
+      const current = this.db.prepare(`SELECT c.id, c.public_id, c.archived_at FROM bot_chats b JOIN conversations c ON c.id=b.conversation_id AND c.user_id=b.user_id WHERE b.user_id=? AND b.bot_id=?`).get(userId, botId) as { id: number; public_id: string; archived_at: string | null } | undefined;
+      if (current) {
+        if (current.archived_at) this.db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ? AND user_id = ?").run(current.id, userId);
+        return current.public_id;
+      }
       const conversation = create(bot.name);
       const owner = this.db.prepare("SELECT user_id FROM conversations WHERE id=?").get(conversation.id) as { user_id: number } | undefined;
       if (owner?.user_id !== userId) throw new BotStoreError(403, "Conversation owner mismatch.");

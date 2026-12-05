@@ -105,6 +105,8 @@ export interface Run {
   warnings: ResearchWarning[];
   coverage?: ResearchCoverage;
   budget?: ResearchBudgetUsage;
+  /** The investigator's closing reasoning, handed to the writer. */
+  analysis?: string;
   result?: string;
   usage: LanguageModelUsage;
   failure?: { code: string; message: string };
@@ -172,7 +174,12 @@ export class DurableRunStore {
     for (const entry of fs.readdirSync(this.directory, {
       withFileTypes: true,
     })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json') || !isRunId(entry.name.slice(0, -5))) continue;
+      if (
+        !entry.isFile() ||
+        !entry.name.endsWith('.json') ||
+        !isRunId(entry.name.slice(0, -5))
+      )
+        continue;
       try {
         snapshots.push(
           JSON.parse(
@@ -316,6 +323,7 @@ export function restoreRunSnapshot(value: unknown): Run | null {
     ...(isRecord(value.budget)
       ? { budget: value.budget as ResearchBudgetUsage }
       : {}),
+    ...(typeof value.analysis === 'string' ? { analysis: value.analysis } : {}),
     ...(typeof value.result === 'string' ? { result: value.result } : {}),
     usage: restoredUsage(value.usage),
     ...(failure ? { failure } : {}),
@@ -636,10 +644,12 @@ async function execute(run: Run): Promise<void> {
       },
       onUsage: recordUsage,
       signal: controller.signal,
+      objective: run.output === 'answer' ? 'answer' : 'report',
     });
 
     if (run.status !== 'running' || controller.signal.aborted) return;
 
+    if (research.analysis) run.analysis = research.analysis;
     run.learnings = research.learnings;
     run.visitedUrls = research.visitedUrls;
     run.sources = research.sources ?? [];
@@ -684,6 +694,7 @@ async function execute(run: Run): Promise<void> {
             learnings: run.learnings,
             sources: run.sources,
             evidence: run.evidence,
+            analysis: run.analysis,
             onUsage: recordUsage,
             signal: controller.signal,
           })
@@ -694,6 +705,7 @@ async function execute(run: Run): Promise<void> {
             visitedUrls: run.visitedUrls,
             sources: run.sources,
             evidence: run.evidence,
+            analysis: run.analysis,
             onUsage: recordUsage,
             signal: controller.signal,
           });

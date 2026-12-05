@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,6 +17,33 @@ fs.writeFileSync(manifestPath, JSON.stringify({ staticRoutes: [{ page: "/api/ear
   dynamicRoutes: [{ page: "/api/culprit/[id]", regex: "^/api/culprit/([^/]+)$" }] }));
 
 const watchdogUrl = new URL("../scripts/runtime-v2-dashboard-watchdog.mjs", import.meta.url).href;
+
+test("managed stop drains active responses while retiring idle and incomplete connections", { timeout: 12_000 }, async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/dashboard-managed-http.mjs", import.meta.url))], {
+    windowsHide: true, stdio: ["pipe", "ignore", "inherit", "ipc"],
+    env: { ...process.env, BREADBOARD_RUNTIME_V2_ACTIVE: "true", BREADBOARD_DATA_DIR: data },
+  });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+  const exited = once(child, "exit");
+  const [port] = await once(child, "message");
+  const url = "http://127.0.0.1:" + port;
+  const idle = net.connect(port, "127.0.0.1");
+  const partial = net.connect(port, "127.0.0.1");
+  t.after(() => { idle.destroy(); partial.destroy(); });
+  await Promise.all([once(idle, "connect"), once(partial, "connect")]);
+  partial.write("GET /incomplete HTTP/1.1\r\nHost:");
+  child.stdin.write('{"type":"stop",');
+  const res = await fetch(url + "/active", { signal: t.signal });
+  const reader = res.body.getReader();
+  assert.equal(Buffer.from((await reader.read()).value).toString(), "first");
+  const closing = once(child, "message");
+  child.stdin.end('"force":false}\n');
+  assert.deepEqual((await closing).slice(0, 1), ["closing"]);
+  child.send("finish");
+  assert.equal(Buffer.from((await reader.read()).value).toString(), "last");
+  assert.equal((await reader.read()).done, true);
+  assert.deepEqual(await exited, [143, null]);
+});
 
 function fixture(behavior, env = {}, watchdogOptions = "", beforeReady = "") {
   const source = `

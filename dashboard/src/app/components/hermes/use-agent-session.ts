@@ -1,6 +1,9 @@
 "use client";
 
 import { usePermissionQueue } from "./use-permission-queue";
+import { markMessageSent } from "@/lib/sent-message-entrance";
+import { selectedPlanMode } from "@/lib/composer-mode";
+import { primaryAcknowledgment } from "@/lib/conversations/primary-acknowledgment";
 
 import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
@@ -240,6 +243,9 @@ export interface ActivityItem {
 }
 
 export interface AgentMessage {
+  /** Receipt rendered while the durable Primary transcript is arriving. */
+  primaryAcknowledgment?: string;
+  planMode?: boolean;
   id?: string;
   /** Canonical assistant message that owns artifacts emitted during this turn. */
   artifactMessageId?: string;
@@ -339,6 +345,8 @@ export interface AgentMessage {
   clarificationAnswer?: boolean;
   /** Assistant turn this mid-run correction was inserted into. */
   courseCorrectionTargetClientMessageId?: string;
+  /** A steer shown at once that the runtime has not taken yet. */
+  courseCorrectionPending?: boolean;
   /** UTF-16 character boundary in the assistant response at steer time. */
   courseCorrectionOffset?: number;
   /** Progress notes the assistant had written when this steer was sent. */
@@ -1379,6 +1387,7 @@ function isExpectedCancellationError(message: string): boolean {
 }
 
 interface CreateOptions {
+  botChatIds?: ReadonlySet<string>;
   /** An independent, temporary workspace side chat; stars can retain it. */
   sideChat?: boolean;
   /** Side questions are observed separately from the main run. */
@@ -1496,6 +1505,7 @@ export interface UseAgentSessionResult {
     text: string,
     attachments?: readonly ChatAttachment[],
     textSelection?: ChatTextSelectionReference,
+    requestId?: string,
   ) => Promise<boolean>;
   /**
    * Remove one exchange — a message and the answer it produced. Resolves false
@@ -1554,12 +1564,14 @@ async function ensureSession(
   if (currentId) {
     return { id: currentId, ...current, initialTurnReserved: false };
   }
+  // Bot membership belongs to the local acknowledgment UI.
+  const { botChatIds: _localBotChatIds, ...requestOptions } = options ?? {};
   const response = await fetch("/api/hermes/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       surface,
-      ...options,
+      ...requestOptions,
       initialTurn: initialTurn
         ? { ...initialTurn, attachments: attachmentsForRequest(initialTurn.attachments) }
         : initialTurn,
@@ -1683,7 +1695,16 @@ export function useAgentSession(
   const attachedDelegatedExternalTurnIdsRef = useRef(new Set<string>());
   const delegatedExternalTurnReasonsRef = useRef(new Map<string, string>());
   const activeStreamRef = useRef<Promise<StreamOutcome> | null>(null);
-  const steeringRef = useRef(false);
+  /** Tail of the steer deliveries in flight; steers are applied in order. */
+  const steerChainRef = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * Steer bubbles shown before the runtime has taken them, by request id. A
+   * transcript restored from the server while one is held does not know it
+   * yet, so the bubble is put back until the steer is applied or handed on.
+   */
+  const heldSteersRef = useRef(new Map<string, AgentMessage>());
+  /** Request ids of steers the runtime took, for bubbles settled out of view. */
+  const acceptedSteerIdsRef = useRef(new Set<string>());
   const stopRequestedRef = useRef(false);
   const stopEpochRef = useRef(0);
   /**
@@ -2154,6 +2175,47 @@ export function useAgentSession(
       updateCachedHermesSessionMessages(surface, sessionRef.current, messages);
     }
   }, [messages, sessionId, surface]);
+
+  // A transcript replaced from the server (a restore, a reconnect) does not
+  // contain a steer the runtime has not taken yet. Put its bubble back under
+  // the answer it was sent to, so a held steer never blinks out of the chat.
+  useEffect(() => {
+    // A steer that settled while another chat was open left its bubble marked
+    // as waiting in this chat's cached transcript. One the runtime took keeps
+    // its bubble; one handed to the follow-up queue is sent from there, so its
+    // waiting bubble goes.
+    if (messages.some((message) =>
+      message.courseCorrectionPending &&
+      !heldSteersRef.current.has(message.clientRequestId ?? ""))) {
+      setMessages((current) => current.flatMap((message) => {
+        if (!message.courseCorrectionPending ||
+            heldSteersRef.current.has(message.clientRequestId ?? "")) return [message];
+        if (!acceptedSteerIdsRef.current.has(message.clientRequestId ?? "")) return [];
+        const taken = { ...message };
+        delete taken.courseCorrectionPending;
+        return [taken];
+      }));
+      return;
+    }
+    if (heldSteersRef.current.size === 0) return;
+    const missing = [...heldSteersRef.current.values()].filter((held) =>
+      !messages.some((message) =>
+        message.clientRequestId === held.clientRequestId ||
+        message.clientMessageId === held.clientMessageId) &&
+      messages.some((message) =>
+        message.role === "assistant" &&
+        message.clientMessageId !== undefined &&
+        message.clientMessageId === held.courseCorrectionTargetClientMessageId));
+    if (missing.length === 0) return;
+    setMessages((current) => [
+      ...current,
+      ...missing.filter((held) =>
+        heldSteersRef.current.has(held.clientRequestId ?? "") &&
+        !current.some((message) =>
+          message.clientRequestId === held.clientRequestId ||
+          message.clientMessageId === held.clientMessageId)),
+    ]);
+  }, [messages]);
 
   // A hand-off the model made while this page had no live stream (it had
   // navigated away, refreshed, or its stream had closed) is rebuilt from the
@@ -3650,6 +3712,7 @@ export function useAgentSession(
             ...(branchGroupId ? { branchGroupId } : {}),
           },
         ];
+        if (!branchGroupId) markMessageSent(preview[preview.length - 2]);
         return preview;
       });
       return clientMessageId;
@@ -4163,9 +4226,11 @@ export function useAgentSession(
         options?.historyOverride ?? pendingHistoryOverrideRef.current ?? undefined;
       const transcript = resumedBlockedTurn
         ? messages.filter(
-            (message) =>
+            (message, index) =>
               message.id !== resumedBlockedTurn.userMessageId &&
               message.id !== resumedBlockedTurn.assistantMessageId &&
+              !(message.clientMessageId?.startsWith("primary-ack:") &&
+                messages[index - 1]?.clientMessageId === resumedBlockedTurn.userMessageId) &&
               // A rehydrated blocked turn's rows came back from the server
               // under durable msg_N ids; the retry replaces them through the
               // client message id they still share.
@@ -4220,6 +4285,7 @@ export function useAgentSession(
         createdAt: turnCreatedAt,
         role: "user",
         content: trimmed,
+        planMode: surface === "quartz_ai" || options?.internalAgentContinuation ? undefined : selectedPlanMode(trimmed),
         ...(options?.internalAgentContinuation
           ? { internalAgentContinuation: true }
           : {}),
@@ -4237,6 +4303,13 @@ export function useAgentSession(
           : {}),
       };
       userMessage.clientMessageId = userMessage.id;
+      if (sessionRef.current && createOptions?.botChatIds?.has(sessionRef.current)) {
+        userMessage.primaryAcknowledgment = primaryAcknowledgment(trimmed, userMessage.id!, options) ?? undefined;
+      }
+      if (!resumedBlockedTurn && !options?.internalAgentContinuation &&
+          (!selectedHistory || messages[selectedHistory.length]?.content !== trimmed)) {
+        markMessageSent(userMessage);
+      }
       stoppedTurnIdsRef.current.delete(userMessage.id ?? "");
       const assistant: AgentMessage = {
         id: resumedBlockedTurn?.assistantMessageId ?? crypto.randomUUID(),
@@ -4914,36 +4987,56 @@ export function useAgentSession(
       text: string,
       attachments: readonly ChatAttachment[] = [],
       textSelection?: ChatTextSelectionReference,
+      // The queue's identity for this steer. A steer asked for again after a
+      // page reload reuses it, and the server applies one identity once.
+      requestId?: string,
     ): Promise<boolean> => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
-      const activeSessionId = sessionRef.current;
-      const runId = activeRunIdRef.current;
-      if (!trimmed || !activeSessionId || !runId || steeringRef.current) {
-        return false;
-      }
+      if (!trimmed) return false;
+      // The turn this steer is for. A steer is taken at any point of a working
+      // turn, including the moments nothing can be redirected yet: the first
+      // message of a new chat is still being dispatched, another steer is
+      // being delivered, or the turn is one the runtime has no run for. The
+      // bubble appears at once and the delivery waits for its opening.
+      const turnAlive = () =>
+        isActiveAgentRunState(runStateRef.current) &&
+        runStateRef.current !== "stopping" &&
+        !stopWasRequested();
+      if (!turnAlive()) return false;
+      const startingSessionId = sessionRef.current;
+      const startingTurnId = activeTurnClientMessageIdRef.current;
+      const sameTurn = () =>
+        turnAlive() &&
+        activeTurnClientMessageIdRef.current === startingTurnId &&
+        (startingSessionId === null || sessionRef.current === startingSessionId);
 
-      steeringRef.current = true;
-      const clientRequestId = crypto.randomUUID();
-      const activeAssistant = [...messagesRef.current]
-        .reverse()
-        .find((message) => message.role === "assistant");
+      const clientRequestId = requestId?.trim() || crypto.randomUUID();
       // A steer never splits the answer. The runtime cancels the response in
       // flight and answers again from the correction, so the draft on screen
       // becomes one more progress note and the answer that follows is the
       // reply to this message. An offset into the old draft would land at an
       // arbitrary character of that new answer.
       const assistantContentOffset = 0;
-      // Where the steer falls among the progress notes, so the transcript can
-      // show it between the notes in the order things actually happened. The
-      // draft being written counts: it is sealed as the note before this steer.
-      const progressNoteIndex = (activeAssistant?.progressNotes?.length ?? 0)
-        + (activeAssistant?.content.trim() ? 1 : 0);
-      setSteerError(null);
-      transition("steering");
+      const steerAnchor = () => {
+        const activeAssistant = [...messagesRef.current]
+          .reverse()
+          .find((message) => message.role === "assistant");
+        return {
+          activeAssistant,
+          // Where the steer falls among the progress notes, so the transcript
+          // can show it between the notes in the order things actually
+          // happened. The draft being written counts: it is sealed as the
+          // note before this steer.
+          progressNoteIndex: (activeAssistant?.progressNotes?.length ?? 0)
+            + (activeAssistant?.content.trim() ? 1 : 0),
+        };
+      };
+      const shown = steerAnchor();
       // Show the correction in the transcript the moment it is sent, like
       // Codex, instead of after the server has staged attachments and Hermes
-      // has accepted it. A rejected steer is withdrawn again below, so the
-      // follow-up queue that takes over never shows it twice.
+      // has accepted it. A steer that ends up not being applied is withdrawn
+      // again below, so the follow-up queue that takes over never shows it
+      // twice.
       const steerMessage: AgentMessage = {
         id: crypto.randomUUID(),
         clientMessageId: `steer:${clientRequestId}`,
@@ -4957,110 +5050,128 @@ export function useAgentSession(
             }
           : {}),
         courseCorrection: true,
+        courseCorrectionPending: true,
         ...(textSelection ? { textSelection } : {}),
-        courseCorrectionTargetClientMessageId: activeAssistant?.clientMessageId,
+        courseCorrectionTargetClientMessageId: shown.activeAssistant?.clientMessageId,
         courseCorrectionOffset: assistantContentOffset,
-        courseCorrectionNoteIndex: progressNoteIndex,
+        courseCorrectionNoteIndex: shown.progressNoteIndex,
         clientRequestId,
       };
       const withdrawSteerMessage = () => {
-        if (sessionRef.current !== activeSessionId) return;
+        if (!heldSteersRef.current.delete(clientRequestId)) return;
         setMessages((current) =>
-          current.filter((message) => message.clientRequestId !== clientRequestId),
+          current.some((message) => message.clientRequestId === clientRequestId)
+            ? current.filter((message) => message.clientRequestId !== clientRequestId)
+            : current,
         );
       };
-      setMessages((current) => [...current, steerMessage]);
-      try {
-        const response = await fetch(
-          `/api/hermes/sessions/${activeSessionId}/steer`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              runId,
-              text: trimmed,
-              attachments: attachmentsForRequest(attachments),
-              textSelection,
-              clientRequestId,
-              assistantContentOffset,
-              progressNoteIndex,
-            }),
-          },
-        );
-        const body = await response.json().catch(() => ({}));
+      // After a reload the server may already hold this steer (it took it as
+      // the page went away); its saved row is the bubble then.
+      const alreadyShown = messagesRef.current.some(
+        (message) => message.clientMessageId === steerMessage.clientMessageId);
+      if (!alreadyShown) {
+        heldSteersRef.current.set(clientRequestId, steerMessage);
+        markMessageSent(steerMessage);
+        setMessages((current) => [...current, steerMessage]);
+      }
 
-        // The conversation-scoped queue owns follow-ups. Starting one here
-        // after awaiting the old stream could send into a newly selected chat.
-        if (response.status === 409 &&
-            (body.code === "run_not_active" || body.code === "steer_unavailable")) {
-          withdrawSteerMessage();
-          if (sessionRef.current === activeSessionId && activeRunIdRef.current === runId && !stopWasRequested()) {
-            transition(pendingPermission ? "waiting_for_permission" : "running");
+      const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+      const deliver = async (): Promise<boolean> => {
+        // Hold until the turn has a run to redirect. A turn that ends first
+        // (or never gets a run: agent mode off) hands the message back, and
+        // the follow-up queue sends it as the next turn.
+        while (!sessionRef.current || !activeRunIdRef.current) {
+          if (!sameTurn()) return false;
+          await pause(60);
+        }
+        if (!sameTurn()) return false;
+        const activeSessionId = sessionRef.current;
+        const runId = activeRunIdRef.current;
+        const { progressNoteIndex } = steerAnchor();
+        const requestBody = JSON.stringify({
+          runId,
+          text: trimmed,
+          attachments: attachmentsForRequest(attachments),
+          textSelection,
+          clientRequestId,
+          assistantContentOffset,
+          progressNoteIndex,
+        });
+        // The server holds this request until the runtime takes the
+        // correction or the run ends. A dropped connection is retried under
+        // the same request id, which the server applies at most once.
+        let body: Record<string, unknown> = {};
+        for (let attempt = 0; ; attempt += 1) {
+          let response: Response;
+          try {
+            response = await fetch(`/api/hermes/sessions/${activeSessionId}/steer`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: requestBody,
+            });
+          } catch {
+            if (attempt >= 2) return false;
+            await pause(400);
+            continue;
           }
+          body = await response.json().catch(() => ({}));
+          if (response.ok && body.accepted === true) break;
+          // An earlier attempt is still holding the correction for this run.
+          if (response.status === 409 && body.code === "steer_pending" &&
+              attempt < 600 && activeRunIdRef.current === runId) {
+            await pause(500);
+            continue;
+          }
+          // The run ended first, or the runtime could not take it. Either way
+          // the message is not lost: the conversation-scoped queue owns
+          // follow-ups and sends it as the next turn. Starting one here after
+          // awaiting the old stream could send into a newly selected chat.
           return false;
         }
-        if (!response.ok || body.accepted !== true) {
-          throw new Error(
-            typeof body.error === "string"
-              ? body.error
-              : "The course correction could not be applied.",
-          );
-        }
 
+        acceptedSteerIdsRef.current.add(clientRequestId);
         if (sessionRef.current !== activeSessionId) return true;
         // Adopt the server's anchor for where the correction sits in the
         // response; the optimistic bubble used the client's best guess.
         setMessages((current) =>
-          current.map((message) =>
-            message.clientRequestId === clientRequestId
-              ? {
-                  ...message,
-                  ...(typeof body.courseCorrectionTargetClientMessageId === "string"
-                    ? { courseCorrectionTargetClientMessageId: body.courseCorrectionTargetClientMessageId }
-                    : {}),
-                  ...(typeof body.courseCorrectionOffset === "number"
-                    ? { courseCorrectionOffset: body.courseCorrectionOffset }
-                    : {}),
-                }
-              : message,
-          ),
+          current.map((message) => {
+            if (message.clientRequestId !== clientRequestId) return message;
+            const accepted = { ...message };
+            delete accepted.courseCorrectionPending;
+            return {
+              ...accepted,
+              ...(typeof body.courseCorrectionTargetClientMessageId === "string"
+                ? { courseCorrectionTargetClientMessageId: body.courseCorrectionTargetClientMessageId }
+                : {}),
+              ...(typeof body.courseCorrectionOffset === "number"
+                ? { courseCorrectionOffset: body.courseCorrectionOffset }
+                : {}),
+            };
+          }),
         );
         setActiveInstruction(trimmed);
-        if (
-          activeRunIdRef.current === runId &&
-          !stopWasRequested()
-        ) {
-          transition(
-            pendingPermission ? "waiting_for_permission" : "running",
-          );
-        }
         return true;
-      } catch (steeringError) {
-        withdrawSteerMessage();
-        if (sessionRef.current !== activeSessionId) throw steeringError;
-        setSteerError(
-          steeringError instanceof Error
-            ? steeringError.message
-            : "The course correction could not be applied.",
-        );
-        if (
-          activeRunIdRef.current === runId &&
-          !stopWasRequested()
-        ) {
-          transition(
-            pendingPermission ? "waiting_for_permission" : "running",
-          );
+      };
+
+      // Steers are delivered one at a time, in the order they were sent; each
+      // one's bubble is already on screen while it waits its turn.
+      const earlier = steerChainRef.current;
+      const delivery = (async () => {
+        await earlier;
+        try {
+          const accepted = await deliver();
+          if (accepted) heldSteersRef.current.delete(clientRequestId);
+          else withdrawSteerMessage();
+          return accepted;
+        } catch {
+          withdrawSteerMessage();
+          return false;
         }
-        throw steeringError;
-      } finally {
-        steeringRef.current = false;
-      }
+      })();
+      steerChainRef.current = delivery.then(() => undefined);
+      return delivery;
     },
-    [
-      pendingPermission,
-      stopWasRequested,
-      transition,
-    ],
+    [stopWasRequested],
   );
 
   /**

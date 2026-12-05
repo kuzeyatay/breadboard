@@ -1371,8 +1371,11 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
             tool_duration = time.time() - tool_start_time
             if agent._should_emit_quiet_tool_messages():
                 agent._vprint(f"  {_get_cute_tool_message_impl('memory', function_args, tool_duration, result=function_result)}")
-        elif function_name == "clarify":
+        elif function_name in {"clarify", "request_user_input"}:
             def _execute(next_args: dict) -> Any:
+                if function_name == "request_user_input":
+                    from tools.plan_mode import request_user_input
+                    return request_user_input(agent, next_args)
                 from tools.clarify_tool import clarify_tool as _clarify_tool
                 return _clarify_tool(
                     question=next_args.get("question", ""),

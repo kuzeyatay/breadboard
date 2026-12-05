@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getServerSession } from "next-auth/next";
 import { redirect } from "next/navigation";
 import BackLink from "@/app/components/back-link";
+import NavbarPath from "@/app/components/navbar-path";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import { authOptions } from "@/lib/auth-options";
 import { getNavbarFlowers } from "@/lib/profile/navbar-shortcuts-store.ts";
@@ -19,11 +20,7 @@ export default async function SpacesPage() {
   return <div className="flex h-screen flex-col overflow-hidden">
     <header className="breadboard-flower-navbar relative z-10 flex shrink-0 items-center justify-between gap-4 border-b border-gray-800 px-6 py-3.5">
       <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-      <div className="relative z-10 flex min-w-0 items-center gap-3">
-        <BackLink fallbackHref="/new-tab" fallbackLabel="Back to home" />
-        <span className="text-gray-700" aria-hidden="true">/</span>
-        <span className="truncate text-sm font-semibold text-white">Spaces</span>
-      </div>
+      <NavbarPath backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
     </header>
     <SpacesHome ownerKey={String(userId)} />
   </div>;

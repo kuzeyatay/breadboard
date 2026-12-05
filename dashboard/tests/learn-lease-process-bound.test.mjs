@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { acquireGardenLearnLease, MAX_PROCESS_BOUND_STALE_MS } from '../src/lib/learn-atomic-promotion.ts';
+import { acquireGardenContentLease, acquireGardenLearnLease, MAX_PROCESS_BOUND_STALE_MS } from '../src/lib/learn-atomic-promotion.ts';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'learn-lease-process-bound-'));
@@ -20,6 +20,27 @@ const ageHeartbeat = (f, patch = {}) => {
   const old = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   fs.writeFileSync(f.lockFile, JSON.stringify({ ...lock, heartbeatAt: old, ...patch }));
 };
+
+test('a short Windows rename lock does not lose a Garden save or expose a partial lease', t => {
+  const f = fixture(t);
+  const lock = f.lockFile + '.content';
+  const rename = fs.renameSync;
+  let attempts = 0;
+  const stub = t.mock.method(fs, 'renameSync', function (source, destination) {
+    if (destination === lock && ++attempts === 1) {
+      assert.equal(fs.existsSync(destination), false);
+      throw Object.assign(new Error('File is temporarily in use'), { code: 'EPERM' });
+    }
+    return rename(source, destination);
+  });
+  try {
+    const saved = acquireGardenContentLease(f.garden, { paths: ['notes/example.md'] });
+    assert.equal(saved.acquired, true);
+    f.keep(saved.lease);
+    assert.equal(attempts, 2);
+    assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).processId, process.pid);
+  } finally { stub.mock.restore(); }
+});
 
 test('a live Learn worker keeps its garden through a long synchronous stall', t => {
   // Live 2026-09-23: minutes of synchronous hashing during rollback publication

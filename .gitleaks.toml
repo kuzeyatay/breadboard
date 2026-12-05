@@ -195,3 +195,11 @@ condition = "AND"
 paths = ['''^mem0/integrations/[^/]+/(README\.md|(.+/)?tests?/.+)$''']
 regexTarget = "line"
 regexes = ['''(sk-eval-12345678901234567890|m0-disposable-test-key|m0-invalid-key|m0-abcdefghijklmnop|sk-secret-12345|ABCDEFGHIJ1234567890|keyFingerprint: "0123456789abcdef")''']
+
+[[allowlists]]
+description = "Dashboard test fixtures: an invented password, a fake invoice number and a counting-sequence supervisor token"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^dashboard/tests/(activity-memory|initiative|packaged-service-evidence-lease)\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^(hunter2-secret-448812|trelaw-invoice-1048|0123456789abcdef0123456789abcdef)$''']

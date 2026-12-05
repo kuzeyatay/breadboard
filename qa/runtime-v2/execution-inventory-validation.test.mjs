@@ -3,8 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
-  GBRAIN_NODE_EXECUTABLE_RUNTIME,
-  GBRAIN_NODE_ROOT_COMMAND,
   isRuntimeV2MigratedInventoryEntry,
   unreconciledMigratedCapabilityIds,
 } from "./execution-inventory-validation.mjs";
@@ -41,13 +39,12 @@ test("a migrated entry cannot retain an inventory-only capability ID", () => {
   );
 });
 
-test("GBrain execution inventory names the exact bundled-Node launch boundary", () => {
+test("the execution inventory neither launches nor depends on the removed GBrain service", () => {
   const inventory = JSON.parse(
     fs.readFileSync(path.join(import.meta.dirname, "execution-inventory.json"), "utf8"),
   );
-  const gbrain = inventory.entries.find(({ runtime_id }) => runtime_id === "service:gbrain");
-  assert.ok(gbrain);
-  assert.equal(gbrain.executable_runtime, GBRAIN_NODE_EXECUTABLE_RUNTIME);
-  assert.equal(gbrain.root_command, GBRAIN_NODE_ROOT_COMMAND);
-  assert.doesNotMatch(`${gbrain.executable_runtime}\n${gbrain.root_command}`, /\bbun\b|server\.ts/iu);
+  for (const entry of inventory.entries) {
+    assert.notEqual(entry.runtime_id, "service:gbrain");
+    assert.ok(!entry.dependency_chain.includes("service:gbrain"), entry.runtime_id);
+  }
 });

@@ -3,7 +3,8 @@ import { getServerSession } from "next-auth/next";
 import { redirect } from "next/navigation";
 
 import BackLink from "@/app/components/back-link";
-import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
+import NavBar from "@/app/components/navbar";
+import TerminalBrowserControls from "@/app/new-tab/terminal-browser-controls";
 import { authOptions } from "@/lib/auth-options";
 import { getNavbarFlowers } from "@/lib/profile/navbar-shortcuts-store.ts";
 import BrainMapPanel from "../profile/brain-map-panel";
@@ -26,6 +27,8 @@ export default async function KnowledgePage({
   if (!session?.user) redirect("/auth/login?callbackUrl=/knowledge");
   const userId = Number((session.user as { id?: string }).id);
   if (!Number.isFinite(userId) || userId <= 0) redirect("/auth/login?callbackUrl=/knowledge");
+  const email = session.user.email ?? "";
+  const ownerKey = (email || String(userId)).trim().toLowerCase();
 
   const requested = await searchParams;
   const first = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
@@ -35,14 +38,14 @@ export default async function KnowledgePage({
 
   return (
     <div data-hide-scrollbars className="flex min-h-screen flex-col bg-[var(--paper-bg)] text-white">
-      <header className="breadboard-flower-navbar relative flex shrink-0 items-center justify-between gap-4 border-b border-gray-800 px-6 py-3.5">
-        <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
-          <BackLink fallbackHref="/new-tab" fallbackLabel="Back to home" />
-          <span className="text-gray-700">/</span>
-          <h1 className="truncate text-sm font-semibold text-white">Knowledge</h1>
-        </div>
-      </header>
+      <NavBar
+        email={email}
+        showFlowers={getNavbarFlowers(userId)}
+        showActions={false}
+        heading
+        backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />}
+        trailingActions={<TerminalBrowserControls ownerKey={ownerKey} />}
+      />
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-4 sm:px-5 sm:py-6">
         <BrainMapPanel initialScope={initialScope} userId={userId} />
       </main>

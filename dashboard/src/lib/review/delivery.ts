@@ -72,7 +72,21 @@ export async function resolveChannelTarget(
   return null;
 }
 
-export function formatQuestion(input: { question: string; gardenSlug: string }): string {
+export function formatQuestion(input: {
+  question: string;
+  gardenSlug: string;
+  channel?: "whatsapp" | "telegram";
+}): string {
+  // Telegram is a conversation, so the question is asked as one: no label on
+  // top. Grading still works either way; a reply is matched to the open
+  // question for the chat, not to this text.
+  if (input.channel === "telegram") {
+    return (
+      `${input.question}\n\n` +
+      `That one is from your ${input.gardenSlug} Garden. Answer in your own words, ` +
+      `or send 1 to 4 to grade yourself (1 again, 2 hard, 3 good, 4 easy).`
+    );
+  }
   return (
     `📚 ${input.gardenSlug}\n\n` +
     `${input.question}\n\n` +
@@ -128,7 +142,11 @@ export async function sendNextReview(options: {
   }
 
   const card = due[0];
-  const question = formatQuestion({ question: card.question, gardenSlug: card.garden_slug });
+  const question = formatQuestion({
+    question: card.question,
+    gardenSlug: card.garden_slug,
+    channel: settings.channel === "telegram" ? "telegram" : "whatsapp",
+  });
   try {
     await target.send(question);
   } catch {
@@ -306,12 +324,17 @@ export async function handleInboundReview(options: {
   store.closeDelivery(delivery.id, { answerText: text, rating });
 
   const nextDue = result ? describeDue(new Date(result.card.due), options.now ?? new Date()) : "";
-  const lines = [`${GRADE_LABEL[rating] ?? "Noted"} — next in ${nextDue}.`];
+  const telegram = delivery.channel === "telegram";
+  const lines = telegram
+    ? [`I've marked that ${(GRADE_LABEL[rating] ?? "noted").toLowerCase()}, so it comes back in ${nextDue}.`]
+    : [`${GRADE_LABEL[rating] ?? "Noted"} — next in ${nextDue}.`];
   if (outcome?.feedback) lines.push("", outcome.feedback);
   if (!outcome) {
-    lines.push("", "I could not grade that automatically, so it comes back soon.");
+    lines.push("", telegram
+      ? "I couldn't grade that one myself just now, so I'll ask you again soon."
+      : "I could not grade that automatically, so it comes back soon.");
   }
-  lines.push("", `From: ${card.page_title}`);
+  lines.push("", telegram ? `It was from ${card.page_title}.` : `From: ${card.page_title}`);
   const reply = lines.join("\n");
   if (delivery.channel === "whatsapp" || delivery.channel === "telegram") {
     try {

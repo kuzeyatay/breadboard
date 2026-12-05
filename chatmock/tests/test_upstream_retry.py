@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
-from flask import Flask
+from flask import Flask, Response
 
 from chatmock.accounts import ChatGptAccount
 from chatmock.council.gateway import _empty_final_answer_message, _empty_final_answer_status
 from chatmock.council.types import CouncilRun
+from chatmock.limits import HandshakePressure
 from chatmock.providers.chatgpt_upstream import ChatGptUpstreamProvider
 from chatmock.providers.types import ModelCall, ProviderError
+from chatmock.routes_openai import openai_bp
 from chatmock.upstream import (
     _DEFAULT_CONNECT_TIMEOUT_SECONDS,
     _DEFAULT_READ_TIMEOUT_SECONDS,
@@ -342,6 +345,73 @@ class UpstreamRetryTests(unittest.TestCase):
         self.assertIn("temporarily unavailable", message)
         self.assertNotIn("automatic retries", message)
 
+    def test_denied_handshake_preserves_the_reason_and_http_status(self) -> None:
+        for status, headers, body, code in (
+            (401, {}, b"", "handshake_unauthorized"),
+            (403, {}, b"private error page", "handshake_forbidden"),
+            (403, {}, b'{"error":{"code":"private-token"}}', "handshake_forbidden"),
+            (403, {}, b'{"error":{"code":"insufficient_scope","message":"private"}}', "insufficient_scope"),
+            (403, {"Cf-Mitigated": "challenge"}, b"private challenge page", "handshake_challenge"),
+        ):
+            with self.subTest(code=code):
+                error = RuntimeError("private upstream error")
+                error.response = SimpleNamespace(status_code=status, headers=headers, body=body)
+                with (
+                    patch("chatmock.providers.chatgpt_upstream.select_account", return_value=None),
+                    patch("chatmock.providers.chatgpt_upstream.get_effective_chatgpt_auth", return_value=("token", "account")),
+                    patch("chatmock.providers.chatgpt_upstream.connect_upstream_websocket", side_effect=error) as connect,
+                    self.assertRaises(ProviderError) as raised,
+                ):
+                    ChatGptUpstreamProvider().call_model(ModelCall(model="gpt-test", messages=[]))
+                connect.assert_called_once()
+                failure = raised.exception
+                self.assertEqual(failure.code, code)
+                self.assertFalse(failure.partial_output)
+                run = CouncilRun(id="crun_denied", user_prompt="test", messages=[], council_mode="direct_council")
+                run.record_model_attempts([{
+                    "provider": "chatgpt", "resolvedModel": "gpt-test", "outcome": "failed",
+                    "failurePhase": failure.phase, "errorCode": failure.code, "statusCode": failure.status_code,
+                }])
+                self.assertEqual(_empty_final_answer_status(run), status)
+                message = _empty_final_answer_message(run)
+                self.assertIn(f"HTTP {status}", message)
+                if status == 403:
+                    self.assertIn("challenge" if headers else "before receiving the prompt", message)
+                self.assertNotIn("private", message)
+
+    def test_mixed_availability_and_access_failures_keep_the_gateway_status(self) -> None:
+        run = CouncilRun(id="crun_mixed", user_prompt="test", messages=[], council_mode="direct_council")
+        for status in (403, 503):
+            run.record_model_attempts([{"resolvedModel": "test", "statusCode": status, "outcome": "failed"}])
+        self.assertEqual(_empty_final_answer_status(run), 502)
+
+    def test_only_initiative_waits_out_a_burst_of_refused_handshakes(self) -> None:
+        pressure = HandshakePressure()
+        self.app.register_blueprint(openai_bp)
+        client = self.app.test_client()
+        payload = {"model": "gpt-test", "messages": [{"role": "user", "content": "synthetic"}]}
+        initiative = {"X-Breadboard-Purpose": "initiative"}
+        with (
+            patch("chatmock.limits.time.monotonic", return_value=1000) as clock,
+            patch("chatmock.routes_openai.council_handshake_pressure", pressure),
+            patch("chatmock.routes_openai.maybe_handle_with_council", return_value=Response("accepted")) as dispatch,
+        ):
+            pressure.started()
+            pressure.refused()
+            self.assertEqual(pressure.background_retry_after(), 0)
+            for _ in range(59):
+                pressure.started()
+            self.assertEqual(pressure.background_retry_after(), 0)
+            pressure.refused()
+            busy = client.post("/v1/chat/completions", json=payload, headers=initiative)
+            self.assertEqual(busy.status_code, 503)
+            self.assertEqual(busy.get_json()["error"]["code"], "background_model_busy")
+            self.assertEqual(busy.headers["Retry-After"], "30")
+            dispatch.assert_not_called()
+            self.assertEqual(client.post("/v1/chat/completions", json=payload).status_code, 200)
+            clock.return_value += 30
+            self.assertEqual(client.post("/v1/chat/completions", json=payload, headers=initiative).status_code, 200)
+            self.assertEqual(dispatch.call_count, 2)
 
     def test_exhausted_routes_name_credit_and_quota_refusals(self) -> None:
         # The concept-extraction run that failed the Feynman Vol. II ingestion:

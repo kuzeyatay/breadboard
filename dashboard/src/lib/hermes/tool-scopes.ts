@@ -214,6 +214,19 @@ export const OMH_TOOLS = ["omh_run"] as const;
 // the destination — the tool has no recipient argument — so the only thing this
 // scope can reach is the account that linked the messaging service.
 export const MESSAGING_TOOLS = ["messaging_send"] as const;
+/** Subjects Breadboard keeps an eye on for the owner, and how they took what it told them. */
+export const FOLLOWUP_TOOLS = ["followups"] as const;
+
+// The user's own Claude Code sessions and Codex threads on this machine: list
+// them, send one a message, read what it answered, start a new one. These
+// reach coding agents that act with the user's own permissions, so the route
+// only answers on a turn that selected the codex or claude-code skill.
+export const CODING_SESSION_TOOLS = [
+  "coding_sessions_list",
+  "coding_session_send",
+  "coding_session_read",
+  "coding_session_start",
+] as const;
 
 // Recall — the user's own local screen and audio history. Reading is gated by
 // the per-user `agentAccess` setting at call time, so revoking it in Settings →
@@ -426,12 +439,12 @@ export const WATERMARK_TOOLS = [
 /** The one that writes a file, for auditing and the UI's copy. */
 export const WATERMARK_WRITE_TOOLS: readonly string[] = ["watermark_clean"];
 
-// The local humanizer: rewrite prose through the loopback BART service behind
+// The local humanizer: rewrite prose through the loopback humanizer service behind
 // its preservation gates. Read-only in every sense that matters — the tools
 // return text and never touch a message, a note or a file, so there is no write
 // list here. The response action regenerates a normal conversation branch; it
 // does not grant the tool a write capability.
-export const HUMANIZER_TOOLS = ["humanize_text", "humanize_status"] as const;
+export const HUMANIZER_TOOLS = ["humanize_check", "humanize_status"] as const;
 
 // Hermes Agent's own cross-platform, background-only cua-driver surface. It is
 // listed here so the first-party skill has a declared executable path; the
@@ -530,6 +543,8 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
       ...MULTISIM_TOOLS,
       ...OMH_TOOLS,
       ...MESSAGING_TOOLS,
+      ...FOLLOWUP_TOOLS,
+      ...CODING_SESSION_TOOLS,
       ...WORLDMONITOR_TOOLS,
       ...IMAGE_SEARCH_TOOLS,
       ...FEYNMAN_TOOLS,
@@ -587,6 +602,8 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
     ...MULTISIM_TOOLS,
     ...OMH_TOOLS,
     ...MESSAGING_TOOLS,
+    ...FOLLOWUP_TOOLS,
+    ...CODING_SESSION_TOOLS,
     ...WORLDMONITOR_TOOLS,
     ...IMAGE_SEARCH_TOOLS,
     ...FEYNMAN_TOOLS,

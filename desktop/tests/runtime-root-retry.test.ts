@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AppLifecycle } from "../src/main/app-lifecycle";
+import { runtimeInitialStartupTimeoutMs } from "../src/main/runtime-startup-timeout";
 import * as compaction from "../src/main/storage-compaction";
+import { DEV_INSTANCE_LOCK_RELATIVE } from "../src/main/dev-instance-lock";
 
 const desktopRoot = path.resolve(__dirname, "..", "..");
 const source = fs.readFileSync(
@@ -89,6 +92,75 @@ test("startup failure during quit does not schedule another runtime", async () =
   }) as { startRuntime(): Promise<void>; runtimeRootRetryTimer: NodeJS.Timeout | null };
   await lifecycle.startRuntime();
   assert.equal(lifecycle.runtimeRootRetryTimer, null);
+});
+
+test("missing and damaged service manifests recover after repair without restarting the desktop", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-manifest-recovery-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "runtime-v2", "manifests");
+  fs.mkdirSync(dir, { recursive: true });
+  const manifest = path.join(dir, "services.json");
+  let starts = 0;
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    managedRuntimeEnabled: true, runtimeRootRetryAttempt: 0,
+    logs: { forService: () => ({ write() {}, readTail: () => [] }) },
+    windows: { sendToRenderer() {} },
+    createRuntimeProcess() {
+      runtimeInitialStartupTimeoutMs(root, "packaged");
+      starts++;
+      return { state: "ready" };
+    },
+    async startRuntime() {},
+  });
+  t.after(() => lifecycle.clearScheduledRuntimeRootRetry());
+  assert.equal(await lifecycle.startManagedRuntime(), false);
+  assert.match(lifecycle.startupState.failure.reason, /services\.json/);
+  assert.ok(lifecycle.runtimeRootRetryTimer);
+  fs.writeFileSync(manifest, '{"interrupted":');
+  assert.equal(await lifecycle.retryRuntimeRoot(), false);
+  assert.match(lifecycle.startupState.failure.reason, /invalid JSON/);
+  fs.copyFileSync(path.join(desktopRoot, "runtime-v2", "manifests", "services.json"), manifest);
+  const [first, second] = await Promise.all([lifecycle.retryRuntimeRoot(), lifecycle.retryRuntimeRoot()]);
+  assert.ok(first && second);
+  assert.equal(starts, 1);
+  assert.equal(lifecycle.runtimeRootRetryTimer, null);
+});
+
+test("desktop Retry rechecks launch settings and reuses an in-flight data-folder recovery", async t => {
+  const previous = process.env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL;
+    else process.env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL = previous;
+  });
+  let release!: () => void;
+  let preparations = 0;
+  const shown: string[] = [];
+  const life = Object.assign(Object.create(AppLifecycle.prototype), {
+    paths: { mode: "packaged" }, logs: { forService: () => ({ write() {}, readTail: () => [] }) },
+    windows: { sendToRenderer() {}, tabs: { setNewTabUrl() {}, setAuthenticationUrl() {}, setBrowserUrl() {} },
+      async showDashboard(url: string) { shown.push(url); } },
+    allowDashboardOrigin() {}, startVoiceCompanion() {},
+    async prepareDataLayer() {
+      if (++preparations === 1) throw new Error("Data temporarily unavailable");
+      await new Promise<void>(resolve => { release = resolve; });
+    },
+  });
+  process.env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL = "invalid value";
+  assert.equal(await life.startDesktop(), false);
+  assert.equal(life.startupState.failure.serviceId, "desktop");
+  assert.equal(preparations, 0);
+  process.env.BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL = "http://[::1]:4000/dashboard";
+  assert.equal(await life.startDesktop(), false);
+  assert.match(life.startupState.failure.reason, /Data temporarily unavailable/);
+  assert.equal(await life.retryRuntimeRoot(), false);
+  const first = life.startDesktop();
+  const second = life.startDesktop();
+  assert.equal(first, second);
+  release();
+  assert.equal(await first, true);
+  assert.deepEqual(shown, ["http://[::1]:4000/dashboard"]);
+  assert.equal(preparations, 2);
+  assert.equal(life.runtime, undefined);
 });
 
 for (const interruption of ["status", "window"]) {
@@ -247,7 +319,7 @@ test("Runtime root retry replaces the single-use process only after exit", () =>
   assert.match(source, /if \(this\.runtimeRestartInFlight\) return this\.runtimeRestartInFlight;/);
   assert.match(
     source,
-    /const stopped = await previousRuntime\.stop\(\);[\s\S]{0,420}if \(!stopped\.exited\)[\s\S]{0,900}this\.runtime = this\.createRuntimeProcess\(\);[\s\S]{0,120}await this\.startRuntime\(\);/,
+    /const stopped = await previousRuntime\.stop\(\);[\s\S]{0,420}if \(!stopped\.exited\)[\s\S]{0,900}return this\.startManagedRuntime\(\);/,
   );
   assert.match(
     source,
@@ -272,6 +344,83 @@ test("an unexpected Runtime root exit schedules bounded automatic recovery", () 
     source,
     /this\.runtimeRootRetryAttempt = 0;[\s\S]{0,300}Runtime recovery is stable; retry backoff reset/,
   );
+});
+
+test("desktop quit keeps the checkout claim until it observes the same runtime exit", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-shutdown-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const claim = path.join(root, DEV_INSTANCE_LOCK_RELATIVE);
+  fs.mkdirSync(path.dirname(claim));
+  fs.writeFileSync(claim, JSON.stringify({
+    owner: "desktop", pid: process.pid, checkout: root, startedAt: new Date().toISOString(),
+  }));
+  const messages: string[] = [];
+  let exited = false;
+  const life = Object.assign(Object.create(AppLifecycle.prototype), {
+    devInstanceLockRepoRoot: root,
+    logs: { forService: () => ({ write: (message: string) => messages.push(message) }), closeAll() {} },
+    runtime: { async stop() { return { exited }; }, terminateNow() {} },
+  });
+  await assert.rejects(life.shutdownRuntime(), /exit/i);
+  assert.ok(fs.existsSync(claim));
+  assert.equal(messages.includes("[desktop] Runtime stopped"), false);
+  exited = true;
+  await life.shutdownRuntime();
+  assert.equal(fs.existsSync(claim), false);
+  assert.ok(messages.includes("[desktop] Runtime stopped"));
+});
+
+test("desktop quit records the difference between a force attempt and a nonclean exit", async () => {
+  for (const forced of [true, false]) {
+    const messages: string[] = [];
+    const life = Object.assign(Object.create(AppLifecycle.prototype), {
+      runtime: { async stop() { return { exited: true, graceful: false, forced }; } },
+      devInstanceLockRepoRoot: null,
+      logs: { forService: () => ({ write: (line: string) => messages.push(line) }) },
+    });
+    await life.shutdownRuntime();
+    assert.ok(messages.includes(forced
+      ? "[desktop] Attempted forced termination of the runtime during shutdown"
+      : "[desktop] Runtime exited without a clean shutdown"));
+    assert.ok(messages.includes("[desktop] Runtime stopped"));
+  }
+});
+
+test("desktop quit waits for every admitted cleanup even when one fails synchronously", async () => {
+  const events: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const life = Object.assign(Object.create(AppLifecycle.prototype), {
+    windows: { tabs: { codeDock: { async close() { events.push("editor detached"); } } } },
+    screenTime: { close() { events.push("screen time"); throw new Error("storage"); } },
+    siteLocks: { close() { events.push("site locks"); } },
+    async shutdownRuntime() { events.push("runtime stopping"); await pending; events.push("runtime exited"); },
+  });
+  const result = assert.rejects(life.closeDesktopServices(), /storage/).then(() => events.push("quit reported"));
+  try {
+    await setImmediate();
+    assert.deepEqual(events, ["editor detached", "screen time", "site locks", "runtime stopping"]);
+  } finally { finish(); }
+  await result;
+  assert.deepEqual(events.slice(-2), ["runtime exited", "quit reported"]);
+});
+
+test("desktop quit waits for an exclusive compaction worker even if the primary runtime already exited", async () => {
+  const events: string[] = [];
+  let release!: () => void;
+  const maintenance = new Promise<boolean>(resolve => { release = () => resolve(true); });
+  const life = Object.assign(Object.create(AppLifecycle.prototype), {
+    runtime: { async stop() { return { exited: true }; } },
+    storageCompactionInFlight: maintenance, devInstanceLockRepoRoot: null,
+    logs: { forService: () => ({ write: (line: string) => events.push(line) }) },
+  });
+  const shutdown = life.shutdownRuntime();
+  try {
+    await setImmediate();
+    assert.equal(events.includes("[desktop] Runtime stopped"), false);
+  } finally { release(); }
+  await shutdown;
+  assert.ok(events.includes("[desktop] Runtime stopped"));
 });
 
 test("quitting cancels pending Runtime recovery timers", () => {

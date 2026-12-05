@@ -31,6 +31,7 @@ import type {
 } from "./types.ts";
 
 type FetchLike = typeof fetch;
+type ScriberrResponse = Pick<Response, "status" | "ok"> & { data: unknown };
 
 export interface ScriberrClientOptions {
   baseUrl: string;
@@ -192,7 +193,7 @@ export class ScriberrClient {
     return `${this.baseUrl}${pathname}`;
   }
 
-  private async login(): Promise<string> {
+  private async login(signal: AbortSignal): Promise<string> {
     if (!this.username || !this.password) {
       throw new VideoTranscriptionError("scriberr_auth_failed", {
         detail: "no API token and no username/password configured",
@@ -201,6 +202,7 @@ export class ScriberrClient {
     let response = await this.rawRequest("POST", "/api/v1/auth/login", {
       json: { username: this.username, password: this.password },
       auth: false,
+      signal,
     });
     if (!response.ok) {
       // Breadboard owns a private Scriberr database. On its very first launch
@@ -209,13 +211,9 @@ export class ScriberrClient {
       const statusResponse = await this.rawRequest(
         "GET",
         "/api/v1/auth/registration-status",
-        { auth: false },
+        { auth: false, signal },
       );
-      const status = statusResponse.ok
-        ? ((await this.readJsonBounded(statusResponse, "registration-status").catch(() => null)) as
-            | { registration_enabled?: unknown }
-            | null)
-        : null;
+      const status = statusResponse.data as { registration_enabled?: unknown } | null;
       if (status?.registration_enabled === true) {
         response = await this.rawRequest("POST", "/api/v1/auth/register", {
           json: {
@@ -224,6 +222,7 @@ export class ScriberrClient {
             confirmPassword: this.password,
           },
           auth: false,
+          signal,
         });
       }
       // A concurrent request may have completed registration first. Retry the
@@ -232,6 +231,7 @@ export class ScriberrClient {
         response = await this.rawRequest("POST", "/api/v1/auth/login", {
           json: { username: this.username, password: this.password },
           auth: false,
+          signal,
         });
       }
       if (!response.ok) {
@@ -240,9 +240,7 @@ export class ScriberrClient {
         });
       }
     }
-    const data = (await this.readJsonBounded(response, "login").catch(() => null)) as
-      | { token?: unknown }
-      | null;
+    const data = response.data as { token?: unknown } | null;
     if (!data || typeof data.token !== "string" || !data.token) {
       throw new VideoTranscriptionError("scriberr_auth_failed", {
         detail: "login response did not include a token",
@@ -252,9 +250,9 @@ export class ScriberrClient {
     return this.jwtToken;
   }
 
-  private async authHeaders(): Promise<Record<string, string>> {
+  private async authHeaders(signal: AbortSignal): Promise<Record<string, string>> {
     if (this.apiToken) return { "X-API-Key": this.apiToken };
-    const token = this.jwtToken ?? (await this.login());
+    const token = this.jwtToken ?? (await this.login(signal));
     return { Authorization: `Bearer ${token}` };
   }
 
@@ -267,16 +265,17 @@ export class ScriberrClient {
       timeoutMs,
       auth = true,
       signal,
+      skipBody,
     }: {
       json?: unknown;
       body?: BodyInit;
       timeoutMs?: number;
       auth?: boolean;
       signal?: AbortSignal;
+      skipBody?: (response: Response) => boolean;
     } = {},
-  ): Promise<Response> {
+  ): Promise<ScriberrResponse> {
     const headers: Record<string, string> = {};
-    if (auth) Object.assign(headers, await this.authHeaders());
     let requestBody: BodyInit | undefined = body;
     if (json !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -292,6 +291,8 @@ export class ScriberrClient {
     if (signal?.aborted) abortFromCaller();
     else signal?.addEventListener("abort", abortFromCaller, { once: true });
     try {
+      controller.signal.throwIfAborted();
+      if (auth) Object.assign(headers, await this.authHeaders(controller.signal));
       let response = await this.fetchImpl(this.url(pathname), {
         method,
         headers,
@@ -300,8 +301,9 @@ export class ScriberrClient {
       });
       // A JWT can expire mid-job; retry exactly once with a fresh login.
       if (auth && response.status === 401 && !this.apiToken && this.jwtToken) {
-        this.jwtToken = null;
-        const retryHeaders = { ...headers, ...(await this.authHeaders()) };
+        await response.body?.cancel().catch(() => undefined);
+        if (headers.Authorization === `Bearer ${this.jwtToken}`) this.jwtToken = null;
+        const retryHeaders = { ...headers, ...(await this.authHeaders(controller.signal)) };
         response = await this.fetchImpl(this.url(pathname), {
           method,
           headers: retryHeaders,
@@ -309,14 +311,24 @@ export class ScriberrClient {
           signal: controller.signal,
         });
       }
-      return response;
+      let data: unknown = null;
+      if ((!auth && !response.ok) || response.status === 401 || response.status === 403 || skipBody?.(response)) {
+        await response.body?.cancel().catch(() => undefined);
+      } else {
+        data = await this.readJsonBounded(response, pathname);
+      }
+      return { status: response.status, ok: response.ok, data };
     } catch (error) {
+      if (signal?.aborted) throw new VideoTranscriptionError("cancelled", { cause: error });
+      if (controller.signal.aborted) {
+        throw new VideoTranscriptionError("scriberr_unavailable", {
+          detail: `request to Scriberr timed out (${pathname})`,
+          cause: error,
+        });
+      }
       if (error instanceof VideoTranscriptionError) throw error;
-      const aborted = error instanceof Error && error.name === "AbortError";
       throw new VideoTranscriptionError("scriberr_unavailable", {
-        detail: aborted
-          ? `request to Scriberr timed out (${pathname})`
-          : `request to Scriberr failed (${pathname})`,
+        detail: `request to Scriberr failed (${pathname})`,
         cause: error,
       });
     } finally {
@@ -344,7 +356,7 @@ export class ScriberrClient {
         chunks.push(value);
       }
     }
-    const text = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8");
+    const text = Buffer.concat(chunks, total).toString("utf8");
     return text ? (() => {
       try {
         return JSON.parse(text) as unknown;
@@ -354,13 +366,13 @@ export class ScriberrClient {
     })() : null;
   }
 
-  private async expectJson(response: Response, context: string): Promise<unknown> {
+  private expectJson(response: ScriberrResponse, context: string): unknown {
     if (response.status === 401 || response.status === 403) {
       throw new VideoTranscriptionError("scriberr_auth_failed", {
         detail: `${context}: HTTP ${response.status}`,
       });
     }
-    const data = await this.readJsonBounded(response, context);
+    const data = response.data;
     if (!response.ok) {
       const message =
         data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string"
@@ -377,6 +389,7 @@ export class ScriberrClient {
     try {
       const response = await this.rawRequest("GET", "/health", {
         auth: false,
+        skipBody: () => true,
         timeoutMs: Math.min(this.requestTimeoutMs, 10_000),
       });
       if (!response.ok) return { ok: false, detail: `HTTP ${response.status}` };
@@ -412,7 +425,7 @@ export class ScriberrClient {
       body: form,
       timeoutMs: timeoutMs ?? Math.max(this.requestTimeoutMs, 600_000),
     });
-    return normalizeScriberrJob(await this.expectJson(response, "upload-video"));
+    return normalizeScriberrJob(this.expectJson(response, "upload-video"));
   }
 
   /**
@@ -448,7 +461,7 @@ export class ScriberrClient {
       timeoutMs: timeoutMs ?? Math.max(this.requestTimeoutMs, 600_000),
       signal,
     });
-    return normalizeScriberrJob(await this.expectJson(response, "upload"));
+    return normalizeScriberrJob(this.expectJson(response, "upload"));
   }
 
   async downloadYouTube({
@@ -466,16 +479,14 @@ export class ScriberrClient {
     });
     if (!response.ok && response.status >= 500) {
       // Scriberr wraps yt-dlp failures in a 500 with an error + stderr details.
-      const data = (await this.readJsonBounded(response, "youtube").catch(() => null)) as
-        | { error?: unknown }
-        | null;
+      const data = response.data as { error?: unknown } | null;
       const message =
         data && typeof data.error === "string" ? data.error : `HTTP ${response.status}`;
       throw new VideoTranscriptionError("youtube_download_failed", {
         detail: `scriberr youtube: ${message.slice(0, 300)}`,
       });
     }
-    return normalizeScriberrJob(await this.expectJson(response, "youtube"));
+    return normalizeScriberrJob(this.expectJson(response, "youtube"));
   }
 
   async startTranscription(
@@ -504,7 +515,7 @@ export class ScriberrClient {
       `/api/v1/transcription/${encodeURIComponent(scriberrJobId)}/start`,
       { json: body },
     );
-    return normalizeScriberrJob(await this.expectJson(response, "start"));
+    return normalizeScriberrJob(this.expectJson(response, "start"));
   }
 
   async getJobStatus(scriberrJobId: string): Promise<ScriberrJobSnapshot> {
@@ -512,7 +523,7 @@ export class ScriberrClient {
       "GET",
       `/api/v1/transcription/${encodeURIComponent(scriberrJobId)}/status`,
     );
-    return normalizeScriberrJob(await this.expectJson(response, "status"));
+    return normalizeScriberrJob(this.expectJson(response, "status"));
   }
 
   async getTranscript(scriberrJobId: string): Promise<{
@@ -524,7 +535,7 @@ export class ScriberrClient {
       `/api/v1/transcription/${encodeURIComponent(scriberrJobId)}/transcript`,
     );
     return normalizeScriberrTranscriptPayload(
-      await this.expectJson(response, "transcript"),
+      this.expectJson(response, "transcript"),
     );
   }
 
@@ -533,9 +544,10 @@ export class ScriberrClient {
     const response = await this.rawRequest(
       "POST",
       `/api/v1/transcription/${encodeURIComponent(scriberrJobId)}/kill`,
+      { skipBody: response => response.ok || response.status === 400 || response.status === 404 },
     );
     if (response.ok || response.status === 400 || response.status === 404) return;
-    await this.expectJson(response, "kill");
+    this.expectJson(response, "kill");
   }
 
   /** Delete the Scriberr job and its media (supported cleanup endpoint). */
@@ -543,9 +555,10 @@ export class ScriberrClient {
     const response = await this.rawRequest(
       "DELETE",
       `/api/v1/transcription/${encodeURIComponent(scriberrJobId)}`,
+      { skipBody: response => response.ok || response.status === 404 },
     );
     if (response.ok || response.status === 404) return;
-    await this.expectJson(response, "delete");
+    this.expectJson(response, "delete");
   }
 }
 

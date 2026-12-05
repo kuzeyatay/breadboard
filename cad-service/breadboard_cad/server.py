@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from . import SERVICE_VERSION
-from .executor import convert, execute
+from .executor import convert, execute, run_kernel_diagnostic
 from .models import IMPORT_FORMATS, BuildRequest, ConvertRequest, HealthResponse
 
 #: One build at a time per service. OpenCascade is memory-hungry and a queue of
@@ -33,6 +33,7 @@ _KERNEL_PROBE_LOCK = threading.Lock()
 _KERNEL_PROBE_CACHE: dict[str, str] | None = None
 _KERNEL_PROBE_CACHED_AT = 0.0
 _KERNEL_PROBE_FAILURE_RETRY_SECONDS = 60.0
+_KERNEL_PROBE_TIMEOUT_SECONDS = 300
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 #: An import carries the user's file inline as base64, so its ceiling is the
@@ -78,12 +79,7 @@ def _kernel_probe() -> dict[str, str]:
             "os._exit(0)\n"
         )
         try:
-            completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-                [sys.executable, "-s", "-B", "-c", script],
-                capture_output=True,
-                timeout=120,
-                check=False,
-            )
+            completed = run_kernel_diagnostic(script, _KERNEL_PROBE_TIMEOUT_SECONDS)
             if completed.returncode != 0:
                 detail = completed.stderr.decode("utf-8", errors="replace").strip()
                 result = {
@@ -101,6 +97,11 @@ def _kernel_probe() -> dict[str, str]:
                         "python": sys.version.split()[0],
                     }
                 )
+        except subprocess.TimeoutExpired:
+            result = {
+                "error": f"The CAD kernel did not finish loading within {_KERNEL_PROBE_TIMEOUT_SECONDS} seconds.",
+                "python": sys.version.split()[0],
+            }
         except Exception as error:
             result = {
                 "error": f"{type(error).__name__}: {error}",
@@ -138,8 +139,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _authorized(self) -> bool:
         if not self.secret:
@@ -170,6 +174,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
+            return
+        # A cold kernel import runs in its own process with a separate deadline.
+        if self.headers.get("X-Breadboard-Readiness") == "1":
+            self._send(200, {"service": "cad", "serviceVersion": SERVICE_VERSION})
             return
         probe = _kernel_probe()
         healthy = "error" not in probe and probe.get("cadquery")
@@ -247,6 +255,47 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, body)
 
 
+def _watch_runtime_stop(server: ThreadingHTTPServer) -> None:
+    if os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") != "true" or sys.stdin is None:
+        return
+    try:
+        # Only the stop reader owns this pipe. Native Windows libraries and
+        # child interpreters can block on stdin while the reader waits on it.
+        stdin_fd = sys.stdin.fileno()
+        with open(os.devnull, "rb", buffering=0) as empty_input:
+            control = os.fdopen(os.dup(stdin_fd), "rb", buffering=0)
+            try:
+                os.dup2(empty_input.fileno(), stdin_fd)
+            except OSError:
+                control.close()
+                raise
+    except (OSError, ValueError):
+        return
+
+    def wait_for_stop() -> None:
+        with control:
+            try:
+                record = control.readline(1025)
+                if len(record) > 1024 or not record.endswith(b"\n"):
+                    return
+                command = json.loads(record)
+            except (OSError, ValueError, RecursionError):
+                return
+        if (
+            isinstance(command, dict)
+            and command.keys() == {"type", "force"}
+            and command["type"] == "stop"
+            and command["force"] is False
+        ):
+            server.shutdown()
+
+    try:
+        threading.Thread(target=wait_for_stop, name="runtime-stop", daemon=True).start()
+    except RuntimeError:
+        control.close()
+        print("Runtime shutdown listener unavailable", file=sys.stderr, flush=True)
+
+
 def serve(host: str, port: int, secret: str, workspace_root: str | None = None) -> None:
     if not secret:
         raise SystemExit("BREADBOARD_CAD_SECRET is required; refusing to serve unauthenticated.")
@@ -260,6 +309,7 @@ def serve(host: str, port: int, secret: str, workspace_root: str | None = None) 
     sys.stdout.write(f"[cad] listening on http://{host}:{bound}\n")
     sys.stdout.flush()
     try:
+        _watch_runtime_stop(httpd)
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass

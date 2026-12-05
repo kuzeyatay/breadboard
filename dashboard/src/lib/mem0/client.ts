@@ -11,6 +11,7 @@ import {
   releaseSupervisorLease,
 } from "../supervisor-control.ts";
 import { mem0Config } from "./config.ts";
+import { readRuntimeResponseJson, RuntimeResponseFormatError } from "../runtime-response-json.ts";
 
 export interface SemanticMemoryHit {
   mem0Id: string;
@@ -131,23 +132,14 @@ function boundedText(value: string, maximumBytes: number, label: string): string
 }
 
 async function readBoundedJson(response: Response): Promise<ServiceEnvelope> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)) {
-    throw new SemanticMemoryServiceError("invalid_response");
+  let value: unknown;
+  try { value = await readRuntimeResponseJson(response, MAX_RESPONSE_BYTES, "Semantic memory"); }
+  catch (error) {
+    if (error instanceof RuntimeResponseFormatError) throw new SemanticMemoryServiceError("invalid_response");
+    throw error;
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength < 1 || bytes.byteLength > MAX_RESPONSE_BYTES) {
-    throw new SemanticMemoryServiceError("invalid_response");
-  }
-  try {
-    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw new Error("invalid envelope");
-    }
-    return value as ServiceEnvelope;
-  } catch {
-    throw new SemanticMemoryServiceError("invalid_response");
-  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new SemanticMemoryServiceError("invalid_response");
+  return value as ServiceEnvelope;
 }
 
 async function serviceCall(

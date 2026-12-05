@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronLeft, ExternalLink, ListPlus, Music2, Play, X } from "lucide-react";
 import { cancelNavigationProgress, startNavigationProgress } from "@/app/components/navigation-progress";
 import type { SpotifyArtist, SpotifyArtistProfile, SpotifyRelease, SpotifyTrack } from "@/lib/spotify/service";
+import { useSpotifyTrackHearts, type TrackLikeControls } from "./browser-spotify-track-hearts";
 
 function Artwork({ imageUrl, className = "" }: { imageUrl: string | null; className?: string }) {
   return <span className={`browser-spotify-profile-art ${className}`} aria-hidden="true"
@@ -18,7 +19,7 @@ function duration(ms: number) {
 }
 
 export function BrowserSpotifyArtistProfile({
-  artist, active, busy, trackButtonsBusy = busy, ready, playbackError, onBack, onClose, playArtist, playTrack, playRelease, playPlaylist, addToPlaylist,
+  artist, active, busy, trackButtonsBusy = busy, ready, playbackError, onBack, onClose, playArtist, playTrack, playRelease, playPlaylist, addToPlaylist, likes,
 }: {
   artist: SpotifyArtist;
   active: boolean;
@@ -33,6 +34,7 @@ export function BrowserSpotifyArtistProfile({
   playRelease: (release: SpotifyRelease) => void;
   playPlaylist: (uri: string) => void;
   addToPlaylist: (track: SpotifyTrack) => void;
+  likes: TrackLikeControls;
 }) {
   const [profile, setProfile] = useState<SpotifyArtistProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,6 +71,8 @@ export function BrowserSpotifyArtistProfile({
   const retry = () => { setLoading(true); setError(""); setRevision(value => value + 1); };
   const currentArtist = profile?.artist ?? artist;
   const tracks = profile?.tracks ?? [];
+  const visibleTracks = tracks.slice(0, expanded ? 10 : 5);
+  const trackHeart = useSpotifyTrackHearts(visibleTracks, active, likes);
   const releases = (profile?.releases ?? []).filter(release => releaseFilter === "all" || release.type === releaseFilter);
   const sectionError = (message?: string) => message ? (
     <div className="browser-spotify-profile-error" role="alert"><span>{message}</span><button type="button" onClick={retry} disabled={loading}>Try again</button></div>
@@ -97,7 +101,7 @@ export function BrowserSpotifyArtistProfile({
         <h3>{profile?.tracksSource === "search" ? "Songs" : "Top songs"}</h3>
         {sectionError(profile?.errors.tracks)}
         <div className="browser-spotify-profile-tracks">
-          {tracks.slice(0, expanded ? 10 : 5).map((track, index) => (
+          {visibleTracks.map((track, index) => (
             <div className="browser-spotify-profile-track" key={track.uri}>
               <button type="button" disabled={trackButtonsBusy || !ready} onClick={() => playTrack(track, tracks.slice(index))} aria-label={`Play ${track.name} by ${track.artist}`}>
                 <span className="browser-spotify-profile-rank">{index + 1}</span>
@@ -105,6 +109,7 @@ export function BrowserSpotifyArtistProfile({
                 <span className="browser-spotify-profile-track-copy"><strong>{track.name}</strong><small>{track.album}</small></span>
                 <span className="browser-spotify-profile-duration">{duration(track.durationMs)}</span>
               </button>
+              {trackHeart(track)}
               <button type="button" className="browser-spotify-track-action" onClick={() => addToPlaylist(track)} disabled={busy} aria-label={`Add ${track.name} to a playlist`}><ListPlus /></button>
             </div>
           ))}

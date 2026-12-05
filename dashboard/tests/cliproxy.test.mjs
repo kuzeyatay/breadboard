@@ -20,6 +20,34 @@ const claudeCode = await import("../src/lib/claude-code.ts");
 const management = await import("../src/lib/cliproxy/management.ts");
 const { cliproxyModelIdsFromPayload } = management;
 
+test("closing sign-in cancels a proxy response that already sent headers", async (t) => {
+  const caller = new AbortController();
+  let reading;
+  const started = new Promise((resolve) => { reading = resolve; });
+  let finish;
+  t.mock.method(globalThis, "fetch", async (_url, { signal }) => ({
+    ok: true,
+    json: () => new Promise((resolve, reject) => {
+      finish = () => resolve({ url: "https://example.invalid/test" });
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      reading();
+    }),
+  }));
+  const outcome = management.startLogin(1, "antigravity", caller.signal).then(
+    () => "completed",
+    error => error,
+  );
+  await started;
+  caller.abort();
+  try {
+    const observed = await Promise.race([outcome, new Promise(resolve => setImmediate(() => resolve("pending")))]);
+    assert.equal(observed, caller.signal.reason);
+  } finally {
+    finish();
+    await outcome;
+  }
+});
+
 test.after(() => {
   fs.rmSync(scratchHome, { recursive: true, force: true });
 });
@@ -161,6 +189,8 @@ test("local secrets are generated once, per install, and reused", () => {
 
 test("the generated config binds to loopback and locks down management", () => {
   const yaml = config.renderCliproxyConfig();
+  assert.ok(/^request-retry: 0$/m.test(yaml), "the local proxy must return quota refusals to ChatMock");
+  assert.ok(source("scripts/runtime-v2-cliproxy-service.mjs").includes("request-retry: 0\\n"), "the packaged proxy must use the same retry policy");
   assert.match(yaml, /host: "127\.0\.0\.1"/);
   assert.match(yaml, /port: 8399/);
   assert.match(yaml, /allow-remote: false/);
@@ -268,6 +298,54 @@ test("activating an account enables it before disabling its siblings", async () 
     /not a credential this panel manages/,
   );
   await assert.rejects(() => management.activateAccount("xai-none.json"), /not signed in/);
+});
+
+test("overlapping account switches leave the last selected credential serving", async (t) => {
+  const previousHome = process.env.CLIPROXY_HOME;
+  process.env.CLIPROXY_HOME = fs.mkdtempSync(path.join(scratchHome, "switch-"));
+  t.after(() => { process.env.CLIPROXY_HOME = previousHome; });
+  const auth = config.cliproxyAuthDir();
+  fs.mkdirSync(auth);
+  const files = ["xai-first.json", "xai-last.json"];
+  for (const file of files) fs.writeFileSync(path.join(auth, file), "{}");
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const { name, disabled } = JSON.parse(init.body);
+    await new Promise(resolve => setImmediate(resolve));
+    fs.writeFileSync(path.join(auth, name), JSON.stringify({ disabled }));
+    return Response.json({ status: "ok" });
+  });
+
+  await Promise.all(files.map(file => management.activateAccount(file)));
+  const serving = config.readCliproxyAccounts().filter(account => account.active);
+  assert.deepEqual(serving.map(account => account.file), [files[1]]);
+});
+
+test("closing the account tab finishes a started switch and cancels queued changes", async (t) => {
+  const previousHome = process.env.CLIPROXY_HOME;
+  process.env.CLIPROXY_HOME = fs.mkdtempSync(path.join(scratchHome, "switch-close-"));
+  t.after(() => { process.env.CLIPROXY_HOME = previousHome; });
+  const auth = config.cliproxyAuthDir();
+  fs.mkdirSync(auth);
+  const first = "xai-first.json", last = "xai-last.json";
+  fs.writeFileSync(path.join(auth, first), JSON.stringify({ disabled: true }));
+  fs.writeFileSync(path.join(auth, last), "{}");
+  const caller = new AbortController();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const change = JSON.parse(init.body);
+    calls.push(change);
+    caller.abort();
+    init.signal.throwIfAborted();
+    fs.writeFileSync(path.join(auth, change.name), JSON.stringify({ disabled: change.disabled }));
+    return Response.json({});
+  });
+  const started = management.activateAccount(first, 1, caller.signal);
+  const queued = management.activateAccount(last, 1, caller.signal);
+  await Promise.all([started, assert.rejects(queued, error => error === caller.signal.reason)]);
+  assert.deepEqual(calls, [{ name: first, disabled: false }, { name: last, disabled: true }]);
+  // The rejected waiter must also release its place in the queue.
+  await management.activateAccount(last);
+  assert.deepEqual(config.readCliproxyAccounts().filter(a => a.active).map(a => a.file), [last]);
 });
 
 test("an empty auth dir is not an error", () => {

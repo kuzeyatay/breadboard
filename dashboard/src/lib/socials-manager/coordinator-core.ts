@@ -211,25 +211,35 @@ export class PostizCoordinator {
    * of stalling the user's turn.
    */
   async ensureReady(input: EnsureReadyInput = {}): Promise<EnsureReadyResult> {
+    const startedWaiting = this.deps.now();
+    if (this.closed) return this.closedResult(startedWaiting);
     const reason = normalizeActivationReason(input.reason);
     this.noteActivity(input.nextScheduledAt);
-    if (this.closed) {
-      return this.result({ reason: "coordinator_shutting_down", waitedMs: 0 });
-    }
 
     // Serialize against a stop already in progress so "start during stop" has
     // one answer rather than a race: the stop finishes, then this starts.
-    if (this.shutdown) await this.shutdown.catch(() => false);
+    if (this.shutdown) {
+      await this.shutdown;
+      if (this.closed) return this.closedResult(startedWaiting);
+    }
 
     const budget = clampBudget(input.timeoutMs, this.deps.startupTimeoutMs);
-    const startedWaiting = this.deps.now();
-
-    if (this.state === "ready" && (await this.deps.reachable())) {
-      // Already up: reuse it. No Compose command, no Docker command.
-      return this.result({
-        waitedMs: this.deps.now() - startedWaiting,
-        ...(input.hold ? { leaseId: this.openLease(reason, input.scopeKey) } : {}),
-      });
+    if (this.state === "ready") {
+      let reachable: boolean;
+      try {
+        reachable = await this.deps.reachable();
+      } catch (error) {
+        if (this.closed) return this.closedResult(startedWaiting);
+        return this.fail(sanitize(error), startedWaiting);
+      }
+      if (this.closed) return this.closedResult(startedWaiting);
+      if (this.shutdown) return this.ensureReady(input);
+      if (reachable && this.state === "ready") {
+        return this.result({
+          waitedMs: this.deps.now() - startedWaiting,
+          ...(input.hold ? { leaseId: this.openLease(reason, input.scopeKey) } : {}),
+        });
+      }
     }
 
     const attempt = this.activation ?? this.beginActivation(reason);
@@ -241,6 +251,10 @@ export class PostizCoordinator {
       }),
     );
 
+    if (this.closed) return this.closedResult(startedWaiting);
+    if (outcome.ready && input.hold && this.shutdown) {
+      return this.result({ state: "stopping", waitedMs: this.deps.now() - startedWaiting });
+    }
     if (outcome.ready && input.hold) {
       return {
         ...outcome,
@@ -274,7 +288,9 @@ export class PostizCoordinator {
     try {
       // A stack someone else already started is claimed as pre-existing: it is
       // usable, but Breadboard never stops it on its own.
-      if (await this.deps.reachable()) {
+      const reachable = await this.deps.reachable();
+      if (this.closed) return this.closedResult(startedAt);
+      if (reachable) {
         if (this.ownership === "unknown") {
           this.ownership = await this.deps.recoverOwnership?.()
             ? "breadboard"
@@ -289,6 +305,7 @@ export class PostizCoordinator {
           );
         }
         this.ownership = started.preExisting ? "pre-existing" : "breadboard";
+        if (this.closed) return this.closedResult(startedAt);
         const remaining = Math.max(
           0,
           this.deps.startupTimeoutMs - (this.deps.now() - startedAt),
@@ -298,7 +315,9 @@ export class PostizCoordinator {
         }
       }
 
+      if (this.closed) return this.closedResult(startedAt);
       const boot = await this.deps.bootstrap();
+      if (this.closed) return this.closedResult(startedAt);
       if (!boot.ok) {
         return this.fail(boot.reason ?? "Postiz did not return a usable API key.", startedAt);
       }
@@ -314,8 +333,17 @@ export class PostizCoordinator {
       );
       return this.result({ waitedMs: 0 });
     } catch (error) {
+      if (this.closed) return this.closedResult(startedAt);
       return this.fail(sanitize(error), startedAt);
     }
+  }
+
+  private closedResult(startedAt: number): EnsureReadyResult {
+    return this.result({
+      state: this.state === "stopped" ? "stopped" : "stopping",
+      reason: "coordinator_shutting_down",
+      waitedMs: this.deps.now() - startedAt,
+    });
   }
 
   private fail(reason: string, startedAt: number): EnsureReadyResult {
@@ -332,14 +360,11 @@ export class PostizCoordinator {
    */
   async stop(trigger: "manual" | "idle" | "exit" = "manual"): Promise<boolean> {
     if (this.shutdown) return this.shutdown;
-    // A stop that arrives mid-activation waits for the activation to settle, so
-    // the two never issue overlapping Compose commands.
-    if (this.activation) await this.activation.catch(() => null);
-
-    const previous = this.state;
-    this.state = "stopping";
     const attempt = (async () => {
-      const stopped = await this.deps.stopStack();
+      if (this.activation) await this.activation;
+      const previous = this.state;
+      this.state = "stopping";
+      const stopped = await this.deps.stopStack().catch(() => false);
       this.state = stopped ? "stopped" : previous === "ready" ? "ready" : "failed";
       if (stopped) {
         this.ownership = "unknown";
@@ -412,20 +437,24 @@ export class PostizCoordinator {
    * not. Every uncertainty resolves to "keep running": memory is cheaper than a
    * post that never publishes.
    */
-  async idleDecision(): Promise<{ stop: boolean; reason: string }> {
-    if (this.deps.idleTimeoutMs <= 0) return { stop: false, reason: "idle_stop_disabled" };
-    if (this.state !== "ready") return { stop: false, reason: `state_${this.state}` };
-    if (this.activation !== null || this.shutdown !== null) {
-      return { stop: false, reason: "operation_in_progress" };
-    }
-    if (this.ownership !== "breadboard") return { stop: false, reason: "not_breadboard_started" };
-    if (this.activeLeases() > 0) return { stop: false, reason: "active_lease" };
+  private idleBlocker(): string | null {
+    if (this.closed) return "coordinator_shutting_down";
+    if (this.deps.idleTimeoutMs <= 0) return "idle_stop_disabled";
+    if (this.state !== "ready") return `state_${this.state}`;
+    if (this.activation || this.shutdown) return "operation_in_progress";
+    if (this.ownership !== "breadboard") return "not_breadboard_started";
+    if (this.activeLeases() > 0) return "active_lease";
     const idleFor = this.deps.now() - this.lastActivityAt;
-    if (idleFor < this.deps.idleTimeoutMs) return { stop: false, reason: "not_idle_yet" };
+    if (idleFor < this.deps.idleTimeoutMs) return "not_idle_yet";
     if (this.nextScheduledAt !== null && this.nextScheduledAt > this.deps.now()) {
-      return { stop: false, reason: "scheduled_post_pending" };
+      return "scheduled_post_pending";
     }
+    return null;
+  }
 
+  async idleDecision(): Promise<{ stop: boolean; reason: string }> {
+    const blocker = this.idleBlocker();
+    if (blocker) return { stop: false, reason: blocker };
     const pending = await this.deps.pendingWork();
     if (!pending.known) {
       return {
@@ -434,6 +463,8 @@ export class PostizCoordinator {
       };
     }
     if (pending.pending) return { stop: false, reason: "scheduled_post_pending" };
+    const currentBlocker = this.idleBlocker();
+    if (currentBlocker) return { stop: false, reason: currentBlocker };
     return { stop: true, reason: "idle_draft_only" };
   }
 
@@ -452,6 +483,7 @@ export class PostizCoordinator {
       }
       return false;
     }
+    if (this.idleBlocker()) return false;
     this.lastIdleRefusal = null;
     this.deps.log(`[postiz] idle for ${this.deps.idleTimeoutMs}ms with no pending work; stopping`);
     return this.stop("idle");

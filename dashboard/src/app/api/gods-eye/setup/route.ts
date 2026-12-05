@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const body = text ? (JSON.parse(text) as { action?: unknown; key?: unknown }) : {};
     if (body.action === "stop") {
-      stopService();
+      await stopService();
       return NextResponse.json({
         ok: true,
         message: "The God's Eye server was stopped.",
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       storeGoogleMapsKey(body.key);
       // The dev server reads the key at boot, so a changed key means a restart
       // the next time a view is opened.
-      stopService();
+      await stopService();
       return NextResponse.json({
         ok: true,
         message: "Google Maps key saved.",
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
     }
     if (body.action === "clear-key") {
       clearGoogleMapsKey();
-      stopService();
+      await stopService();
       return NextResponse.json({
         ok: true,
         message: "Stored Google Maps key removed.",

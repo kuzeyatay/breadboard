@@ -78,7 +78,8 @@ test('green dots synchronize across chat surfaces, reloads, hidden tabs, and sta
   const page=await pageAt('/garden',2);
   const hosts=[hub,page];
   const refresh=()=>Promise.all(hosts.map(p=>p.evaluate(()=>window.dispatchEvent(new Event('focus')))));
-  const clear=()=>Promise.all(hosts.map(p=>p.waitForFunction(()=>window.dots.length===0)));
+  // Viewing counts only after input over the page, so nudge the pointer while waiting.
+  const clear=()=>Promise.all(hosts.map(async p=>{for(let i=0;i<80;i++){if(await p.evaluate(()=>window.dots.length===0))return;await p.mouse.move(100+i%40,100+i%30);await p.waitForTimeout(50);}await p.waitForFunction(()=>window.dots.length===0);}));
   const bothUnread=async()=>{
     await refresh();
     await hub.waitForFunction(()=>window.dots.includes('conv_garden'));
@@ -217,8 +218,16 @@ test('every notification host suppresses the viewed target and preserves backgro
   const secondWindow = await pageAt('/other-window', 3);
   await secondWindow.evaluate(() => window.setTabs({windowFocused: false}));
   const hosts = [active, overlay, background, secondWindow];
+  // This test is about which surfaces count as viewing, so the person is
+  // actively using the chat page throughout (input proves presence).
+  let jiggle = 0, jiggling = true;
+  const keepTouching = async () => { while (jiggling) { await active.mouse.move(300 + (jiggle++ % 20), 300).catch(() => undefined); await new Promise(r => setTimeout(r, 40)); } };
+  const touching = keepTouching();
+  t.after(async () => { jiggling = false; await touching; });
   const add = (id, target) => records.push({ id, title: target.surface === 'garden_learn' ? 'Learn complete' : 'Response ready', type: 'success', response: 'Answer', chatTitle: 'Chat', target, updatedAt: new Date().toISOString() });
   async function pollAll() {
+    // Let the moving pointer land after the latest change shows on screen.
+    await new Promise(resolve => setTimeout(resolve, 150));
     await Promise.all(hosts.map(async page => {
       if (await page.evaluate(() => document.visibilityState !== 'visible')) return;
       const response = holdPolls ? null : page.waitForResponse(r => r.url().endsWith('/api/chat-notifications') && r.request().method() === 'GET');
@@ -384,6 +393,8 @@ test('every notification host suppresses the viewed target and preserves backgro
     document.hasFocus = () => window.browserFocused;
     Object.defineProperty(document, 'visibilityState', {get: () => window.browserVisible ? 'visible' : 'hidden'});
   });
+  // Opening the chat is a click: input just before the view counts as reading it.
+  await browserTab.mouse.move(300, 300);
   await browserTab.evaluate(target => window.setChat(target), terminal);
   assert.equal(await browserTab.evaluate(() => window.isActive()), true);
   add('msg_browser_viewed', terminal);

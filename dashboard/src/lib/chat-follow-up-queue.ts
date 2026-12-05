@@ -7,6 +7,13 @@ export interface QueuedFollowUp {
   attachments: ChatAttachment[];
   textSelection?: ChatTextSelectionReference;
   conversationKey: string | null;
+  /**
+   * Set once Steer is pressed on the row: the identity its delivery uses. It
+   * is stored with the row, so a page reloaded while the steer was being held
+   * asks for it again under the same identity and the server applies it at
+   * most once.
+   */
+  steerRequestId?: string;
 }
 
 const queues = new Map<string, QueuedFollowUp[]>();

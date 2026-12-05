@@ -4,7 +4,7 @@
  * the dashboard. These are derived from Quartz's existing theme variables;
  * article content remains flat and only navigation/control surfaces opt in. */
 :root {
-  --neu-q-bg: var(--light);
+  --neu-q-bg: #faf7ef;
   --neu-q-surface: color-mix(in srgb, var(--light) 91%, white);
   --neu-q-pressed: color-mix(in srgb, var(--light) 88%, var(--lightgray));
   --neu-q-border: color-mix(in srgb, var(--lightgray) 76%, var(--light));
@@ -38,6 +38,7 @@
 /* The dashboard owns the embedded reader theme. Only the opt-in dark path is
  * overridden here; Quartz's existing light material remains untouched. */
 :root[saved-theme="dark"] {
+  --neu-q-bg: var(--light);
   --neu-q-surface: #20211f;
   --neu-q-pressed: #1c1d1b;
   --neu-q-border: #353d37;

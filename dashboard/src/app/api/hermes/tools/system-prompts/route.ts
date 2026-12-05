@@ -8,6 +8,8 @@ import { findAgencyAgent, renderAgencyAgentPersona } from "@/lib/hermes/agency-a
 import { botsStore } from "@/lib/bots/server.ts";
 import { BOT_PERSONA_PREFIX, botByHandle, botMemorySection } from "@/lib/bots/team.ts";
 import { botPersonalityPrompt } from "@/lib/bots/types.ts";
+import { recordBotDelegation } from "@/lib/bots/mention-context.ts";
+import { getActiveRuntimeRun, parseRuntimeRunDispatch } from "@/lib/hermes/run-store.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -38,6 +40,11 @@ export async function POST(request: Request) {
     // "[persona: bot-sage]" is a teammate bot (lib/bots/team.ts), not a catalog specialist.
     if (args.slug.startsWith(BOT_PERSONA_PREFIX)) {
       const bot = botByHandle(botsStore().list(session.user_id), args.slug.slice(BOT_PERSONA_PREFIX.length));
+      if (bot) {
+        const run = getActiveRuntimeRun(session.id);
+        const clientId = run && parseRuntimeRunDispatch(run).clientMessageId;
+        if (clientId) recordBotDelegation(conversation, clientId, bot.id);
+      }
       return NextResponse.json({ persona: bot ? `${botPersonalityPrompt(bot)}\n\n${botMemorySection(session.user_id, bot, "")}` : null },
         { headers: { "Cache-Control": "no-store" } });
     }

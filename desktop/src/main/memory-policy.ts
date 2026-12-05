@@ -80,8 +80,18 @@ export function resolveMemoryPolicy(input: ResolveMemoryPolicyInput): MemoryPoli
 
   const physical = Math.floor(input.physicalTotalMb);
   const commit = Math.floor(input.commitLimitMb);
-  const minFreeDefault = clamp(commit * 0.2, 1536, 12288);
-  const criticalDefault = clamp(commit * 0.1, 768, 6144);
+  // The free-commit reserve follows the native admission formula
+  // (`runtime-core/src/admission.rs`): 5% of the commit limit bounded to
+  // 1-4 GiB, plus a 256 MiB guard band. The earlier 20% reserve (up to 12 GiB)
+  // plus the dashboard's cold-start estimate refused to start the required
+  // dashboard on ordinary 16 GB machines with a browser and editor open. Small
+  // commit limits keep the old 20% figure when that is the lower of the two so
+  // tiny machines are never made stricter.
+  const minFreeDefault = Math.min(
+    clamp(commit * 0.05, 1024, 4096) + 256,
+    clamp(commit * 0.2, 1536, 12288),
+  );
+  const criticalDefault = Math.max(768, Math.round(minFreeDefault / 2));
   const emergencyDefault = clamp(commit * 0.05, 512, 3072);
 
   const minFreeCommitMb =

@@ -84,3 +84,18 @@ test("nested group commands validate parent identifiers and subgroup creation", 
   for (const parentId of ["parent", null, undefined]) assert.equal(isTabsCommand({ type: "group-move", groupId: "g", index: 0, parentId }), true);
   for (const parentId of ["../bad", "", 5, {}]) assert.equal(isTabsCommand({ type: "group-move", groupId: "g", index: 0, parentId }), false);
 });
+
+test("deep saved subgroups restore iteratively and keep the selected tab and group order", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-deep-tab-session-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const groups = Array.from({ length: 10_000 }, (_, i) => group(String(i), i ? String(i - 1) : undefined));
+  const tabs = ["9999", "0"].map(groupId => ({ kind: "dashboard" as const, url: "/garden", title: "Garden", anchored: false, groupId }));
+  writeTabSession(dir, { version: 1, windows: [{ tabs, groups, activeIndex: 1,
+    savedGroups: [{ ...groups[0]!, groups: groups.slice(1), tabs }] }] });
+  const window = readTabSession(dir).windows[0]!;
+  assert.equal(window.activeIndex, 1);
+  assert.deepEqual(window.tabs, tabs);
+  assert.deepEqual(window.groups?.map(g => g.id), groups.map(g => g.id));
+  assert.equal(window.savedGroups?.[0]?.groups?.length, groups.length - 1);
+  assert.deepEqual(window.savedGroups?.[0]?.tabs, tabs);
+});

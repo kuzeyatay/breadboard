@@ -93,7 +93,11 @@ export function listPendingQuestionNotifications(database: Database.Database, us
   ensureQuestionNotificationSchema(database);
   const rows = database.prepare(`
     SELECT q.id, q.question, q.request_id, q.runtime_session_id, q.created_at, c.public_id, c.title, c.surface,
-           c.legacy_chat_session_id, g.slug, r.started_at, r.heartbeat_at, r.dispatch_json
+           c.legacy_chat_session_id, g.slug, r.started_at, r.heartbeat_at, r.dispatch_json,
+           (SELECT substr(m.content, 1, 320) FROM conversation_messages m
+             WHERE m.conversation_id = c.id AND m.role = 'user' AND m.client_message_id =
+               json_extract(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json ELSE '{}' END, '$.clientMessageId')
+             LIMIT 1) AS task_prompt
     ${QUESTION_SOURCE_SQL}
       AND q.resolved = 0 ${includeDismissed ? '' : 'AND q.dismissed = 0'} AND r.status = 'active'
     ORDER BY q.id ASC
@@ -101,7 +105,7 @@ export function listPendingQuestionNotifications(database: Database.Database, us
     id: number; question: string; created_at: string; public_id: string; title: string;
     surface: 'dashboard_terminal' | 'garden_chat'; legacy_chat_session_id: number | null;
     slug: string | null; started_at: string; heartbeat_at: string | null;
-    request_id: string; runtime_session_id: number; dispatch_json: string;
+    request_id: string; runtime_session_id: number; dispatch_json: string; task_prompt: string | null;
   }>;
   return rows.filter(row => !isRuntimeRunAbandoned(row)).flatMap(row => {
     let pending: Partial<ClarificationPrompt> | null | undefined;
@@ -118,7 +122,7 @@ export function listPendingQuestionNotifications(database: Database.Database, us
       : { surface: 'dashboard_terminal', chatId: row.public_id };
     return target ? [{ id: `question_${row.id}`, kind: 'chat_question' as const,
       title: 'Answer needed' as const, type: 'success' as const, response: row.question,
-      chatTitle: row.title, target, clarification, updatedAt: row.created_at }] : [];
+      chatTitle: row.title, taskPrompt: row.task_prompt ?? undefined, target, clarification, updatedAt: row.created_at }] : [];
   });
 }
 

@@ -124,6 +124,8 @@ export interface ChatNotificationRecord {
   response: string;
   /** The chat's title, or the Garden's name for a Learn notice. */
   chatTitle: string;
+  sourceChatTitle?: string;
+  taskPrompt?: string;
   target: ChatNotificationTarget;
   updatedAt: string;
   /** Defaults to `chat_response` when absent so older payloads keep working. */

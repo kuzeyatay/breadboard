@@ -32,7 +32,8 @@ import { MUSIC_RECOGNITION_SKILL } from "../music-recognition/context.ts";
 // imported by this pure policy module.
 const SPOTIFY_SKILL_SLUG = "spotify";
 import { TO_MARKDOWN_SKILLS } from "../to-markdown.ts";
-import { SPOTIFY_TOOLS } from "./tool-scopes.ts";
+import { CODING_SESSION_TOOLS, SPOTIFY_TOOLS } from "./tool-scopes.ts";
+import { CODEX_SESSION_SKILL } from "./coding-session-intent.ts";
 
 /** Skill a skill-gated route checks in `selectedConditionalSkills`. */
 export const SKILL_FOR_TOOL: Readonly<Record<string, string>> = {
@@ -48,6 +49,8 @@ export const SKILL_FOR_TOOL: Readonly<Record<string, string>> = {
   manim_create: MANIM_SKILL,
   music_recognize: MUSIC_RECOGNITION_SKILL,
   ...Object.fromEntries(SPOTIFY_TOOLS.map((tool) => [tool, SPOTIFY_SKILL_SLUG])),
+  // The route accepts either coding-session skill; a mid-turn grant records this one.
+  ...Object.fromEntries(CODING_SESSION_TOOLS.map((tool) => [tool, CODEX_SESSION_SKILL])),
   computer_use: COMPUTER_USE_SKILL,
   breadboard_use: BREADBOARD_USE_SKILL,
   open_app: BREADBOARD_USE_SKILL,

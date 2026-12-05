@@ -10,7 +10,10 @@ const custom = { name: "Luna", description: "Curious astronomy companion", perso
 function fixture(t) {
   const db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
-  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2); CREATE TABLE conversations(id INTEGER PRIMARY KEY, public_id TEXT UNIQUE, user_id INTEGER REFERENCES users(id), title TEXT);");
+  db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY);
+    INSERT INTO users VALUES (1),(2);
+    CREATE TABLE conversations(id INTEGER PRIMARY KEY, public_id TEXT UNIQUE, user_id INTEGER REFERENCES users(id), title TEXT, archived_at TEXT);
+    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE);`);
   const store = new BotsStore(db);
   let next = 0;
   const create = (userId = 1) => name => {

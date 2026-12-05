@@ -25,7 +25,8 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 #[cfg(windows)]
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -72,10 +73,10 @@ const FORCED_REAP_TIMEOUT: Duration = Duration::from_secs(1);
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SUPERVISOR_ACTIVATION_RECORD: &[u8] = b"{\"type\":\"activate\",\"protocolVersion\":1}\n";
 const MEBIBYTE_BYTES: u64 = 1024 * 1024;
-// Development system-commit reserve: max(2 GiB, 5% of the commit limit
+// Development system-commit reserve: max(1 GiB, 5% of the commit limit
 // bounded to 1-4 GiB) plus a 256 MiB guard band. Keep in sync with
 // `admission.rs` and `runtime-supervisor/src/main.rs`.
-pub(crate) const DEVELOPMENT_SYSTEM_COMMIT_RESERVE_MB: u64 = 2 * 1024;
+pub(crate) const DEVELOPMENT_SYSTEM_COMMIT_RESERVE_MB: u64 = 1024;
 const SYSTEM_COMMIT_RESERVE_FLOOR_BYTES: u64 =
     DEVELOPMENT_SYSTEM_COMMIT_RESERVE_MB * MEBIBYTE_BYTES;
 const SYSTEM_COMMIT_DERIVED_RESERVE_MIN_BYTES: u64 = 1024 * MEBIBYTE_BYTES;
@@ -1503,6 +1504,7 @@ fn contains_nul(value: &OsStr) -> bool {
 
 enum SupervisorRead {
     Record(Vec<u8>),
+    Memory(Arc<Vec<u8>>),
     End,
     Io(io::Error),
     Protocol(&'static str),
@@ -1906,8 +1908,38 @@ fn defer_lifecycle_event(
     Ok(())
 }
 
-fn send_supervisor_read(sender: &SyncSender<SupervisorRead>, read: SupervisorRead) -> bool {
-    sender.send(read).is_ok()
+#[derive(serde::Deserialize)]
+struct SupervisorRecordTag<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+}
+
+fn send_supervisor_record(
+    sender: &SyncSender<SupervisorRead>,
+    pending_memory: &mut Option<Weak<Vec<u8>>>,
+    line: Vec<u8>,
+) -> bool {
+    if let Some(slot) = pending_memory {
+        match serde_json::from_slice::<SupervisorRecordTag>(&line).map(|tag| tag.kind) {
+            // Only a valid periodic sample can be skipped. Leave room for
+            // output, limit events and the terminal receipt while paused.
+            Ok("memory") if serde_json::from_slice::<Value>(&line).is_ok() => {
+                if slot.strong_count() != 0 {
+                    return true;
+                }
+                let sample = Arc::new(line);
+                *slot = Arc::downgrade(&sample);
+                return match sender.try_send(SupervisorRead::Memory(sample)) {
+                    Ok(()) | Err(TrySendError::Full(_)) => true,
+                    Err(TrySendError::Disconnected(_)) => false,
+                };
+            }
+            // Even a sample after a terminal record is a protocol violation.
+            Ok("exit" | "error") => *pending_memory = None,
+            _ => {}
+        }
+    }
+    sender.send(SupervisorRead::Record(line)).is_ok()
 }
 
 fn start_supervisor_reader(stdout: ChildStdout) -> io::Result<Receiver<SupervisorRead>> {
@@ -1917,6 +1949,7 @@ fn start_supervisor_reader(stdout: ChildStdout) -> io::Result<Receiver<Superviso
         .name("runtime-process-owner-events".into())
         .spawn(move || {
             let mut reader = BufReader::new(stdout);
+            let mut pending_memory = Some(Weak::new());
             loop {
                 let mut line = Vec::new();
                 let result = reader
@@ -1926,17 +1959,16 @@ fn start_supervisor_reader(stdout: ChildStdout) -> io::Result<Receiver<Superviso
                 let count = match result {
                     Ok(count) => count,
                     Err(error) => {
-                        let _ = send_supervisor_read(&sender, SupervisorRead::Io(error));
+                        let _ = sender.send(SupervisorRead::Io(error));
                         return;
                     }
                 };
                 if count == 0 {
-                    let _ = send_supervisor_read(&sender, SupervisorRead::End);
+                    let _ = sender.send(SupervisorRead::End);
                     return;
                 }
                 if line.len() as u64 > MAX_PROCESS_OWNER_PROTOCOL_LINE_BYTES {
-                    let _ = send_supervisor_read(
-                        &sender,
+                    let _ = sender.send(
                         SupervisorRead::Protocol(
                             "supervisor protocol record exceeded its byte bound",
                         ),
@@ -1944,13 +1976,12 @@ fn start_supervisor_reader(stdout: ChildStdout) -> io::Result<Receiver<Superviso
                     return;
                 }
                 if !line.ends_with(b"\n") {
-                    let _ = send_supervisor_read(
-                        &sender,
+                    let _ = sender.send(
                         SupervisorRead::Protocol("supervisor protocol ended mid-record"),
                     );
                     return;
                 }
-                if !send_supervisor_read(&sender, SupervisorRead::Record(line)) {
+                if !send_supervisor_record(&sender, &mut pending_memory, line) {
                     return;
                 }
             }
@@ -2656,6 +2687,7 @@ impl RunningProcessOwner {
         loop {
             let mut line = match recv_supervisor_read_until(&self.events, deadline)? {
                 SupervisorRead::Record(line) => line,
+                SupervisorRead::Memory(line) => Arc::unwrap_or_clone(line),
                 SupervisorRead::End => return Err(ProcessOwnerError::MissingTerminalReceipt),
                 SupervisorRead::Io(error) => return Err(ProcessOwnerError::Control(error)),
                 SupervisorRead::Protocol(message) => {
@@ -3060,7 +3092,7 @@ impl RunningProcessOwner {
         // empty-but-connected channel must stay a plain wait timeout.
         match recv_supervisor_read_until(&self.events, Instant::now()) {
             Err(ProcessOwnerError::MissingTerminalReceipt) | Ok(SupervisorRead::End) => {}
-            Ok(SupervisorRead::Record(_)) => {
+            Ok(SupervisorRead::Record(_) | SupervisorRead::Memory(_)) => {
                 return Err(ProcessOwnerError::InvalidState(
                     "supervisor event stream still had records to read",
                 ));
@@ -3280,7 +3312,7 @@ fn confirm_supervisor_reader_end(
     let deadline = bounded_event_deadline(timeout)?;
     match recv_supervisor_read_until(receiver, deadline)? {
         SupervisorRead::End => Ok(()),
-        SupervisorRead::Record(_) => Err(ProcessOwnerError::Protocol(
+        SupervisorRead::Record(_) | SupervisorRead::Memory(_) => Err(ProcessOwnerError::Protocol(
             "supervisor emitted data after its terminal record",
         )),
         SupervisorRead::Io(error) => Err(ProcessOwnerError::Control(error)),
@@ -4721,7 +4753,7 @@ mod tests {
         });
         let effective_hard_mb = pre_resume_effective_hard_mb.unwrap_or(launch_effective_hard_mb);
         serde_json::json!({
-            "architectureReserveFloorBytes": 2_048 * MEBIBYTE_BYTES,
+            "architectureReserveFloorBytes": SYSTEM_COMMIT_RESERVE_FLOOR_BYTES,
             "launchDerivedReserveBytes": derived_reserve_mb * MEBIBYTE_BYTES,
             "trustedReserveBytes": 4_096 * MEBIBYTE_BYTES,
             "launchEffectiveReserveBytes": effective_reserve_mb * MEBIBYTE_BYTES,
@@ -5821,6 +5853,108 @@ mod tests {
         for kind in ["unknown", "started", "exit", "error", "stdout", "stderr"] {
             assert!(!is_known_supervisor_lifecycle_kind(kind), "{kind}");
         }
+    }
+
+    #[test]
+    fn telemetry_resumes_after_consumption_and_never_hides_invalid_or_post_exit_data() {
+        let (sender, receiver) = mpsc::sync_channel(8);
+        let mut slot = Some(Weak::new());
+        let sample = br#"{"type":"memory","bytes":42}"#;
+        let malformed = br#"{"type":"memory","bytes":1e999}"#;
+        let terminal = br#"{"type":"exit","code":0}"#;
+        for line in [sample.as_slice(), sample, malformed] {
+            assert!(send_supervisor_record(&sender, &mut slot, line.to_vec()));
+        }
+        assert!(matches!(receiver.try_recv(), Ok(SupervisorRead::Memory(_))));
+        assert!(matches!(receiver.try_recv(), Ok(SupervisorRead::Record(line)) if line == malformed));
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+        for line in [sample.as_slice(), terminal, sample] {
+            assert!(send_supervisor_record(&sender, &mut slot, line.to_vec()));
+        }
+        assert!(matches!(receiver.try_recv(), Ok(SupervisorRead::Memory(_))));
+        assert!(matches!(receiver.try_recv(), Ok(SupervisorRead::Record(line)) if line == terminal));
+        assert!(matches!(receiver.try_recv(), Ok(SupervisorRead::Record(line)) if line == sample));
+    }
+
+    #[test]
+    fn telemetry_pressure_does_not_hold_the_supervisor_pipe_before_exit() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let limit = br#"{"type":"soft-limit"}"#.to_vec();
+        let terminal = br#"{"type":"exit","code":0}"#.to_vec();
+        let mut slot = Some(Weak::new());
+        assert!(send_supervisor_record(&sender, &mut slot, limit.clone()));
+        let (drained, observed) = mpsc::channel();
+        let exit_line = terminal.clone();
+        let writer = std::thread::spawn(move || {
+            for sample in 0..128 {
+                let bytes = serde_json::to_vec(&serde_json::json!({
+                    "type": "memory",
+                    "jobCommitBytes": sample,
+                })).unwrap();
+                if !send_supervisor_record(&sender, &mut slot, bytes) {
+                    return;
+                }
+            }
+            drained.send(()).unwrap();
+            send_supervisor_record(&sender, &mut slot, exit_line);
+        });
+        // The controller can be busy on another service. The pipe reader must
+        // reach the terminal line even while its event queue remains full.
+        let passed = observed.recv_timeout(Duration::from_secs(2)).is_ok();
+        if passed {
+            assert!(matches!(receiver.recv(), Ok(SupervisorRead::Record(line)) if line == limit));
+            assert!(matches!(receiver.recv(), Ok(SupervisorRead::Record(line)) if line == terminal));
+        }
+        drop(receiver);
+        writer.join().unwrap();
+        assert!(passed, "periodic memory samples blocked the supervisor protocol reader");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_paused_controller_can_receive_exit_after_a_full_windows_telemetry_pipe() {
+        const CHILD_FLAG: &str = "BREADBOARD_TEST_TELEMETRY_PIPE_CHILD";
+        const TERMINAL: &str = r#"{"type":"exit","code":0}"#;
+        const OUTPUT: &str = r#"{"type":"stdout","data":"completed work"}"#;
+        if std::env::var_os(CHILD_FLAG).is_some() {
+            let mut pipe = std::io::stdout().lock();
+            writeln!(pipe).unwrap();
+            for sample in 0..8192 {
+                if sample == 64 {
+                    writeln!(pipe, "{OUTPUT}").unwrap();
+                }
+                writeln!(pipe, r#"{{"type":"memory","jobCommitBytes":{sample}}}"#).unwrap();
+            }
+            writeln!(pipe, "{TERMINAL}").unwrap();
+            pipe.flush().unwrap();
+            return;
+        }
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "process_owner::tests::a_paused_controller_can_receive_exit_after_a_full_windows_telemetry_pipe", "--nocapture"])
+            .env(CHILD_FLAG, "1")
+            .stdout(Stdio::piped())
+            .spawn().unwrap();
+        let events = start_supervisor_reader(child.stdout.take().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.is_some_and(|exit| exit.success()), "the pipe writer could not deliver its terminal record");
+        let mut records = events.iter().filter_map(|event| match event {
+            SupervisorRead::Record(line) => Some(line),
+            _ => None,
+        });
+        assert!(records.by_ref().any(|line| line.trim_ascii() == OUTPUT.as_bytes()));
+        assert!(records.any(|line| line.trim_ascii() == TERMINAL.as_bytes()));
     }
 
     #[test]

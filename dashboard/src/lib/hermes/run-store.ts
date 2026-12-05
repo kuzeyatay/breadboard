@@ -570,6 +570,21 @@ export function acceptSteerRequest(input: {
   return accept();
 }
 
+/**
+ * Let a correction the runtime never took be offered again under the same
+ * request id. Only a request that failed as `steer_unavailable` qualifies:
+ * that code is recorded when the runtime positively did not take it (the hold
+ * ended because the person's page went away, say), so sending it again cannot
+ * apply it twice. A dispatch that threw is left failed, its outcome unknown.
+ */
+export function reopenSteerRequest(requestId: number): boolean {
+  return db.prepare(
+    `UPDATE hermes_steer_requests
+     SET status = 'pending', error_code = NULL
+     WHERE id = ? AND status = 'failed' AND error_code = 'steer_unavailable'`,
+  ).run(requestId).changes === 1;
+}
+
 export function failSteerRequest(
   requestId: number,
   errorCode: string,

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import sharp from 'sharp';
-import { normalizeCloneResult, validateImageSearchRequest } from '../scripts/runtime-v2-image-search-worker.mjs';
+import { googleEntry, normalizeCloneResult, validateImageSearchRequest } from '../scripts/runtime-v2-image-search-worker.mjs';
+import { markManagedPayloadReady } from '../scripts/runtime-v2-bulk-paths.mjs';
+import { executeManagedSetup } from '../scripts/runtime-v2-managed-setup-executor.mjs';
 import { imageResult } from '../src/lib/hermes/image-search-runtime-v2.ts';
 import { prepareImageSearchPreview } from '../src/lib/hermes/image-search-preview.ts';
 
@@ -9,6 +14,49 @@ const request = { query: 'subject portrait', count: 5, safe: null, startIndex: 5
 const item = index => ({ title: `Picture ${index}`, link: `https://93.184.216.34/${index}.jpg`, displayLink: 'example.com',
   image: { contextLink: `https://example.com/source/${index}`, dimensions: '320x240', thumbnail: { link: `https://93.184.216.34/thumb-${index}.jpg` } } });
 const response = (items, summary = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ imageResults: { items, summary } }, null, 2) }] });
+
+test('the Google search worker adopts a verified bulk install and falls back while a new copy is incomplete', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-image-search-worker-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = path.join(root, 'data'), bulk = path.join(root, 'bulk');
+  const relative = 'runtime-v2/toolchains/google-images';
+  const env = { BREADBOARD_DATA_DIR: data, BREADBOARD_BULK_DATA_DIR: bulk };
+  for (const storage of [data, bulk]) {
+    const source = path.join(storage, relative, 'src');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'index.js'), 'export {};');
+  }
+  assert.equal(googleEntry(env).cwd, path.join(data, relative));
+  markManagedPayloadReady(data, relative, env);
+  assert.equal(googleEntry(env).cwd, path.join(bulk, relative));
+  fs.unlinkSync(path.join(bulk, relative, 'src', 'index.js'));
+  assert.equal(googleEntry(env).cwd, path.join(data, relative));
+});
+
+test('a fresh desktop profile can use the packaged Google server before any setup', async t => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-image-search-desktop-'));
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-image-search-data-'));
+  t.after(() => { for (const dir of [app, data]) fs.rmSync(dir, {recursive:true, force:true}); });
+  const bundled = path.join(app, 'mcp-google-images-search');
+  for (const relative of ['package.json', 'src/index.js', 'node_modules/@modelcontextprotocol/sdk/package.json',
+    'node_modules/winston/package.json', 'node_modules/zod/package.json', 'BREADBOARD_SOURCE_COMMIT']) {
+    const file = path.join(bundled, relative);
+    fs.mkdirSync(path.dirname(file), {recursive:true});
+    fs.writeFileSync(file, relative === 'BREADBOARD_SOURCE_COMMIT' ? 'a'.repeat(40) : '{}');
+  }
+  const env = {BREADBOARD_DATA_DIR:data};
+  assert.equal(googleEntry(env, app).entry, path.join(bundled, 'src/index.js'));
+  for (const action of ['check', 'install']) {
+    const result = await executeManagedSetup({protocolVersion:1, operation:'google-images', action}, {
+      dataRoot:data, appRoot:app, env, signal:new AbortController().signal,
+      spawnImpl() { throw new Error('Already shipped.'); },
+    });
+    assert.ok(result.ok);
+  }
+  assert.deepEqual(fs.readdirSync(data), []);
+  fs.unlinkSync(path.join(bundled, 'node_modules/zod/package.json'));
+  assert.throws(() => googleEntry(env, app));
+});
 
 test('Google structured results accept JSON whitespace and accompanying text notes', () => {
   const upstream = response([item(1)]);

@@ -19,11 +19,19 @@ import { runtimeProcessPath, sameRuntimePath } from "../../../scripts/runtime-v2
 /** Present already-resolved tool/cache paths in the spelling Node and pnpm accept. */
 export function classroomProcessEnvironment(source: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const env = { ...source };
-  const delimiter = platform === "win32" ? ";" : ":";
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    if (key.toUpperCase() === "PATH") env[key] = value.split(delimiter).map(part => runtimeProcessPath(part, platform)).join(delimiter);
-    else if (["corepack_home", "npm_config_cache"].includes(key.toLowerCase())) env[key] = runtimeProcessPath(value, platform);
+  if (platform !== "win32") return env;
+  const spelling = new Map<string, string>();
+  for (const [key, value] of Object.entries(source)) {
+    const name = key.toLowerCase();
+    if (value === undefined || !["path", "corepack_home", "npm_config_cache"].includes(name)) continue;
+    // Node sorts environment keys before spawning on Windows. Keep only the
+    // last supplied spelling so an inherited PATH cannot shadow a Path override.
+    const previous = spelling.get(name);
+    if (previous) delete env[previous];
+    spelling.set(name, key);
+    env[key] = name === "path"
+      ? value.split(";").map(part => runtimeProcessPath(part, platform)).join(";")
+      : runtimeProcessPath(value, platform);
   }
   return env;
 }

@@ -38,6 +38,8 @@ export interface PrepareTurnInput {
    * end state to reach, so its plan is widened to act, not only to inspect.
    */
   goalMode?: boolean;
+  /** The current deliverable is a plan. Broker exploration of its inputs. */
+  planMode?: boolean;
   /** YOLO is on: the turn is planned to act, and the YOLO preflight approves it. */
   yoloMode?: boolean;
   priorRequests?: string[];
@@ -83,7 +85,7 @@ export interface PreparedTurn {
  */
 export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
   const isolated = input.isolated === true || input.userId === null;
-  const planned = planTask({
+  const requested = planTask({
     request: input.goalObjective ?? (input.internalAgentContinuation
       ? "Summarize the completed worker results for the user."
       : input.request),
@@ -92,15 +94,16 @@ export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
     authenticated: input.userId !== null,
     isolated,
   });
+  const planned = input.planMode ? explorationPlan(requested) : requested;
   // Super agent widens the plan, never the broker's rules: an isolated session
   // gets nothing extra, and the elevated classes are brokered like any other.
   const superPlan =
-    input.superAgent === true && !isolated
+    input.superAgent === true && !isolated && !input.planMode
       ? elevateForSuperAgent(planned)
       : planned;
   const goalTurn = input.goalMode === true || input.goalObjective !== undefined;
   const plan =
-    isolated || !(goalTurn || input.yoloMode === true)
+    isolated || input.planMode || !(goalTurn || input.yoloMode === true)
       ? superPlan
       // YOLO is the wider of the two, so a YOLO goal turn takes YOLO's reach.
       : elevateForGoal(superPlan, input.yoloMode === true ? "yolo" : "goal");
@@ -150,6 +153,17 @@ export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
       ),
     pendingPermissions: modelCanFindTarget ? [] : grant.pendingPermissions,
   };
+}
+
+function explorationPlan(request: TaskPlan): TaskPlan {
+  const capabilities: TaskCapability[] = ["conversation"];
+  if (request.requiredCapabilities.includes("garden_read") || request.requiredCapabilities.includes("garden_write")) capabilities.push("garden_read");
+  if (request.requiredCapabilities.includes("web_research")) capabilities.push("web_research");
+  if (request.requiredResources.some(resource => resource.kind === "path")) capabilities.push("filesystem_read");
+  const description = "Inspect relevant inputs, resolve planning questions, and propose the work.";
+  return { ...request, intendedOutcome: description, requiredCapabilities: capabilities, requiresCoding: false,
+    steps: [{ index: 1, description, capabilities, requiresConfirmation: false }],
+    requiresConfirmation: false, confirmationReason: undefined, riskLevel: "low", rationale: "Plan Mode was selected." };
 }
 
 /**

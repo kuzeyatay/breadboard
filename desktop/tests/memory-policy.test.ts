@@ -15,7 +15,8 @@ test("the incident-class machine resolves the measured dashboard starting policy
   assert.equal(policy.dashboardDevHeapMb, 6_144);
   assert.equal(policy.dashboardTreeSoftLimitMb, 11_264);
   assert.equal(policy.dashboardTreeHardLimitMb, 13_312);
-  assert.ok(policy.minFreeCommitMb >= 8 * 1024);
+  // Matches the native admission reserve: max(1 GiB, 5% of commit) + 256 MiB.
+  assert.equal(policy.minFreeCommitMb, Math.round(42_283 * 0.05) + 256);
   assert.ok(policy.criticalFreeCommitMb < policy.minFreeCommitMb);
   assert.ok(policy.emergencyFreeCommitMb < policy.criticalFreeCommitMb);
 });
@@ -32,6 +33,15 @@ test("derived defaults scale down and preserve a committable reserve", () => {
     assert.ok(policy.dashboardTreeSoftLimitMb < policy.dashboardTreeHardLimitMb);
     assert.ok(policy.dashboardTreeHardLimitMb + policy.minFreeCommitMb <= commitLimitMb);
   }
+});
+
+test("a 16 GB machine with a busy desktop can still cold-start the dashboard", () => {
+  const policy = resolveMemoryPolicy({ physicalTotalMb: 16_384, commitLimitMb: 22_000, env: {} });
+  // Packaged dashboard cold-start estimate is 2048 MB.
+  const required = policy.minFreeCommitMb + 2048;
+  assert.ok(required <= 4_608, `required ${required} MB of free commit`);
+  assert.ok(policy.criticalFreeCommitMb < policy.minFreeCommitMb);
+  assert.ok(policy.emergencyFreeCommitMb < policy.criticalFreeCommitMb);
 });
 
 test("all memory environment settings are strict and ordering is validated", () => {

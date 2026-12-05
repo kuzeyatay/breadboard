@@ -3042,6 +3042,13 @@ async def get_runtime_source(request: Request):
     return dict(RUNTIME_SOURCE)
 
 
+@app.get("/api/status/ready")
+async def get_server_readiness():
+    # Serving this request proves the ASGI startup completed. Cold gateway
+    # imports and profile/storage probes belong to the detailed status route.
+    return {"service": "hermes", "version": __version__}
+
+
 @app.get("/api/status")
 async def get_status(profile: Optional[str] = None):
     status_scope = None

@@ -15,6 +15,7 @@
 //     own conversation before a path is produced.
 
 import crypto from "node:crypto";
+import { ownerEventMessageId } from "../messaging/event-id.ts";
 import fs from "node:fs";
 
 import {
@@ -27,11 +28,16 @@ import {
   completeAssistantMessage,
   createConversation,
   getConversationById,
+  getConversationMessageByClientId,
   reserveConversationTurn,
   type ConversationRow,
 } from "../conversations/store.ts";
 import db from "../db.ts";
-import { conversationIsSameDay } from "../conversations/messaging-days.ts";
+import { primaryPhoneTarget } from "../messaging/primary-target.ts";
+import { ensurePrimaryConversation } from "../conversations/primary.ts";
+import { PRIMARY_ORIGIN_LABEL } from "../conversations/origin-label.ts";
+import { conversationContinues, conversationIsSameDay } from "../conversations/messaging-days.ts";
+import { TELEGRAM_CONVERSATION_TITLE } from "../telegram/inbound-policy.ts";
 import {
   explainSelfTargetFailure,
   resolveWhatsAppSelfTarget,
@@ -95,7 +101,14 @@ interface RateWindow {
   hits: number[];
 }
 
-export type OwnerMessageKind = "assistant" | "reminder" | "review";
+export type OwnerMessageKind =
+  | "assistant"
+  | "reminder"
+  | "review"
+  /** Word that work in another chat finished, failed or needs an answer. */
+  | "notification"
+  /** Something Breadboard found and chose to tell the owner unprompted. */
+  | "initiative";
 
 interface DeliveredOwnerTarget {
   destination: string;
@@ -386,17 +399,31 @@ export async function recordDeliveredOwnerMessage(input: {
   text: string;
   kind?: OwnerMessageKind;
   originConversationId?: number | null;
+  metadata?: Record<string, unknown>;
 }): Promise<ConversationRow> {
   const channel = normalizeChannel(input.channel);
   const text = requireText(input.text, channel);
   const kind = input.kind ?? "assistant";
-  const clientMessageId = `external-outbound-${channel}-${crypto.randomUUID()}`;
-  const metadata = externalMessageMetadata({
-    channel,
-    kind,
-    direction: "outbound",
-    originConversationId: input.originConversationId,
-  });
+  const eventKey = input.metadata?.phoneEventKey;
+  const clientMessageId = typeof eventKey === "string" && eventKey
+    ? ownerEventMessageId(eventKey)
+    : `external-outbound-${channel}-${crypto.randomUUID()}`;
+  const metadata = {
+    ...(input.metadata ?? {}),
+    ...externalMessageMetadata({
+      channel,
+      kind,
+      direction: "outbound",
+      originConversationId: input.originConversationId,
+    }),
+  };
+
+  const append = (conversation: ConversationRow) => {
+    // Both phones may receive independently worded copies of the same event.
+    // Keep the first delivered copy once in their shared transcript.
+    if (eventKey && getConversationMessageByClientId(conversation.id, clientMessageId, "assistant", db)) return;
+    appendConversationAssistantMessage({ conversation, clientMessageId, surface: "dashboard_terminal", content: text, metadata }, db);
+  };
 
   if (channel === "whatsapp") {
     const { getWhatsAppStore } = await import("../whatsapp/instance.ts");
@@ -421,23 +448,18 @@ export async function recordDeliveredOwnerMessage(input: {
       const bound = existing?.conversation_id != null
         ? getConversationById(existing.conversation_id, db)
         : null;
-      const dailyConversation = bound && bound.user_id === input.userId &&
+      const dailyConversation = bound && bound.origin_label !== PRIMARY_ORIGIN_LABEL && bound.user_id === input.userId &&
         bound.surface === "dashboard_terminal" && conversationIsSameDay(bound.created_at, new Date())
         ? bound : null;
-      const conversation = dailyConversation ?? createConversation({
+      const primary = primaryPhoneTarget(input.userId, channel) === input.target.chatId;
+      const conversation = primary ? ensurePrimaryConversation(input.userId) : dailyConversation ?? createConversation({
         userId: input.userId,
         title: outboundConversationTitle(channel, input.target.label, text),
         surface: "dashboard_terminal",
         originLabel: "WhatsApp",
         scopeKind: "global",
       }, db);
-      appendConversationAssistantMessage({
-        conversation,
-        clientMessageId,
-        surface: "dashboard_terminal",
-        content: text,
-        metadata,
-      }, db);
+      append(conversation);
       store.bindConversation(input.target.chatId, conversation.id);
       return getConversationById(conversation.id, db)!;
     });
@@ -466,23 +488,20 @@ export async function recordDeliveredOwnerMessage(input: {
     const bound = existing?.conversation_id != null
       ? getConversationById(existing.conversation_id, db)
       : null;
-    const dailyConversation = bound && bound.user_id === input.userId &&
-      bound.surface === "dashboard_terminal" && conversationIsSameDay(bound.created_at, new Date())
+    // Telegram is one permanent thread: whatever Breadboard sends on its own
+    // lands in the same conversation the owner replies in.
+    const continuing = bound && bound.origin_label !== PRIMARY_ORIGIN_LABEL && bound.user_id === input.userId &&
+      bound.surface === "dashboard_terminal" && conversationContinues("telegram", bound.created_at, new Date())
       ? bound : null;
-    const conversation = dailyConversation ?? createConversation({
+    const primary = primaryPhoneTarget(input.userId, channel) === input.target.chatId;
+    const conversation = primary ? ensurePrimaryConversation(input.userId) : continuing ?? createConversation({
       userId: input.userId,
-      title: outboundConversationTitle(channel, input.target.label, text),
+      title: TELEGRAM_CONVERSATION_TITLE,
       surface: "dashboard_terminal",
       originLabel: "Telegram",
       scopeKind: "global",
     }, db);
-    appendConversationAssistantMessage({
-      conversation,
-      clientMessageId,
-      surface: "dashboard_terminal",
-      content: text,
-      metadata,
-    }, db);
+    append(conversation);
     store.bindConversation(input.target.chatId, conversation.id);
     return getConversationById(conversation.id, db)!;
   });
@@ -519,7 +538,9 @@ export async function recordDeliveredOwnerExchange(input: {
     if (!chat || chat.user_id !== input.userId || chat.conversation_id === null) return null;
     const bound = getConversationById(chat.conversation_id, db);
     if (!bound || bound.user_id !== input.userId || bound.surface !== "dashboard_terminal") return null;
-    const conversation = conversationIsSameDay(bound.created_at, new Date())
+    const primary = primaryPhoneTarget(input.userId, channel) === input.chatId;
+    const conversation = primary ? ensurePrimaryConversation(input.userId) :
+      bound.origin_label !== PRIMARY_ORIGIN_LABEL && conversationContinues(channel, bound.created_at, new Date())
       ? bound
       : createConversation({
         userId: input.userId,
@@ -687,6 +708,8 @@ export async function sendOwnerText(input: {
   userId: number;
   text: string;
   kind?: OwnerMessageKind;
+  /** Extra facts kept on the transcript row, such as which chat it is about. */
+  metadata?: Record<string, unknown>;
 }): Promise<{ destination: string; continuationConversationId: string }> {
   const channel = normalizeChannel(input.channel);
   const text = requireText(input.text, channel);
@@ -700,6 +723,7 @@ export async function sendOwnerText(input: {
     target: delivery.target,
     text,
     kind: input.kind ?? "assistant",
+    metadata: input.metadata,
   });
   return {
     destination: delivery.destination,

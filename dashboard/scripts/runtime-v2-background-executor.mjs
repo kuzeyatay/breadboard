@@ -220,10 +220,39 @@ async function runBackgroundOperation(request, sourceRoot) {
         sourceUrl(sourceRoot, "lib/memory-tree/autofetch.ts")
       );
       const results = runMemoryAutofetch();
+      // Breadboard's own initiative rides this tick, not scheduled-chats: a
+      // pass may research for minutes, and nothing here is on a deadline the
+      // way a reminder is. It does nothing unless an owner switched it on.
+      let initiative = 0;
+      try {
+        let runInWorker = process.env.BREADBOARD_RUNTIME_V2_ACTIVE !== "true";
+        if (!runInWorker) {
+          const { requestScheduledHandoff } = await import(sourceUrl(sourceRoot, "lib/runtime-v2/scheduled-handoff.ts"));
+          try {
+            const result = await requestScheduledHandoff("initiative", 30 * 60_000);
+            if (!Number.isSafeInteger(result?.passes) || result.passes < 0) throw new Error("Invalid initiative receipt.");
+            initiative = result.passes;
+          } catch (error) {
+            // A development worker can update before the running dashboard does.
+            if (error?.status !== 404) throw error;
+            runInWorker = true;
+          }
+        }
+        if (runInWorker) {
+          const { runInitiativeTick } = await import(sourceUrl(sourceRoot, "lib/initiative/tick.ts"));
+          initiative = (await runInitiativeTick()).length;
+          if (initiative > 0) await drainDetachedPumps(sourceRoot);
+        }
+      } catch (cause) {
+        process.stderr.write(
+          `[initiative] tick failed: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+        );
+      }
       return {
         operation: request.operation,
         users: results.length,
         written: results.reduce((sum, result) => sum + result.written, 0),
+        initiative,
       };
     }
     case "email-poll": {

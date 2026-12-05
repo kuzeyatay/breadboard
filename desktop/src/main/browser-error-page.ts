@@ -154,6 +154,17 @@ export function browserCrashCopy(url: string): BrowserErrorCopy {
   };
 }
 
+export function dashboardHttpErrorCopy(status: number): BrowserErrorCopy {
+  const message = status === 503 ? "Breadboard’s local server is temporarily unavailable."
+    : status === 502 ? "Breadboard’s local server received an invalid response from a service it needs."
+    : status === 504 ? "A service Breadboard needs took too long to respond."
+    : "Breadboard’s local server encountered an error while opening this page.";
+  return {
+    tab: "Breadboard", host: "", heading: "This page couldn’t open",
+    message: message + " Reload to try again.", suggestions: [], code: `HTTP ERROR ${status}`,
+  };
+}
+
 /** A slice of bread having a bad day. Colours come from the page's variables. */
 export const SAD_BREAD_SVG = `<svg class="bb-bread" viewBox="0 0 72 72" width="72" height="72" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path class="bb-crust" d="M19 31.5C10.5 30 9 15.5 22.5 13 29 6.5 43 6.5 49.5 13 63 15.5 61.5 30 53 31.5V58a4.5 4.5 0 0 1-4.5 4.5h-25A4.5 4.5 0 0 1 19 58Z" stroke-width="3"/>
@@ -181,6 +192,10 @@ html.bb-error-page body{background:var(--bb-bg);color:var(--bb-fg);font:15px/1.5
 .bb-error li{margin:2px 0}
 .bb-error .bb-code{margin-top:20px;font-size:12px;letter-spacing:.02em;color:var(--bb-muted);font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
 .bb-error .bb-actions{margin-top:32px;display:flex;gap:10px}
+html.bb-dashboard-error body{min-height:100vh;display:grid;place-items:center}
+.bb-dashboard-error .bb-error{padding:32px 24px;text-align:center}
+.bb-dashboard-error .bb-bread{margin:0 auto 24px}
+.bb-dashboard-error .bb-actions{justify-content:center}
 .bb-error button{appearance:none;border:0;border-radius:10px;corner-shape:squircle;padding:9px 20px;background:var(--bb-accent);color:var(--bb-on-accent);font:inherit;font-weight:600;cursor:pointer}
 .bb-error button:hover{filter:brightness(1.08)}
 .bb-error button:focus-visible{outline:2px solid var(--bb-accent);outline-offset:2px}
@@ -209,7 +224,7 @@ export interface BrowserErrorScriptOptions {
    * page that loaded partly before its connection dropped is left alone.
    * "blank-document": only draw when the server's answer left nothing on screen.
    */
-  only: "error-document" | "blank-document";
+  only: "error-document" | "blank-document" | { dashboardErrorUrl: string };
 }
 
 /**
@@ -226,15 +241,18 @@ export function browserErrorPageScript(copy: BrowserErrorCopy, options: BrowserE
   const page = ${data};
   if (page.only === "error-document") {
     if (!location.href.startsWith("chrome-error://")) return false;
-  } else {
+  } else if (page.only === "blank-document") {
     const body = document.body;
     if (body && (body.innerText || "").trim()) return false;
     if (document.querySelector("script,style,link[rel~=stylesheet],img,svg,canvas,video,audio,iframe,frame,object,embed,input,button")) return false;
+  } else if (location.href !== page.only.dashboardErrorUrl) {
+    return false;
   }
   const root = document.documentElement;
   if (!root || root.classList.contains("bb-error-page")) return false;
   root.innerHTML = "<head>" + page.head + "</head><body>" + page.body + "</body>";
   root.classList.add("bb-error-page");
+  if (page.only.dashboardErrorUrl) root.classList.add("bb-dashboard-error");
   if (page.frame) root.classList.add("bb-error-frame");
   root.setAttribute("data-bb-theme", page.theme);
   root.setAttribute("lang", "en");

@@ -6,7 +6,7 @@ import { reconcileOuterAgentConversation } from "../runtime-v2/outer-agent-conve
 import { nextPendingHandBack } from "./delegated-hand-back.ts";
 import {
   getConversationById,
-  listConversationMessages,
+  listConversationMessagesTail,
   presentConversationMessage,
 } from "./store.ts";
 import { startConversationTurn } from "./turn-service.ts";
@@ -22,7 +22,7 @@ export async function continueDelegatedHandBack(
 ): Promise<boolean> {
   const conversation = getConversationById(conversationId);
   if (!conversation) return false;
-  const messages = listConversationMessages(conversation.id, { limit: 500 })
+  const messages = listConversationMessagesTail(conversation.id, { limit: 500 })
     .map(presentConversationMessage);
   const pending = nextPendingHandBack(messages, options);
   if (!pending) return false;

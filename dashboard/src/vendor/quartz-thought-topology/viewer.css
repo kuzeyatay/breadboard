@@ -52,7 +52,8 @@ html:is([saved-theme=dark],[data-theme=dark]) .graph :is(.graph-outer,.global-gr
 
 .graph .map-overview {position:absolute;inset:20px auto auto 24px;display:grid;gap:3px;max-width:calc(100% - 160px);color:var(--map-ink);pointer-events:none;text-shadow:0 1px 6px var(--map-paper);line-height:1.2}
 .graph .map-overview strong {font-family:"Alte Haas Map",Helvetica,Arial,sans-serif;font-weight:700;letter-spacing:-.035em;font-size:clamp(19px,2vw,25px)}
-.graph .map-overview span {font:13px/1.35 "Alte Haas Map",Helvetica,Arial,sans-serif}
+/* The note's alignment is set on .map-overview and read here. A :has() rule ending in a bare `span` made every element added to the host page restyle every <span> on it. */
+.graph .map-overview span {font:13px/1.35 "Alte Haas Map",Helvetica,Arial,sans-serif;margin-inline-start:var(--map-overview-note-margin,0);text-align:var(--map-overview-note-align,inherit)}
 .graph .map-source small {font-size:11px;font-variant-numeric:tabular-nums}
 .graph :is(.graph-outer,.global-graph-outer):has(> [data-map-ready]) .thought-topology-filter {
   position:absolute;inset:12px 53px auto auto;width:auto;align-items:flex-end;z-index:15
@@ -152,10 +153,8 @@ html:not([data-theme=dark]):not([saved-theme=dark]) .graph :is(.graph-outer,.glo
 /* Share the expand icon's 24px row and leave its full click target clear. */
 html:not(.quartz-graph-preview):not([data-theme=dark]):not([saved-theme=dark]) .graph .graph-outer:has(> .global-graph-icon) .map-overview {
   inset:.3rem calc(24px + .7rem) auto 6.8rem;
-  display:flex;flex-wrap:wrap-reverse;align-items:center;column-gap:.6rem;min-height:24px;max-width:none
-}
-html:not(.quartz-graph-preview):not([data-theme=dark]):not([saved-theme=dark]) .graph .graph-outer:has(> .global-graph-icon) .map-overview span {
-  margin-inline-start:auto;text-align:right
+  display:flex;flex-wrap:wrap-reverse;align-items:center;column-gap:.6rem;min-height:24px;max-width:none;
+  --map-overview-note-margin:auto;--map-overview-note-align:right
 }
 html:not([data-theme=dark]):not([saved-theme=dark]) .graph .map-overview span {color:var(--ink-muted,#50615a)}
 html:not(.quartz-graph-preview):not([data-theme=dark]):not([saved-theme=dark]) .home-knowledge-graph > .thought-topology-meta + [data-graph-surface=garden] .map-overview strong {display:none}

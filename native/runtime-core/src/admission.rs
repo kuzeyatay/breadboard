@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const ADMISSION_RESERVE_FLOOR_MB: u64 = 8 * 1024;
 
 // Development admission and the Hot dashboard's live supervisor guard share
-// this formula: preserve at least 2 GiB, otherwise 5% of the machine's commit
+// this formula: preserve at least 1 GiB, otherwise 5% of the machine's commit
 // limit (bounded to 1-4 GiB), plus a 256 MiB sampling/growth guard. Every
 // process tree still has its independently enforced manifest hard limit.
 //
@@ -17,11 +17,13 @@ pub const ADMISSION_RESERVE_FLOOR_MB: u64 = 8 * 1024;
 // 5.1 GiB on such a machine) plus the hot dashboard's 3 GiB cold-start
 // estimate refused to start the required workspace at all; the current
 // formula (about 2.7 GiB) keeps a real safety margin above the commit limit
-// while letting the workspace come up. Packaged builds keep the fixed 8 GiB
-// architecture reserve above. The same constants live in
+// while letting the workspace come up. The floor is 1 GiB rather than 2 GiB so
+// machines with a small commit limit (16 GB RAM, small page file) can still
+// start the required services; 5% of commit governs on larger machines. The
+// fixed 8 GiB reserve above is only the mode-mismatch fallback. The same constants live in
 // `process_owner.rs` and `runtime-supervisor/src/main.rs`; change all three
 // together.
-const DEVELOPMENT_RESERVE_FLOOR_MB: u64 = 2 * 1024;
+const DEVELOPMENT_RESERVE_FLOOR_MB: u64 = 1024;
 const DEVELOPMENT_DERIVED_RESERVE_MIN_MB: u64 = 1024;
 const DEVELOPMENT_DERIVED_RESERVE_MAX_MB: u64 = 4 * 1024;
 const DEVELOPMENT_RESERVE_DIVISOR: u64 = 20;
@@ -365,11 +367,11 @@ mod tests {
             AdmissionDecision::Admitted
         );
 
-        // 40,221 MiB derives the 2,304 MiB guarded development reserve.
+        // 40,221 MiB derives the 2,267 MiB guarded development reserve.
         // Equality with that reserve plus Hermes' 1,536 MiB estimate remains
         // fail-closed even though the static class gate is disabled.
         let exact_allowance = SystemCommit {
-            total_mb: 40_221 - 3_840,
+            total_mb: 40_221 - 3_803,
             limit_mb: 40_221,
         };
         let AdmissionDecision::Denied(pressure) = policy.decide(request, exact_allowance, &load)
@@ -377,8 +379,8 @@ mod tests {
             panic!("actual commit pressure must still deny the second tree")
         };
         assert_eq!(pressure.resource, "windows_commit");
-        assert_eq!(pressure.required_headroom_mb, 3_840);
-        assert_eq!(pressure.available_headroom_mb, 3_840);
+        assert_eq!(pressure.required_headroom_mb, 3_803);
+        assert_eq!(pressure.available_headroom_mb, 3_803);
     }
 
     #[test]
@@ -437,7 +439,7 @@ mod tests {
         let estimate = 3_072;
 
         for (commit_limit_mb, protected_reserve_mb) in
-            [(20 * 1024, 2_304), (60 * 1024, 3_328), (100 * 1024, 4_352)]
+            [(20 * 1024, 1_280), (60 * 1024, 3_328), (100 * 1024, 4_352)]
         {
             let required = protected_reserve_mb + estimate;
             let request = AdmissionRequest {
@@ -539,7 +541,7 @@ mod tests {
             );
         }
 
-        let development_required = 2_304 + 4_096;
+        let development_required = 2_267 + 4_096;
         let equality = SystemCommit {
             total_mb: recorded.limit_mb - development_required,
             limit_mb: recorded.limit_mb,

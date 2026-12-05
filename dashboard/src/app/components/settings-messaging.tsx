@@ -13,6 +13,7 @@ import { useState } from "react";
 import SettingsTelegram, { PaperPlaneIcon, useTelegramStatus } from "./settings-telegram";
 import SettingsWhatsApp, { MessageBubbleIcon, useWhatsAppStatus } from "./settings-whatsapp";
 import SettingsMessagingNotifications from "./settings-messaging-notifications";
+import SettingsTelegramInitiative from "./settings-telegram-initiative";
 
 type Service = "whatsapp" | "telegram";
 
@@ -79,9 +80,10 @@ export default function SettingsMessaging() {
       </div>
 
       <p className="text-xs text-[var(--ink-muted)]">
-        Chat with Breadboard from a linked app. Continue the conversation in the Terminal at any time.
+        Your linked private chat continues in Bread under Primary.
       </p>
 
+      <SettingsTelegramInitiative />
       <SettingsMessagingNotifications
         key={service}
         channel={service}

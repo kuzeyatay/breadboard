@@ -1,7 +1,14 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+import io
+import json
 import logging
+import os
+import selectors
+import sys
+import threading
+import time
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
@@ -20,6 +27,51 @@ if TYPE_CHECKING:
 # for every request.
 _DRAIN_READ_SIZE = 64 * 1024
 _DEFAULT_MAX_REQUEST_WORKERS = 32
+
+
+class _HeaderReader(io.RawIOBase):
+    """Wake idle header reads on shutdown, while leaving WSGI body reads alone."""
+
+    def __init__(self, stream: BinaryIO, server: BoundedThreadPoolWSGIServer) -> None:
+        self.stream = stream
+        self.server = server
+        self.reading_headers = True
+        self.received_bytes = False
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(stream, selectors.EVENT_READ)
+
+    def readable(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        return self.stream.fileno()
+
+    def readinto(self, buffer: Any) -> int | None:
+        if not len(buffer):
+            return 0
+        if self.reading_headers:
+            started = time.monotonic()
+            while not self.server.closing.is_set():
+                if self.selector.select(0.25):
+                    break
+                if self.server.requests_waiting.is_set() and (
+                    not self.received_bytes or time.monotonic() - started >= 5
+                ):
+                    raise ConnectionAbortedError("Releasing a stalled connection for a waiting request")
+            else:
+                # HTTP parsers can interpret EOF as the end of partial headers.
+                raise ConnectionAbortedError("ChatMock is shutting down")
+        count = self.stream.readinto(buffer)
+        if count:
+            self.received_bytes = True
+        return count
+
+    def close(self) -> None:
+        try:
+            self.selector.close()
+            self.stream.close()
+        finally:
+            super().close()
 
 
 class _BoundedDrainReader:
@@ -51,7 +103,24 @@ class MemoryEfficientWSGIRequestHandler(WSGIRequestHandler):
 
     drain_read_size = _DRAIN_READ_SIZE
 
+    def setup(self) -> None:
+        if not isinstance(self.server, BoundedThreadPoolWSGIServer) or not self.server.managed_http:
+            super().setup()
+            return
+        self.rbufsize = 0
+        super().setup()
+        self._header_reader = _HeaderReader(self.rfile, self.server)
+        self.rfile = io.BufferedReader(self._header_reader)
+
+    def handle_one_request(self) -> None:
+        if hasattr(self, "_header_reader"):
+            self._header_reader.reading_headers = True
+            self._header_reader.received_bytes = False
+        super().handle_one_request()
+
     def make_environ(self) -> WSGIEnvironment:
+        if hasattr(self, "_header_reader"):
+            self._header_reader.reading_headers = False
         environ = super().make_environ()
         self.rfile = _BoundedDrainReader(self.rfile, self.drain_read_size)  # type: ignore[assignment]
         return environ
@@ -90,6 +159,11 @@ class BoundedThreadPoolWSGIServer(ThreadedWSGIServer):
         if max_workers < 1:
             raise ValueError("max_workers must be positive")
         self.max_request_workers = max_workers
+        self.managed_http = ssl_context is None and os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") == "true"
+        self.closing = threading.Event()
+        self.requests_waiting = threading.Event()
+        self._admission_lock = threading.Lock()
+        self._outstanding = 0
         self._request_executor = ThreadPoolExecutor(
             max_workers=max_workers,
             thread_name_prefix="chatmock-http",
@@ -109,8 +183,20 @@ class BoundedThreadPoolWSGIServer(ThreadedWSGIServer):
             raise
 
     def process_request(self, request: Any, client_address: Any) -> None:
+        if self.managed_http:
+            with self._admission_lock:
+                # Bound accepted sockets as well as running threads. Keep one
+                # listen backlog of waiting work beyond the active workers.
+                admitted = self._outstanding < self.max_request_workers + self.request_queue_size
+                if admitted:
+                    self._outstanding += 1
+                    if self._outstanding > self.max_request_workers:
+                        self.requests_waiting.set()
+            if not admitted:
+                self.shutdown_request(request)
+                return
         try:
-            self._request_executor.submit(
+            future = self._request_executor.submit(
                 self.process_request_thread,
                 request,
                 client_address,
@@ -119,13 +205,73 @@ class BoundedThreadPoolWSGIServer(ThreadedWSGIServer):
             # The executor is shutting down or the OS refused another worker.
             # Close this connection without killing the accept loop; existing
             # durable callers can recover by receipt on their next attempt.
+            if self.managed_http:
+                self._release_admission()
             self.shutdown_request(request)
+            return
+        if self.managed_http:
+            def finished(done: Future[None]) -> None:
+                self._release_admission()
+                if done.cancelled():
+                    self.shutdown_request(request)
+
+            future.add_done_callback(finished)
+
+    def _release_admission(self) -> None:
+        with self._admission_lock:
+            self._outstanding -= 1
+            if self._outstanding <= self.max_request_workers:
+                self.requests_waiting.clear()
 
     def server_close(self) -> None:
+        self.closing.set()
         try:
             super().server_close()
         finally:
             self._request_executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _watch_runtime_stop(server: BoundedThreadPoolWSGIServer) -> None:
+    if os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") != "true" or sys.stdin is None:
+        return
+    try:
+        # Only the stop reader owns this pipe. Native Windows libraries and
+        # child interpreters can block on stdin while the reader waits on it.
+        stdin_fd = sys.stdin.fileno()
+        with open(os.devnull, "rb", buffering=0) as empty_input:
+            control = os.fdopen(os.dup(stdin_fd), "rb", buffering=0)
+            try:
+                os.dup2(empty_input.fileno(), stdin_fd)
+            except OSError:
+                control.close()
+                raise
+    except (OSError, ValueError):
+        return
+
+    def wait_for_stop() -> None:
+        with control:
+            try:
+                record = control.readline(1025)
+                if not record:
+                    return
+                if len(record) > 1024 or not record.endswith(b"\n"):
+                    return
+                command = json.loads(record)
+            except (OSError, ValueError, RecursionError):
+                return
+        if (
+            isinstance(command, dict)
+            and command.keys() == {"type", "force"}
+            and command["type"] == "stop"
+            and command["force"] is False
+        ):
+            server.shutdown()
+
+    try:
+        threading.Thread(target=wait_for_stop, name="chatmock-runtime-stop", daemon=True).start()
+    except RuntimeError:
+        control.close()
+        logging.getLogger(__name__).exception("Runtime shutdown listener unavailable")
 
 
 def run_memory_efficient_server(
@@ -151,6 +297,7 @@ def run_memory_efficient_server(
             cleanup.start()
         except (OSError, RuntimeError):
             logging.getLogger(__name__).exception("Temporary-cache cleanup unavailable")
+        _watch_runtime_stop(server)
         server.serve_forever()
     finally:
         try:

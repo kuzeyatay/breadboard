@@ -5,7 +5,39 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
-import { ensureDirectSpotifyProfile } from "../scripts/runtime-v2-spotify-profile.mjs";
+import { createSpotifySessionProfile, ensureDirectSpotifyProfile } from "../scripts/runtime-v2-spotify-profile.mjs";
+
+test("launching a Spotify player tolerates a sibling profile finishing cleanup during discovery", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-spotify-retiring-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const previous = createSpotifySessionProfile(root, 1);
+  const parent = path.dirname(previous.directory);
+  const list = fs.readdirSync;
+  t.mock.method(fs, "readdirSync", (directory, ...options) => {
+    const entries = list(directory, ...options);
+    if (directory === parent && fs.existsSync(previous.directory)) fs.rmdirSync(previous.directory);
+    return entries;
+  });
+  const next = createSpotifySessionProfile(root, 1);
+  assert.ok(fs.statSync(next.directory).isDirectory());
+  assert.equal(fs.existsSync(previous.directory), false);
+  await next.cleanup();
+});
+
+test("a Windows sharing violation inspecting an older profile does not prevent a new player", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-spotify-busy-sibling-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const previous = createSpotifySessionProfile(root, 1);
+  const inspect = fs.lstatSync;
+  const hook = t.mock.method(fs, "lstatSync", (file, ...options) => {
+    if (file === previous.directory) throw Object.assign(new Error("busy profile"), { code: "EBUSY" });
+    return inspect(file, ...options);
+  });
+  const next = createSpotifySessionProfile(root, 1);
+  hook.mock.restore();
+  assert.ok(fs.statSync(previous.directory).isDirectory());
+  await Promise.all([previous.cleanup(), next.cleanup()]);
+});
 
 const dashboardRoot = path.resolve(import.meta.dirname, "..");
 const read = (relative) =>

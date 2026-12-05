@@ -117,6 +117,18 @@ const request = body => new Request("http://localhost/api/clusters", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
 
+test("two first saves from Spaces share one private Root for the current owner", async t => {
+  const { POST, database, state } = fixture(t);
+  const storage = { name: "Root", description: "Spaces files that belong to no workspace." };
+  database.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (9, 'Root', 'root')").run();
+  const responses = await Promise.all([POST(request(storage)), POST(request(storage))]);
+  const [first, second] = await Promise.all(responses.map(response => response.json()));
+  assert.ok(first.slug && first.slug !== "root");
+  assert.equal(first.slug, second.slug);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM clusters WHERE user_id = 7 AND name = 'Root'").get().n, 1);
+  assert.equal(state.after.length, 1);
+});
+
 test("creation returns the persisted nested garden without scanning the library or waiting for publication", { timeout: 5000 }, async t => {
   const { POST, state, database, directory } = fixture(t);
   // The response must not depend on the number or size of existing gardens.

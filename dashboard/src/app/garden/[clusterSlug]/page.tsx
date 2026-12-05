@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth/next';
 import { redirect, notFound } from 'next/navigation';
 import { authOptions } from '@/lib/auth-options';
 import BackLink from '@/app/components/back-link';
+import GardenReaderPath from '../garden-reader-path';
 import { getReadableCluster } from '@/app/actions/clusters';
 import NewNoteButton from '@/app/components/new-note-button';
 import FastReadButton from '@/app/components/fastread-button';
@@ -79,14 +80,12 @@ export default async function GardenPage({
     <div className="h-screen bg-gray-950 text-white flex flex-col overflow-hidden">
       <header className="breadboard-flower-navbar relative flex items-center justify-between gap-4 px-6 py-3.5 border-b border-gray-800 shrink-0">
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-        <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <BackLink
+        <GardenReaderPath slug={clusterSlug} name={cluster.name} backFallback={
+          <BackLink iconOnly
             fallbackHref={cluster.isOwner ? `/gardens/${clusterSlug}` : '/dashboard'}
             fallbackLabel={cluster.isOwner ? 'Back to workspace' : 'Back to gardens'}
           />
-          <span className="text-gray-700">/</span>
-          <h1 className="text-sm font-semibold text-white truncate max-w-xs">{cluster.name}</h1>
-        </div>
+        } />
         <div className="relative z-10 flex items-center gap-2">
           {cluster.isOwner && <NewNoteButton clusterSlug={clusterSlug} />}
           {fastRead && <FastReadButton clusterSlug={clusterSlug} initialNote={canonicalNote} />}

@@ -134,13 +134,14 @@ function gitArgs(repositoryPath, args) {
   return ["-C", repositoryPath, ...GIT_BASE_ARGS, ...args];
 }
 
-function git(repositoryPath, args, env = sealedGitEnvironment()) {
+function git(repositoryPath, args, env = sealedGitEnvironment(), input) {
   return execFileSync(fixedGitExecutable(), gitArgs(repositoryPath, args), {
     encoding: "utf8",
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: MAX_GIT_BUFFER,
     windowsHide: true,
     env,
+    input,
   });
 }
 
@@ -155,10 +156,10 @@ function gitWithInput(repositoryPath, args, input, env) {
   });
 }
 
-function gitBlob(repositoryPath, snapshot, filePath) {
+function checkoutBytes(repositoryPath, snapshot, filePath) {
   return execFileSync(
     fixedGitExecutable(),
-    gitArgs(repositoryPath, ["cat-file", "blob", `${snapshot}:${filePath}`]),
+    gitArgs(repositoryPath, ["cat-file", "--filters", `${snapshot}:${filePath}`]),
     {
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: MAX_GIT_BUFFER,
@@ -328,13 +329,9 @@ export function attributedAgentEdits(repository, before, after, targets) {
     return process.platform === "win32" ? relative.toLowerCase() : relative;
   };
   const allowed = new Set([...targets].map(normalize));
-  const changes = git(repository, ["diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z", before, after]).split("\0");
   const entries = [];
-  for (let i = 0; i + 1 < changes.length; i += 2) {
-    const file = changes[i + 1];
-    if (!allowed.has(normalize(file))) continue;
-    const [, mode, , hash] = changes[i].split(" ");
-    entries.push(`${mode} ${hash}\t${file}\0`);
+  for (const {file, afterMode, afterHash} of changedTreeEntries(repository, before, after)) {
+    if (allowed.has(normalize(file))) entries.push(`${afterMode} ${afterHash}\t${file}\0`);
   }
   if (!entries.length) return null;
   const env = snapshotEnvironment(repository);
@@ -426,58 +423,87 @@ export function agentEditPatch(repositoryPath, ref, filePath) {
   ]);
 }
 
-function regularRestorePath(repository, target) {
+function* changedTreeEntries(repository, before, after) {
+  const changes = git(repository, ["diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z", before, after]).split("\0");
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const [beforeMode, afterMode, beforeHash, afterHash] = changes[i].slice(1).split(" ");
+    yield { file: changes[i + 1], beforeMode, afterMode, beforeHash, afterHash };
+  }
+}
+
+function readRegularWorktreeFile(repository, target) {
   let current = repository;
   for (const part of path.relative(repository, target).split(path.sep)) {
     current = path.join(current, part);
-    try {
-      const stat = fs.lstatSync(current);
-      if (stat.isSymbolicLink() || (current === target ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory())) return false;
-    } catch (error) {
-      return error.code === "ENOENT";
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) return;
+    if (current === target) {
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_GIT_BUFFER) return;
+      return { bytes: fs.readFileSync(target), mode: stat.mode & 0o777 };
     }
+    if (!stat.isDirectory()) return;
   }
-  return true;
+}
+
+function matchesTreeFile(file, mode, hash, expectedMode, expectedHash) {
+  if (!file) return expectedMode === "000000";
+  return hash === expectedHash && (process.platform === "win32" || mode === expectedMode);
 }
 
 export function undoAgentEdits(repositoryPath, ref, signal) {
   const repository = canonicalRepository(repositoryPath);
-  const summary = summarizeAgentEdits(repository, ref);
-  const current = captureAgentEditsSnapshot(repository);
-  if (!current) return { restored: [], skipped: summary.files.map(file => file.path) };
-  const touchedSince = new Set(git(repository, ["diff", "--no-renames", "--name-only", "-z", ref.after, current, "--"]).split("\0"));
+  if (!isAgentEditsSnapshotId(ref?.before) || !isAgentEditsSnapshotId(ref?.after)) {
+    throw new Error("The agent-edits snapshot pair is invalid.");
+  }
   const restored = [];
   const skipped = [];
-  for (const file of summary.files) {
-    if (signal?.aborted) {
-      throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    }
-    if (touchedSince.has(file.path)) {
-      skipped.push(file.path);
-      continue;
-    }
-    const target = path.resolve(repository, ...file.path.replaceAll("\\", "/").split("/"));
-    if (!pathWithin(repository, target) || samePath(repository, target)) {
-      throw new Error("The agent-edits restore path escaped its repository.");
-    }
-    const mode = git(repository, ["ls-tree", "-z", ref.before, "--", `:(literal)${file.path}`]).slice(0, 6);
-    if ((mode && mode !== "100644" && mode !== "100755") || !regularRestorePath(repository, target)) {
-      skipped.push(file.path);
-      continue;
-    }
-    if (mode) {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, gitBlob(repository, ref.before, file.path));
-      if (process.platform !== "win32") {
-        const permissions = fs.statSync(target).mode & 0o777;
-        fs.chmodSync(target, mode === "100755" ? permissions | 0o111 : permissions & ~0o111);
+  for (const entry of changedTreeEntries(repository, ref.before, ref.after)) {
+    signal?.throwIfAborted();
+    try {
+      if (undoTreeEntry(repository, ref.before, entry)) {
+        restored.push(entry.file);
+        continue;
       }
-    } else {
-      fs.rmSync(target, { force: true });
+    } catch {
+      // One unavailable or locked file must not prevent the rest of the undo.
     }
-    restored.push(file.path);
+    skipped.push(entry.file);
   }
   return { restored, skipped };
+}
+
+function undoTreeEntry(repository, before, { file, beforeMode, afterMode, beforeHash, afterHash }) {
+  if (![beforeMode, afterMode].every(mode => ["000000", "100644", "100755"].includes(mode))) return false;
+  const target = path.resolve(repository, canonicalFilePath(file));
+  if (!pathWithin(repository, target) || samePath(repository, target)) return false;
+  const live = readRegularWorktreeFile(repository, target);
+  if (live === undefined) return false;
+  // Compare just the affected file using the same Git normalization as the
+  // snapshot. An unrelated untracked folder can no longer block a revert.
+  const hash = live ? git(repository, ["hash-object", `--path=${file}`, "--stdin"], undefined, live.bytes).trim() : null;
+  const mode = live && (live.mode & 0o100) ? "100755" : "100644";
+  if (matchesTreeFile(live, mode, hash, beforeMode, beforeHash)) return true;
+  if (!matchesTreeFile(live, mode, hash, afterMode, afterHash)) return false;
+  const bytes = beforeMode === "000000" ? null : checkoutBytes(repository, before, file);
+  if (bytes) fs.mkdirSync(path.dirname(target), { recursive: true });
+  const current = readRegularWorktreeFile(repository, target);
+  if (live ? !current || current.mode !== live.mode || !current.bytes.equals(live.bytes) : current !== null) return false;
+  if (bytes === null) {
+    fs.unlinkSync(target);
+    return true;
+  }
+  const temporary = path.join(path.dirname(target), `.breadboard-undo-${crypto.randomUUID()}.tmp`);
+  const permissions = live?.mode ?? 0o644;
+  const restoreMode = beforeMode === "100755" ? permissions | 0o111 : permissions & ~0o111;
+  try {
+    fs.writeFileSync(temporary, bytes, { flag: "wx", mode: restoreMode });
+    if (live && process.platform !== "win32") fs.chmodSync(temporary, restoreMode);
+    fs.renameSync(temporary, target);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  return true;
 }
 
 function atomicArtifact(workspacePath, value) {

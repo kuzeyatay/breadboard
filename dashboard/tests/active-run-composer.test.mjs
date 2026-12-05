@@ -103,14 +103,14 @@ test("the shared composer keeps its controls stable during an active run", () =>
   assert.doesNotMatch(composer, /pendingSteer|applyingSteer|steerError/);
   assert.match(composer, /headerContent/);
   assert.doesNotMatch(composer, /steerQueued/);
-  assert.match(runtimePanel, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments),)/);
+  assert.match(runtimePanel, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments|\[\.\.\.\(captureQueuedAttachments\?\.\(\) \?\? \[\]\), \.\.\.(?:queuedAttachments|attachments)\]),)/);
   assert.match(runtimePanel, /headerContent=\{queuedFollowUpsHeader/);
   // The queue itself is shared: every chat surface renders the same list with
   // the same edit, reorder, steer, and delete affordances.
   assert.match(queuedFollowUpsModule, /visibleQueued\.map/);
   assert.match(
     queuedFollowUpsModule,
-    /await onSteer\(item\.text, item\.attachments, item\.textSelection\)/,
+    /await onSteer\(item\.text, item\.attachments, item\.textSelection, requestId\)/,
   );
   assert.match(queuedFollowUpsModule, /Steer the active response with:/);
   assert.match(queuedFollowUpsModule, /Delete queued message:/);
@@ -160,7 +160,9 @@ test("the shared composer keeps its controls stable during an active run", () =>
     composer,
     /aria-label="Stop active run"/,
   );
-  const stopControl = composer.slice(composer.indexOf('onClick={onStop}'), composer.indexOf('onClick={onStop}') + 800);
+  const stopStart = composer.indexOf('onClick={onStop}');
+  // Only the Stop button itself; the Send button that replaces it follows right after.
+  const stopControl = composer.slice(stopStart, composer.indexOf('</button>', stopStart));
   assert.doesNotMatch(stopControl, /disabled=|aria-busy=|<Spinner/);
   assert.match(composer, /h-11 w-11/);
   assert.match(runtimePanel, /disabled=\{conversationLocked\}/);
@@ -211,7 +213,7 @@ test("a working external agent holds the composer and the queue", () => {
   assert.match(runtimePanel, /!\(runInFlight && index === lastAssistantIndex\)/);
   assert.match(
     queuedFollowUpsModule,
-    /if \(runInFlight \|\| applyingSteerId \|\| sendingQueuedId\) return/,
+    /if \(runInFlight \|\| applyingSteerIds\.length > 0 \|\| sendingQueuedId\) return/,
   );
   assert.match(
     runtimePanel,
@@ -239,7 +241,7 @@ test("a working external agent holds the composer and the queue", () => {
   // stop a working conversation — so the composer's square covers both.
   assert.match(
     composer,
-    /\(activeRun \|\| externalRunActive \|\| isSending\) && onStop && !canQueueFollowUp && !canSubmitDuringRun && !clarificationPending \? \(/,
+    /\(activeRun \|\| externalRunActive \|\| isSending\) && onStop && !canQueueFollowUp && !canSubmitDuringRun && !clarificationPending(?: && ![A-Za-z]+)* \? \(/,
   );
   assert.match(
     runtimePanel,
@@ -248,7 +250,7 @@ test("a working external agent holds the composer and the queue", () => {
   // An "Ask here" turn is the exception: it never enters the transcript, so the
   // composer's square would be stopping something it is not showing. That run
   // is stopped from the popover it belongs to.
-  assert.match(runtimePanel, /onStop=\{thread\.pending \? stopInlineAnswer : undefined\}/);
+  assert.match(runtimePanel, /onStop=\{thread\.pending \? (?:stopInlineAnswer|\(onAbortInline \? \(\) => onAbortInline\(thread\.selection\.id\) : stopInlineAnswer\)) : undefined\}/);
   assert.match(runtimePanel, /const locallyStopped = stopRequestPending/);
   assert.match(runtimePanel, /if \(stopRequestPendingRef\.current && stoppedTurnKeyRef\.current === latestUserTurnKey\) return/);
   assert.match(runtimePanel, /stopRequestPendingRef\.current = true/);
@@ -315,29 +317,29 @@ test("Dashboard terminal and Garden Chat share real steering controls", () => {
   for (const surface of [terminal, garden]) {
     assert.match(surface, /runState=\{session\.runState\}/);
     assert.doesNotMatch(surface, /activeInstruction=\{session\.activeInstruction\}/);
-    assert.match(surface, /return session\.steer\(trimmed, attachments, textSelection\)/);
+    assert.match(surface, /return session\.steer\(trimmed, attachments, textSelection, requestId\)/);
     assert.match(surface, /onSteer=\{steer\}/);
     assert.match(surface, /onSendQueued=\{sendQueued\}/);
     assert.match(surface, /onEditMessage=\{editMessage\}/);
     assert.match(surface, /onSelectBranch=\{selectBranch\}/);
-    assert.match(surface, /onAbort=\{\(\) => void session\.abort\(\)\}/);
+    assert.match(surface, /onAbort=\{(?:\(\) => void session\.abort\(\)|session\.abort)\}/);
   }
 });
 
 test("the garden workspace stays editable and steers its active Hermes run", () => {
   const composerStart = workspace.lastIndexOf("<AssistantComposer");
-  const composerBlock = workspace.slice(composerStart, composerStart + 4_000);
+  const composerBlock = workspace.slice(composerStart, composerStart + 12_000);
   assert.ok(composerStart >= 0);
   assert.match(
     workspace,
-    /const chatContentLoading =\s*loadingChats \|\| \(!visibleChatJustCreated && !inlineArtifactsReady\);/,
+    /const chatContentLoading =\s*loadingChats \|\|(?: activeTranscriptPending \|\|)?\s*\(!visibleChatJustCreated &&(?: !openingStarredMessage &&)? !inlineArtifactsReady\);/,
   );
   assert.match(composerBlock, /disabled=\{chatContentLoading\}/);
   assert.doesNotMatch(composerBlock, /disabled=\{isStreaming \|\| chatContentLoading\}/);
   assert.match(composerBlock, /runState=\{/);
   // A mid-run message queues — it is never fired directly at a run that may
   // not exist (an external agent run has no steerable Hermes turn behind it).
-  assert.match(composerBlock, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments),)/);
+  assert.match(composerBlock, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments|\[\.\.\.\(captureQueuedAttachments\?\.\(\) \?\? \[\]\), \.\.\.(?:queuedAttachments|attachments)\]),)/);
   assert.match(composerBlock, /headerContent=\{queuedFollowUpsHeader/);
   // Stop follows the selected conversation, including restored and external
   // work. Inline questions use a separate stream and their own Stop control.
@@ -360,9 +362,9 @@ test("the garden workspace stays editable and steers its active Hermes run", () 
   assert.match(gardenAdapter, /sessionId: session\.row\.id,\s*runId,/);
   assert.match(legacyActivity, /const runtimeRunId = useRef<string \| null>\(null\)/);
   assert.match(legacyActivity, /sessions\/\$\{sessionId\}\/steer/);
-  assert.match(legacyActivity, /clientRequestId: crypto\.randomUUID\(\)/);
+  assert.match(legacyActivity, /clientRequestId(?:: string = |: )crypto\.randomUUID\(\)/);
   assert.match(workspace, /\.\.\.steerContext\.messages/);
-  assert.match(workspace, /context\.messages\.push\(correctionMessage\)/);
+  assert.match(workspace, /context\.messages\.push\(placed\)/);
 });
 
 test("the garden assistant and knowledge terminal queue and steer like the terminals", () => {
@@ -372,7 +374,7 @@ test("the garden assistant and knowledge terminal queue and steer like the termi
   );
   for (const surface of [gardenAssistant, knowledgeTerminal]) {
     assert.match(surface, /useQueuedFollowUps\(\{/);
-    assert.match(surface, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments),)/);
+    assert.match(surface, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments|\[\.\.\.\(captureQueuedAttachments\?\.\(\) \?\? \[\]\), \.\.\.(?:queuedAttachments|attachments)\]),)/);
     assert.match(surface, /headerContent=\{queuedFollowUpsHeader/);
     assert.match(surface, /runState=\{/);
     assert.match(surface, /onStop=\{/);
@@ -381,7 +383,7 @@ test("the garden assistant and knowledge terminal queue and steer like the termi
   // messages can steer the streaming turn and the correction joins the
   // transcript the same way the workspace's does.
   assert.match(gardenAssistant, /onSteer: steerActiveResponse/);
-  assert.match(gardenAssistant, /agentActivity\.steer\(correction, attachments, selection\)/);
+  assert.match(gardenAssistant, /agentActivity\.steer\(correction, attachments, selection, requestId\)/);
   assert.match(gardenAssistant, /context\.messages\.push\(correctionMessage\)/);
   assert.match(gardenAssistant, /\.\.\.steerContext\.messages/);
   // The knowledge terminal has no runtime session behind it: queued messages
@@ -401,10 +403,10 @@ test("the dashboard assistant header is labeled only as Terminal", () => {
 
 test("steering reuses the active session and leaves follow-ups in the shared queue", () => {
   const start = sessionHook.indexOf("const steer = useCallback");
-  const block = sessionHook.slice(start, start + 4_800);
+  const block = sessionHook.slice(start, sessionHook.indexOf("[stopWasRequested],", start));
   assert.ok(start >= 0);
   assert.match(block, /activeRunIdRef\.current/);
-  assert.match(block, /clientRequestId = crypto\.randomUUID\(\)/);
+  assert.match(block, /clientRequestId = requestId\?\.trim\(\) \|\| crypto\.randomUUID\(\)/);
   assert.match(block, /sessions\/\$\{activeSessionId\}\/steer/);
   assert.doesNotMatch(block, /void send\(/);
   assert.doesNotMatch(block, /\/events/);
@@ -470,7 +472,7 @@ test("runtime problems render as recoverable in-chat errors", () => {
   assert.doesNotMatch(stateBlock, /stateAction=/);
   assert.doesNotMatch(stateBlock, /Try again/);
   assert.match(runtimePanel, /const responseFailure = \(failureInline && index === lastAssistantIndex \? failureText : null\)/);
-  assert.match(runtimePanel, /<SelectableAssistantMarkdown\s+content=\{responseContent\}/);
+  assert.match(runtimePanel, /<SelectableAssistantMarkdown\s+content=\{(?:responseContent|typedAnswer)\}/);
   assert.doesNotMatch(runtimePanel, /AssistantResponseNotice|responseHasErrorBody|responseIssue/);
   // Failures that cannot attach to a plain assistant message — run cards,
   // inline selection answers, turns with no assistant message yet — keep the
@@ -491,7 +493,7 @@ test("runtime problems render as recoverable in-chat errors", () => {
   const actionsBlock = runtimePanel.slice(actions, actions + 2_500);
   assert.match(actionsBlock, /onRetry=/);
   assert.match(actionsBlock, /onRetry=\{retryResponse\}/);
-  assert.match(runtimePanel, /const retryResponse = onRetryMessage && !activeRun && !conversationLocked && !disabled/);
+  assert.match(runtimePanel, /const retryResponse = !activeRun && !conversationLocked && !disabled\s*\?\s*onRetryMessage &&/);
 });
 
 test("a newly opened turn stream ignores stale zero-output completion events", () => {

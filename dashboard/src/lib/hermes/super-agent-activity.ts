@@ -227,6 +227,29 @@ export function supersededDelegationAssistantIndices(
   return superseded;
 }
 
+/**
+ * Delivered answers that a task-recovery turn (`recovery:`) carries on. The
+ * continuation finishes the same request, so the earlier answer and the
+ * continuation read as one reply: the earlier one draws no action row of its
+ * own and the reply ends in a single row under the last part (2026-12-03,
+ * "the agent responds to my one message in multiple messages").
+ */
+export function continuedAssistantIndices(
+  messages: readonly DelegationPresentationMessage[],
+): Set<number> {
+  const continued = new Set<number>();
+  let previous = -1;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (message.role === "user" && !isDelegationPrompt(message)) { previous = -1; continue; }
+    if (!visibleAssistantCandidate(message)) continue;
+    if (previous >= 0 && isDelegationPrompt(messages[index - 1]) &&
+        message.clientMessageId?.startsWith("recovery:")) continued.add(previous);
+    previous = index;
+  }
+  return continued;
+}
+
 /** Carry the original hand-off into the continuation row's Thinking updates. */
 export function delegatedContinuationPreamble(
   messages: readonly DelegationPresentationMessage[],

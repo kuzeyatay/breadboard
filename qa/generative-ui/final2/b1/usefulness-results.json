@@ -1,0 +1,179 @@
+{
+ "model": "gpt-6.2-sol",
+ "rows": [
+  {
+   "id": "real-29333008",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a line in an existing picture is",
+   "question": "what is that dotted line?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333203",
+   "expect": [
+    "none"
+   ],
+   "note": "yes/no definition question",
+   "question": "is that a hyperplane?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333499",
+   "expect": [
+    "none"
+   ],
+   "note": "definition check; the real view was a click counter",
+   "question": "so epoch is a unit? so its not in liek seconds or anything right?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 7
+  },
+  {
+   "id": "real-29333521",
+   "expect": [
+    "none"
+   ],
+   "note": "asks for a deeper explanation in words",
+   "question": "explain this connection more deeply",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333535",
+   "expect": [
+    "none"
+   ],
+   "note": "asks what a concept is about",
+   "question": "whats the deal with coorelation stuff?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 4
+  },
+  {
+   "id": "real-29333549",
+   "expect": [
+    "none"
+   ],
+   "note": "a why question",
+   "question": "why squared werror instead of normal error? or norm of the error",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333719",
+   "expect": [
+    "none"
+   ],
+   "note": "asks how to write notes",
+   "question": "how do i take a note of this? what do i write in my notebook?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 8
+  },
+  {
+   "id": "real-29333776",
+   "expect": [
+    "view"
+   ],
+   "note": "says they cannot picture a distance changing",
+   "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the feature count and watch the nearest and farthest distances converge relative to their scale."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 30,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"Watch the distance gap shrink in percentage terms\", \"lg\"), control, picture, readout, note])\n$features = 1000\ncontrol = Slider($features, 1, 1000, 1, \"Number of features\")\noffset = 30 * @Sqrt($features / 1000)\nnearCount = @Clamp(@Round($features / 2 - offset), 0, $features)\nfarCount = @Clamp(@Round($features / 2 + offset), 0, $features)\nnear = @Sqrt(nearCount)\nfar = @Sqrt(farCount)\nscale = @Sqrt($features / 2)\npicture = Plot([PlotSegment(near / scale, 0, far / scale, 0, null, \"muted\"), PlotPoint(near / scale, 0, \"Nearest\", \"chart1\"), PlotPoint(far / scale, 0, \"Farthest\", \"chart4\"), PlotLine(1, 0, -1, \"Reference\", \"muted\", null, true)], -0.15, 1.65, -0.22, 0.22, \"Distance ÷ √(features / 2)\", null, \"Nearest and farthest distances on the same relative scale\")\nreadout = Col([Row([Badge(\"Nearest: \" + @Format(near, \"number\", 1) + \" (\" + @Plural(nearCount, \"mismatch\") + \")\", \"info\"), Badge(\"Farthest: \" + @Format(far, \"number\", 1) + \" (\" + @Plural(farCount, \"mismatch\") + \")\", \"purple\")], 2, null, null, true), Text(near > 0 ? \"The farthest is \" + @Format(@Percent(far - near, near), \"percent\", 1) + \" farther than the nearest.\" : \"The nearest distance is zero, so the percentage gap is undefined.\")], 2)\nnote = Caption(\"The slider scales the example's 470 and 530 mismatches: the offsets from half the features grow with the square root of the feature count, then the counts are rounded. These are illustrative distances, not simulated extremes. The dashed line marks the distance for half the features differing.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader see the illustrative nearest and farthest distances bunch together on a relative scale as features are added, while the readout shows how their actual distances change."
+   }
+  },
+  {
+   "id": "real-29333778",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "three computed widths; inputs to change are defensible",
+   "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the dimension and see how a box containing 1% of the volume grows wider along each axis."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 20,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([Title(\"How wide is the 1% box?\", \"lg\"), controls, readout, ruler, note])\n$d = 100\nwidth = @Pow(0.01, 1 / $d)\nleft = (1 - width) / 2\ncontrols = Col([Slider($d, 1, 100, 1, \"Dimensions\"), Row([Button(\"1D\", @Set($d, 1), \"outline\"), Button(\"10D\", @Set($d, 10), \"outline\"), Button(\"100D\", @Set($d, 100), \"outline\")], 2)], 2)\nreadout = Row([Badge(@Format(width * 100, \"percent\", $d == 1 ? 0 : 1) + \" wide on each axis\", \"info\"), Badge(\"1% of total volume\")], 2, null, null, true)\nruler = Svg([Rect(16, 22, 208, 14, \"faint\", null, null, null, 2), Rect(16 + 208 * left, 22, 208 * width, 14, \"chart1\"), Line(16, 38, 16, 43, \"muted\", 1), Line(224, 38, 224, 43, \"muted\", 1), SvgText(\"0\", 16, 56, 10, \"muted\", \"middle\"), SvgText(\"1\", 224, 56, 10, \"muted\", \"middle\")], \"0 0 240 64\", \"One ruler from 0 to 1, with the box's width shaded in the middle\")\nnote = Caption(\"The shaded band shows one axis. A point is inside only if its mark lands in that band on every axis.\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The adjustable ruler shows what the user asked to picture: how the shaded width on each axis grows from 1% in 1D to 95.5% in 100D while the box still covers just 1% of the total volume."
+   }
+  },
+  {
+   "id": "real-29333780",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to picture how a share shrinks with dimensions",
+   "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Change the dimension and watch the fraction of points within the same radius shrink."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 29,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([header, dimension, readout, picture])\n$d = 1\nheader = Col([Title(\"Same radius, more dimensions\", \"lg\"), Caption(\"Radius stays at 0.5. Move the slider to see how much of the space is within reach.\")], 2)\ndimension = Slider($d, 1, 100, 1, \"Dimensions\")\npi = 3.14159265\nseries = @Each(@Range(1, 101), \"n\", {d: n, logShare: (n % 2 == 0 ? 0 : 0) + @Sum(@Each(@Range(n % 2 == 0 ? 2 : 3, n + 1, 2), \"k\", @Ln(pi / (2 * k))))})\nlogShare = series[$d - 1].logShare\nshare = @Exp(logShare)\npercent = 100 * share\nexponent = @Floor(@Ln(percent) / @Ln(10))\npercentText = percent >= 0.01 ? @Format(percent, \"percent\", 2) : @Round(percent / @Pow(10, exponent), 2) + \" × 10^(\" + exponent + \")%\"\nreadout = Col([Title(percentText + \" within reach\", \"xl\"), Text(share * 1000 >= 0.01 ? @Format(share * 1000, \"number\", 2) + \" out of 1,000 points on average\" : \"Fewer than 0.01 out of 1,000 points on average\", \"sm\", \"muted\")], 1)\nend = @Max([10, $d])\ncurve = @Each(@Take(series, end), \"item\", [item.d, 100 * @Exp(item.logShare)])\npicture = Col([Plot([PlotCurve(curve, null, \"chart1\"), PlotPoint($d, percent, null, \"chart4\")], 1, end + 0.5, 0, 105, \"Dimensions\", \"Share within reach (%)\", \"Expected share within a fixed radius of 0.5, with a dot at the selected dimension\", true), Caption(\"A dot near the bottom can still represent a nonzero share. The readout shows that share even when it is too small to see on the plot.\")], 2)"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The adjustable plot shows how the expected share within radius 0.5 drops as you add dimensions, and the readout gives the share even when it's too small to see on the plot."
+   }
+  }
+ ]
+}

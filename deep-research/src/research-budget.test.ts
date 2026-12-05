@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { defaultResearchBudgets } from './deep-research';
+import { defaultResearchBudgets, investigationBudgets } from './deep-research';
 
 describe('research budgets', () => {
   it('funds the default follow-up round instead of truncating it as partial', () => {
@@ -36,5 +36,31 @@ describe('research budgets', () => {
       maxDurationMs: 1_000,
       maxNoProgressBranches: 1,
     });
+  });
+});
+
+describe('investigation budgets', () => {
+  it('gives the agent more steps than searches, since every decision is a model call', () => {
+    const budget = investigationBudgets(3, 2);
+    assert.ok(budget.maxSearches >= 16);
+    assert.ok(budget.maxModelCalls > budget.maxSearches * 2);
+    assert.ok(budget.maxSources >= budget.maxSearches);
+    assert.ok(budget.maxTokens > defaultResearchBudgets(3, 2).maxTokens);
+  });
+
+  it('stays bounded for the largest breadth and depth', () => {
+    const budget = investigationBudgets(20, 10);
+    assert.equal(budget.maxSearches, 60);
+    assert.ok(budget.maxModelCalls <= 200);
+    assert.ok(budget.maxSources <= 500);
+  });
+
+  it('lets explicit overrides win', () => {
+    const budget = investigationBudgets(3, 2, {
+      maxSearches: 2,
+      maxModelCalls: 5,
+    });
+    assert.equal(budget.maxSearches, 2);
+    assert.equal(budget.maxModelCalls, 5);
   });
 });

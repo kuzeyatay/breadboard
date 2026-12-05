@@ -87,8 +87,14 @@ function extractArchive(archive: string, destination: string, signal: AbortSigna
       { windowsHide: true, stdio: ["ignore", "ignore", "pipe"], signal });
     let error = "";
     child.stderr.on("data", chunk => { error = (error + String(chunk)).slice(-2000); });
-    child.once("error", reject);
-    child.once("close", code => code === 0 ? resolve() : reject(new Error(error.trim() || "Could not extract VS Code.")));
+    child.stderr.on("error", () => { /* The unpacker also reports a process exit status. */ });
+    let processError: Error | undefined;
+    child.on("error", cause => { processError = cause; });
+    child.once("close", code => {
+      if (processError) reject(processError);
+      else if (code === 0) resolve();
+      else reject(new Error(error.trim() || "Could not extract VS Code."));
+    });
   });
 }
 /** Downloads Microsoft's unmodified ZIP for this user; no installer, registry, or admin rights. */

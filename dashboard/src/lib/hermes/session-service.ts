@@ -72,7 +72,7 @@ import { listMcpConnections, runtimeMcpConfig } from "./mcp-connections.ts";
 import { composioConnectedIntegrationSlugs } from "../composio/service.ts";
 import {
   getConversationForUser,
-  listConversationMessages,
+  listConversationMessagesTail,
   type ConversationRow,
 } from "../conversations/store.ts";
 
@@ -896,7 +896,10 @@ function runtimeReference(
 function canonicalRuntimeMessages(
   conversationId: number,
 ): Array<{ role: "user" | "assistant"; content: string }> {
-  return runtimeMessagesForBranch(listConversationMessages(
+  // The newest rows: a chat that never ends (Telegram) must replay what was
+  // just said, not its first 500 messages. Older turns reach the model through
+  // the rolling conversation memory.
+  return runtimeMessagesForBranch(listConversationMessagesTail(
     conversationId,
     { limit: 500, includePending: false },
   ), attachmentLocatorForConversation(conversationId));

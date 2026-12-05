@@ -23,18 +23,18 @@ import { externalRuntimePath as path } from "../external-runtime-path.ts";
 
 export const HUMANIZER_DEFAULT_PORT = 7735;
 
-/** The checkpoint the service is expected to be running. */
-export const HUMANIZER_DEFAULT_MODEL = "cive202/humanize-ai-text-bart-large";
+/** Matches the detector label served by breadboard_humanizer.server. */
+export const HUMANIZER_DEFAULT_MODEL = "desklib AI-text detector v1.01";
 
 /**
  * The revision the service pins to.
  *
- * Must match DEFAULT_MODEL_REVISION in `breadboard_humanizer/__init__.py`. The
+ * Must match DETECTOR_REVISION in `breadboard_humanizer/detector.py`. The
  * dashboard reports both what it expects and what the service answers, because
  * a mismatch means the reviewed gate behaviour and the running model are two
  * different things.
  */
-export const HUMANIZER_DEFAULT_REVISION = "c74c28e03d3e306c8717d9f85cc18edb7d493299";
+export const HUMANIZER_DEFAULT_REVISION = "5fdea974cd4287c61674951ec78803aa274e2fb7";
 
 /** Bound request cost and keep a single rewrite from monopolizing the service. */
 export const HUMANIZER_MAX_TEXT_CHARS = 60_000;

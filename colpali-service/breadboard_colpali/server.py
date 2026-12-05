@@ -14,14 +14,16 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import sys
 import threading
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from . import MAX_INDEXED_PAGES, SERVICE_VERSION
-from .embedder import Embedder, EmbedderError, decode_page_image
-from .index_store import IndexStore
+from .embedder import Embedder, EmbedderError, PageImageError, decode_page_image
+from .index_store import IndexStore, IndexSuperseded
 from .models import (
     HealthResponse,
     IndexRequest,
@@ -94,6 +96,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorized"})
             return
 
+        if self.headers.get("X-Breadboard-Readiness") == "1":
+            self._send(200, {"service": "colpali", "serviceVersion": SERVICE_VERSION})
+            return
         probe = self.embedder.probe()
         # "ok" means the service could embed if asked, not that it is holding a
         # model right now. Degraded means torch is missing or broken, or a load
@@ -157,16 +162,27 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(422, {"error": "invalid_request", "detail": str(error)[:2_000]})
             return
 
+        # Register before waiting for the GPU so a delete also cancels a queued index.
+        pending = self.store.pending_write(request.document_id) if isinstance(request, IndexRequest) else nullcontext()
+        with pending as token:
+            self._run_request(request, token)
+
+    def _run_request(self, request: IndexRequest | SearchRequest, token: object | None) -> None:
         # Indexing can run for minutes on a long document; a query behind it
         # would rather wait than fail, but not forever.
-        if not _GPU_SEMAPHORE.acquire(timeout=900 if indexing else 120):
+        if not _GPU_SEMAPHORE.acquire(timeout=900 if isinstance(request, IndexRequest) else 120):
             self._send(503, {"error": "colpali_service_busy"})
             return
         try:
             if isinstance(request, IndexRequest):
-                self._handle_index(request)
+                self.store.check_pending(request.document_id, token)
+                self._handle_index(request, token)
             else:
                 self._handle_search(request)
+        except IndexSuperseded:
+            self._send(409, {"error": "index_superseded"})
+        except PageImageError as error:
+            self._send(422, {"error": "invalid_page_image", "detail": str(error)})
         except EmbedderError as error:
             self._send(503, {"error": "colpali_model_unavailable", "detail": str(error)[:2_000]})
         except Exception as error:  # noqa: BLE001 - a crash must still answer
@@ -177,15 +193,19 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             _GPU_SEMAPHORE.release()
 
-    def _handle_index(self, request: IndexRequest) -> None:
+    def _handle_index(self, request: IndexRequest, token: object) -> None:
         pages = sorted(request.pages, key=lambda page: page.page_number)
         truncated = len(pages) > MAX_INDEXED_PAGES
         pages = pages[:MAX_INDEXED_PAGES]
 
-        images = [decode_page_image(page.image_base64) for page in pages]
-        vectors = self.embedder.embed_pages(images)
+        def images():
+            for page in pages:
+                self.store.check_pending(request.document_id, token)
+                yield decode_page_image(page.image_base64)
+
+        vectors = self.embedder.embed_pages(images())
         page_numbers = [page.page_number for page in pages]
-        self.store.write(request.document_id, self.embedder.model_id, page_numbers, vectors)
+        self.store.write(request.document_id, self.embedder.model_id, page_numbers, vectors, token=token)
 
         response = IndexResponse(
             documentId=request.document_id,
@@ -232,6 +252,43 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, response.model_dump(by_alias=True, mode="json"))
 
 
+def _watch_runtime_stop(server: ThreadingHTTPServer) -> None:
+    if os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") != "true" or sys.stdin is None:
+        return
+    try:
+        # Only the stop reader owns this pipe. Native Windows libraries and
+        # child interpreters can block on stdin while the reader waits on it.
+        stdin_fd = sys.stdin.fileno()
+        with open(os.devnull, "rb", buffering=0) as empty_input:
+            control = os.fdopen(os.dup(stdin_fd), "rb", buffering=0)
+            try:
+                os.dup2(empty_input.fileno(), stdin_fd)
+            except OSError:
+                control.close()
+                raise
+    except (OSError, ValueError):
+        return
+
+    def wait_for_stop() -> None:
+        with control:
+            try:
+                record = control.readline(1025)
+                if len(record) > 1024 or not record.endswith(b"\n"):
+                    return
+                command = json.loads(record)
+            except (OSError, ValueError, RecursionError):
+                return
+        if (isinstance(command, dict) and command.keys() == {"type", "force"}
+                and command["type"] == "stop" and command["force"] is False):
+            server.shutdown()
+
+    try:
+        threading.Thread(target=wait_for_stop, name="colpali-runtime-stop", daemon=True).start()
+    except RuntimeError:
+        control.close()
+        print("ColPali runtime shutdown listener unavailable", file=sys.stderr, flush=True)
+
+
 def serve(host: str, port: int, secret: str, index_root: str, model_id: str | None = None) -> None:
     from . import DEFAULT_MODEL_ID
 
@@ -241,9 +298,10 @@ def serve(host: str, port: int, secret: str, index_root: str, model_id: str | No
 
     server = ThreadingHTTPServer((host, port), _Handler)
     server.daemon_threads = True
-    sys.stdout.write(f"breadboard_colpali {SERVICE_VERSION} listening on {host}:{port}\n")
+    sys.stdout.write(f"breadboard_colpali {SERVICE_VERSION} listening on {host}:{server.server_port}\n")
     sys.stdout.flush()
     try:
+        _watch_runtime_stop(server)
         server.serve_forever()
     finally:
         _Handler.embedder.unload()

@@ -18,6 +18,8 @@ export interface NotchActivitySession {
   state: NotchActivityState;
   waiting_for?: string;
   since: string;
+  /** Breadboard can send this session a message (see lib/agent-sessions). */
+  can_message?: boolean;
 }
 export interface NotchActivityPayload {
   captured_at: string;

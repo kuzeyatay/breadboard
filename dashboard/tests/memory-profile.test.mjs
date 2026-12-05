@@ -6,6 +6,8 @@ import test, { after, beforeEach } from "node:test";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-memory-profile-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
+// Per-chat notes (history-notes.ts) make their own model call; these tests count profile calls.
+process.env.BREADBOARD_HISTORY_NOTES = "off";
 
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");

@@ -109,6 +109,17 @@ export function directSlashCommandItems({
     ...workflows,
   ];
   const normalizedQuery = query.trim().replace(/^\//, "").toLowerCase();
+  // Mode switches take precedence over substring matches such as a workflow
+  // whose description happens to mention a plan or a default.
+  if (surface !== "quartz_ai" && normalizedQuery) {
+    if (normalizedQuery.startsWith("def") && "default".startsWith(normalizedQuery)) candidates.unshift({
+      id: "mode:default", kind: "skill", slug: "default", token: "default",
+      name: "Default mode", description: "Leave Plan Mode.", source: "Breadboard",
+    });
+    const plan = skills.find(item => item.token === "plan");
+    if (plan && normalizedQuery === "plan") candidates.unshift(plan);
+    if (plan && normalizedQuery === "plan-mode") candidates.unshift({ ...plan, searchTerms: "plan-mode" });
+  }
   const seenTokens = new Set<string>();
   return candidates.filter((item) => {
     if (item.installed === false || item.enabled === false || item.healthy === false) {

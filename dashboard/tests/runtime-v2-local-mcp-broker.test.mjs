@@ -250,7 +250,7 @@ test("Runtime local MCP broker single-flights and contains an approved stdio ser
   assert.equal(stderr, "");
 });
 
-test("saved MCP connections stay brokered while the trusted code index owns the only stdio transport", () => {
+test("saved MCP connections stay brokered and direct stdio transports belong to the code index and CAD worker", () => {
   const proxy = fs.readFileSync(
     path.join(dashboardRoot, "src", "lib", "agent-runtime", "mcp-proxy.ts"),
     "utf8",
@@ -283,10 +283,19 @@ test("saved MCP connections stay brokered while the trusted code index owns the 
     .filter((file) => fs.readFileSync(file, "utf8").includes("StdioClientTransport"))
     .map((file) => path.relative(dashboardRoot, file).replaceAll("\\", "/"));
   assert.deepEqual(
-    directStdioOwners,
-    ["src/lib/agent-runtime/mcp-proxy.ts"],
-    "only the trusted code-index proxy may own a local MCP transport",
+    directStdioOwners.sort(),
+    ["src/lib/agent-runtime/mcp-proxy.ts", "src/lib/cad/freecad/mcp.ts"],
   );
+  const cadBridge = fs.readFileSync(path.join(dashboardRoot, "src/lib/cad/freecad/mcp.ts"), "utf8");
+  assert.match(cadBridge, /const status = freecadAvailability\(env\)/u);
+  assert.match(cadBridge, /command: status\.python/u);
+  assert.match(cadBridge, /await client\.close\(\)/u);
+  for (const route of sourceFiles(path.join(dashboardRoot, "src/app/api"))) {
+    if (!/route\.[jt]s$/.test(route)) continue;
+    assert.doesNotMatch(fs.readFileSync(route, "utf8"),
+      /(?:from\s+|import\(\s*)["'][^"'\n]*(?:cad\/(?:freecad\/(?:backend|mcp)|tools|design-service|parameter-action|run-manager)|hardware\/run-manager)(?:\.ts)?["']/u,
+      `A dashboard route must submit CAD work through the Runtime worker: ${route}`);
+  }
 
   for (const relative of [
     "src/app/api/hermes/mcp/route.ts",

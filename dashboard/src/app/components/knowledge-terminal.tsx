@@ -54,6 +54,7 @@ import { useChatModelChanges } from '@/app/components/use-chat-model-changes';
 import { ChatModelChangeSeparators } from '@/app/components/chat-model-change-separator';
 import { UserMessageText } from '@/app/components/hermes/command-text';
 import CollapsibleUserMessage from '@/app/components/chat/collapsible-user-message';
+import { markMessageSent, sentBubbleRef } from '@/lib/sent-message-entrance';
 import {
   CHAT_ATTACHMENT_ACCEPT,
   attachmentOnlyMessageText,
@@ -216,7 +217,7 @@ const TranscriptRow = memo(function TranscriptRow({
       <div className={message.role === 'user' ? 'flex justify-end' : 'group/assistant-message'}>
         <div className={message.role === 'user' ? 'w-fit max-w-[80%]' : 'w-full'}>
         {message.role === 'user' ? (
-          <div className="neu-chat-message neu-chat-message-user w-fit max-w-full rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-6">
+          <div ref={sentBubbleRef(message)} className="neu-chat-message neu-chat-message-user w-fit max-w-full rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-6">
             <CollapsibleUserMessage messageKey={messageKey}>
               <UserMessageText content={message.content} />
             </CollapsibleUserMessage>
@@ -582,6 +583,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
       createdAt: turnCreatedAt,
       attachmentNames,
     };
+    if (!keep) markMessageSent(userMessage);
     const nextMessages = [...history, userMessage];
     let assistantMessage: ChatMessage = {
       role: 'assistant',

@@ -1,4 +1,5 @@
 import "server-only";
+import { serializeCliproxyOperation as serialize } from "./operations.ts";
 
 import {
   acquireServiceLease,
@@ -23,7 +24,6 @@ interface LoginLease {
 
 interface RuntimeLeaseState {
   readonly loginLeases: Map<string, LoginLease>;
-  readonly operations: Map<string, Promise<unknown>>;
 }
 
 const stateGlobal = globalThis as typeof globalThis & {
@@ -34,7 +34,6 @@ function state(): RuntimeLeaseState {
   if (!stateGlobal.__breadboardCliproxyRuntimeLeaseState) {
     stateGlobal.__breadboardCliproxyRuntimeLeaseState = {
       loginLeases: new Map(),
-      operations: new Map(),
     };
   }
   return stateGlobal.__breadboardCliproxyRuntimeLeaseState;
@@ -46,23 +45,6 @@ function key(userId: number, loginState: string): string {
 
 function admissionKey(userId: number): string {
   return `login-admission:${userId}`;
-}
-
-async function serialize<T>(operationKey: string, operation: () => Promise<T>): Promise<T> {
-  const runtimeState = state();
-  const previous = runtimeState.operations.get(operationKey);
-  const current = (async () => {
-    if (previous) await previous.catch(() => undefined);
-    return operation();
-  })();
-  runtimeState.operations.set(operationKey, current);
-  try {
-    return await current;
-  } finally {
-    if (runtimeState.operations.get(operationKey) === current) {
-      runtimeState.operations.delete(operationKey);
-    }
-  }
 }
 
 async function acquire(reason: string): Promise<SupervisorLease> {

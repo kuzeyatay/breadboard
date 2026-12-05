@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { registerHooks } from "node:module";
 
 import {
   captureAgentEditsSnapshot,
@@ -206,6 +207,47 @@ test("a fresh agent-edits worker publishes a fenced out-of-band JSON artifact", 
   assert.equal(response.ok, true);
   assert.equal(response.filesChanged, 1);
   assert.deepEqual(response.files.map((file) => file.path), ["tracked.ts"]);
+});
+
+test("the sealed Undo worker restores the file and reports the result", async t => {
+  const current = fixture(t, "undo");
+  const run = await runWorker(current);
+  assert.deepEqual(run.exit, { code: 0, signal: null }, run.stderr);
+  const result = JSON.parse(fs.readFileSync(path.join(current.jobRoot, "result.json"), "utf8"));
+  const artifact = path.resolve(current.dataRoot, ...result.result.artifactRelativePath.split("/"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(artifact, "utf8")), {ok:true, restored:["tracked.ts"], skipped:[]});
+  assert.equal(fs.readFileSync(path.join(current.repositoryPath,"tracked.ts"),"utf8"), "export const value = 1;\n");
+});
+
+test("a second Undo click submits a fresh Runtime job after a failed attempt", async t => {
+  const submissions = [];
+  globalThis.agentEditsSubmitForTest = (authority, request) => {
+    submissions.push(request);
+    return {
+      state:"failed", jobId:"job_undo", failureMessage:"Temporary worker failure",
+      jobType:"agent-edits", workerKind:"agent-edits-node", resourceClass:"document-processing",
+      gardenId:authority.gardenId, conversationId:authority.conversationId,
+    };
+  };
+  const stub = source => ({url:"data:text/javascript,"+encodeURIComponent(source),shortCircuit:true});
+  const resolver = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === "server-only") return stub("export {}");
+    if (specifier === "../supervisor-control.ts" && context.parentURL?.endsWith("/agent-edits/runtime-client.ts")) {
+      return stub(`export const isRuntimeV2ServiceControlConfigured = () => true;
+        export const submitRuntimeJob = (...args) => globalThis.agentEditsSubmitForTest(...args);
+        export const cancelRuntimeJob = () => {}, inspectRuntimeJob = () => {}, readRuntimeJobOutput = () => {};
+        export class RuntimeJobControlError extends Error {}`);
+    }
+    return next(specifier,context);
+  } });
+  t.after(() => {resolver.deregister(); delete globalThis.agentEditsSubmitForTest;});
+  const {runAgentEditsOperation} = await import("../src/lib/agent-edits/runtime-client.ts");
+  const options = {userId:41,operation:"undo",repositoryPath:dashboardRoot,
+    ref:{before:"a".repeat(40),after:"b".repeat(40)}};
+  await assert.rejects(runAgentEditsOperation(options), /Temporary worker failure/);
+  await assert.rejects(runAgentEditsOperation(options), /Temporary worker failure/);
+  assert.deepEqual(submissions[0].requestPayload, submissions[1].requestPayload);
+  assert.notEqual(submissions[0].idempotencyKey, submissions[1].idempotencyKey);
 });
 
 test("a failed artifact promotion removes its private pending file", async (t) => {

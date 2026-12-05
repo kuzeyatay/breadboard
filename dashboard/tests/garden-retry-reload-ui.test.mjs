@@ -70,6 +70,7 @@ test("Garden Retry, completion and file reviews update the real virtual transcri
     page.setDefaultTimeout(5000);
     page.on("pageerror", error => errors.push(error.message));
     await page.route("http://localhost:53147/**", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
+    await page.route("**/api/assistant-preferences", route => route.fulfill({json:{switches:{codeChangeWidgets:true}}}));
     await page.route("**/api/chat-edits?**", route => {
       const params = new URL(route.request().url()).searchParams;
       assert.equal(params.get("chatSessionId"), "1");
@@ -122,10 +123,11 @@ test("Garden Retry, completion and file reviews update the real virtual transcri
         {role:'assistant',id:'a1',clientMessageId:'wrote',content:'I fixed the parser.'},
       ]);
     });
-    const footer = page.locator('section').filter({ has: page.getByRole('button', {name:'Review',exact:true}) }).last();
+    const viewChanges = page.getByRole('button', {name:'View changes',exact:true});
+    const footer = page.locator('section').filter({ has: viewChanges }).last();
     await footer.getByRole('button', { name: /parser.ts/ }).click();
     await footer.getByText('+fixed()', {exact:true}).waitFor();
-    assert.equal(await page.getByRole('button', {name:'Review',exact:true}).count(), 1);
+    assert.equal(await viewChanges.count(), 1);
     assert.equal(await page.getByRole('button', {name:'Undo',exact:true}).count(), 0);
     assert.equal(await footer.evaluate(el => [...document.querySelectorAll('p')].some(p => p.textContent === 'I fixed the parser.' &&
       Boolean(p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))), true, 'the review follows the completed answer');
@@ -134,7 +136,7 @@ test("Garden Retry, completion and file reviews update the real virtual transcri
       {role:'assistant',id:'a2',clientMessageId:'read',content:'Here is the existing code.\n\n~~~ts\nread()\n~~~'},
     ]));
     await page.getByText('Here is the existing code.',{exact:true}).waitFor();
-    assert.equal(await page.getByRole('button',{name:'Review',exact:true}).count(),0);
+    assert.equal(await viewChanges.count(),0);
     assert.deepEqual(await page.evaluate(() => window.errors), []);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

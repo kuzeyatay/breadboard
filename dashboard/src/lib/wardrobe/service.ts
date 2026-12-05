@@ -14,8 +14,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
+import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { config } from "./client.ts";
-import { ensureImagesBridge } from "./bridge.ts";
+import { closeImagesBridge, ensureImagesBridge } from "./bridge.ts";
 import {
   modelReferencePath,
   resolveWardrobeRoot,
@@ -43,8 +44,10 @@ interface ServiceState extends WardrobeService {
 
 const runtimeGlobal = globalThis as typeof globalThis & {
   __breadboardWardrobeService?: ServiceState | null;
-  __breadboardWardrobeStarting?: Promise<WardrobeService> | null;
+  __breadboardWardrobeLifecycle?: ServiceLifecycle<WardrobeService>;
 };
+
+const lifecycle = runtimeGlobal.__breadboardWardrobeLifecycle ??= new ServiceLifecycle<WardrobeService>();
 
 const READY_TIMEOUT_MS = 120_000;
 const READY_POLL_MS = 500;
@@ -75,25 +78,17 @@ function sameShape(state: ServiceState, options: StartOptions): boolean {
   );
 }
 
-function stopChild(child: ChildProcess): void {
-  try {
-    child.kill();
-  } catch {
-    // Already gone.
-  }
-}
-
 export function currentService(): WardrobeService | null {
   const state = runtimeGlobal.__breadboardWardrobeService;
   if (!state) return null;
   return { baseUrl: state.baseUrl, root: state.root, startedAt: state.startedAt };
 }
 
-export function stopService(): void {
+export function stopService(): Promise<void> {
   const state = runtimeGlobal.__breadboardWardrobeService;
-  if (!state) return;
-  stopChild(state.child);
   runtimeGlobal.__breadboardWardrobeService = null;
+  closeImagesBridge();
+  return lifecycle.stop(() => lifecycle.retire([state?.child]));
 }
 
 export interface StartOptions {
@@ -106,28 +101,7 @@ export interface StartOptions {
   quality: string;
 }
 
-async function waitForReady(baseUrl: string, child: ChildProcess, log: () => string): Promise<void> {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  for (;;) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `The Wardrobe server exited before it was ready. ${log().slice(-400)}`.trim(),
-      );
-    }
-    try {
-      await config(baseUrl);
-      return;
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > deadline) {
-      throw new Error("The Wardrobe server did not become ready in time.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-  }
-}
-
-async function start(options: StartOptions): Promise<WardrobeService> {
+async function start(options: StartOptions, startup: ServiceStartup): Promise<WardrobeService> {
   if (!resolveWardrobeRoot()) {
     throw new Error("The Wardrobe clone is missing. Clone tandpfun/wardrobe next to the dashboard.");
   }
@@ -137,8 +111,9 @@ async function start(options: StartOptions): Promise<WardrobeService> {
     throw new Error("Wardrobe is not installed yet. Open its settings and install it once.");
   }
 
-  const bridge = await ensureImagesBridge(options.upstreamUrl, options.userId);
+  const bridge = await ensureImagesBridge(options.upstreamUrl, options.userId, startup.signal);
   const port = await freePort();
+  startup.signal.throwIfAborted();
   const child = spawn(
     process.execPath,
     [entry, "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
@@ -164,6 +139,7 @@ async function start(options: StartOptions): Promise<WardrobeService> {
     },
   );
 
+  startup.own(child);
   let log = "";
   const collect = (chunk: string) => {
     log = `${log}${chunk}`.slice(-4_000);
@@ -176,29 +152,27 @@ async function start(options: StartOptions): Promise<WardrobeService> {
   child.on("exit", () => {
     if (runtimeGlobal.__breadboardWardrobeService?.child === child) {
       runtimeGlobal.__breadboardWardrobeService = null;
+      bridge.close();
     }
   });
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  try {
-    await once(child, "spawn");
-    await waitForReady(baseUrl, child, () => log);
-    const state: ServiceState = {
-      userId: options.userId,
-      baseUrl,
-      root,
-      startedAt: Date.now(),
-      child,
-      upstreamUrl: options.upstreamUrl.replace(/\/$/, ""),
-      model: options.model,
-      quality: options.quality,
-    };
-    runtimeGlobal.__breadboardWardrobeService = state;
-    return currentService() as WardrobeService;
-  } catch (error) {
-    stopChild(child);
-    throw error;
-  }
+  await once(child, "spawn");
+  await waitForServiceReady(child, startup.signal, READY_TIMEOUT_MS, READY_POLL_MS,
+    "The Wardrobe server", () => log, async signal => typeof (await config(baseUrl, signal))?.ready === "boolean");
+  startup.signal.throwIfAborted();
+  const state: ServiceState = {
+    userId: options.userId,
+    baseUrl,
+    root,
+    startedAt: Date.now(),
+    child,
+    upstreamUrl: options.upstreamUrl.replace(/\/$/, ""),
+    model: options.model,
+    quality: options.quality,
+  };
+  runtimeGlobal.__breadboardWardrobeService = state;
+  return currentService() as WardrobeService;
 }
 
 /**
@@ -206,19 +180,20 @@ async function start(options: StartOptions): Promise<WardrobeService> {
  * layer it booted against has moved. The clone reads its settings once, at
  * config time, so a changed model or quality is a restart rather than a flag.
  */
-export function ensureService(options: StartOptions): Promise<WardrobeService> {
-  const existing = runtimeGlobal.__breadboardWardrobeService;
-  if (existing && sameShape(existing, options)) {
-    const service = currentService();
-    if (service) return Promise.resolve(service);
-  }
-  if (runtimeGlobal.__breadboardWardrobeStarting) {
-    return runtimeGlobal.__breadboardWardrobeStarting;
-  }
-  if (existing) stopService();
-  const request = start(options).finally(() => {
-    runtimeGlobal.__breadboardWardrobeStarting = null;
+export async function ensureService(options: StartOptions): Promise<WardrobeService> {
+  return lifecycle.ensure(JSON.stringify([options.upstreamUrl, options.model, options.quality, options.userId]), async startup => {
+    const existing = runtimeGlobal.__breadboardWardrobeService;
+    if (existing && sameShape(existing, options)) return currentService() as WardrobeService;
+    if (existing) {
+      runtimeGlobal.__breadboardWardrobeService = null;
+      await lifecycle.retire([existing.child]);
+      startup.signal.throwIfAborted();
+    }
+    try {
+      return await start(options, startup);
+    } catch (error) {
+      closeImagesBridge();
+      throw error;
+    }
   });
-  runtimeGlobal.__breadboardWardrobeStarting = request;
-  return request;
 }

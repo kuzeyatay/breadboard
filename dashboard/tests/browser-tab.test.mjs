@@ -179,7 +179,7 @@ test("browser home provides live dock data, search suggestions, and editable sho
   // The widget reads the engine's state through the browser Spotify route, which starts it server-side.
   assert.match(widgets, /\/api\/browser\/spotify/);
   assert.match(widgets, /const \[initializing, setInitializing\] = useState\(true\)/);
-  assert.match(widgets, /initializing \? "Loading Spotify\."/);
+  assert.match(widgets, /loadingSummary \? "Loading Spotify\."/);
   assert.match(widgets, /data-loading=\{initializing\}/);
   assert.match(spotifyRoute, /spotifyPlaybackEngineStatus/);
   assert.match(spotifyRoute, /endpoint: "\/v1\/me\/player"/);
@@ -331,7 +331,7 @@ test("browser Spotify opens a CarPlay-style searchable player and uses the Bread
   assert.match(spotifyService, /endpoint: `\/v1\/playlists\/\$\{playlist\.id\}\/items`/);
   assert.match(spotifyService, /export async function spotifyCreateManagedPlaylist/);
   assert.match(spotifyService, /export async function spotifyDeletePlaylist/);
-  assert.match(spotifyService, /SPOTIFY_LIKED_SONGS_ID = "liked-songs"/);
+  assert.match(read("../src/lib/spotify/liked-songs.ts"), /SPOTIFY_LIKED_SONGS_URI = "spotify:collection:tracks"/);
   assert.match(widgets, /selectedPlaylist\.kind === "liked-songs"/);
   assert.match(widgets, /aria-label="Add to playlist"/);
   assert.match(widgets, /Remove from Liked Songs/);
@@ -342,7 +342,7 @@ test("browser Spotify opens a CarPlay-style searchable player and uses the Bread
   assert.match(widgets, /@\/lib\/spotify\/player-palette/);
   assert.match(spotifyPalette, /export function paletteFromCover/);
   assert.match(spotifyPalette, /overlayMiddle/);
-  assert.match(widgets, /track\?\.imageUrl\s*\? sampledPalette\.palette/);
+  assert.match(widgets, /sharedPalette \?\? sampledPalette\.palette/);
   assert.match(widgets, /--browser-spotify-overlay-middle/);
   assert.match(globals, /@property --browser-spotify-surface/);
   assert.match(globals, /--browser-spotify-surface 240ms cubic-bezier\(0\.77, 0, 0\.175, 1\)/);

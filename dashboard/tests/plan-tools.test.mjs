@@ -162,7 +162,7 @@ test("every tool is registered with the runtime, in all three places", () => {
 
 test("the skill resolves ready on the authenticated surfaces, and not on Quartz", () => {
   for (const surface of ["dashboard_terminal", "garden_chat"]) {
-    const skill = listFirstPartySkills(surface).find((entry) => entry.slug === "plan");
+    const skill = listFirstPartySkills(surface).find((entry) => entry.slug === "task-board");
     assert.ok(skill, `plan missing on ${surface}`);
     assert.equal(skill.availability, "ready", `plan not ready on ${surface}`);
     assert.equal(skill.category, "Featured");
@@ -170,7 +170,7 @@ test("the skill resolves ready on the authenticated surfaces, and not on Quartz"
   }
   assert.equal(
     listFirstPartySkills("quartz_ai").some(
-      (skill) => skill.slug === "plan" && skill.availability === "ready",
+      (skill) => skill.slug === "task-board" && skill.availability === "ready",
     ),
     false,
     "plan must not be ready on quartz_ai",
@@ -179,7 +179,7 @@ test("the skill resolves ready on the authenticated surfaces, and not on Quartz"
 
 test("the plan skill states the boundary it cannot cross", () => {
   const manifest = fs.readFileSync(
-    path.join(repoRoot, "hermes-skills", "prebuilt", "plan", "SKILL.md"),
+    path.join(repoRoot, "hermes-skills", "prebuilt", "task-board", "SKILL.md"),
     "utf8",
   );
   assert.match(manifest, /cannot destroy anything|no tool that deletes/i);

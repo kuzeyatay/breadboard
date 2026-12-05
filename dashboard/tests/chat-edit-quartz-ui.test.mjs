@@ -39,13 +39,21 @@ test("the published Quartz reader restores a code review only on the authored an
       const entries=[{role:"user",content:"Write a Python script."},{role:"assistant",content:code},
         {role:"user",content:"Explain this script."},{role:"assistant",content:code}];
       window.fetch=async url => Response.json(String(url).includes("/sessions") ?
-        {sessions:[{id:1,title:"Code",active:false,messages:entries}]} : {});
+        {sessions:[{id:1,title:"Code",active:false,messages:entries}]} :
+        String(url).endsWith("/api/assistant-preferences") ? {switches:{codeChangeWidgets:sessionStorage.getItem("test-widgets") === "on"}} : {});
     });
-    await page.goto("http://localhost:53150/");
-    await page.addScriptTag({content:bundle.outputFiles[0].text});
-    await page.evaluate(()=>document.dispatchEvent(new CustomEvent("nav")));
-    await page.getByRole("button",{name:"Assistant",exact:true}).click();
+    async function openReader() {
+      await page.goto("http://localhost:53150/");
+      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      await page.evaluate(()=>document.dispatchEvent(new CustomEvent("nav")));
+      await page.getByRole("button",{name:"Assistant",exact:true}).click();
+    }
+    await openReader();
     const answers=page.locator(".breadboard-ai-assistant");
+    await answers.first().getByText("Here it is.", {exact:true}).waitFor();
+    assert.equal(await answers.locator("iframe").count(),0);
+    await page.evaluate(() => sessionStorage.setItem("test-widgets","on"));
+    await openReader();
     const widget=answers.first().frameLocator("iframe");
     await widget.getByText("Code in this reply",{exact:true}).waitFor();
     await widget.getByRole("button",{name:"python",exact:true}).click();

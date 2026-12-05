@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isCodeDockAction, isCodeDockPage } from "../shared/code-dock";
 import { writeDiagnosticBundle } from "./diagnostic-bundle";
 import { readDashboardCrashHistory } from "./crash-history";
-import { newerDataRootVersion, recordDataRootVersion } from "./data-root-version";
+import { openStartupStorage } from "./startup-storage";
 import {
   app,
   BrowserWindow,
@@ -12,7 +12,6 @@ import {
   ipcMain,
   Menu,
   powerSaveBlocker,
-  powerMonitor,
   session,
   shell,
 } from "electron";
@@ -20,7 +19,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LogManager } from "./log-manager";
-import { issueMaintenanceKey, startStorageMaintenance } from "./storage-maintenance";
+import { issueMaintenanceKey, startStorageMaintenance, storageMaintenanceIdleSeconds } from "./storage-maintenance";
 import { runRequestedStorageCompaction } from "./storage-compaction";
 import { cleanReleasedInstallationDownloads } from "../shared/released-downloads";
 import { initializeAppSession, signOutDashboard } from "./app-session";
@@ -37,13 +36,10 @@ import { SiteLocks } from "./site-locks";
 import { isGestureControlAction, isGestureControlPage } from "../shared/gesture-control";
 import { restoreBrowserSession, flushBrowserSession } from "./browser-session-persistence";
 import {
-  ensureMutableDirectories,
-  resolvePaths,
   repoRootFromModuleDir,
   type ResolvedPaths,
 } from "./path-resolver";
 import {
-  loadOrCreatePersistentConfig,
   redactSecrets,
   redactedPersistentConfigSummary,
   savePersistentConfig,
@@ -298,6 +294,8 @@ export class AppLifecycle {
   private browserDownloads!: BrowserDownloads;
   private downloadSettings!: DownloadSettings;
   private runtime: RuntimeProcess | null = null;
+  private managedRuntimeEnabled = false;
+  private desktopStartupInFlight: Promise<boolean> | null = null;
   private sourceRepairActivator: SourceRepairActivator | null = null;
   private runtimeDashboardUrl: string | null = null;
   private storageMaintenanceKey: string | null = null;
@@ -307,6 +305,7 @@ export class AppLifecycle {
   private runtimeStatusTimer: NodeJS.Timeout | null = null;
   private runtimeStatusRefreshInFlight: RuntimeProcess | null = null;
   private runtimeRestartInFlight: Promise<boolean> | null = null;
+  private storageCompactionInFlight: Promise<boolean> | null = null;
   private runtimeRootRetryTimer: NodeJS.Timeout | null = null;
   private runtimeRootStabilityTimer: NodeJS.Timeout | null = null;
   private runtimeRootRetryAttempt = 0;
@@ -424,7 +423,7 @@ export class AppLifecycle {
         if (result.housekeepingAllowed) {
           this.logs?.prune();
           const deadline = Date.now() + 50;
-          const yieldNow = () => Date.now() >= deadline || powerMonitor.getSystemIdleTime() < 120;
+          const yieldNow = () => Date.now() >= deadline || storageMaintenanceIdleSeconds() < 120;
           cleanReleasedInstallationDownloads(path.join(this.paths.configDir, "code", "versions"), yieldNow);
         }
         await this.runStorageCompaction();
@@ -437,32 +436,36 @@ export class AppLifecycle {
       app.once("will-quit", listener);
     });
 
-    this.paths = resolvePaths({
+    const storage = await openStartupStorage({
       isPackaged: app.isPackaged,
       forceDev: this.forceDev,
       qaMode: this.qaMode,
       userDataDir: app.getPath("userData"),
       electronResourcesPath: process.resourcesPath,
       moduleDir: this.moduleDir,
+    }, app.getVersion(), async failure => {
+      const result = await dialog.showMessageBox({
+        ...failure, type: "error", buttons: ["Retry", "Quit"],
+        defaultId: 0, cancelId: 1, noLink: true,
+      });
+      return result.response === 0;
     });
-    ensureMutableDirectories(this.paths);
-    this.storageMaintenanceKey = issueMaintenanceKey(this.paths.configDir);
-
-    // Refuse a data root a newer Breadboard already migrated; running an older
-    // app over it is how workspaces get corrupted.
-    const newerVersion = newerDataRootVersion(this.paths.dataRoot, app.getVersion());
-    if (newerVersion) {
+    if (!storage) {
+      app.quit();
+      return;
+    }
+    if (storage.kind === "newer") {
       dialog.showErrorBox(
         "Breadboard cannot open this data",
-        `This data was last used by Breadboard ${newerVersion}, which is newer than this Breadboard ${app.getVersion()}. ` +
-          `Install Breadboard ${newerVersion} or newer, or move the data folder aside first: ${this.paths.dataRoot}`,
+        `This data was last used by Breadboard ${storage.version}, which is newer than this Breadboard ${app.getVersion()}. ` +
+          `Install Breadboard ${storage.version} or newer, or move the data folder aside first: ${storage.dataRoot}`,
       );
       app.exit(78);
       return;
     }
-    recordDataRootVersion(this.paths.dataRoot, app.getVersion());
-
-    this.persistentConfig = loadOrCreatePersistentConfig(this.paths.configDir);
+    this.paths = storage.paths;
+    this.persistentConfig = storage.config;
+    this.storageMaintenanceKey = issueMaintenanceKey(this.paths.configDir);
 
     this.logs = new LogManager({
       logsDir: this.paths.logsDir,
@@ -524,57 +527,6 @@ export class AppLifecycle {
         supervisorLog.write(`[source-repair] Controller unavailable: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const attachedDashboardUrl = (() => {
-      const configured = process.env["BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL"]?.trim();
-      if (!configured) return null;
-      const parsed = new URL(configured);
-      if (
-        parsed.protocol !== "http:" ||
-        !["127.0.0.1", "localhost", "::1"].includes(parsed.hostname) ||
-        parsed.username ||
-        parsed.password ||
-        parsed.search ||
-        parsed.hash
-      ) {
-        throw new Error(
-          "BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL must be an unauthenticated loopback HTTP URL.",
-        );
-      }
-      return parsed.toString();
-    })();
-    let hotCheckoutFailure: string | null = null;
-    if (
-      requiresExclusiveHotCheckout({
-        desktopMode: this.paths.mode,
-        launchMode,
-        qaMode: this.paths.qaMode,
-      })
-    ) {
-      const repoRoot = repoRootFromModuleDir(this.moduleDir);
-      try {
-        const claim = claimDevInstance({ repoRoot, owner: "desktop" });
-        if (claim.conflict && claim.existing) {
-          hotCheckoutFailure = duplicateStackWarning(claim.existing);
-          supervisorLog.write(
-            `[desktop] Hot checkout launch blocked: ${hotCheckoutFailure}`,
-          );
-        } else {
-          if (claim.staleReplaced) {
-            supervisorLog.write(
-              "[desktop] replaced a stale development-instance lock",
-            );
-          }
-          this.devInstanceLockRepoRoot = repoRoot;
-        }
-      } catch (error) {
-        hotCheckoutFailure =
-          error instanceof Error ? error.message : String(error);
-        supervisorLog.write(
-          `[desktop] Hot checkout launch blocked: ${hotCheckoutFailure}`,
-        );
-      }
-    }
-
     if (this.gpuPreferences) {
       supervisorLog.write(
         `[desktop] gpu switches: ${describeGpuSwitches(this.gpuPreferences.applied)}` +
@@ -616,13 +568,6 @@ export class AppLifecycle {
       },
       (line) => supervisorLog.write(line),
     );
-
-    if (hotCheckoutFailure === null && attachedDashboardUrl === null) {
-      this.runtime = new RuntimeProcess({
-        ...this.runtimeProcessOptions(launchMode),
-        startupTimeoutMs: runtimeInitialStartupTimeoutMs(this.paths.runtimeRoot, launchMode),
-      });
-    }
 
     const startupHtmlPath = defaultStartupHtmlPath(this.moduleDir);
     const recoveryHtmlPath = path.join(
@@ -677,16 +622,7 @@ export class AppLifecycle {
       // without this.
       log: (line) => supervisorLog.write(line),
       confirmMainWindowClose: (window) => this.confirmQuitDuringLearn(window),
-      onMainWindowCloseRequested: () => {
-        this.computerUseIndicator?.stop();
-        // Popup/controller windows must not turn closing Breadboard's main
-        // window into a hidden background session. Defer until the native
-        // close event has unwound; window-all-closed may request the same quit
-        // first, and `quitting` makes the two paths idempotent.
-        setImmediate(() => {
-          if (!this.quitting) app.quit();
-        });
-      },
+      onMainWindowCloseRequested: () => this.requestMainWindowClose(),
       devTools: this.paths.mode === "dev",
       browserExtensionsConfigDir: this.paths.configDir,
       browserDownloads: this.browserDownloads,
@@ -755,48 +691,72 @@ export class AppLifecycle {
     this.installApplicationMenu();
 
     await this.windows.showStartupScreen();
+    await this.startDesktop();
+  }
 
-    if (hotCheckoutFailure !== null) {
-      this.failRuntimeStartup(hotCheckoutFailure);
-      return;
-    }
+  private startDesktop(): Promise<boolean> {
+    if (this.desktopStartupInFlight) return this.desktopStartupInFlight;
+    if (this.quitting || this.runtime) return Promise.resolve(false);
+    this.desktopStartupInFlight = this.prepareAndStartDesktop().finally(() => { this.desktopStartupInFlight = null; });
+    return this.desktopStartupInFlight;
+  }
 
+  private async prepareAndStartDesktop(): Promise<boolean> {
+    const supervisorLog = this.logs.forService("desktop");
+    this.setStartupState({ phase: "preparing", message: "Preparing Breadboard", services: [] });
+    let message = "Breadboard could not apply its launch settings";
     try {
+      const configured = process.env["BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL"]?.trim();
+      const attached = configured && URL.canParse(configured) ? new URL(configured) : null;
+      if (configured && (!attached || attached.protocol !== "http:" ||
+          !["127.0.0.1", "localhost", "[::1]"].includes(attached.hostname) ||
+          attached.username || attached.password || attached.search || attached.hash)) {
+        throw new Error("BREADBOARD_DESKTOP_ATTACH_DASHBOARD_URL must be an unauthenticated loopback HTTP URL.");
+      }
+      if (!this.devInstanceLockRepoRoot && requiresExclusiveHotCheckout({
+        desktopMode: this.paths.mode, launchMode: runtimeLaunchMode(this.paths.mode), qaMode: this.paths.qaMode,
+      })) {
+        const repoRoot = repoRootFromModuleDir(this.moduleDir);
+        const claim = claimDevInstance({ repoRoot, owner: "desktop" });
+        if (claim.conflict && claim.existing) throw new Error(duplicateStackWarning(claim.existing));
+        if (claim.staleReplaced) supervisorLog.write("[desktop] replaced a stale development-instance lock");
+        this.devInstanceLockRepoRoot = repoRoot;
+      }
+      message = "Breadboard could not prepare its data folder";
       await this.prepareDataLayer();
+      if (this.quitting) return false;
+      if (attached) {
+        message = "Breadboard could not open the configured dashboard";
+        const attachedDashboardUrl = attached.href;
+        this.runtimeDashboardUrl = attachedDashboardUrl;
+        this.allowDashboardOrigin(attachedDashboardUrl);
+        this.startVoiceCompanion();
+        this.windows.tabs.setNewTabUrl(new URL("/new-tab", attached).href);
+        this.windows.tabs.setAuthenticationUrl(attachedDashboardUrl);
+        this.windows.tabs.setBrowserUrl(new URL(BROWSER_TAB_PATH, attached).href);
+        this.setStartupState({ phase: "ready", message: "Ready", services: [] });
+        await this.windows.showDashboard(attachedDashboardUrl, new URL("/new-tab", attached).href);
+        this.dashboardShown = true;
+        return true;
+      }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      supervisorLog.write(`[desktop] data preparation failed: ${reason}`);
+      supervisorLog.write(`[desktop] ${message}: ${reason}`);
       this.setStartupState({
         phase: "failed",
-        message: "Breadboard could not prepare its data folder",
+        message,
         services: [],
         failure: {
           serviceId: "desktop",
-          displayName: "Breadboard data",
+          displayName: "Breadboard startup",
           reason,
           logTail: supervisorLog.readTail(20),
         },
       });
-      return;
+      return false;
     }
-
-    if (attachedDashboardUrl !== null) {
-      this.runtimeDashboardUrl = attachedDashboardUrl;
-      this.allowDashboardOrigin(attachedDashboardUrl);
-      this.startVoiceCompanion();
-      this.windows.tabs.setNewTabUrl(new URL("/new-tab", attachedDashboardUrl).toString());
-      this.windows.tabs.setAuthenticationUrl(attachedDashboardUrl);
-      this.windows.tabs.setBrowserUrl(new URL(BROWSER_TAB_PATH, attachedDashboardUrl).toString());
-      this.dashboardShown = true;
-      this.setStartupState({ phase: "ready", message: "Ready", services: [] });
-      await this.windows.showDashboard(
-        attachedDashboardUrl,
-        new URL("/new-tab", attachedDashboardUrl).toString(),
-      );
-      return;
-    }
-
-    await this.startRuntime();
+    this.managedRuntimeEnabled = true;
+    return this.startManagedRuntime();
   }
 
   private iconPath(): string | undefined {
@@ -810,6 +770,18 @@ export class AppLifecycle {
   }
 
   /** A RuntimeProcess owns one OS process exactly once; retries get a new owner. */
+  private async startManagedRuntime(): Promise<boolean> {
+    try { this.runtime = this.createRuntimeProcess(); }
+    catch (error) {
+      this.runtime = null;
+      this.failRuntimeStartup(error instanceof Error ? error.message : String(error));
+      this.scheduleRuntimeRootRetry();
+      return false;
+    }
+    await this.startRuntime();
+    return this.runtime?.state === "ready";
+  }
+
   private createRuntimeProcess(): RuntimeProcess {
     const launchMode = runtimeLaunchMode(this.paths.mode);
     return new RuntimeProcess({
@@ -853,7 +825,7 @@ export class AppLifecycle {
     if (this.paths.qaMode) return;
 
     // 2. One-time migration from a detected dev checkout (copy, never delete).
-    const persistent = this.persistentConfig;
+    const persistent = { ...this.persistentConfig };
     if (persistent.migrationVersion < MIGRATION_VERSION) {
       const candidates = [
         process.env["BREADBOARD_MIGRATE_FROM"] ?? "",
@@ -875,7 +847,7 @@ export class AppLifecycle {
               "An existing Breadboard workspace was found on this computer.",
             detail:
               `Location: ${source}\n\nThe following will be copied (originals stay untouched):\n` +
-              pending.map((item) => `  • ${item.label}`).join("\n"),
+              pending.map((item) => `  â€¢ ${item.label}`).join("\n"),
             buttons: ["Import a copy", "Start fresh"],
             defaultId: 0,
             cancelId: 1,
@@ -901,6 +873,7 @@ export class AppLifecycle {
       }
       persistent.migrationVersion = MIGRATION_VERSION;
       savePersistentConfig(this.paths.configDir, persistent);
+      this.persistentConfig = persistent;
     }
 
     const whisperXRepair = repairWhisperXFfmpeg(
@@ -974,6 +947,7 @@ export class AppLifecycle {
   }
 
   private retryRuntimeRoot(): Promise<boolean> {
+    if (!this.runtime && !this.managedRuntimeEnabled) return Promise.resolve(false);
     this.clearScheduledRuntimeRootRetry();
     if (this.runtimeRestartInFlight) return this.runtimeRestartInFlight;
     const retry = this.retryRuntimeRootOnce();
@@ -1043,7 +1017,7 @@ export class AppLifecycle {
   private async retryRuntimeRootOnce(): Promise<boolean> {
     if (this.quitting) return false;
     const previousRuntime = this.runtime;
-    if (!previousRuntime) return false;
+    if (!previousRuntime) return this.managedRuntimeEnabled && this.startManagedRuntime();
 
     this.clearRuntimeRootStabilityTimer();
     this.stopRuntimeStatusPolling();
@@ -1066,9 +1040,7 @@ export class AppLifecycle {
     this.windows.tabs.setBrowserUrl(null);
     this.dashboardShown = false;
     this.lastRuntimeStatusSignature = null;
-    this.runtime = this.createRuntimeProcess();
-    await this.startRuntime();
-    return this.runtime.state === "ready";
+    return this.startManagedRuntime();
   }
 
   private async runStorageCompaction(): Promise<void> {
@@ -1077,7 +1049,7 @@ export class AppLifecycle {
     const work = (async () => {
       await runRequestedStorageCompaction({
         dataRoot: this.paths.dataRoot, appRoot: this.paths.appRoot, runtimeRoot: this.paths.runtimeRoot, binDir: this.paths.binDir,
-        idle: () => !this.quitting && powerMonitor.getSystemIdleTime() >= 120,
+        idle: () => !this.quitting && storageMaintenanceIdleSeconds() >= 120,
         quiesce: () => runtime.quiesceForRepair(),
         resume: () => runtime.resumeAfterRepairDeferral(),
         stop: async () => {
@@ -1089,8 +1061,10 @@ export class AppLifecycle {
       return this.runtime?.state === "ready";
     })();
     this.runtimeRestartInFlight = work;
+    this.storageCompactionInFlight = work;
     try { await work; }
     finally {
+      this.storageCompactionInFlight = null;
       if (this.runtimeRestartInFlight === work) {
         this.runtimeRestartInFlight = null;
         if (this.runtime?.state !== "ready") this.scheduleRuntimeRootRetry();
@@ -1292,6 +1266,9 @@ export class AppLifecycle {
     ipcMain.handle(
       IPC_CHANNELS.retryService,
       async (_event, serviceId: unknown) => {
+        if (serviceId === "desktop" && this.startupState.failure?.serviceId === "desktop") {
+          return this.startDesktop();
+        }
         if (
           serviceId === RUNTIME_ROOT_RETRY_ID &&
           this.startupState.failure?.serviceId === RUNTIME_ROOT_RETRY_ID
@@ -2017,12 +1994,25 @@ export class AppLifecycle {
     return true;
   }
 
+  private requestMainWindowClose(): boolean {
+    if (this.runtimeStopped) return false;
+    if (!this.quitting) setImmediate(() => {
+      if (!this.quitting && !this.runtimeStopped) app.quit();
+    });
+    // Keep the Windows accessibility provider's parent HWND alive while the
+    // embedded editor, native helpers and runtime are being released.
+    return process.platform === "win32";
+  }
+
   private registerExitGuards(): void {
     app.on("before-quit", (event) => {
-      if (!this.runtimeStopped && !this.confirmQuitDuringLearn(this.windows?.window ?? undefined)) {
-        event.preventDefault();
-        return;
-      }
+      if (this.runtimeStopped) return;
+      event.preventDefault();
+      if (this.quitting || !this.confirmQuitDuringLearn(this.windows?.window ?? undefined)) return;
+      this.quitting = true;
+      this.logs?.forService("desktop").write(`[desktop] quit requested: ${new Error().stack}`);
+      this.clearScheduledRuntimeRootRetry();
+      this.clearRuntimeRootStabilityTimer();
       this.windows?.tabs.freezeSession();
       this.windows?.tabs.prepareForQuit();
       this.computerUseIndicator?.stop();
@@ -2030,23 +2020,24 @@ export class AppLifecycle {
       this.voiceCompanion = null;
       this.systemDictation?.stop();
       this.systemDictation = null;
-      if (this.runtimeStopped) return;
-      event.preventDefault();
-      if (this.quitting) return;
-      this.quitting = true;
-      this.logs?.forService("desktop").write(`[desktop] quit requested: ${new Error().stack}`);
-      this.clearScheduledRuntimeRootRetry();
-      this.clearRuntimeRootStabilityTimer();
-      void this.windows.tabs.codeDock.close().then(() => Promise.all([this.breadboardUse?.close(), this.gestureController?.close(), this.screenTime?.close(), this.siteLocks?.close(), this.shutdownRuntime()])).then(() => {
+      void this.closeDesktopServices().then(() => {
+        if (process.platform === "win32") this.windows?.tabs.detachViewsForQuit();
         this.runtimeStopped = true;
-        app.quit();
+        this.logs?.closeAll();
+        // Give Windows a message-loop turn to retire the child providers
+        // before Electron destroys their parent HWND.
+        setImmediate(() => app.quit());
       }).catch(error => {
         this.quitting = false;
+        this.learnQuitConfirmed = false;
+        this.windows?.consumeMainWindowCloseRequest();
+        this.windows?.tabs.resumeSessionAfterFailedQuit();
         dialog.showErrorBox("Breadboard could not close safely", String(error));
       });
     });
     app.on("window-all-closed", () => {
-      if (this.quitting || this.windows.consumeMainWindowCloseRequest()) {
+      if (this.quitting || this.runtimeStopped || !this.windows) return;
+      if (this.windows.consumeMainWindowCloseRequest()) {
         app.quit();
         return;
       }
@@ -2093,37 +2084,63 @@ export class AppLifecycle {
     });
   }
 
+  private async closeDesktopServices(): Promise<void> {
+    // The editor must be detached while its native parent is still intact.
+    await this.windows.tabs.codeDock.close();
+    const cleanup = [
+      () => this.breadboardUse?.close(), () => this.gestureController?.close(),
+      () => this.screenTime?.close(), () => this.siteLocks?.close(), () => this.shutdownRuntime(),
+    ];
+    const results = await Promise.allSettled(cleanup.map(async close => close()));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  }
+
   private async shutdownRuntime(): Promise<void> {
     this.stopRuntimeStatusPolling();
-    try {
-      this.logs
-        ?.forService("desktop")
-        .write("[desktop] shutting down Runtime");
-      const stopped = this.runtime ? await this.runtime.stop() : undefined;
-      if (stopped && !stopped.exited) {
-        this.logs
-          ?.forService("desktop")
-          .write("[desktop] Runtime exit was not confirmed");
-      }
-      if (this.devInstanceLockRepoRoot !== null) {
-        releaseDevInstance(this.devInstanceLockRepoRoot);
-        this.devInstanceLockRepoRoot = null;
-      }
-      this.logs?.forService("desktop").write("[desktop] Runtime stopped");
-    } catch (error) {
-      this.logs
-        ?.forService("desktop")
-        .write(
-          `[desktop] shutdown error: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      this.runtime?.terminateNow();
-    } finally {
+    this.logs?.forService("desktop").write("[desktop] shutting down Runtime");
+    const runtime = this.runtime;
+    if (runtime) {
+      let exited = false;
       try {
-        await flushBrowserSession(session.fromPartition(BROWSER_SESSION_PARTITION));
-      } catch {
-        this.logs?.forService("desktop").write("[browser] Browser session data could not be saved before shutdown.");
+        const stopped = await runtime.stop();
+        exited = stopped.exited;
+        if (stopped.forced) {
+          this.logs?.forService("desktop").write("[desktop] Attempted forced termination of the runtime during shutdown");
+        } else if (exited && stopped.graceful === false) {
+          this.logs?.forService("desktop").write("[desktop] Runtime exited without a clean shutdown");
+        }
+      } catch (error) {
+        this.logs?.forService("desktop").write(`[desktop] Runtime shutdown failed: ${String(error)}`);
+        runtime.terminateNow();
       }
-      this.logs?.closeAll();
+      // The first wait can expire just before the exit notification. A bounded
+      // second attempt still addresses the original child and preserves ownership.
+      if (!exited && !(await runtime.stop()).exited) {
+        throw new Error("Breadboard could not confirm the runtime process exited. Try closing Breadboard again.");
+      }
     }
+    // Compaction runs in its own exclusive database process after the regular
+    // runtime has already stopped. Quitting interrupts it through host.idle().
+    if (this.storageCompactionInFlight) {
+      let timeout: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          this.storageCompactionInFlight.catch(() => {}),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("Breadboard is waiting for storage maintenance to exit. Try closing it again.")), 10_000);
+          }),
+        ]);
+      } finally { clearTimeout(timeout); }
+    }
+    try {
+      await flushBrowserSession(session.fromPartition(BROWSER_SESSION_PARTITION));
+    } catch {
+      this.logs?.forService("desktop").write("[browser] Browser session data could not be saved before shutdown.");
+    }
+    if (this.devInstanceLockRepoRoot !== null) {
+      releaseDevInstance(this.devInstanceLockRepoRoot);
+      this.devInstanceLockRepoRoot = null;
+    }
+    this.logs?.forService("desktop").write("[desktop] Runtime stopped");
   }
 }

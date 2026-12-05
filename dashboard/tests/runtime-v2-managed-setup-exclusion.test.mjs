@@ -19,13 +19,27 @@ const expanded = {
   matraix: ["runtime-v2/services/matraix/.venv"],
 };
 
-test("native admission and the setup executor protect the same actions", () => {
+test("native admission covers every managed service installer and protected worker operation", () => {
   const native = fs.readFileSync(new URL("../../native/runtime-core/src/managed_setup_guard.rs", import.meta.url), "utf8");
   const contracts = new Map([...native.matchAll(/\("([a-z0-9-]+)", &\[([^\]]+)\]\)/gu)].map(match => [
     match[1], [...match[2].matchAll(/"([a-z0-9-]+)"/gu)].map(action => action[1]),
   ]));
-  assert.deepEqual([...contracts.keys()].sort(), [...MANAGED_SETUP_EXCLUSIVE_OPERATIONS].sort());
-  for (const operation of MANAGED_SETUP_EXCLUSIVE_OPERATIONS) assert.deepEqual(contracts.get(operation), MANAGED_SETUP_OPERATIONS[operation]);
+  const { services } = JSON.parse(fs.readFileSync(new URL("../../desktop/runtime-v2/manifests/services.json", import.meta.url), "utf8"));
+  const expected = new Set(MANAGED_SETUP_EXCLUSIVE_OPERATIONS);
+  const { workers } = JSON.parse(fs.readFileSync(new URL("../../desktop/runtime-v2/manifests/workers.json", import.meta.url), "utf8"));
+  for (const [operation, jobType] of [["audio-analyzer", "audio-analysis"], ["google-images", "image-search-google"], ["subsai", "subsai-transcription"],
+    ["claude-code", "claude-account"], ["codex", "codex-run"], ["resource2skill-frames", "resource2skill-run"]]) {
+    assert.ok(workers.some(worker => worker.jobTypes.includes(jobType)), jobType);
+    expected.add(operation);
+  }
+  for (const { id } of services) {
+    if (Object.hasOwn(MANAGED_SETUP_OPERATIONS, id)) expected.add(id);
+  }
+  assert.deepEqual([...contracts.keys()].sort(), [...expected].sort());
+  for (const operation of expected) {
+    const maintenance = operation === "claude-code" ? ["install", "remove"] : MANAGED_SETUP_OPERATIONS[operation].filter(action => action !== "check");
+    assert.deepEqual(contracts.get(operation), maintenance);
+  }
 });
 
 test("an older Runtime cannot mutate any protected environment", async t => {

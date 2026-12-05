@@ -18,9 +18,12 @@ import base64
 import binascii
 import io
 import threading
-from typing import Any
+from collections.abc import Iterable
+from itertools import islice
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from . import DEFAULT_BATCH_SIZE, DEFAULT_MODEL_ID, DEFAULT_MODEL_REVISION
 
@@ -30,6 +33,10 @@ IDLE_UNLOAD_SECONDS = 600.0
 
 class EmbedderError(RuntimeError):
     """A failure worth reporting to the caller rather than crashing on."""
+
+
+class PageImageError(ValueError):
+    """The supplied page is not a decodable image."""
 
 
 def decode_page_image(image_base64: str) -> "Any":
@@ -42,13 +49,12 @@ def decode_page_image(image_base64: str) -> "Any":
     try:
         raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError) as error:
-        raise EmbedderError(f"page image is not valid base64: {error}") from error
+        raise PageImageError("page image is not valid base64") from error
     try:
-        image = Image.open(io.BytesIO(raw))
-        image.load()
-    except (UnidentifiedImageError, OSError) as error:
-        raise EmbedderError(f"page image could not be decoded: {error}") from error
-    return image.convert("RGB")
+        with Image.open(io.BytesIO(raw)) as image:
+            return image.convert("RGB")
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as error:
+        raise PageImageError("page image could not be decoded") from error
 
 
 class Embedder:
@@ -114,9 +120,15 @@ class Embedder:
         if self._idle_seconds <= 0:
             self._timer = None
             return
-        self._timer = threading.Timer(self._idle_seconds, self.unload)
-        self._timer.daemon = True
-        self._timer.start()
+        def unload_if_idle() -> None:
+            with self._lock:
+                if self._timer is timer:
+                    self.unload()
+
+        timer = threading.Timer(self._idle_seconds, unload_if_idle)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
 
     def ensure_loaded(self) -> None:
         with self._lock:
@@ -124,21 +136,14 @@ class Embedder:
                 self._touch()
                 return
 
-            import torch
-            from colpali_engine.models import ColIdefics3, ColIdefics3Processor
-
-            # ColSmol is a SmolVLM checkpoint and SmolVLM is Idefics3, so these
-            # are the classes that load it. There is no `ColSmol` class in
-            # colpali-engine, whatever the project README suggests.
-            use_cuda = torch.cuda.is_available()
-            self._device = "cuda:0" if use_cuda else "cpu"
-            # bfloat16 on the card, float32 on the CPU: most CPUs emulate
-            # bfloat16 in software, which is slower than the full-width path it
-            # was meant to save time over.
-            torch_dtype = torch.bfloat16 if use_cuda else torch.float32
-            self._dtype = "bfloat16" if use_cuda else "float32"
-
             try:
+                import torch
+                from colpali_engine.models import ColIdefics3, ColIdefics3Processor
+
+                use_cuda = torch.cuda.is_available()
+                self._device = "cuda:0" if use_cuda else "cpu"
+                torch_dtype = torch.bfloat16 if use_cuda else torch.float32
+                self._dtype = "bfloat16" if use_cuda else "float32"
                 # The default checkpoint is pinned to its reviewed revision; a
                 # custom model id is taken as given.
                 revision = DEFAULT_MODEL_REVISION if self.model_id == DEFAULT_MODEL_ID else None
@@ -179,23 +184,28 @@ class Embedder:
                 pass
 
     # -- work -------------------------------------------------------------
-    def embed_pages(self, images: list[Any]) -> list[np.ndarray]:
+    def embed_pages(self, images: Iterable[Any]) -> list[np.ndarray]:
         """One float16 array per page, shape (patches, dimensions)."""
-        self.ensure_loaded()
-        import torch
-
         out: list[np.ndarray] = []
+        remaining = iter(images)
+        batch = list(islice(remaining, self.batch_size))
+        if not batch:
+            return out
         with self._lock:
-            for start in range(0, len(images), self.batch_size):
-                batch = images[start : start + self.batch_size]
+            self.ensure_loaded()
+            import torch
+
+            while batch:
                 inputs = self._processor.process_images(batch).to(self._model.device)
                 with torch.no_grad():
                     embeddings = self._model(**inputs)
                 # Back to float32 before numpy: numpy has no bfloat16, and a
                 # silent failure here would be a corrupt index rather than an
                 # error.
-                for row in embeddings:
-                    out.append(row.to(torch.float32).cpu().numpy().astype(np.float16))
+                out.extend(row.to(torch.float32).cpu().numpy().astype("float16") for row in embeddings)
+                del inputs, embeddings
+                batch.clear()
+                batch.extend(islice(remaining, self.batch_size))
             self._touch()
         return out
 
@@ -206,15 +216,15 @@ class Embedder:
         it would be the easiest place in this whole integration to be subtly,
         silently wrong.
         """
-        self.ensure_loaded()
-        import torch
-
         with self._lock:
+            self.ensure_loaded()
+            import torch
+
             inputs = self._processor.process_queries([query]).to(self._model.device)
             with torch.no_grad():
                 query_embedding = self._model(**inputs)
             pages = [
-                torch.from_numpy(page.astype(np.float32)).to(query_embedding.dtype)
+                torch.from_numpy(page.astype("float32")).to(query_embedding.dtype)
                 for page in page_vectors
             ]
             scores = self._processor.score_multi_vector(

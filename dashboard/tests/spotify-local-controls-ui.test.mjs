@@ -95,12 +95,14 @@ test("local transport controls reach the SDK over the live bridge, with bounded 
       track_window:{next_tracks:[],current_track:{uri:'spotify:track:live0123456789abcdefgh',name:'Immediate song',artists:[{name:'Artist'}],album:{name:'Album',images:[{url:'https://i.scdn.co/image/art'}]}}},
     }));
     const update=new TextDecoder().decode((await reader.read()).value);
-    assert.ok(performance.now()-changedAt<1000,'SDK song changes reach the UI stream before the heartbeat/poll');
+    const deliveryMs = performance.now() - changedAt;
+    assert.ok(deliveryMs<1000,'SDK song changes reach the UI stream before the heartbeat/poll');
     const sample=JSON.parse(update.slice(6));
     assert.equal(sample.playback.track.name,'Immediate song');
     assert.equal(sample.playback.track.artist,'Artist');
     assert.equal(sample.playback.deviceId,'breadboard-device-001');
-    assert.equal(sample.playback.positionMs,250);
+    assert.ok(sample.playback.positionMs >= 250 && sample.playback.positionMs <= 250 + Math.ceil(deliveryMs),
+      'a playing sample advances only by the time elapsed during delivery');
     assert.equal(sample.playback.hasNextTrack,false,'SDK empty queue is sent by the real player bridge');
     assert.equal(sample.playback.repeatMode,0);
     await page.evaluate(()=>window.sdkPlayer.listeners.player_state_changed(null));

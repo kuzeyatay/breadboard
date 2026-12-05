@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Clock, Folder, FolderOpen, Hand, PenLine, Search, Sparkles, Star, Trash2, Upload, Workflow } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Clock, Folder, FolderOpen, Hand, ImagePlus, PenLine, Search, Sparkles, Star, Trash2, Upload, Workflow } from "lucide-react";
 import SpotifyAmbientBackground from "@/app/components/spotify-ambient-background";
 import { SpotifyAmbientProvider } from "@/app/components/spotify-ambient-context";
 import { usePageAppearance } from "@/app/components/use-page-appearance";
 import { gardenFileApi, type GardenFileEntry } from "@/lib/garden-files/types";
 import { OFFICE_FOLDER, OFFICE_KINDS, officeKind, spacesEditHref, spacesKindForPath, type OfficeFile, type OfficeKindInfo, type OfficeTab, type OfficeWorkspace } from "@/lib/office/types";
+import { isSpacesRootGarden, readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_DESCRIPTION, SPACES_ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
 import { WorkflowProposals } from "@/app/workflows/components/workflow-proposals";
 import { loadTeachAvailability, type TeachAvailabilityView } from "@/app/workflows/teach/teach-client";
 import SpacesFileBadge from "./spaces-file-badge";
@@ -20,7 +21,6 @@ const TABS: { id: SpacesTab; label: string }[] = [
   { id: "pdf", label: "PDF" }, { id: "markdown", label: "Markdown" }, { id: "html", label: "HTML" }, { id: "workflows", label: "Workflows" },
 ];
 const STAR_KEY = "breadboard:office:starred";
-const WORKSPACE_KEY = "breadboard:office:workspace";
 const ACCEPT = OFFICE_KINDS.flatMap(info => info.extensions.map(ext => `.${ext}`)).join(",");
 
 /** What each tile makes. Whiteboard is an AFFiNE page that opens in edgeless mode. */
@@ -34,6 +34,7 @@ const TILES: Tile[] = [
   { id: "page", info: kind("affine"), label: "Page", detail: "Blocks, databases, embeds" },
   { id: "whiteboard", info: kind("affine"), label: "Whiteboard", detail: "Canvas, shapes, mind maps", whiteboard: true },
   { id: "png", info: kind("png"), label: "Design", detail: "Posters, posts, photo edits" },
+  { id: "image", info: kind("png"), label: "Image", detail: "Generate from a prompt" },
   { id: "mp4", info: kind("mp4"), label: "Video", detail: "Timeline editor" },
   { id: "md", info: kind("md"), label: "Markdown", detail: ".md" },
   { id: "html", info: kind("html"), label: "HTML", detail: ".html" },
@@ -78,17 +79,29 @@ function ShiftingBackground({ ownerKey }: { ownerKey: string }) {
 
 type Entry = { kind: "file"; file: OfficeFile; updatedAt: string } | { kind: "workflow"; workflow: WorkflowItem; updatedAt: string };
 
-const ROOT_NAME = "Root", NO_WORKSPACE = "none";
 const LOAD_ERROR = "Your files could not be loaded yet. Trying again.";
-const isRoot = (garden: OfficeWorkspace) => garden.name === ROOT_NAME;
+
+function TileBadge({ tile, size = 30 }: { tile: Tile; size?: number }) {
+  if (tile.id === "image") return <span aria-hidden="true" className={styles.badge} style={{ backgroundColor: tile.info.color, width: size, height: size }}><ImagePlus size={Math.round(size * .55)} /></span>;
+  return <SpacesFileBadge info={tile.info} whiteboard={tile.whiteboard} size={size} />;
+}
 
 export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
   const router = useRouter();
   const [files, setFiles] = useState<OfficeFile[] | null>(null);
   const [workspaces, setWorkspaces] = useState<OfficeWorkspace[]>([]);
-  const [workspace, setWorkspace] = useState("");
+  const [workspace, setWorkspace] = useState<string | null>(null);
   const [view, setView] = useState<"recent" | "starred" | { garden: string }>("recent");
-  const [tab, setTab] = useState<SpacesTab>("all");
+  const requestedTab = useSearchParams().get("tab");
+  const tab = TABS.find(item => item.id === requestedTab)?.id ?? "all";
+  function setTab(next: SpacesTab) {
+    const url = new URL(window.location.href);
+    if (next === "all") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    // Next ignores a replace that carries its own state, which would leave
+    // useSearchParams (and so this tab) unchanged. It copies that state itself.
+    window.history.replaceState(null, "", url);
+  }
   const [workflows, setWorkflows] = useState<WorkflowItem[] | null>(null);
   const [teachAvailability, setTeachAvailability] = useState<TeachAvailabilityView | null>(null);
   const [query, setQuery] = useState("");
@@ -98,34 +111,42 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
   const [creating, setCreating] = useState<Tile | null>(null);
   const [templates, setTemplates] = useState<Tile[]>([]);
   const [title, setTitle] = useState(""), [brief, setBrief] = useState("");
+  const [generator, setGenerator] = useState<"basic" | "comfyui">("basic");
+  const imageRequest = useRef<AbortController | null>(null);
   const dialog = useRef<HTMLDialogElement>(null), upload = useRef<HTMLInputElement>(null);
+  useEffect(() => () => imageRequest.current?.abort(), []);
 
   // Loading recovers by itself: a dropped connection (a dashboard restart, a refresh cut off mid-flight)
   // is retried with backoff. A list already on screen stays as it is; only a first load that keeps
   // failing says so, and that message clears as soon as a retry gets through.
   const loaded = useRef(false), retry = useRef<{ timer?: number; delay: number }>({ delay: 1_000 });
+  const fileListRequest = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     window.clearTimeout(retry.current.timer);
+    fileListRequest.current?.abort();
+    const controller = new AbortController();
+    fileListRequest.current = controller;
     try {
-      const body = await request<{ files: OfficeFile[]; workspaces: OfficeWorkspace[]; templates?: Array<{ id: string; name: string; kind: string; extension: string }> }>("/api/office/files");
+      const body = await request<{ files: OfficeFile[]; workspaces: OfficeWorkspace[]; templates?: Array<{ id: string; name: string; kind: string; extension: string }> }>("/api/office/files", {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      });
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(body.files) || !Array.isArray(body.workspaces)) throw new Error(LOAD_ERROR);
       setTemplates((body.templates ?? []).flatMap(template => {
         const info = officeKind(template.kind);
         return info ? [{ id: template.id, templateId: template.id, info, label: template.name, detail: "." + template.extension }] : [];
       }));
       loaded.current = true; retry.current.delay = 1_000;
       setFiles(body.files); setWorkspaces(body.workspaces); setError(current => current === LOAD_ERROR ? "" : current);
-      setWorkspace(current => {
-        const remembered = current || readStorage(WORKSPACE_KEY) || "";
-        if (remembered === NO_WORKSPACE) return "";
-        return body.workspaces.some(w => w.slug === remembered && !isRoot(w)) ? remembered : body.workspaces.find(w => !isRoot(w))?.slug ?? "";
-      });
+      setWorkspace(current => resolveSpacesDestination(body.workspaces, current ?? readSpacesDestination(readStorage(SPACES_WORKSPACE_KEY))));
     } catch {
-      if (!loaded.current) { setError(LOAD_ERROR); setFiles(current => current ?? []); }
+      if (controller.signal.aborted) return;
+      if (!loaded.current) setError(LOAD_ERROR);
       retry.current.timer = window.setTimeout(() => void load(), retry.current.delay);
       retry.current.delay = Math.min(retry.current.delay * 2, 30_000);
     }
   }, []);
-  useEffect(() => () => window.clearTimeout(retry.current.timer), []);
+  useEffect(() => () => { fileListRequest.current?.abort(); window.clearTimeout(retry.current.timer); }, []);
 
   const loadWorkflows = useCallback(async () => {
     try {
@@ -144,7 +165,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
     return () => { teachCheck.abort(); document.removeEventListener("visibilitychange", refresh); };
   }, [load, loadWorkflows]);
 
-  const chooseWorkspace = (slug: string) => { setWorkspace(slug); writeStorage(WORKSPACE_KEY, slug || NO_WORKSPACE); };
+  const chooseWorkspace = (slug: string) => { setWorkspace(slug); writeStorage(SPACES_WORKSPACE_KEY, storeSpacesDestination(slug)); };
 
   const toggleStar = (id: string) => setStarred(current => {
     const next = new Set(current);
@@ -154,30 +175,56 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
   });
 
   /** "No workspace" files all live in one Garden called Root, made the first time it is needed. */
-  const targetWorkspace = async (): Promise<string> => {
-    if (workspace) return workspace;
-    const root = workspaces.find(isRoot);
-    if (root) return root.slug;
-    const body = await request<{ slug: string }>("/api/clusters", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: ROOT_NAME, description: "Spaces files that belong to no workspace." }) });
-    setWorkspaces(current => [...current, { slug: body.slug, name: ROOT_NAME }]);
-    return body.slug;
+  const targetWorkspace = async (): Promise<OfficeWorkspace> => {
+    const selected = workspaces.find(garden => garden.slug === workspace);
+    if (selected) return selected;
+    const root = workspaces.find(isSpacesRootGarden);
+    if (root) return root;
+    const { slug } = await request<{ slug: string }>("/api/clusters", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: SPACES_ROOT_NAME, description: SPACES_ROOT_DESCRIPTION }) });
+    const created = { slug, name: SPACES_ROOT_NAME };
+    setWorkspaces(current => [...current, created]);
+    return created;
   };
   const workspaceOptions = <>
     <option value="">No workspace</option>
-    {workspaces.filter(garden => !isRoot(garden)).map(garden => <option key={garden.slug} value={garden.slug}>{garden.name}</option>)}
+    {workspaces.filter(garden => !isSpacesRootGarden(garden)).map(garden => <option key={garden.slug} value={garden.slug}>{garden.name}</option>)}
   </>;
 
-  const open = (file: { id: string; gardenId: string }, ask?: string) => router.push(spacesEditHref(file, ask));
+  const open = (file: Pick<OfficeFile, "id" | "gardenId" | "gardenName">, ask?: string) => router.push(spacesEditHref(file, ask));
 
   const startCreate = (tile: Tile) => { setCreating(tile); setTitle(tile.templateId ? tile.label : ""); setBrief(""); setError(""); dialog.current?.showModal(); };
+  const makingImage = creating?.id === "image";
   // Bread writes documents; for a design it works in the open design. Pages and videos start empty.
-  const breadWrites = creating && !creating.templateId ? ["docx", "xlsx", "pptx", "md", "html", "pdf", "png"].includes(creating.info.kind) : false;
+  const breadWrites = creating && !creating.templateId && !makingImage ? ["docx", "xlsx", "pptx", "md", "html", "pdf", "png"].includes(creating.info.kind) : false;
+
+  const generateImage = async () => {
+    if (imageRequest.current || busy || !brief.trim()) return;
+    const controller = new AbortController();
+    imageRequest.current = controller;
+    setBusy(true); setError("");
+    try {
+      const garden = await targetWorkspace();
+      const { file } = await request<{ file: GardenFileEntry }>("/api/spaces/images", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ gardenId: garden.slug, prompt: brief, title, generator }),
+      });
+      if (!controller.signal.aborted) {
+        dialog.current?.close();
+        open({ ...file, gardenName: garden.name });
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "The image could not be generated.");
+    } finally {
+      imageRequest.current = null;
+      setBusy(false);
+    }
+  };
 
   const create = async (withBread: boolean) => {
     if (!creating || busy) return;
     setBusy(true); setError("");
     try {
-      const gardenId = await targetWorkspace();
+      const { slug: gardenId, name: gardenName } = await targetWorkspace();
       const name = title.trim() || (withBread ? brief.trim().split(/\s+/).slice(0, 6).join(" ") : "");
       if (creating.info.kind === "mp4") {
         dialog.current?.close();
@@ -192,7 +239,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
       const ask = !withBread ? undefined : creating.info.kind === "png"
         ? `Design this in the design open in Spaces: ${brief.trim()}`
         : `Write this ${creating.info.noun}${brief.trim() ? `: ${brief.trim()}` : ""}.\n\nIt is the Spaces file "${file.name}" in this Garden. When it is finished, save it back into that file with garden_save_file (gardenId ${file.gardenId}, fileId ${file.id}).`;
-      open(file, ask);
+      open({ ...file, gardenName }, ask);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The file could not be created."); }
     finally { setBusy(false); }
   };
@@ -201,7 +248,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
     if (!list?.length || busy) return;
     setBusy(true); setError("");
     try {
-      const gardenId = await targetWorkspace();
+      const { slug: gardenId, name: gardenName } = await targetWorkspace();
       let last: GardenFileEntry | null = null;
       for (const item of Array.from(list)) {
         if (!spacesKindForPath(`${OFFICE_FOLDER}/${item.name}`)) throw new Error(`${item.name} is not a file Spaces opens.`);
@@ -210,7 +257,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
           headers: { "x-file-path": encodeURIComponent(`${OFFICE_FOLDER}/${item.name}`), "x-file-size": String(item.size) },
         }));
       }
-      if (list.length === 1 && last) open(last); else await load();
+      if (list.length === 1 && last) open({ ...last, gardenName }); else await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The file could not be added."); }
     finally { setBusy(false); if (upload.current) upload.current.value = ""; }
   };
@@ -267,7 +314,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
         </nav>
         <h2 className={styles.sideHeading}>Workspaces</h2>
         <nav className={styles.nav}>
-          {workspaces.map(garden => {
+          {workspaces.filter(garden => !isSpacesRootGarden(garden)).map(garden => {
             const active = typeof view === "object" && view.garden === garden.slug;
             return <button key={garden.slug} type="button" aria-pressed={active} onClick={() => { setView({ garden: garden.slug }); chooseWorkspace(garden.slug); }}>
               {active ? <FolderOpen size={15} /> : <Folder size={15} />}<em>{garden.name}</em>
@@ -281,8 +328,8 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
         <h1 className={styles.greeting}>What would you like to create today?</h1>
 
         <div className={styles.tiles}>
-          {[...TILES, ...templates].map(tile => <button key={tile.id} type="button" className={styles.tile} onClick={() => startCreate(tile)} disabled={files === null}>
-            <SpacesFileBadge info={tile.info} whiteboard={tile.whiteboard} />
+          {[...TILES, ...templates].map(tile => <button key={tile.id} type="button" className={styles.tile} onClick={() => startCreate(tile)} disabled={busy || files === null}>
+            <TileBadge tile={tile} />
             <span className={styles.tileName}>{tile.label}</span>
             <span className={styles.tileExt}>{tile.detail}</span>
           </button>)}
@@ -307,10 +354,10 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
         </div>
 
         <label className={styles.workspacePick}>New files go to
-          <select value={workspace} onChange={event => chooseWorkspace(event.target.value)}>{workspaceOptions}</select>
+          <select value={workspace ?? ""} onChange={event => chooseWorkspace(event.target.value)}>{workspaceOptions}</select>
         </label>
 
-        {error && <p role="alert" className={styles.error}>{error} <button type="button" onClick={() => { setError(""); void load(); }}>Retry</button></p>}
+        {error && !creating && <p role="alert" className={styles.error}>{error} <button type="button" onClick={() => { setError(""); void load(); }}>Retry</button></p>}
 
         <div className={styles.proposals}><WorkflowProposals onOpen={openWorkflow} /></div>
 
@@ -344,7 +391,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
               const info = spacesKindForPath(file.path) ?? kind("docx");
               return <div key={file.id} className={styles.row} role="row">
                 <button type="button" className={styles.name} onClick={() => open(file)} role="cell"><SpacesFileBadge info={info} size={22} /><span>{file.name}</span></button>
-                <span role="cell" className={styles.muted}>{file.gardenName === ROOT_NAME ? "No workspace" : file.gardenName}</span>
+                <span role="cell" className={styles.muted}>{file.gardenName === SPACES_ROOT_NAME ? "No workspace" : file.gardenName}</span>
                 <span role="cell" className={styles.muted}>{modified(file.updatedAt)}</span>
                 <span role="cell" className={styles.actionsCell}>
                   <button type="button" title="Ask Bread about this file" aria-label={`Ask Bread about ${file.name}`} onClick={() => open(file, `About ${file.name}: `)}><Sparkles size={14} /></button>
@@ -358,17 +405,24 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
       </main>
     </div>
 
-    <dialog ref={dialog} className={styles.dialog} onClose={() => setCreating(null)}>
-      {creating && <form method="dialog" onSubmit={event => { event.preventDefault(); void create(breadWrites && Boolean(brief.trim())); }}>
-        <h2><SpacesFileBadge info={creating.info} whiteboard={creating.whiteboard} size={26} />New {creating.whiteboard ? "whiteboard" : creating.info.noun}</h2>
-        <label>Name<input autoFocus value={title} onChange={event => setTitle(event.target.value)} placeholder={`Untitled ${creating.whiteboard ? "whiteboard" : creating.info.noun}`} maxLength={120} /></label>
+    <dialog ref={dialog} aria-labelledby="spaces-create-title" className={styles.dialog} onCancel={() => imageRequest.current?.abort()} onClose={() => { setCreating(null); setError(""); }}>
+      {creating && <form method="dialog" onSubmit={event => { event.preventDefault(); if (makingImage) void generateImage(); else void create(breadWrites && Boolean(brief.trim())); }}>
+        <h2 id="spaces-create-title"><TileBadge tile={creating} size={26} />{makingImage ? "Generate an image" : `New ${creating.whiteboard ? "whiteboard" : creating.info.noun}`}</h2>
+        {makingImage && <>
+          <label>Prompt<textarea autoFocus required value={brief} onChange={event => setBrief(event.target.value)} rows={4} maxLength={4000} disabled={busy} placeholder="Describe the image you want to make" /></label>
+          <label>Generator<select value={generator} onChange={event => setGenerator(event.target.value === "comfyui" ? "comfyui" : "basic")} disabled={busy}>
+            <option value="basic">Basic image generation</option><option value="comfyui">ComfyUI</option>
+          </select></label>
+        </>}
+        <label><span>Name {makingImage && <small>(optional)</small>}</span><input autoFocus={!makingImage} disabled={busy} value={title} onChange={event => setTitle(event.target.value)} placeholder={makingImage ? "Use the prompt as the name" : `Untitled ${creating.whiteboard ? "whiteboard" : creating.info.noun}`} maxLength={120} /></label>
         {breadWrites && <label>{creating.info.kind === "png" ? "What should Bread design?" : "What should Bread write?"} <small>Optional</small>
           <textarea value={brief} onChange={event => setBrief(event.target.value)} rows={4} placeholder={`Describe the ${creating.info.noun}, or leave empty for a blank one.`} />
         </label>}
-        <label>Workspace<select value={workspace} onChange={event => chooseWorkspace(event.target.value)}>{workspaceOptions}</select></label>
+        <label>Workspace<select value={workspace ?? ""} disabled={busy} onChange={event => chooseWorkspace(event.target.value)}>{workspaceOptions}</select></label>
+        {error && <p role="alert" className={styles.error}>{error}</p>}
         <div className={styles.dialogActions}>
-          <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
-          {breadWrites ? <>
+          <button type="button" disabled={busy && !makingImage} onClick={() => { imageRequest.current?.abort(); dialog.current?.close(); }}>Cancel</button>
+          {makingImage ? <button type="submit" className={styles.primary} aria-live="polite" disabled={busy || !brief.trim()}><Sparkles size={14} />{busy ? "Generating…" : error ? "Try again" : "Generate image"}</button> : breadWrites ? <>
             <button type="button" onClick={() => void create(false)} disabled={busy}>Create blank</button>
             <button type="submit" className={styles.primary} disabled={busy || !brief.trim()}><Sparkles size={14} />{creating.info.kind === "png" ? "Design with Bread" : "Write with Bread"}</button>
           </> : <button type="submit" className={styles.primary} disabled={busy}><PenLine size={14} />Create</button>}

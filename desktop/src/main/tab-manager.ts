@@ -35,6 +35,7 @@ import { pathToFileURL } from "node:url";
 import { installWindowSurfaceRecovery } from "./window-surface-recovery";
 import { notificationVisibleRects, watchNotificationVisibility, setNotificationViewVisible, trackTransparentNotificationView } from "./notification-visible-region";
 import { ChatNotificationDelivery, isChatNotificationCardVisible } from "./chat-notification-delivery";
+import { isWindowAttended } from "./window-attention";
 import { annotationPageUrl, browserOrganizationWidth, normalizeAnnotationTarget, type BrowserAnnotationTarget } from "../shared/browser-annotations";
 import { browserAnnotationCaptureScript, browserAnnotationPaintScript } from "./browser-annotations-dom";
 import { BrowserPreferenceStore } from "./browser-preferences";
@@ -121,7 +122,7 @@ import {
 } from "./browser-agent-session";
 import { browserPageBackgroundColor } from "./browser-theme";
 import {
-  BROWSER_CRASH_PAGE_PREFIX, BROWSER_ERROR_PAGE_CSS, browserCrashPage, browserErrorPageScript, browserHttpErrorCopy, browserLoadErrorCopy,
+  BROWSER_CRASH_PAGE_PREFIX, BROWSER_ERROR_PAGE_CSS, browserCrashPage, browserErrorPageScript, browserHttpErrorCopy, browserLoadErrorCopy, dashboardHttpErrorCopy,
 } from "./browser-error-page";
 import { browserNavigationTargetIndex } from "./browser-navigation-history";
 import { BrowserVisitedLinks } from "./browser-visited-links";
@@ -229,6 +230,7 @@ interface BrowserPage extends PageFindState {
   uiVisited?: boolean;
   paintController?: AbortController;
   paintRetry?: ReturnType<typeof setTimeout>;
+  surfaceWakeAttempted?: boolean;
   documentCommitted?: boolean;
   suggestionsBottom?: number;
   /** Session restoration loads the page without authorizing media playback. */
@@ -405,15 +407,6 @@ const PRIVATE_BROWSER_PERMISSIONS = new Set([
   "fullscreen", "clipboard-sanitized-write", "display-capture", "hid", "serial", "usb", "pointerLock", "keyboardLock", "fileSystem",
 ]);
 
-/**
- * A website is a page in a tab, never part of the window's frame. Sites built
- * to also run as desktop apps (ChatGPT) mark their header as a window drag
- * region; in Breadboard's frameless window that region swallowed clicks on the
- * site's own buttons. A user-origin rule outranks anything the page declares.
- */
-export const BROWSER_NO_DRAG_CSS =
-  "*, *::before, *::after { -webkit-app-region: no-drag !important; app-region: no-drag !important; }";
-
 const BROWSER_WEB_PREFERENCES = {
   preload: path.join(__dirname, "../preload/browser-preload.js"),
   contextIsolation: true,
@@ -499,6 +492,10 @@ export const MAX_REOPENABLE_TABS = 10;
  * The deadline never authorizes replacing the outgoing page with a blank one.
  */
 export const REVEAL_MAX_WAIT_MS = 10_000;
+/** Longest the page being left stays on screen beneath a selected tab that has not drawn. */
+export const OUTGOING_PAGE_MAX_HOLD_MS = 1_500;
+/** How long it stays after the selected tab's renderer reports a frame. */
+export const OUTGOING_PAGE_SETTLE_MS = 150;
 
 interface Tab extends PageFindState {
   forwardWebsite?: WeakRef<Tab>;
@@ -580,6 +577,8 @@ interface ClosedTab {
 }
 
 interface Host {
+  /** Last presence used for notification delivery (see window-attention). */
+  attended?: boolean;
   shell?: WindowShell;
   browserChrome?: Tab;
   browserOwnerKey?: string;
@@ -591,6 +590,9 @@ interface Host {
   surfaces: TabSurfaceCache;
   foregroundFrameLeases: Map<WebContents, () => void>;
   presentedId: number | null;
+  /** The page being left, kept on screen beneath the one selected until that
+   * one has drawn (see {@link TabManager.holdOutgoingPage}). */
+  revealUnderlay?: { outgoingId: number; incoming: Tab; timer?: ReturnType<typeof setTimeout> };
   presentationRevision: number;
   presentationStatus: "pending" | "presented" | "failed";
   revealRetry?: ReturnType<typeof setTimeout>;
@@ -1436,12 +1438,11 @@ export class TabManager {
       // leaving the shared loading field up for several seconds. A loopback
       // request warms Next's route and chunks without creating another view;
       // the real browser shell still authenticates in its own renderer.
-      void net.fetch(url, { redirect: "manual" }).then(
-        (response) => response.body?.cancel(),
-        (error) => this.log(
+      void net.fetch(url, { redirect: "manual", signal: AbortSignal.timeout(60_000) })
+        .then((response) => response.body?.cancel())
+        .catch((error) => this.log(
           `browser shell warmup failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
+        ));
     }
   }
 
@@ -1742,6 +1743,22 @@ export class TabManager {
     this.destroyChatgptWebPages();
   }
 
+  /** Called after quit is confirmed and the native helpers have stopped. */
+  detachViewsForQuit(): void {
+    for (const { window } of this.hosts.values()) {
+      if (window.isDestroyed()) continue;
+      try {
+        window.hide();
+        if (window.isDestroyed()) continue;
+        const parent = window.contentView;
+        for (const view of [...parent.children].reverse()) parent.removeChildView(view);
+      } catch (error) {
+        // A popup can finish closing during hide. Keep closing other windows.
+        this.options.log?.(`Could not detach a closing window's views: ${String(error)}`);
+      }
+    }
+  }
+
   /** Snapshot before services or windows begin tearing down. */
   freezeSession(): void {
     if (this.sessionFrozen) return;
@@ -1749,6 +1766,11 @@ export class TabManager {
     this.flushSession();
     this.sessionFrozen = true;
     for (const host of this.hosts.values()) this.discardPreparedNewTab(host);
+  }
+
+  resumeSessionAfterFailedQuit(): void {
+    this.sessionFrozen = false;
+    for (const host of this.hosts.values()) this.rememberSession(host);
   }
 
   private rememberSession(host: Host): void {
@@ -1817,6 +1839,11 @@ export class TabManager {
   synchronizeBrowserTheme(theme: BreadboardWindowTheme): void {
     this.codeDock.setTheme(theme);
     for (const host of this.hosts.values()) {
+      if (host.window.isDestroyed()) continue;
+      // The persistent tab strip lives outside the dashboard's storage origin.
+      // Deliver its theme even if no tab selection or window focus changes.
+      this.sendWindowChromeState(host);
+      host.splitDivider?.setBackgroundColor(backgroundColorForTheme(theme));
       const scene = host.loadingScene;
       if (scene) this.updateLoadingSceneTheme(scene, theme);
       for (const tab of host.tabs) {
@@ -2056,6 +2083,16 @@ export class TabManager {
       this.broadcast(host);
     });
     const updateNotificationVisibility = () => this.layoutNotificationOverlay(host);
+    // Idle time and the pointer's screen change without a window event. Follow
+    // them so leaving a focused Breadboard for another monitor counts as away.
+    const attention = setInterval(() => {
+      if (window.isDestroyed() || !window.isFocused()) return;
+      if (isWindowAttended(window) === host.attended) return;
+      this.layoutNotificationOverlay(host);
+      this.broadcast(host);
+    }, 1_000);
+    attention.unref();
+    window.once("closed", () => clearInterval(attention));
     window.on("show", updateNotificationVisibility);
     window.on("hide", updateNotificationVisibility);
     window.on("minimize", updateNotificationVisibility);
@@ -2073,7 +2110,8 @@ export class TabManager {
       if (command === "browser-backward") this.run(host, { type: "back" });
       else if (command === "browser-forward") this.run(host, { type: "forward" });
     });
-    window.on("close", () => {
+    window.on("close", (event) => {
+      if (event.defaultPrevented) return;
       if (host.sessionMain) this.freezeSession();
       else {
         this.rememberSession(host);
@@ -2233,6 +2271,11 @@ export class TabManager {
   }
 
   private toolbarTab(host: Host): Tab | undefined {
+    // A website being held on screen keeps its toolbar with it. Dropping the
+    // toolbar at once left a bare band above the held website until the
+    // selected page drew its own navbar there.
+    const held = host.revealUnderlay && tabById(host, host.revealUnderlay.outgoingId);
+    if (held?.browser && !this.showingTerminal(held) && liveBrowserPage(held.browser)?.attached) return held;
     const visible = this.visibleTab(host);
     return visible?.browser && !this.showingTerminal(visible) ? visible : this.visibleSplitMembers(host, visible).find(tab => tab.browser && !this.showingTerminal(tab));
   }
@@ -2240,6 +2283,14 @@ export class TabManager {
   private shellState(host: Host, state = this.state(host)): TabsState {
     const toolbar = this.toolbarTab(host);
     return { ...state, selfId: toolbar?.id ?? host.activeId };
+  }
+
+  private sendWindowChromeState(host: Host, state?: TabsState): void {
+    if (!host.shell && !host.groupPopover && !host.downloadsPopover) return;
+    state ??= this.state(host);
+    if (host.shell) this.send(host.shell.contents, this.shellState(host, state));
+    if (host.groupPopover) this.send(host.groupPopover.contents, state);
+    if (host.downloadsPopover) this.send(host.downloadsPopover.contents, state);
   }
 
   private shellCommand(host: Host, value: unknown): boolean | Promise<boolean> {
@@ -3627,14 +3678,19 @@ export class TabManager {
   }
 
   private async canUnloadIdleTab(tab: Tab): Promise<boolean> {
-    if (this.keepsLoaded(tab) || tab.automationRunId || tab.browser?.automationRunId || tab.automationPreparing || tab.voiceOverlay ||
-        tab.learnActivity?.active || tab.loading || tab.pageLoading || tab.recovering) return false;
-    const pages = [tab.sharedChrome ? null : tab.contents, tab.browser?.contents ?? null]
-      .filter((contents): contents is WebContents => !!contents && !contents.isDestroyed());
+    const inUse = () => this.keepsLoaded(tab) || tab.automationRunId || tab.browser?.automationRunId || tab.automationPreparing ||
+      tab.voiceOverlay || tab.learnActivity?.active || tab.loading || tab.pageLoading || tab.recovering;
+    if (inUse()) return false;
+    const shell = tab.contents;
+    const site = tab.browser?.contents;
+    const generation = tab.generation;
+    const pages = [tab.sharedChrome ? null : shell, site].filter((page): page is WebContents => !!page);
     for (const contents of pages) {
-      if (contents.isCurrentlyAudible() || contents.isDevToolsOpened() || await hasUnsavedInput(contents)) return false;
+      // The preceding document check yields to tab closure and navigation.
+      if (contents.isDestroyed() || contents.isCurrentlyAudible() || contents.isDevToolsOpened() || await hasUnsavedInput(contents)) return false;
     }
-    return true;
+    return !inUse() && tab.generation === generation && tab.contents === shell && tab.browser?.contents === site &&
+      pages.every(page => !page.isDestroyed() && !page.isCurrentlyAudible() && !page.isDevToolsOpened());
   }
 
   private moveGroupToWindow(source: Host, group: TabGroup, members: Tab[]): boolean {
@@ -4372,6 +4428,7 @@ export class TabManager {
     return {
       enabled: this.enabled && !(this.authenticationUrl && !this.authenticatedUser),
       windowFocused: host.window.isFocused() && host.window.isVisible() && !host.window.isMinimized(),
+      windowAttended: isWindowAttended(host.window),
       activeId: host.activeId,
       presentedId: host.presentedId,
       visibleId: visible?.id ?? null,
@@ -4417,7 +4474,7 @@ export class TabManager {
       this.syncBrowser(host);
     }
     const state = this.state(host);
-    if (host.shell) this.send(host.shell.contents, this.shellState(host, state));
+    this.sendWindowChromeState(host, state);
     const sent = new Set<number>();
     const split = splitMembers(host);
     for (const tab of host.tabs) {
@@ -4435,11 +4492,9 @@ export class TabManager {
     for (const tab of host.retainedTabControls) this.send(tab.contents, this.stateForTab(host, tab, state));
     if (host.preparedNewTab) this.send(host.preparedNewTab.contents, this.stateForTab(host, host.preparedNewTab, state));
     this.scheduleNewTabPreparation(host);
-    if (host.downloadsPopover) this.send(host.downloadsPopover.contents, state);
     if (host.extensionsPopover) this.send(host.extensionsPopover.contents, state);
     if (host.selectionPopover) this.send(host.selectionPopover.contents, state);
     if (host.inlineAnswer) this.send(host.inlineAnswer.contents, { ...state, notificationPageVisible: host.inlineAnswer.isVisible });
-    if (host.groupPopover) this.send(host.groupPopover.contents, state);
     const findOwner = host.findBar && tabById(host, host.findBar.ownerId);
     if (findOwner) host.findBar?.update(this.findTarget(findOwner)?.find);
   }
@@ -5841,6 +5896,7 @@ export class TabManager {
         tab.generation += 1;
         browser.documentCommitted = false;
         browser.ready = false;
+        browser.surfaceWakeAttempted = false;
         if (owner?.activeId === tab.id) {
           owner.presentationRevision += 1;
           owner.presentationStatus = "pending";
@@ -5937,8 +5993,6 @@ export class TabManager {
         return;
       }
       browser.documentCommitted = true;
-      // Inserted styles belong to one document, so every new one needs its own.
-      void contents.insertCSS(BROWSER_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
       const owner = current();
       if (owner) this.prepareBrowserDocument(owner, tab);
       remember(url);
@@ -5967,6 +6021,9 @@ export class TabManager {
         });
         return;
       }
+      // Chromium emits this for lazy iframes too, including embeds created
+      // when a website returns to view. Only the main page drives the tab bar.
+      if (!contents.isLoadingMainFrame()) return;
       const loadingChanged = !tab.loading;
       this.setTabLoading(tab, true);
       const owner = current();
@@ -5996,8 +6053,6 @@ export class TabManager {
     });
     contents.on("dom-ready", () => {
       browser.documentCommitted = true;
-      // Again here: a restored or adopted page may never report a navigation.
-      void contents.insertCSS(BROWSER_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
       const readyOwner = current();
       if (readyOwner) {
         // A navigation can replace Chromium's render widget after this view
@@ -6559,6 +6614,8 @@ export class TabManager {
     // hidden. Keep the document alive, but detach inactive website views from
     // the window so their native input regions are unregistered synchronously.
     const browserOwners = new Set([host.activeId, host.pending?.id ?? -1, ...splitMembers(host).map(tab => tab.id)]);
+    // The page being left is what the window shows until its successor draws.
+    if (host.revealUnderlay) browserOwners.add(host.revealUnderlay.outgoingId);
     // A legacy/offscreen handoff still displays the outgoing page until the
     // new one is ready. Immediate selection has already covered that page.
     if (host.pending && !host.pendingAtFront) {
@@ -6594,6 +6651,66 @@ export class TabManager {
     }
   }
 
+  /**
+   * Returning to a tab must look like the page was there all along.
+   *
+   * Chromium drops the picture of a page that is covered or detached, so a
+   * selected page has nothing to show until its renderer draws again. A light
+   * page does that within a frame or two. Terminal and a Garden workspace took
+   * 170-450 ms (recorded 2026-12-03), and for that long the window showed the
+   * view's bare background: the "redrawn" look.
+   *
+   * So the page being left stays in the window underneath, and the selected
+   * view is see-through until it has drawn. An undrawn transparent view shows
+   * what is beneath it; its first frame covers that completely. Nothing is
+   * captured or copied, and the outgoing page is released as soon as the new
+   * one is up. Website tabs keep their opaque background: a site may rely on
+   * the default white, and would otherwise show the old page through itself.
+   */
+  private holdOutgoingPage(host: Host, incoming: Tab): void {
+    this.releaseOutgoingPage(host, false);
+    if (!host.shellEnabled || host.window.isDestroyed() || host.browserFullscreen) return;
+    const outgoing = tabById(host, host.presentedId ?? host.activeId);
+    if (!outgoing || outgoing === incoming || outgoing.view === incoming.view || !incoming.view || incoming.browser ||
+        incoming.voiceOverlay || outgoing.voiceOverlay || incoming.groupId || outgoing.groupId ||
+        !outgoing.attached || !outgoing.painted) return;
+    const hold: NonNullable<Host["revealUnderlay"]> = { outgoingId: outgoing.id, incoming };
+    host.revealUnderlay = hold;
+    incoming.view.setBackgroundColor("#00000000");
+    const release = () => { if (host.revealUnderlay === hold) this.releaseOutgoingPage(host); };
+    // A page that never draws (a hung renderer, a server that never answers)
+    // must not keep another tab's page on screen under its name.
+    hold.timer = setTimeout(release, OUTGOING_PAGE_MAX_HOLD_MS);
+    hold.timer.unref?.();
+    void waitForRevealFrame(incoming.contents, OUTGOING_PAGE_MAX_HOLD_MS).then(drawn => {
+      if (host.revealUnderlay !== hold) return;
+      if (!drawn) { release(); return; }
+      // Two animation frames prove the renderer produced a frame, not that the
+      // compositor has put it on screen. Rasterizing a blurred wallpaper can
+      // trail by several frames, and nothing is lost by holding a little longer.
+      clearTimeout(hold.timer);
+      hold.timer = setTimeout(release, OUTGOING_PAGE_SETTLE_MS);
+      hold.timer.unref?.();
+    });
+  }
+
+  private releaseOutgoingPage(host: Host, relayout = true): void {
+    const hold = host.revealUnderlay;
+    if (!hold) return;
+    host.revealUnderlay = undefined;
+    clearTimeout(hold.timer);
+    const view = hold.incoming.view;
+    if (view && !hold.incoming.contents.isDestroyed()) {
+      try { view.setBackgroundColor(backgroundColorForTheme(this.options.theme())); } catch { /* closed with its tab */ }
+    }
+    // Hands the outgoing page back to the surface cache and website detachment.
+    if (relayout && !host.window.isDestroyed()) {
+      this.layout(host);
+      // The shell draws the toolbar of the page it is told is on screen.
+      this.broadcast(host);
+    }
+  }
+
   private activate(host: Host, id: number, showLoader = true): void {
     const tab = tabById(host, id);
     if (!tab) return;
@@ -6616,6 +6733,7 @@ export class TabManager {
         previous.browser.menu?.closePopup(host.window);
       }
       for (const other of host.tabs) other.spawned = 0;
+      this.holdOutgoingPage(host, tab);
       host.activeId = id;
       host.presentationRevision += 1;
       host.presentationStatus = "pending";
@@ -6717,6 +6835,13 @@ export class TabManager {
       if (!host.window.contentView.children.includes(view)) host.window.contentView.addChildView(view);
       setNotificationViewVisible(view, true);
       this.syncBrowser(host);
+      // The website already produced a frame for this document. Its native
+      // view is now on screen, even if the site's main thread is still busy
+      // handling visibilitychange or its animation callbacks are paused.
+      if (active.browser?.ready && !active.browser.showingHome && active.browser.attached && active.painted) {
+        this.commitReveal(host, active);
+        return;
+      }
       void this.reveal(host, active, token);
       return;
     }
@@ -6926,10 +7051,9 @@ export class TabManager {
     // expose one stale frame between the loading field and the finished page.
     this.hideLoadingScene(host);
     this.settle(host, tab);
-    // rAF can run while Windows still displays an evicted/hidden surface.
-    // Renew native visibility after the frame and final stacking as well as
-    // on selection: DOM-ready can precede the new render widget's visibility.
-    this.refreshTabSurface(host, tab);
+    // Product documents can need another native surface refresh after final
+    // stacking. A website has already been shown by syncBrowser.
+    if (!liveBrowserPage(tab.browser) || tab.browser?.showingHome || tab.voiceOverlay) this.refreshTabSurface(host, tab);
     // DOM-ready can precede the actual reveal. Release the navigation bar only
     // after the destination is in place, including on the outgoing renderer.
     this.broadcast(host);
@@ -7223,7 +7347,7 @@ export class TabManager {
       for (const tab of drawing) {
         if (!tab.contents.isDestroyed()) selected.add(tab.contents);
         const browser = liveBrowserPage(tab.browser);
-        if (browser && !browser.showingHome && !tab.voiceOverlay) selected.add(browser.contents);
+        if (browser?.attached && !browser.showingHome && !tab.voiceOverlay) selected.add(browser.contents);
       }
     }
     // Claim arriving documents before releasing outgoing ones, including when
@@ -7247,8 +7371,15 @@ export class TabManager {
 
   private refreshTabSurface(host: Host, tab: Tab): void {
     const browser = liveBrowserPage(tab.browser);
-    const view = browser && !browser.showingHome && !tab.voiceOverlay ? browser.view : tab.view;
-    this.refreshSelectedSurfaces(host, view ?? undefined);
+    if (browser && !browser.showingHome && !tab.voiceOverlay) {
+      // One native wake can revive a stale widget. Repeating it while a site's
+      // main thread is busy makes every visibility-driven embed start over.
+      if (!browser.attached || browser.surfaceWakeAttempted) return;
+      browser.surfaceWakeAttempted = true;
+      this.refreshSelectedSurfaces(host, browser.view);
+    } else {
+      this.refreshSelectedSurfaces(host, tab.view ?? undefined);
+    }
   }
 
   /** Electron 33 on Windows can keep displaying an evicted surface even while
@@ -7260,6 +7391,7 @@ export class TabManager {
     if (invalidatedView) this.foregroundSurfaceViews.get(host)?.delete(invalidatedView);
     const active = tabById(host, host.activeId);
     const selected = new Set<WebContentsView>();
+    const websites = new Set<WebContentsView>();
     const children = host.window.contentView.children;
     for (const tab of new Set([active, ...splitMembers(host)])) {
       if (!tab?.attached) continue;
@@ -7267,6 +7399,7 @@ export class TabManager {
       const browser = liveBrowserPage(tab.browser);
       if (browser?.attached && !browser.showingHome && !tab.voiceOverlay && children.includes(browser.view)) {
         selected.add(browser.view);
+        websites.add(browser.view);
       }
     }
     const previous = this.foregroundSurfaceViews.get(host);
@@ -7275,6 +7408,10 @@ export class TabManager {
     let restoreFocus = false;
     for (const view of selected) {
       if (previous?.has(view)) continue;
+      // A shown website already receives native visibility on attachment.
+      // A synthetic hide/show restarts visibility-driven work such as
+      // embedded visualizers. Only repair a hidden view or a missed frame.
+      if (websites.has(view) && view !== invalidatedView && view.getVisible()) continue;
       const contents = view.webContents;
       if (contents.isDestroyed() || contents.isCrashed()) continue;
       if (contents === focused) restoreFocus = true;
@@ -7516,11 +7653,9 @@ export class TabManager {
         }
         for (const resume of browser.onReady.splice(0)) resume();
         this.syncBrowser(host);
-        // In-place navigations have no pending reveal to renew this surface.
-        if (host.pending !== tab) this.refreshSelectedSurfaces(host, browser.view);
         this.broadcast(host);
       } else {
-        this.refreshSelectedSurfaces(host, browser.view);
+        this.refreshTabSurface(host, tab);
         browser.paintRetry = setTimeout(() => this.prepareBrowserDocument(host, tab), 250);
         browser.paintRetry.unref();
       }
@@ -7530,7 +7665,6 @@ export class TabManager {
   /** Put the active browser page immediately below its trusted toolbar. */
   private syncBrowser(host: Host): void {
     if (host.window.isDestroyed() || (host.pending && !host.pendingAtFront)) return;
-    this.syncForegroundFrames(host);
     const active = tabById(host, host.activeId);
     const browser = liveBrowserPage(active?.browser);
     if (active?.attached && !active.voiceOverlay && browser && !browser.showingHome && active.url && (browser.ready || host.shellEnabled)) {
@@ -7544,6 +7678,7 @@ export class TabManager {
         }
       }
     }
+    this.syncForegroundFrames(host);
     for (const member of splitMembers(host)) {
       if (member !== active) this.prepareSplitPartner(host, member);
     }
@@ -7697,8 +7832,14 @@ export class TabManager {
     if (browser && host?.browserFullscreen?.contents === browser.contents) this.exitBrowserFullscreen(host);
     if (!browser?.attached) return;
     browser.attached = false;
+    browser.surfaceWakeAttempted = false;
     if (window.isDestroyed()) return;
     try {
+      // Deliver the background transition while the view still has a native
+      // parent. Acquiring the foreground frame lease again follows reattach.
+      host?.foregroundFrameLeases.get(browser.contents)?.();
+      host?.foregroundFrameLeases.delete(browser.contents);
+      setNotificationViewVisible(browser.view, false);
       forgetViewBounds(browser.view);
       window.contentView.removeChildView(browser.view);
     } catch {
@@ -8029,8 +8170,11 @@ export class TabManager {
     // In-app cards belong to the foreground window. Background delivery uses
     // Windows notifications even when an uncovered Breadboard window remains
     // on another part of the screen. Message visibility still independently
-    // suppresses notices for an answer the user can already see.
-    const foreground = host.window.isFocused() && host.window.isVisible() && !host.window.isMinimized();
+    // suppresses notices for an answer the user can already see. Focus alone is
+    // not presence: a focused window nobody has touched while the pointer sits
+    // on another monitor is background too (see window-attention).
+    const foreground = isWindowAttended(host.window);
+    host.attended = foreground;
     const audible = visible && foreground && overlay.width > 0 && overlay.height > 0 &&
       (notificationVisibleRects(host.window, overlay.contents)?.length ?? 1) > 0;
     // Hiding a native View does not stop Web Audio in its renderer, so mute it
@@ -8270,8 +8414,10 @@ export class TabManager {
     };
     contents.on("will-navigate", guardNavigation);
     contents.on("will-redirect", guardNavigation);
-    contents.on("did-navigate", (_event, url) => {
+    let serverError: { status: number; url: string } | undefined;
+    contents.on("did-navigate", (_event, url, status) => {
       tab.documentCommitted = true;
+      serverError = status >= 500 && status < 600 && isTabPageUrl(this.options.allowed, url) ? { status, url } : undefined;
       remember(url);
       const owner = current();
       // Streaming local documents can paint long before DOMContentLoaded.
@@ -8359,6 +8505,16 @@ export class TabManager {
     // Reveal as soon as the document can paint. Images, fonts, analytics, and
     // other subresources may continue normally after the tab is visible.
     contents.on("dom-ready", () => {
+      if (serverError) {
+        // A missing server bundle can also take down Next's own error page.
+        // Draw into the failed document so Reload retries the original URL.
+        const script = browserErrorPageScript(dashboardHttpErrorCopy(serverError.status), {
+          theme: this.options.theme(), only: { dashboardErrorUrl: serverError.url },
+        });
+        void contents.mainFrame.executeJavaScript(script).then(drawn => {
+          if (drawn && !contents.isDestroyed()) return contents.insertCSS(BROWSER_ERROR_PAGE_CSS);
+        }).catch(() => undefined);
+      }
       const owner = current();
       if (owner) {
         // A local navigation replaces Chromium's render widget without

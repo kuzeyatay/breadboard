@@ -77,7 +77,7 @@ const env = {
 
 process.stdout.write(
   `[humanizer] serving on http://127.0.0.1:${port} (loopback only)\n` +
-    `[humanizer] model ${env.BREADBOARD_HUMANIZER_MODEL}@${env.BREADBOARD_HUMANIZER_REVISION}, preloading during startup\n` +
+    `[humanizer] ${env.BREADBOARD_HUMANIZER_MODEL}@${env.BREADBOARD_HUMANIZER_REVISION}, loads on first use\n` +
     `[humanizer] device ${env.BREADBOARD_HUMANIZER_DEVICE}, cache ${cache}\n`,
 );
 
@@ -98,7 +98,6 @@ const child = spawn(
     "127.0.0.1",
     "--port",
     port,
-    "--preload",
   ],
   { cwd: serviceRoot, env, stdio: "inherit" },
 );

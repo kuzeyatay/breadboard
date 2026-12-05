@@ -71,6 +71,7 @@ type ChatMessage = {
   goalContinuation?: boolean;
   activityLabel?: string;
   clarificationAnswer?: boolean;
+  planMode?: boolean;
   createdAt?: string;
   sources?: string[];
   attachmentNames?: string[];
@@ -106,6 +107,7 @@ interface ChatSessionRow {
 }
 
 interface ChatMessageRow {
+  plan_mode: number | null;
   session_id: number;
   canonical_message_id: number | null;
   client_message_id: string | null;
@@ -608,6 +610,11 @@ async function readSessions(
   const messages = db
     .prepare(
       `SELECT legacy.session_id, legacy.canonical_message_id,
+              CASE WHEN legacy.role = 'user' AND ltrim(legacy.content) LIKE '/%' THEN COALESCE(
+                (SELECT CASE WHEN json_valid(r.metadata) THEN json_extract(r.metadata, '$.planMode') END
+                 FROM conversation_message_reads r WHERE r.id = legacy.canonical_message_id),
+                CASE WHEN json_valid(legacy.tool_calls) THEN json_extract(legacy.tool_calls, '$.planMode') END
+              ) END AS plan_mode,
               COALESCE(canonical.client_message_id,
                 CASE WHEN json_valid(legacy.tool_calls)
                   THEN json_extract(legacy.tool_calls, '$.clientMessageId') END
@@ -692,6 +699,7 @@ async function readSessions(
         activityLabel: (parseJson(message.tool_calls || "{}") as { activityLabel?: string } | null)?.activityLabel,
       } : {}),
       ...(clarificationAnswer ? { clarificationAnswer: true } : {}),
+      ...(message.plan_mode === 0 || message.plan_mode === 1 ? { planMode: Boolean(message.plan_mode) } : {}),
       ...(selectedText ? { selectedText } : {}),
       ...(inlineSelection ? { inlineSelection } : {}),
       ...(textSelection ? { textSelection } : {}),

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { PDFDocument, rgb } from "@cantoo/pdf-lib";
 import { gardenSourceFigures, searchGardenSourceFigures } from "../src/lib/hermes/garden-source-figures.ts";
-import { parseGardenReadNode } from "../src/lib/hermes/garden-reader.ts";
+import { parseGardenReadNode, readGardenPage } from "../src/lib/hermes/garden-reader.ts";
 import { applyGardenRevision } from "../src/lib/garden-revision.ts";
 import { saveVisualDescription } from "../src/lib/hermes/garden-visual-descriptions.ts";
 
@@ -23,6 +23,118 @@ function fixture(t, content = "") {
   const ledger = (visuals) => fs.writeFileSync(path.join(garden, ".breadboard/source-visuals.json"), JSON.stringify(visuals));
   return { root, garden, node, asset, ledger, read: (args = {}) => gardenSourceFigures(root, "course", node, args) };
 }
+
+test('a repeated search reopens only plausible pages and follows edits, drafts, and removed assets', async t => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.garden, 'sources'));
+  f.asset('network.png');
+  const page = path.join(f.garden, 'network.md');
+  const other = path.join(f.garden, 'sources/network.md');
+  const prose = path.join(f.garden, 'prose.md');
+  const body = '![Multi-layer perc&#101;ptron](/course/assets/network.png)';
+  fs.writeFileSync(page, body);
+  fs.writeFileSync(other, '![Unrelated drawing](/course/assets/missing.png)');
+  fs.writeFileSync(prose, 'An unrelated note without a figure.');
+  const search = (args = {}) => searchGardenSourceFigures(f.root, [{ slug: 'course', name: 'Course' }],
+    { query: 'multilayer perceptron', ...args });
+  const readFile = fs.promises.readFile.bind(fs.promises);
+  const reads = [];
+  t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+    if (String(file).endsWith('.md')) reads.push(String(file));
+    return readFile(file, ...args);
+  });
+  const first = await search();
+  assert.equal(first.total, 1);
+  assert.equal(first.figures[0].relPath, 'network.md');
+  assert.equal((await readGardenPage(f.root, 'course', first.figures[0].pageSlug)).node.content, body);
+  assert.equal((await readGardenPage(f.root, 'course', first.figures[0].relPath)).node.content, body);
+  assert.equal((await readGardenPage(f.root, 'course', 'network')).node.relPath, 'sources/network.md');
+  reads.length = 0;
+  assert.deepEqual(await search(), first);
+  assert.deepEqual(reads, [page]);
+  reads.length = 0;
+  assert.equal((await search({ query: 'drawing' })).total, 1);
+  assert.ok(!reads.includes(prose), 'A different query can skip known text-only pages.');
+  fs.unlinkSync(path.join(f.garden, 'assets/network.png'));
+  assert.equal((await search()).figures[0].markdown, null);
+  fs.writeFileSync(page, '---\ndraft: true\n---\n' + body);
+  fs.writeFileSync(other, body);
+  assert.deepEqual((await search()).figures.map(x => x.relPath), ['sources/network.md']);
+  fs.unlinkSync(other);
+  assert.equal((await search()).total, 0);
+});
+
+test('returned paths open the exact note when its name contains a literal fragment or percent escape', async t => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.garden, 'sources'));
+  f.asset('graph.png');
+  const relPath = 'sources/notes #2 %20.md';
+  fs.writeFileSync(path.join(f.garden, relPath), '![Impedance](../assets/graph.png)');
+  fs.writeFileSync(path.join(f.garden, 'sources/notes.md'), 'Different note');
+  f.ledger([{ sourceId: 'notes #2 %20', caption: { broken: true }, croppedImagePath: 42 }]);
+  const search = await searchGardenSourceFigures(f.root, [{ slug: 'course', name: 'Course' }], { query: 'impedance' });
+  assert.equal(search.total, 1);
+  assert.match(search.warnings[0].warning, /malformed/i);
+  assert.equal((await readGardenPage(f.root, 'course', search.figures[0].pageSlug)).node.relPath, relPath);
+});
+
+test('a temporarily unreadable page leaves other results available and is retried on the next search', async t => {
+  const f = fixture(t);
+  f.asset('one.png');
+  f.asset('two.png');
+  for (const name of ['one', 'two']) {
+    fs.writeFileSync(path.join(f.garden, name + '.md'), `![Oscillator](/course/assets/${name}.png)`);
+  }
+  const readFile = fs.promises.readFile.bind(fs.promises);
+  let locked = true;
+  t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+    if (locked && path.basename(String(file)) === 'one.md') throw Object.assign(new Error('File is busy'), { code: 'EBUSY' });
+    return readFile(file, ...args);
+  });
+  const search = () => searchGardenSourceFigures(f.root, [{ slug: 'course', name: 'Course' }], { query: 'oscillator' });
+  const partial = await search();
+  assert.equal(partial.total, 1);
+  assert.match(partial.warnings[0].warning, /unreadable/i);
+  locked = false;
+  const recovered = await search();
+  assert.equal(recovered.total, 2);
+  assert.equal(recovered.warnings, undefined);
+});
+
+test('search combines source and inspected captions and refreshes changed descriptions, ledgers and images', async t => {
+  const f = fixture(t);
+  const imagePath = f.asset('diagram.png');
+  const asset = path.join(f.garden, 'assets/diagram.png');
+  fs.mkdirSync(path.join(f.garden, 'sources'));
+  fs.writeFileSync(path.join(f.garden, 'sources/book.md'), '# Source');
+  f.ledger([{ sourceId: 'book', type: 'diagram', caption: 'Oscillator', croppedImagePath: imagePath }]);
+  const search = () => searchGardenSourceFigures(f.root, [{ slug: 'course', name: 'Course' }], { query: 'crystal oscillator' });
+  assert.equal((await search()).total, 0);
+  const stat = fs.statSync(asset);
+  const record = { imagePath, caption: 'Crystal', description: 'A labeled drawing', visibleText: '', model: 'fixture',
+    size: stat.size, mtimeMs: stat.mtimeMs, sha256: createHash('sha256').update(fs.readFileSync(asset)).digest('hex') };
+  await saveVisualDescription(f.garden, record);
+  const current = await search();
+  assert.equal(current.figures[0].sourceCaption, 'Oscillator');
+  assert.equal(current.figures[0].caption, 'Crystal');
+  fs.writeFileSync(asset, 'changed');
+  assert.equal((await search()).total, 0);
+  fs.writeFileSync(asset, 'image-bytes');
+  assert.equal((await search()).total, 1, 'A restored asset can validate an existing description.');
+  await saveVisualDescription(f.garden, { ...record, caption: 'Resistor' });
+  assert.equal((await search()).total, 0);
+  f.ledger([{ sourceId: 'book', type: 'diagram', caption: 'Crystal oscillator', croppedImagePath: imagePath }]);
+  assert.equal((await search()).total, 1);
+});
+
+test('a usable match comes before a missing exact caption when the caller can display one image', async t => {
+  const f = fixture(t, '## Page 1\n![Antenna](../assets/gone.png)\n\n## Page 2\nAn antenna radiates.\n![Radiation pattern](../assets/here.png)');
+  f.asset('here.png');
+  const search = await f.read({ query: 'antenna', limit: 1 });
+  assert.equal(search.total, 2);
+  assert.equal(search.figures[0].imagePath, '/course/assets/here.png');
+  assert.equal(search.nextOffset, 1);
+});
 
 test('page figure lookups read only candidate descriptions and still search their visual content', async t => {
   const f = fixture(t, '## Page 2\n![Figure](../assets/book-page-002-figure-1.png)\n\n## Page 3\n![Figure](../assets/book-page-003-figure-1.png)');

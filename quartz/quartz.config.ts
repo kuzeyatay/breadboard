@@ -92,7 +92,7 @@ const config: QuartzConfig = {
           textHighlight: "#ffe27859",
         },
         darkMode: {
-          light: "#18181a",
+          light: "#0f1210",
           lightgray: "#353d37",
           gray: "#a5aea5",
           darkgray: "#e6ebe5",

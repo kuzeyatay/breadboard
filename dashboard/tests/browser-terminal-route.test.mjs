@@ -9,13 +9,14 @@ import { allowedToolsForSurface } from '../src/lib/hermes/tool-scopes.ts';
 test('browser tool requires an owned, active Terminal session and uses only its server-bound connection', async () => {
   const state = globalThis.__browserTerminalRouteTest = {
     session: { id: 33, user_id: 7, surface: 'dashboard_terminal', conversation_id: 44 },
-    conversation: { id: 44, user_id: 7 }, run: { id: 'run' }, calls: [], token: null,
+    conversation: { id: 44, public_id: 'conv_test', user_id: 7 }, run: { id: 'run' }, calls: [], token: null,
   };
   const stubs = {
     '@/lib/hermes/tool-service-auth.ts': 'export const capabilityForInternalToolRequest = () => globalThis.__browserTerminalRouteTest.token;',
     '@/lib/hermes/runtime-store.ts': 'export const getRuntimeSessionById = id => id === 33 ? globalThis.__browserTerminalRouteTest.session : null; export const runtimeExternalSessionId = () => "runtime";',
     '@/lib/hermes/run-store.ts': 'export const getActiveRuntimeRun = () => globalThis.__browserTerminalRouteTest.run;',
     '@/lib/conversations/store.ts': 'export const getConversationById = () => globalThis.__browserTerminalRouteTest.conversation;',
+    '@/lib/hermes/screenshot-artifact.ts': 'export const attachScreenshot = async (page, session, run, conversation, tool) => ({ conversation, runId: run.id, tool });',
     '@/lib/hermes/route-helpers.ts': `export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
       export const requireEnabled = () => {};
       export const readJsonBody = req => req.json();
@@ -60,8 +61,13 @@ test('browser tool requires an owned, active Terminal session and uses only its 
     assert.equal(state.calls.length, 1);
     assert.equal(state.calls[0][0], 'http://127.0.0.1:41000/browser-terminal');
     assert.equal(state.calls[0][1].headers.Authorization, `Bearer ${'d'.repeat(64)}`);
-    assert.equal((await call({ action: 'screenshot', surface: 'app' })).status, 200);
+    const inspection = await call({ action: 'screenshot', surface: 'app' });
+    assert.equal(inspection.status, 200);
+    assert.equal((await inspection.json()).data.artifact, undefined);
     assert.deepEqual(JSON.parse(state.calls.at(-1)[1].body), { action: 'screenshot', surface: 'app' });
+    const shared = await call({ action: 'screenshot', attachToReply: true });
+    assert.deepEqual((await shared.json()).data.artifact,
+      { conversation: 'conv_test', runId: 'run', tool: 'browser_terminal' });
     // A Garden chat opened inside the Terminal retains its original surface.
     state.session.surface = 'garden_chat'; state.token = token('garden_chat');
     assert.equal((await call()).status, 200);

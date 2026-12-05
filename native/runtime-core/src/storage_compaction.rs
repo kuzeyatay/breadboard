@@ -361,7 +361,15 @@ pub fn compact_storage(
                 .ok_or("database parent missing")?
                 .0,
         )?;
-        paths.pin_existing_data_file(&file)?;
+        match paths.pin_existing_data_file(&file) {
+            Ok(_) => {}
+            #[cfg(windows)]
+            Err(crate::PathError::Io(error)) if matches!(error.raw_os_error(), Some(32 | 33)) => {
+                report.deferred.push(format!("{relative}: database is locked by another process"));
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
         if relative == crate::recall_storage::RECALL_DATABASE
             && file.absolute().with_file_name("db.sqlite.quarantine.json").exists()
         {

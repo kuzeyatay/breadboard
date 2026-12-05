@@ -82,7 +82,10 @@ export class GestureController {
           } catch (error) { reject(error); }
         });
       });
-      request.setTimeout(1500, () => request.destroy(new Error("Gesture controller did not respond.")));
+      // The control queue also needs a deadline when an incomplete reply keeps sending bytes.
+      const deadline = setTimeout(() => request.destroy(new Error("Gesture controller did not respond.")), 1500);
+      deadline.unref();
+      request.once("close", () => clearTimeout(deadline));
       request.on("error", reject);
       request.end(body);
     });
@@ -107,14 +110,22 @@ export class GestureController {
 
   private async state(): Promise<GestureControlState> {
     const descriptor = await this.descriptor();
+    let unavailable = false;
     if (descriptor) {
-      try { return await this.snapshot(descriptor); } catch { /* exited or stale descriptor */ }
+      try { return await this.snapshot(descriptor); }
+      catch { unavailable = (await this.descriptor())?.token === descriptor.token; }
+    }
+    const state = this.stopped();
+    if (unavailable) {
+      state.phase = "error";
+      state.status = "Camera unavailable";
+      state.error ??= "Could not reach gesture control. Reconnect, or use Ctrl+Alt+Esc to stop it.";
     }
     try {
       const saved = await this.saved();
-      return { ...this.stopped(), settings: saved.settings, settingsRevision: saved.revision };
+      return { ...state, settings: saved.settings, settingsRevision: saved.revision };
     } catch (error) {
-      return this.stopped(error instanceof Error ? error.message : "Could not read gesture settings.");
+      return { ...state, error: state.error ?? (error instanceof Error ? error.message : "Could not read gesture settings.") };
     }
   }
 
@@ -128,14 +139,19 @@ export class GestureController {
           return await this.save(settings);
         }
         if (action === "start") return await this.start();
+        this.lastError = undefined;
         const descriptor = await this.descriptor();
         if (!descriptor) return this.stopped();
         await this.exchange(descriptor, action);
         // Acknowledge the applied action, not merely its queue insertion.
-        for (let i = 0; i < 30; i++) {
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline) {
           await delay(100);
-          const state = await this.state();
-          if (state.phase === "stopped" || (action === "pause" && state.paused)) return state;
+          if ((await this.descriptor())?.token !== descriptor.token) return this.state();
+          if (action === "pause") {
+            const state = await this.snapshot(descriptor).catch(() => undefined);
+            if (state?.paused) return state;
+          }
         }
         throw new Error(`Could not ${action} gesture control. Use Ctrl+Alt+Esc to stop it.`);
       } catch (error) {

@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readClassroom, readClassroomJob } from "../src/lib/classroom/client.ts";
 
 import {
   CLASSROOM_AGENT_ID,
@@ -52,6 +53,27 @@ const source = (relative) => fs.readFileSync(path.join(dashboardRoot, relative),
 const cloneRoot = path.join(dashboardRoot, "..", "openmaic");
 const cloneSource = (relative) => fs.readFileSync(path.join(cloneRoot, relative), "utf8");
 const cloneAvailable = fs.existsSync(path.join(cloneRoot, "package.json"));
+
+test("a broken classroom poll can recover on the next read without inventing progress", async t => {
+  const replies = ["<html>Starting up</html>", "null", '{"success":true,"jobId":"lesson","status":"unknown"}',
+    '{"success":true,"jobId":"other","status":"running"}', '{"status":"running","done":true}',
+    '{"success":true,"jobId":"lesson","status":"queued"}', '{"status":"succeeded","done":true}'];
+  t.mock.method(globalThis, "fetch", async () => new Response(replies.shift()));
+  for (let i = 0; i < 5; i++) await assert.rejects(readClassroomJob("http://localhost", "lesson"));
+  assert.equal((await readClassroomJob("http://localhost", "lesson")).status, "queued");
+  const completed = await readClassroomJob("http://localhost", "lesson");
+  assert.equal(completed.jobId, "lesson");
+  assert.equal(completed.done, true);
+});
+
+test("a missing or mismatched classroom cannot be saved as an empty lesson", async t => {
+  const classroom = { id: "lesson", stage: { name: "Geometry" }, scenes: [], createdAt: "2026-01-05" };
+  const replies = [{}, { ...classroom, id: "other" }, { ...classroom, scenes: null },
+    { ...classroom, stage: null }, classroom];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ success: true, classroom: replies.shift() }));
+  for (let i = 0; i < 4; i++) await assert.rejects(readClassroom("http://localhost", "lesson"));
+  assert.deepEqual(await readClassroom("http://localhost", "lesson"), classroom);
+});
 
 test("the command parser recognises the token, keeps stacked tokens, and leaves prose alone", () => {
   assert.equal(taskFromClassroomCommand("hello"), null);

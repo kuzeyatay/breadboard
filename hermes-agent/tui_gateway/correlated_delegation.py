@@ -159,8 +159,12 @@ def finish_delegations(agent, result, run_kwargs, *, owns_event, cancelled, inte
                 followup += (
                     "\n\n[System: Your response to these background results will be "
                     "appended to the previous answer in the same user-visible message. "
-                    "The previous answer is preserved. Give only useful additions or "
-                    "explicit corrections; do not repeat the full answer.]"
+                    "The previous answer is preserved; do not repeat it. If a "
+                    "delegated task came back blocked, failed, or incomplete and the "
+                    "user's request is not done, keep working now with your own tools "
+                    "(retry with the fix the error suggests, take a fresh snapshot, "
+                    "try another approach) until the requested result exists. Report "
+                    "a blocker only after real alternatives have failed.]"
                 )
             if result.get("pending_steer"):
                 followup += "\n\nUser follow-up:\n" + result["pending_steer"]

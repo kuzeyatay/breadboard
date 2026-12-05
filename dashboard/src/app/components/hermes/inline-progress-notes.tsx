@@ -157,6 +157,7 @@ export default function InlineProgressNotes({
           <CourseCorrectionBubble
             key={`steer-${item.correction.id}`}
             id={item.correction.id}
+            bubbleRef={item.correction.bubbleRef}
             content={item.correction.content}
             textSelection={item.correction.textSelection}
           />
@@ -238,6 +239,9 @@ export function IntermediateTurn({
     ];
   }, [liveNotes, notes, answer, corrections]);
   const waiting = liveNotes && timeline.at(-1)?.kind === "correction";
+  // A steer the runtime has not taken yet is being held for the turn's next
+  // opening. It reads as waiting whatever the Intermediate responses setting.
+  const heldOnly = !liveNotes && live && corrections.some((correction) => correction.pending);
   return (
     <>
       {!liveNotes && corrections.length ? (
@@ -246,6 +250,7 @@ export function IntermediateTurn({
             <CourseCorrectionBubble
               key={`steer-${correction.id}`}
               id={correction.id}
+              bubbleRef={correction.bubbleRef}
               content={correction.content}
               textSelection={correction.textSelection}
             />
@@ -254,6 +259,7 @@ export function IntermediateTurn({
       ) : null}
       <ThinkingRow locked={liveNotes}>{renderPanel(liveNotes, notesOnly)}</ThinkingRow>
       {liveNotes ? <InlineProgressNotes timeline={timeline} live waiting={waiting} /> : null}
+      {heldOnly ? <InlineProgressNotes timeline={[]} live waiting /> : null}
     </>
   );
 }

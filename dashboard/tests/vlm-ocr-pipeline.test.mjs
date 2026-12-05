@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 
 import {
@@ -10,7 +11,7 @@ import {
   vlmOcrServerIsLocal,
   vlmOcrServerPort,
 } from '../src/lib/vlm-ocr/config.ts';
-import { buildVlmOcrServerArgs, vlmOcrWeightsSource } from '../src/lib/vlm-ocr/server.ts';
+import { buildVlmOcrServerArgs, probeVlmOcrServer, vlmOcrWeightsSource } from '../src/lib/vlm-ocr/server.ts';
 import { runVlmOcrPage, streamDeltaText } from '../src/lib/vlm-ocr/client.ts';
 import { VlmOcrRequestError } from '../src/lib/vlm-ocr/errors.ts';
 import {
@@ -169,6 +170,92 @@ test('a half-open SSE body cannot outlive the VLM page deadline', async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('model discovery shares the page deadline and the health probe deadline covers the body', async (t) => {
+  const config = { ...loadVlmOcrConfig({}), baseUrl: 'http://ocr.invalid/v1', model: '', requestTimeoutMs: 25 };
+  let cancelled = 0;
+  const fallbackTimers = [];
+  t.after(() => fallbackTimers.forEach(clearTimeout));
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.ok(url.endsWith('/models'));
+    let timer;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":['));
+        timer = setTimeout(() => controller.close(), 250);
+        fallbackTimers.push(timer);
+      },
+      cancel() { cancelled++; clearTimeout(timer); },
+    }));
+  });
+  const probe = await probeVlmOcrServer(config, 25);
+  assert.equal(probe.ok, false);
+  assert.equal(probe.detail, 'no response');
+  await assert.rejects(runVlmOcrPage({ config, dataUrl: 'data:,fixture', prompt: 'read' }), /did not answer within/);
+  assert.equal(cancelled, 2);
+});
+
+test('a completed OCR page returns even when the server keeps its connection open', async (t) => {
+  let cancelled = false;
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"page"}}]}\n\ndata: [DO'));
+      controller.enqueue(new TextEncoder().encode('NE]\r\n\r\n'));
+    },
+    cancel() { cancelled = true; },
+  })));
+  const config = { ...loadVlmOcrConfig({}), model: 'ocr', requestTimeoutMs: 50 };
+  const result = await runVlmOcrPage({ config, dataUrl: 'data:,fixture', prompt: 'read' });
+  assert.deepEqual(result, { text: 'page', earlyStopped: false });
+  assert.equal(cancelled, true);
+});
+
+test('a previously cancelled page sends no request even with an explicit model', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(''));
+  const config = { ...loadVlmOcrConfig({}), model: 'ocr' };
+  await assert.rejects(runVlmOcrPage({ config, dataUrl: 'data:,fixture', prompt: 'read', signal: AbortSignal.abort() }),
+    { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('OCR recovers after oversized model listings and partial events on a real HTTP connection', async (t) => {
+  let phase = 'listing';
+  const server = createServer((request, response) => {
+    if (request.url === '/v1/models') {
+      if (phase === 'listing') {
+        response.write('{"data":[');
+        response.end(' '.repeat(1024 * 1024));
+      } else {
+        response.end(JSON.stringify({ data: [{ id: 'ocr' }] }));
+      }
+      return;
+    }
+    if (phase === 'event') {
+      response.write('data: ');
+      response.end('x'.repeat(1024 * 1024));
+    } else if (phase === 'error') {
+      response.writeHead(503);
+      response.write('starting '.repeat(250));
+      // The service keeps writing its error. The client can finish once it has enough detail.
+    } else {
+      response.end('data: {"choices":[{"delta":{"content":"Résumé"}}]}');
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const config = { ...loadVlmOcrConfig({}), baseUrl: `http://127.0.0.1:${server.address().port}/v1`, model: '', requestTimeoutMs: 2000 };
+  const page = () => runVlmOcrPage({ config, dataUrl: 'data:,fixture', prompt: 'read' });
+  assert.match((await probeVlmOcrServer(config)).detail, /listing is too large/);
+  phase = 'event';
+  await assert.rejects(page(), /oversized event/);
+  phase = 'error';
+  await assert.rejects(page(), error => error.status === 503 && /starting/.test(error.message) && error.message.length < 500);
+  phase = 'ready';
+  assert.deepEqual(await page(), { text: 'Résumé', earlyStopped: false });
 });
 
 // ── Page pipeline ───────────────────────────────────────────────────────────

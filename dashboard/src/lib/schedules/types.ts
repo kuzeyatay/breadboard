@@ -158,6 +158,21 @@ export function scheduledReminderText(prompt: string): string {
   return [`Reminder: ${message}${/[.!?]$/u.test(message) ? "" : "."}`, ...details].join("\n");
 }
 
+/**
+ * The same reminder as a plain sentence, with no "Reminder:" label. Telegram
+ * says reminders in Breadboard's own words; this is what goes out when the
+ * model that words them is unavailable.
+ */
+export function scheduledReminderSentence(prompt: string): string {
+  const [headline, ...details] = prompt.trim().split(/\r?\n/);
+  const clean = headline.replace(/\s+/g, " ").trim();
+  if (!clean) return ["The reminder you set is due now.", ...details].join("\n");
+  return [
+    `You asked me to remind you: ${clean}${/[.!?]$/u.test(clean) ? "" : "."}`,
+    ...details,
+  ].join("\n");
+}
+
 export function scheduleTargetLabel(
   job: Pick<ScheduledChatJob, "surface" | "gardenSlug">,
 ): string {

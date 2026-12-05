@@ -333,7 +333,7 @@ def _structure_fingerprint(segments: list[Segment]) -> list[tuple[str, str, str]
     return fingerprint
 
 
-def check_document(original: str, rewritten: str) -> list[Warning_]:
+def check_document(original: str, rewritten: str, exact_counts: bool = True) -> list[Warning_]:
     """The second gate, over the reassembled document.
 
     Chunk checks can all pass and the document still be wrong - a segment
@@ -359,6 +359,12 @@ def check_document(original: str, rewritten: str) -> list[Warning_]:
 
     before = critical_literals(original)
     after = critical_literals(rewritten)
+    if not exact_counts:
+        # The paragraph engine may say a thing once that the draft said twice,
+        # or set a quotation in straight quotes; what must hold is that every
+        # distinct literal survives and none is new.
+        before = Counter(set(critical_literals(original.translate(_QUOTE_FOLD))))
+        after = Counter(set(critical_literals(rewritten.translate(_QUOTE_FOLD))))
     missing = before - after
     invented = after - before
     if missing:
@@ -390,3 +396,213 @@ def check_document(original: str, rewritten: str) -> list[Warning_]:
         warnings.append(Warning_(code="invalid_unicode"))
 
     return warnings
+
+
+# ---------------------------------------------------------------------------
+# Paragraph gate (the LLM engine)
+# ---------------------------------------------------------------------------
+
+#: A paragraph rewriter is asked to cut hedging and announcements, so it may
+#: shrink a paragraph more than a sentence rewriter would; it may not double it.
+PARAGRAPH_MIN_LENGTH_RATIO = 0.4
+PARAGRAPH_MAX_LENGTH_RATIO = 1.7
+
+#: Inline spans whose exact text must come back. Emphasis is the exception:
+#: rewording the sentence a bold span sat in is the point of the rewrite, so a
+#: bold span may disappear - but the model may not bold anything new.
+_STRICT_FRAGMENT_KINDS = frozenset({
+    "code", "math", "citation", "image", "link", "reflink", "footnote", "autolink",
+    "html", "url", "email", "path", "flag", "handle", "hashtag", "quote", "identifier",
+})
+_EMPHASIS_RE = re.compile(r"\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\n]+\*(?!\*)")
+
+_META_OPENERS_RE = re.compile(
+    r"^\s*(?:sure|certainly|of course|here(?:'s| is)|below is|rewritten|i (?:have|'ve) rewritten)\b",
+    re.IGNORECASE,
+)
+
+
+_QUOTE_FOLD = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"})
+
+
+def _fold_quotes(text: str) -> str:
+    """Typographic and straight quotes are the same quotation.
+
+    A rewriter that turns “this” into "this" has preserved the quotation;
+    counting it as one quote removed and another invented reverted whole
+    paragraphs for a change no reader would call a change.
+    """
+    return text.translate(_QUOTE_FOLD)
+
+
+def _literal_set(text: str) -> set[str]:
+    return set(critical_literals(_fold_quotes(text)))
+
+
+_LEADING_PAIR_RE = re.compile(r"^\W*([A-Z][a-z]+) ([A-Z][a-z]+)\b")
+
+
+def _stray_leading_word(original: str, rewritten: str) -> bool:
+    """A heading-like word glued onto the first sentence.
+
+    Seen on the 4B engine: "Another critical factor is..." came back as
+    "Schedule Another critical factor is...". Two capitalised words opening a
+    paragraph, where the original had neither the pair nor the first word,
+    is decoder debris rather than a name the draft used.
+    """
+    match = _LEADING_PAIR_RE.match(rewritten)
+    if match is None:
+        return False
+    first, second = match.group(1), match.group(2)
+    if (first + " " + second) in original:
+        return False
+    # Case-sensitive on purpose: the observed debris was a lowercase word of the
+    # paragraph ("schedule") promoted to a capitalised label in front of it.
+    return re.search(r"\b" + re.escape(first) + r"\b", original) is None and second in {
+        "Another", "The", "This", "That", "These", "Those", "It", "In", "On", "A", "An", "We", "You", "I",
+    }
+
+
+def check_paragraph(
+    original: str,
+    rewritten: str,
+    chunk_index: int,
+    fragments: list[tuple[str, str]] | None = None,
+) -> list[Warning_]:
+    """The paragraph-scale counterpart of `check_chunk`.
+
+    The text here is real Markdown, not placeholders: an LLM copies a code span
+    or a formula verbatim far more reliably than an artificial anchor. So the
+    check is on the spans themselves. Comparison is by *set*, not multiset - a
+    rewrite that mentions "KCL" once where the draft said it twice has lost
+    nothing - but every distinct literal must survive and none may be new.
+    """
+    warnings: list[Warning_] = []
+    stripped = rewritten.strip()
+    if not stripped:
+        return [Warning_(code="empty_rewrite", chunk_index=chunk_index)]
+
+    ratio = len(stripped) / max(1, len(original.strip()))
+    if ratio < PARAGRAPH_MIN_LENGTH_RATIO or ratio > PARAGRAPH_MAX_LENGTH_RATIO:
+        warnings.append(Warning_(code="length_out_of_bounds", chunk_index=chunk_index))
+
+    if _META_OPENERS_RE.match(stripped) and not _META_OPENERS_RE.match(original):
+        warnings.append(Warning_(code="meta_commentary", chunk_index=chunk_index))
+
+    if _repeats_itself(stripped) or _stutters(original, stripped):
+        warnings.append(Warning_(code="repeated_text", chunk_index=chunk_index))
+
+    if _invalid_unicode(stripped):
+        warnings.append(Warning_(code="invalid_unicode", chunk_index=chunk_index))
+
+    if PLACEHOLDER_PATTERN.search(stripped) and not PLACEHOLDER_PATTERN.search(original):
+        warnings.append(Warning_(code="placeholder_lost", chunk_index=chunk_index))
+
+    if _introduces_structure(original, stripped):
+        warnings.append(Warning_(code="structure_changed", chunk_index=chunk_index))
+
+    if original.rstrip().endswith((".", "!", "?", ":")) and not stripped.rstrip().endswith(
+        (".", "!", "?", ":", ")", '"', "”", "*", "$")
+    ):
+        warnings.append(Warning_(code="sentence_boundary_lost", chunk_index=chunk_index))
+
+    if _looks_truncated_at_start(original, stripped) or _stray_leading_word(original, stripped):
+        warnings.append(Warning_(code="truncated_word", chunk_index=chunk_index))
+
+    folded = _fold_quotes(stripped)
+    lost_fragments = [
+        kind for kind, text in (fragments or [])
+        if kind in _STRICT_FRAGMENT_KINDS and _fold_quotes(text) not in folded
+    ]
+    if lost_fragments:
+        warnings.append(
+            Warning_(
+                code="placeholder_lost",
+                chunk_index=chunk_index,
+                kinds=sorted(set(lost_fragments)),
+                count=len(lost_fragments),
+            )
+        )
+    # The em dash is the most widely recognised machine-writing tell; a rewrite
+    # meant to read human may not add one the draft did not have.
+    if stripped.count("—") + stripped.count(" -- ") > original.count("—") + original.count(" -- "):
+        warnings.append(Warning_(code="style_regressed", chunk_index=chunk_index, kinds=["em_dash"], count=1))
+
+    # Hype the draft did not have. Read on real output, both the 4B and the 12B
+    # swapped plain words for "stellar", "incredible", "astonishing": a claim
+    # the author never made, and a tell of its own.
+    hype_before = set(_HYPE_RE.findall(original.lower()))
+    if set(_HYPE_RE.findall(stripped.lower())) - hype_before:
+        warnings.append(Warning_(code="style_regressed", chunk_index=chunk_index, kinds=["hype"], count=1))
+
+    meaning = _meaning_shift(original, stripped)
+    if meaning:
+        warnings.append(Warning_(code="meaning_changed", chunk_index=chunk_index, kinds=meaning, count=len(meaning)))
+
+    new_emphasis = set(_EMPHASIS_RE.findall(stripped)) - set(_EMPHASIS_RE.findall(original))
+    if new_emphasis:
+        warnings.append(
+            Warning_(code="structure_changed", chunk_index=chunk_index, kinds=["emphasis"], count=len(new_emphasis))
+        )
+
+    before = _literal_set(original)
+    after = _literal_set(stripped)
+    missing = before - after
+    invented = after - before
+    if missing:
+        warnings.append(
+            Warning_(code="literal_removed", chunk_index=chunk_index, kinds=literal_kinds(list(missing)), count=len(missing))
+        )
+    if invented:
+        warnings.append(
+            Warning_(code="literal_invented", chunk_index=chunk_index, kinds=literal_kinds(list(invented)), count=len(invented))
+        )
+    return warnings
+
+
+_HYPE_RE = re.compile(
+    r"\b(stellar|incredible|incredibly|astonishing|amazing|stunning|remarkable|"
+    r"extraordinary|phenomenal|tremendous|outstanding|exceptional|truly|immense|"
+    r"delighted|thrilled|game[- ]changing|groundbreaking|revolutionary|unparalleled)\b"
+)
+
+
+# -- meaning guard -----------------------------------------------------------
+#
+# The literal gates cannot see a reversed claim. On a real report the 4B turned
+# "The size of the technology fits this application relatively well" into "is a
+# bit too small for this application" and "could be useful" into "would be
+# useful": no number, name or quote moved, and the finding flipped. These are
+# cheap lexical proxies for polarity and certainty. A false alarm only costs a
+# fresh attempt or keeps the original paragraph, which is the safe direction.
+
+_NEGATION_RE = re.compile(
+    r"\b(not|no|never|none|nor|neither|nothing|without|cannot|too|unlikely|unable|insufficient|lack|lacks|lacking)\b"
+)
+_HEDGE_RE = re.compile(r"\b(could|may|might|possibly|potentially|perhaps|likely|uncertain)\b")
+# A rating sits after a colon or a word ("Market volume: Low", "rated Mid"),
+# never at the start of a sentence, where "Low station usage" is just prose.
+_RATING_RE = re.compile(r"(?:(?<=: )|(?<=[a-z] ))(Low|Mid|Medium|High|Moderate)\b")
+
+
+def _negations(text: str) -> set[str]:
+    lowered = text.lower().replace("’", "'")
+    lowered = re.sub(r"\b\w+n't\b", " not ", lowered).replace("cannot", "can not")
+    found = set(_NEGATION_RE.findall(lowered))
+    # "no" and "not" and "never" say the same thing for this purpose.
+    if found & {"no", "never", "none", "nothing", "neither", "nor"}:
+        found = (found - {"no", "never", "none", "nothing", "neither", "nor"}) | {"not"}
+    return found
+
+
+def _meaning_shift(original: str, rewritten: str) -> list[str]:
+    kinds: list[str] = []
+    if _negations(original) != _negations(rewritten):
+        kinds.append("negation")
+    if len(_HEDGE_RE.findall(rewritten.lower())) < len(_HEDGE_RE.findall(original.lower())):
+        kinds.append("hedge")
+    # In order: "Mid rather than High" and "High rather than Mid" hold the same
+    # words and say opposite things.
+    if _RATING_RE.findall(original) != _RATING_RE.findall(rewritten):
+        kinds.append("rating")
+    return kinds

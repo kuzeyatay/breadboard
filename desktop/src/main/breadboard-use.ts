@@ -20,7 +20,13 @@ const ROUTES: Record<string, string> = {
 };
 const KEYS = new Set(["Enter", "Escape", "Tab", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Backspace", "Delete"]);
 const KEY_CODES: Record<string, number> = { Enter: 13, Escape: 27, Tab: 9, Space: 32, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Backspace: 8, Delete: 46 };
-const ACTIONS = new Set(["state", "open", "navigate", "activate", "close", "snapshot", "screenshot", "click", "set_checked", "fill", "press", "scroll", "close_voice"]);
+const POINTER_ACTIONS = new Set(["mouse_move", "mouse_click", "mouse_drag", "mouse_wheel", "type_text"]);
+const ACTIONS = new Set(["state", "open", "navigate", "activate", "close", "snapshot", "screenshot", "click", "set_checked", "fill", "press", "scroll", "close_voice", ...POINTER_ACTIONS]);
+// CDP modifier bits.
+const MODIFIERS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const MAX_DRAG_POINTS = 100;
+const MAX_DRAG_STEPS = 300;
+type InputStep = [string, Record<string, unknown>] | (() => Promise<unknown>);
 
 async function bounded<T>(operation: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +47,21 @@ export class BreadboardUseBridge {
   private retryTimer?: NodeJS.Timeout;
   private closed = false;
   private token = randomBytes(32).toString("hex");
-  private snapshots = new Map<number, { id: string; url: string; expires: number; sessionId: string }>();
+  // One snapshot per tab *and agent*: a helper agent and its parent may inspect the
+  // same tab, and one looking must not invalidate the other's refs. Any action on
+  // the page still drops every agent's snapshot of it, since the page changed.
+  private snapshots = new Map<string, { id: string; url: string; expires: number; sessionId: string }>();
+
+  private snapshotKey(contentsId: number, agent: string): string { return `${contentsId}:${agent}`; }
+
+  private dropSnapshots(contentsId: number): void {
+    const prefix = `${contentsId}:`;
+    for (const key of [...this.snapshots.keys()]) if (key.startsWith(prefix)) this.snapshots.delete(key);
+  }
+  /** The coordinate frame of the last screenshot per page. Pointer actions
+   * take points in that image's pixels, like a computer-use screenshot, and
+   * stay valid across several strokes until the page navigates. */
+  private views = new Map<number, { url: string; expires: number; sessionId: string; scaleX: number; scaleY: number; width: number; height: number }>();
   private busy = false;
   private releasedRuns = new Set<string>();
   private recordings: ScreenRecordingManager;
@@ -109,14 +129,19 @@ export class BreadboardUseBridge {
 
   private get receiptPath() { return path.join(this.options.dataRoot, "breadboard-use.json"); }
 
-  private async disconnect(): Promise<void> {
-    const server = this.server;
-    if (!server) return;
-    this.server = null;
+  /** Remove our token receipt so no client can find this bridge any more. */
+  private revokeReceipt(): void {
     try {
       const file = fs.lstatSync(this.receiptPath);
       if (file.isFile() && file.size <= 4096 && JSON.parse(fs.readFileSync(this.receiptPath, "utf8")).token === this.token) fs.unlinkSync(this.receiptPath);
     } catch { /* An absent receipt is already revoked. */ }
+  }
+
+  private async disconnect(): Promise<void> {
+    const server = this.server;
+    if (!server) return;
+    this.server = null;
+    this.revokeReceipt();
     await new Promise<void>(resolve => {
       server.close(() => resolve());
       server.closeAllConnections();
@@ -128,6 +153,9 @@ export class BreadboardUseBridge {
     clearTimeout(this.retryTimer);
     this.cleanup.stop();
     this.snapshots.clear();
+    this.views.clear();
+    // Revoke access at once; stopping recordings and the server can take a while.
+    if (this.server) this.revokeReceipt();
     await Promise.all([
       this.recordings.close(),
       Promise.resolve(this.opening).then(() => this.disconnect()),
@@ -143,7 +171,8 @@ export class BreadboardUseBridge {
     try {
       this.options.tabs.closeAutomationTabs(owner);
       const liveIds = new Set(this.targets().map(target => target.contents.id));
-      for (const id of this.snapshots.keys()) if (!liveIds.has(id)) this.snapshots.delete(id);
+      for (const key of [...this.snapshots.keys()]) if (!liveIds.has(Number(key.split(":")[0]))) this.snapshots.delete(key);
+      for (const id of this.views.keys()) if (!liveIds.has(id)) this.views.delete(id);
     } finally {
       await recordingsStopped;
     }
@@ -159,13 +188,13 @@ export class BreadboardUseBridge {
     const result = await bounded(contents.executeJavaScript(`(() => {
       try { return { ok: true, value: (${breadboardDomOperation.toString()})(${JSON.stringify(args)}) }; }
       catch (error) { return { ok: false, error: error.message || 'Page interaction failed.' }; }
-    })()`, args.action !== "snapshot" && !String(args.action).startsWith("cursor_")));
+    })()`, !["snapshot", "viewport"].includes(String(args.action)) && !String(args.action).startsWith("cursor_")));
     if (!result.ok) throw new Error(result.error);
     return result.value;
   }
 
   /** Chromium input addressed to one page, without focusing its native window. */
-  private async browserInput(contents: WebContents, commands: Array<[string, Record<string, unknown>]>, prepare?: () => Promise<unknown>) {
+  private async browserInput(contents: WebContents, commands: InputStep[], prepare?: () => Promise<unknown>) {
     const release = await this.options.tabs.prepareBreadboardUseInput(contents);
     const inspector = contents.debugger;
     const attachedHere = !inspector.isAttached();
@@ -173,7 +202,10 @@ export class BreadboardUseBridge {
       if (attachedHere) inspector.attach("1.3");
       await bounded(inspector.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }));
       if (prepare) await prepare();
-      for (const [method, params] of commands) await bounded(inspector.sendCommand(method, params));
+      for (const step of commands) {
+        if (typeof step === "function") await step();
+        else await bounded(inspector.sendCommand(step[0], step[1]));
+      }
       await waitForRevealFrame(contents, 1500);
     } finally {
       if (!contents.isDestroyed() && inspector.isAttached()) {
@@ -184,7 +216,8 @@ export class BreadboardUseBridge {
     }
   }
 
-  async execute(args: BreadboardUseArgs, sessionId: string, runId = sessionId): Promise<Record<string, unknown>> {
+  async execute(args: BreadboardUseArgs, sessionId: string, runId = sessionId, agent = ""): Promise<Record<string, unknown>> {
+    const ownSnapshot = (contentsId: number) => this.snapshotKey(contentsId, agent);
     const owner = JSON.stringify([sessionId, runId]);
     if (args.action === "flow_tab") {
       // The authenticated bridge lends only this dedicated hidden page. Never
@@ -266,7 +299,8 @@ export class BreadboardUseBridge {
         ok = this.options.tabs.navigateBreadboardUseBrowser(target.windowId, target.tabId, input);
       } else ok = await command({ type: args.action, id: target.tabId });
       if (!ok) throw new Error("Breadboard could not perform that tab action.");
-      this.snapshots.delete(contents.id);
+      this.dropSnapshots(contents.id);
+      this.views.delete(contents.id);
       return { performed: true, ...this.state() };
     }
     const inspecting = args.action === "snapshot" || args.action === "screenshot";
@@ -278,7 +312,7 @@ export class BreadboardUseBridge {
     }
     if (contents.isLoadingMainFrame()) throw new Error("The page is loading. Read state again before interacting.");
     if (inspecting) {
-      this.snapshots.delete(contents.id);
+      this.snapshots.delete(ownSnapshot(contents.id));
       const id = randomUUID();
       const url = contents.getURL();
       let navigated = false;
@@ -289,6 +323,7 @@ export class BreadboardUseBridge {
       let release = () => {};
       let page;
       let screenshot;
+      let view: { scaleX: number; scaleY: number; width: number; height: number } | undefined;
       try {
         if (args.action === "screenshot" || (target.kind === "app" && target.aiOpened)) {
           release = await this.options.tabs.prepareBreadboardUseInput(contents);
@@ -310,7 +345,10 @@ export class BreadboardUseBridge {
           if (capture.isEmpty()) throw new Error("No screenshot is available yet. Wait for the page to finish rendering and retry.");
           const size = capture.getSize();
           if (Math.max(size.width, size.height) > 1600) capture = capture.resize(size.width >= size.height ? { width: 1600 } : { height: 1600 });
-          screenshot = { dataUrl: `data:image/jpeg;base64,${capture.toJPEG(80).toString("base64")}`, ...capture.getSize() };
+          const image = capture.getSize();
+          const viewport = await this.dom(contents, { action: "viewport" }) as { width: number; height: number };
+          screenshot = { dataUrl: `data:image/jpeg;base64,${capture.toJPEG(80).toString("base64")}`, ...image };
+          view = { scaleX: viewport.width / image.width, scaleY: viewport.height / image.height, width: image.width, height: image.height };
         }
       } finally {
         release();
@@ -319,13 +357,20 @@ export class BreadboardUseBridge {
       if (navigated || contents.isDestroyed() || contents.getURL() !== url || contents.isLoadingMainFrame()) throw new Error("The page changed during capture. Take another snapshot.");
       const current = this.targets().find(t => t.contents.id === contents.id);
       if (!current) throw new Error("The target tab closed during capture. Read fresh state and choose a targetId.");
-      this.snapshots.set(contents.id, { id, url, expires: Date.now() + 120_000, sessionId });
-      return { targetId: contents.id, url, title: contents.getTitle(), active: current.active, ...page, ...(screenshot ? { screenshot } : {}) };
+      this.snapshots.set(ownSnapshot(contents.id), { id, url, expires: Date.now() + 120_000, sessionId });
+      if (view) this.views.set(contents.id, { ...view, url, expires: Date.now() + 600_000, sessionId });
+      return { targetId: contents.id, url, title: contents.getTitle(), active: current.active, ...page,
+        ...(screenshot ? { screenshot, pointer: `mouse_* actions take x,y in this ${view!.width}x${view!.height} image's pixels and use your own cursor in this tab, without the user's mouse or window focus.` } : {}) };
     }
-    const snapshot = this.snapshots.get(contents.id);
-    if (!snapshot || snapshot.id !== args.snapshotId || snapshot.sessionId !== sessionId || snapshot.url !== contents.getURL() || snapshot.expires < Date.now()) {
-      throw new Error("Snapshot expired. Take another snapshot before acting.");
-    }
+    if (POINTER_ACTIONS.has(args.action)) return this.pointer(contents, args, sessionId);
+    const snapshot = this.snapshots.get(ownSnapshot(contents.id));
+    if (!snapshot || snapshot.sessionId !== sessionId) throw new Error("Snapshot expired or not taken: actions consume the snapshot, so take a fresh snapshot of this target before acting.");
+    // A missing snapshotId means "my latest snapshot". Each action consumes its snapshot, so this
+    // can never reuse refs across an action; the URL and age checks below still apply.
+    if (args.snapshotId === undefined || args.snapshotId === null || args.snapshotId === "") args = { ...args, snapshotId: snapshot.id };
+    else if (snapshot.id !== args.snapshotId) throw new Error(`Snapshot expired: snapshotId does not match the latest snapshot of this target. Use "${snapshot.id}" or take a new snapshot.`);
+    if (snapshot.url !== contents.getURL()) throw new Error("Snapshot expired: the page navigated since it was taken. Take another snapshot before acting.");
+    if (snapshot.expires < Date.now()) throw new Error("Snapshot expired (older than 2 minutes). Take another snapshot before acting.");
     if (["click", "fill", "set_checked"].includes(args.action) && typeof args.ref !== "string") throw new Error("Choose a ref from the snapshot.");
     if (args.action === "set_checked" && typeof args.checked !== "boolean") throw new Error("Provide checked as true or false.");
     if (args.action === "fill" && (typeof args.text !== "string" || args.text.length > 10000)) throw new Error("Provide text up to 10,000 characters.");
@@ -337,7 +382,7 @@ export class BreadboardUseBridge {
         const code = String(args.key);
         const key = code === "Space" ? " " : code;
         const params = { key, code, windowsVirtualKeyCode: KEY_CODES[code] };
-        this.snapshots.delete(contents.id);
+        this.dropSnapshots(contents.id);
         await this.browserInput(contents, [
           ["Input.dispatchKeyEvent", { ...params, type: "keyDown", ...(code === "Enter" ? { text: "\r" } : code === "Space" ? { text: " " } : {}) }],
           ["Input.dispatchKeyEvent", { ...params, type: "keyUp" }],
@@ -357,7 +402,7 @@ export class BreadboardUseBridge {
         } finally { release(); }
       } else outcome = await this.dom(contents, args);
       if (args.action === "click" && outcome.mouseTarget) {
-        this.snapshots.delete(contents.id);
+        this.dropSnapshots(contents.id);
         const { x, y } = outcome.mouseTarget as { x: number; y: number };
         if (backgroundInput) {
           await this.browserInput(contents, [
@@ -373,14 +418,99 @@ export class BreadboardUseBridge {
         outcome = {};
       } else if (args.action === "fill" && outcome.requiresTextInsertion === true) {
         // Consume before dispatch so an uncertain edit cannot reuse its refs.
-        this.snapshots.delete(contents.id);
+        this.dropSnapshots(contents.id);
         if (backgroundInput) await this.browserInput(contents, [["Input.insertText", { text: args.text }]]);
         else await bounded(contents.insertText(args.text as string));
         outcome = {};
       }
     }
-    this.snapshots.delete(contents.id);
+    this.dropSnapshots(contents.id);
     return { ...outcome, performed: true, targetId: contents.id, next: "Take a fresh snapshot to verify the result and any save error before reporting success." };
+  }
+
+  /** The agent's own mouse: CDP input addressed to this page only, with the
+   * page-local cursor following every point. It never moves the system
+   * pointer, raises the window, or selects the tab, so the user keeps working. */
+  private async pointer(contents: WebContents, args: BreadboardUseArgs, sessionId: string): Promise<Record<string, unknown>> {
+    const view = this.views.get(contents.id);
+    if (!view || view.sessionId !== sessionId || view.url !== contents.getURL() || view.expires < Date.now()) {
+      throw new Error("Take a screenshot of this target first; mouse coordinates are pixels in its latest screenshot.");
+    }
+    const point = (value: unknown, label: string) => {
+      const pair = Array.isArray(value) ? value : [(value as { x?: unknown })?.x, (value as { y?: unknown })?.y];
+      const x = Number(pair[0]), y = Number(pair[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.width || y > view.height) {
+        throw new Error(`${label} must lie inside the ${view.width}x${view.height} screenshot.`);
+      }
+      return { x: Math.round(x * view.scaleX * 100) / 100, y: Math.round(y * view.scaleY * 100) / 100 };
+    };
+    const modifierList = args.modifiers === undefined ? [] : Array.isArray(args.modifiers) ? args.modifiers : [args.modifiers];
+    let modifiers = 0;
+    for (const name of modifierList) {
+      const bit = Object.hasOwn(MODIFIERS, String(name)) ? MODIFIERS[String(name)] : undefined;
+      if (bit === undefined) throw new Error("Modifiers are Alt, Control, Meta, or Shift.");
+      modifiers |= bit;
+    }
+    const button = args.button === undefined ? "left" : String(args.button);
+    if (!["left", "right", "middle"].includes(button)) throw new Error("Choose the left, right, or middle button.");
+    const buttons = { left: 1, right: 2, middle: 4 }[button as "left" | "right" | "middle"];
+    const cursor = (at: { x: number; y: number }, step = false) => () => this.dom(contents, { action: "cursor_move", ...at, step }).catch(() => undefined);
+    const mouse = (type: string, at: { x: number; y: number }, extra: Record<string, unknown> = {}): InputStep =>
+      ["Input.dispatchMouseEvent", { type, ...at, modifiers, ...extra }];
+    const steps: InputStep[] = [];
+    if (args.action === "type_text") {
+      if (typeof args.text !== "string" || !args.text || args.text.length > 10000) throw new Error("Provide text up to 10,000 characters.");
+      steps.push(["Input.insertText", { text: args.text }]);
+    } else if (args.action === "mouse_move") {
+      const at = point(args, "The point");
+      steps.push(cursor(at), mouse("mouseMoved", at));
+    } else if (args.action === "mouse_click") {
+      const at = point(args, "The point");
+      const clickCount = args.clickCount === undefined ? 1 : Number(args.clickCount);
+      if (![1, 2, 3].includes(clickCount)) throw new Error("clickCount is 1, 2, or 3.");
+      steps.push(cursor(at), mouse("mouseMoved", at));
+      for (let count = 1; count <= clickCount; count++) {
+        steps.push(mouse("mousePressed", at, { button, buttons, clickCount: count }), mouse("mouseReleased", at, { button, buttons: 0, clickCount: count }));
+      }
+    } else if (args.action === "mouse_wheel") {
+      const at = point(args, "The point");
+      const deltaX = Number(args.deltaX ?? 0), deltaY = Number(args.deltaY ?? 0);
+      if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY) || (!deltaX && !deltaY) || Math.abs(deltaX) > 5000 || Math.abs(deltaY) > 5000) {
+        throw new Error("Provide deltaX or deltaY in pixels, up to 5000.");
+      }
+      steps.push(cursor(at), mouse("mouseMoved", at), mouse("mouseWheel", at, { deltaX, deltaY }));
+    } else {
+      // A drag presses at the first point, travels through every waypoint in
+      // small moves (apps such as drawing canvases ignore a single jump), and
+      // releases at the last, like Playwright's mouse.down/move(steps)/up.
+      if (!Array.isArray(args.path) || args.path.length < 2 || args.path.length > MAX_DRAG_POINTS) {
+        throw new Error(`Provide path as 2 to ${MAX_DRAG_POINTS} [x, y] points.`);
+      }
+      const path = args.path.map((value, index) => point(value, `Path point ${index + 1}`));
+      const start = path[0]!, end = path[path.length - 1]!;
+      const segments = path.slice(1).map((to, index) => ({ from: path[index]!, to }));
+      const lengths = segments.map(({ from, to }) => Math.hypot(to.x - from.x, to.y - from.y));
+      const total = lengths.reduce((sum, length) => sum + length, 0);
+      const stride = Math.max(6, total / MAX_DRAG_STEPS);
+      const pause = () => new Promise(resolve => setTimeout(resolve, 4));
+      steps.push(cursor(start), mouse("mouseMoved", start), pause,
+        mouse("mousePressed", start, { button, buttons, clickCount: 1 }), pause);
+      segments.forEach(({ from, to }, index) => {
+        const count = Math.max(1, Math.ceil(lengths[index]! / stride));
+        for (let step = 1; step <= count; step++) {
+          const at = { x: from.x + ((to.x - from.x) * step) / count, y: from.y + ((to.y - from.y) * step) / count };
+          steps.push(mouse("mouseMoved", at, { button, buttons }), cursor(at, true), pause);
+        }
+      });
+      steps.push(mouse("mouseReleased", end, { button, buttons: 0, clickCount: 1 }));
+    }
+    const url = contents.getURL();
+    await this.browserInput(contents, steps);
+    // Ref snapshots no longer describe the page; the screenshot frame stays
+    // usable for the next stroke unless the page navigated.
+    this.dropSnapshots(contents.id);
+    if (contents.isDestroyed() || contents.getURL() !== url) this.views.delete(contents.id);
+    return { performed: true, targetId: contents.id, next: "Take a screenshot to verify the result before reporting success." };
   }
 
   private webUrl(value: unknown): string {
@@ -433,7 +563,8 @@ export class BreadboardUseBridge {
       if (signedInId !== String(body.userId)) {
         send(403, { error: "The desktop app is signed into a different account." }); return;
       }
-      send(200, await this.execute(body.args, body.sessionId, body.runId));
+      const agent = typeof body.agent === "string" && body.agent.length <= 128 ? body.agent : "";
+      send(200, await this.execute(body.args, body.sessionId, body.runId, agent));
     } catch (error) { send(400, { error: error instanceof Error ? error.message : "Breadboard action failed." }); }
     finally { if (acquired) this.busy = false; }
   }

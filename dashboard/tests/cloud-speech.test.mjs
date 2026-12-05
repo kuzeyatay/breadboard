@@ -51,6 +51,7 @@ const bundled = await esbuild.build({
       export * as prepareRoute from './src/app/api/speech/prepare/route.ts';
       export * as statusRoute from './src/app/api/speech/status/route.ts';
       export * as transcribeRoute from './src/app/api/speech/transcribe/route.ts';
+      export { readSpeechUpload } from './src/lib/speech/upload-body.ts';
       export * as mp3Route from './src/app/api/speech/synthesize/mp3/route.ts';
       export * as credentialRoute from './src/app/api/speech/credentials/route.ts';
     `,
@@ -288,6 +289,72 @@ function recordingRequest() {
   return new Request("http://breadboard.test/api/speech/transcribe", { method: "POST", body: form });
 }
 
+test("local dictation reports incomplete transcripts and preserves silence and download progress", async () => {
+  settings.updateSpeechSettings(1, { enabled: true, speechProvider: "local" });
+  for (const body of [null, {}, { text: 17 }]) {
+    state.localFetch = async () => Response.json(body);
+    assert.equal((await transcribeRoute.POST(recordingRequest())).status, 502);
+  }
+  state.localFetch = async () => Response.json({ text: "", language: "en" });
+  assert.deepEqual(await (await transcribeRoute.POST(recordingRequest())).json(), { text: "", language: "en" });
+  state.localFetch = async () => new Response(null, { status: 202 });
+  assert.equal((await transcribeRoute.POST(recordingRequest())).status, 202);
+});
+
+test("the speech upload reader enforces its byte budget as chunks arrive and handles cancellation", async () => {
+  const { readSpeechUpload } = fixture.exports;
+  const read = body => body.arrayBuffer();
+  const request = body => new Request("http://breadboard.test/upload", { method: "POST", body, duplex: "half" });
+  assert.equal((await readSpeechUpload(request(new Uint8Array(8)), 8, "Too large", read)).byteLength, 8);
+  let sent = 0;
+  let cancelled = false;
+  const chunks = new ReadableStream({
+    pull(controller) { sent++; controller.enqueue(new Uint8Array(4)); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  await assert.rejects(readSpeechUpload(request(chunks), 8, "Too large", read), { status: 413 });
+  assert.equal(sent, 3);
+  assert.equal(cancelled, true);
+
+  const abort = new AbortController();
+  const pending = new ReadableStream({ pull() { return new Promise(() => {}); } });
+  const interrupted = new Request("http://breadboard.test/upload", {
+    method: "POST", body: pending, duplex: "half", signal: abort.signal,
+  });
+  const result = readSpeechUpload(interrupted, 8, "Too large", read);
+  abort.abort();
+  await assert.rejects(result, { status: 499 });
+});
+
+test("dictation rejects an oversized declared envelope before it starts a provider", async () => {
+  settings.updateSpeechSettings(1, { enabled: true, speechProvider: "local" });
+  const large = recordingRequest();
+  large.headers.set("content-length", String(27 * 1024 * 1024));
+  assert.equal((await transcribeRoute.POST(large)).status, 413);
+  const malformed = new Request("http://breadboard.test/api/speech/transcribe", { method: "POST", body: "abc" });
+  assert.equal((await transcribeRoute.POST(malformed)).status, 400);
+});
+
+test("Voice settings tolerates incomplete optional inventories and reports unusable local health", async () => {
+  settings.updateSpeechSettings(1, { enabled: true, speechProvider: "local" });
+  const healthy = { status: "healthy", model_loaded: false, gpu_available: false };
+  const model = { model_name: "whisper-base", display_name: "Whisper", loaded: false, downloading: false, downloaded: true };
+  let health = healthy;
+  state.localJson = async url => {
+    if (url === "/health") return health;
+    if (url === "/profiles") return [];
+    if (url === "/models/status") return { models: [null, model] };
+    return { voices: "unavailable" };
+  };
+  const ready = await (await statusRoute.GET()).json();
+  assert.equal(ready.available, true);
+  assert.deepEqual(ready.models, [model]);
+  assert.deepEqual(ready.presets, { kokoro: [], qwen_custom_voice: [] });
+  health = null;
+  const down = await (await statusRoute.GET()).json();
+  assert.equal(down.available, false);
+  assert.deepEqual(down.models, []);
+});
 
 test("OpenAI (web) speech reads, transcribes and prepares through the chatgpt.com page", async () => {
   settings.updateSpeechSettings(1, { speechProvider: "openaiweb", openaiVoice: "maple", transcriptionLanguage: "nl" });

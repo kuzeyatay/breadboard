@@ -148,39 +148,36 @@ test("actual Electron Runtime V2 completion burn-in", async ({ qa }, testInfo) =
       await openGardenWorkspace(page, garden, 180_000);
     });
 
-    await recorder.measureIdleStop("gbrain", async () => {
-      const response = await page.evaluate(async (gardenSlug) => {
-        // Status is deliberately read-only and will not wake a stopped
-        // service. A real sync first acquires GBrain through Runtime V2; the
-        // subsequent health read proves the vendored backend, then releases
-        // the final lease so its durable idle deadline can be measured.
-        const sync = await fetch("/api/gbrain/sync", {
+    await recorder.measureIdleStop("humanizer", async () => {
+      await page.evaluate(async () => {
+        const text = "The research team carefully reviewed the results of the experiment and recorded the observations in a notebook.";
+        const requestId = crypto.randomUUID();
+        const response = await fetch("/api/humanizer/rewrite", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ gardenId: gardenSlug }),
+          body: JSON.stringify({ text, requestId }),
+          signal: AbortSignal.timeout(300_000),
         });
-        const syncBody = await sync.text();
-        if (!sync.ok) {
-          return { ok: false, status: sync.status, body: syncBody };
+        if (!response.ok) throw new Error(`Humanizer rewrite failed (HTTP ${response.status}).`);
+        const result = await response.json();
+        if (result.requestId !== requestId || result.originalText !== text ||
+            typeof result.rewrittenText !== "string" || !result.rewrittenText.trim() ||
+            typeof result.model?.id !== "string" || !result.model.id ||
+            typeof result.model?.revision !== "string" || !result.model.revision) {
+          throw new Error("Humanizer returned no verified rewrite or model identity.");
         }
-        const result = await fetch(`/api/gbrain/status?gardenId=${encodeURIComponent(gardenSlug)}`, {
-          cache: "no-store",
-        });
-        return {
-          ok: result.ok,
-          status: result.status,
-          body: `${syncBody}\n${await result.text()}`,
-        };
-      }, garden.slug);
-      if (!response.ok || !response.body.includes('"backend":"gbrain"')) {
-        throw new Error(`GBrain did not return real-backend readiness (${response.status}): ${response.body}`);
-      }
+        const status = await fetch("/api/humanizer/status", { cache: "no-store" });
+        if (!status.ok) throw new Error(`Humanizer status failed (HTTP ${status.status}).`);
+        const health = await status.json();
+        if (health.model?.id !== result.model.id || health.model?.revision !== result.model.revision ||
+            health.model?.loaded !== true) throw new Error("The running Humanizer model did not match the rewrite.");
+      });
       await page.goto(new URL("/dashboard", page.url()).toString(), {
         waitUntil: "domcontentloaded",
         timeout: 180_000,
       });
       await assertAuthenticatedDashboard(page, garden, 180_000);
-      return { backend: "gbrain" };
+      return { backend: "humanizer" };
     });
 
     // This is a minimum-duration gate, not a Playwright timeout. It samples

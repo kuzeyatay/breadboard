@@ -42,6 +42,14 @@ const fixture = `
   function App() {
     const [key, setKey] = useState('initial');
     const [input, setInput] = useState('');
+    const [primary, setPrimary] = useState(false);
+    const [answerText, setAnswerText] = useState(answer);
+    const [sentText, setSentText] = useState('What does this look like?');
+    const [failed, setFailed] = useState(false);
+    window.setReply = (text, inPrimary, options = {}) => flushSync(() => {
+      setAnswerText(text); setPrimary(inPrimary); setFailed(Boolean(options.failed));
+      if (options.sentText) setSentText(options.sentText);
+    });
     useChatNotificationView(target);
     const { toasts, refreshNotifications, dismissToast } = useToast({ desktopOverlay: true });
     window.shown = toasts.map(toast => toast.notificationId);
@@ -59,10 +67,11 @@ const fixture = `
     window.viewed = () => isChatNotificationRecordViewed(window.record);
     return <>
       <AgentRuntimePanel
+        botChat={primary}
         sessionId={target.chatId} createdSessionId={target.chatId}
         messages={[
-          { role: 'user', id: 'user:' + key, clientMessageId: key, content: 'What does this look like?' },
-          { role: 'assistant', id: 'answer:' + key, clientMessageId: key, content: answer },
+          { role: 'user', id: 'user:' + key, clientMessageId: key, content: sentText },
+          { role: 'assistant', id: 'answer:' + key, clientMessageId: key, content: failed ? '' : answerText, failed, runtimeError: failed ? answerText : undefined },
         ]}
         activities={[]} connection="idle" runState="idle" input={input}
         onInputChange={setInput} onSubmit={() => {}} onAbort={() => {}}
@@ -108,7 +117,7 @@ function leafModule(modulePath) {
   return 'export default function Leaf() { return null; }';
 }
 
-test('the real chat suppresses a visible answer through unrelated overflow ancestors', { timeout: 60_000 }, async t => {
+async function openTranscriptFixture(t) {
   const bundle = await esbuild.build({
     stdin: { resolveDir: root, loader: 'tsx', contents: fixture },
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: 'app.js',
@@ -180,6 +189,67 @@ test('the real chat suppresses a visible answer through unrelated overflow ances
   });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.waitForFunction(() => window.show);
+  return { page, errors };
+}
+
+test('Bot chats display a left-aligned answer bubble that fits the message and the viewport', { timeout: 60_000 }, async t => {
+  const { page, errors } = await openTranscriptFixture(t);
+  const message = 'You can enter before registering a company.\n\n1. Open [the application portal](https://example.org/apply).\n2. Start a draft and add the project details.\n\nWould you like me to help with the first draft?';
+  await page.evaluate(text => { document.documentElement.dataset.theme = 'dark'; window.setReply(text, true); }, message);
+  const bubble = page.locator('.bb-bot-reply');
+  await bubble.getByRole('link', { name: 'the application portal' }).waitFor();
+  await bubble.getByText('Would you like me to help with the first draft?', { exact: true }).waitFor();
+  assert.equal(await bubble.locator('ol > li').count(), 2);
+  assert.equal(await bubble.count(), 1);
+  assert.equal(await bubble.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(44, 42, 44)');
+  assert.ok(await bubble.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= 20));
+  if (process.env.PRIMARY_BUBBLE_SCREENSHOT) await bubble.screenshot({ path: process.env.PRIMARY_BUBBLE_SCREENSHOT });
+  await page.setViewportSize({ width: 440, height: 800 });
+  assert.ok(await bubble.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await page.setViewportSize({ width: 1569, height: 850 });
+  const sent = page.locator('.neu-chat-message-user');
+  const metrics = el => {
+    const text = getComputedStyle(el.querySelector('p'));
+    return { font: text.fontSize, weight: text.fontWeight, line: text.lineHeight, height: el.getBoundingClientRect().height };
+  };
+  // Give both sides the same available width so the same words wrap at the same place.
+  const width = await page.addStyleTag({ content: '.bb-bot-reply, .neu-chat-message-user { max-width: 20ch; }' });
+  let singleLineHeight;
+  for (const [text, failed] of [
+    ['All set.', false],
+    ['Reply interrupted.', true],
+    ['This longer message wraps onto another line.', false],
+  ]) {
+    await page.evaluate(({ text, failed }) => window.setReply(text, true, { sentText: text, failed }), { text, failed });
+    await bubble.getByText(text, { exact: true }).waitFor();
+    const dimensions = await bubble.evaluate(metrics);
+    assert.deepEqual(dimensions, await sent.evaluate(metrics), text);
+    singleLineHeight ??= dimensions.height;
+    if (text.startsWith('This longer')) assert.ok(dimensions.height > singleLineHeight);
+  }
+  await width.evaluate(el => el.remove());
+  await page.setViewportSize({ width: 440, height: 800 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; window.setReply('All set.', true, { sentText: 'All set.' }); });
+  await page.waitForFunction(() => document.querySelector('.bb-bot-reply')?.textContent === 'All set.');
+  assert.ok(await bubble.evaluate(el => el.clientWidth < 130));
+  assert.deepEqual(await bubble.evaluate(metrics), await sent.evaluate(metrics));
+  assert.equal(await bubble.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(44, 42, 44)');
+  await page.evaluate(() => window.setReply('All set.', false));
+  assert.equal(await page.locator('.bb-bot-reply').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('the real chat suppresses a visible answer through unrelated overflow ancestors', { timeout: 60_000 }, async t => {
+  const { page, errors } = await openTranscriptFixture(t);
+  // A shown answer is read only after input over the page while it is on screen.
+  let pointerX = 400;
+  const readAfterInput = async () => {
+    await page.evaluate(() => window.viewed());
+    await page.waitForTimeout(5);
+    await page.mouse.move(pointerX += 7, 400);
+    await page.waitForFunction(() => window.viewed(), null, { timeout: 2_000 }).catch(() => undefined);
+    return page.evaluate(() => window.viewed());
+  };
   await page.evaluate(() => window.show('fixed-visible'));
   await page.locator('[data-chat-selectable-message]').waitFor();
   const actual = await page.locator('[data-chat-selectable-message]').evaluate(element => {
@@ -204,6 +274,11 @@ test('the real chat suppresses a visible answer through unrelated overflow ances
     await page.screenshot({ path: path.resolve(root, '../.tmp/notification-candidate/baseline-visible-duplicate.png') });
     return;
   }
+  // On screen alone is not read: the person may have looked away while it finished.
+  assert.equal(await page.evaluate(() => window.viewed()), false, 'an answer is not read before any input while it shows');
+  await page.mouse.move(400, 400);
+  await page.mouse.move(420, 410);
+  await page.waitForFunction(() => window.viewed(), null, { timeout: 2_000 }).catch(() => undefined);
   assert.equal(await page.evaluate(() => window.viewed()), true, JSON.stringify(actual));
   await page.evaluate(() => window.poll());
   assert.equal(await page.evaluate(() => window.flashes.includes('fixed-visible')), false);
@@ -231,7 +306,7 @@ test('the real chat suppresses a visible answer through unrelated overflow ances
     const rect = element.getBoundingClientRect();
     return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   });
-  assert.equal(await page.evaluate(() => window.viewed()), true, 'absolute panels escape ancestors before their containing block');
+  assert.equal(await readAfterInput(), true, 'absolute panels escape ancestors before their containing block');
   await page.evaluate(() => window.poll());
   assert.equal(await page.evaluate(() => window.flashes.includes('absolute-visible')), false);
 
@@ -262,7 +337,7 @@ test('the real chat suppresses a visible answer through unrelated overflow ances
     const rect = element.getBoundingClientRect();
     return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   });
-  assert.equal(await page.evaluate(() => window.viewed()), true);
+  assert.equal(await readAfterInput(), true);
   await page.evaluate(() => window.poll());
   assert.equal(await page.evaluate(() => window.flashes.includes('visible-again')), false);
   assert.deepEqual(errors, []);

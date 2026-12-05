@@ -1,0 +1,139 @@
+{
+ "model": "gpt-6-luna",
+ "rows": [
+  {
+   "id": "real-29333719",
+   "expect": [
+    "none"
+   ],
+   "note": "asks how to write notes",
+   "question": "how do i take a note of this? what do i write in my notebook?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 6
+  },
+  {
+   "id": "real-29333776",
+   "expect": [
+    "view"
+   ],
+   "note": "says they cannot picture a distance changing",
+   "question": "So how does adding more features change the distance between the nearest and the farthest neighbour? I can't picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the number of features and see how nearest and farthest neighbour distances spread apart or converge."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 51,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([title, control, explanation, picture, readout])\n$features = 1000\ntitle = Title(\"See the distances bunch together\", \"lg\")\ncontrol = Slider($features, 1, 1000, 1, \"Number of features\")\noffset = 30 * @Sqrt($features / 1000)\nnearBits = @Clamp(@Round($features / 2 - offset), 0, $features)\nfarBits = @Clamp(@Round($features / 2 + offset), 0, $features)\nnear = @Sqrt(nearBits)\nfar = @Sqrt(farBits)\ngap = far - near\nnearPosition = @Percent(near, far)\nexplanation = Text(\"The farthest marker stays at 100% so you can see how close the nearest gets in relative terms. The model starts from the answer's 470 and 530 mismatches at 1,000 features. It scales their spread around the halfway mark with the square root of the feature count, then rounds to whole mismatches within the possible range. These are illustrative distances, not extremes from a simulated sample.\")\npicture = Plot([PlotSegment(nearPosition, 0, 100, 0, null, \"muted\"), PlotPoint(nearPosition, 0, \"Near\", \"chart1\"), PlotPoint(100, 0, \"Far\", \"chart4\")], -5, 110, -10, 10, \"Distance (% of farthest)\", \"\", \"Nearest and farthest distances on a relative scale\")\nreadout = Text(\"At \" + @Plural($features, \"feature\") + \", the nearest distance is \" + @Format(near, \"number\", 1) + \" (\" + @Plural(nearBits, \"mismatch\", \"mismatches\") + \") and the farthest is \" + @Format(far, \"number\", 1) + \" (\" + @Plural(farBits, \"mismatch\", \"mismatches\") + \"). The gap is \" + @Format(gap, \"number\", 1) + (near > 0 ? \", or \" + @Format(@Percent(gap, near), \"percent\", 1) + \" of the nearer distance.\" : \". The gap can't be expressed as a percentage of the nearer distance because that distance is zero.\"))"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The slider lets the reader see the illustrative near and far markers draw closer in percentage terms as features are added, while the readout shows how the actual distances change."
+   }
+  },
+  {
+   "id": "real-29333778",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "three computed widths; inputs to change are defensible",
+   "question": "If I have 1,000 points and want 10 of them inside a box, how wide must the box be in 1, 10 and 100 dimensions? Help me picture it.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the dimension and see how the box width changes to contain 10 of 1,000 uniformly distributed points."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 45,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([title, controls, visual, result])\n$dimension = \"1\"\ntitle = Title(\"See how dimension changes the box\", \"md\")\ncontrols = SegmentedControl($dimension, [\"1\", \"10\", \"100\"], true)\nd = $dimension == \"1\" ? 1 : ($dimension == \"10\" ? 10 : 100)\nwidthFraction = @Pow(0.01, 1 / d)\nboxWidth = 192 * widthFraction\nleftEdge = 24 + (192 - boxWidth) / 2\nrightEdge = leftEdge + boxWidth\nvisual = Svg([Line(24, 80, 216, 80, \"muted\", 3), Rect(leftEdge, 63, rightEdge - leftEdge, 34, \"chart1\", null, null, null, 4), Line(24, 72, 24, 89, \"ink\", 2), Line(216, 72, 216, 89, \"ink\", 2), SvgText(\"0\", 24, 112, 12, \"muted\", \"middle\"), SvgText(\"1\", 216, 112, 12, \"muted\", \"middle\"), SvgText(\"Box width on one feature\", 120, 50, 12, \"ink\", \"middle\", \"semibold\")], \"0 0 240 136\", \"A ruler from 0 to 1 with a shaded interval showing the box width along one feature\")\nresult = Text(\"In \" + d + \" dimension\" + (d == 1 ? \"\" : \"s\") + \", the box covers \" + @Format(widthFraction * 100, \"number\", 1) + \"% of each feature's range. That gives an expected \" + @Format(@Pow(widthFraction, d) * 100, \"number\", 1) + \"% of points inside.\", \"sm\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "Switching between 1, 10, and 100 dimensions lets the reader see the shaded interval widen on the same ruler while the expected fraction of points inside stays at 1%."
+   }
+  },
+  {
+   "id": "real-29333780",
+   "expect": [
+    "view"
+   ],
+   "note": "asks to picture how a share shrinks with dimensions",
+   "question": "Can you show me how the share of points within a fixed distance shrinks as I add dimensions? Picture it for me.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Adjust the dimension count and see the fraction of points within a fixed radius shrink."
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 36,
+   "build": {
+    "outcome": "shown",
+    "review": "ESSENTIAL",
+    "program": "root = Col([title, controls, picture, note])\n$dimension = \"1\"\ntitle = Title(\"Share within a fixed radius\", \"lg\")\ncontrols = SegmentedControl($dimension, [{value: \"1\", label: \"1D\"}, {value: \"2\", label: \"2D\"}, {value: \"3\", label: \"3D\"}, {value: \"10\", label: \"10D\"}], true)\nshares = [{value: \"1\", dimensions: 1, share: 100}, {value: \"2\", dimensions: 2, share: 78.5}, {value: \"3\", dimensions: 3, share: 52.4}, {value: \"10\", dimensions: 10, share: 0.25}]\nselected = @Find(shares, \"value\", $dimension)\npicture = Plot(@Each(shares, \"d\", PlotPoint(d.dimensions, d.share, d.value + \"D\", d.value == $dimension ? \"chart4\" : \"chart1\", d.value != $dimension)), 0, 11, -5, 105, \"Dimensions\", \"Expected share of points (%)\", \"Expected share of points within a fixed radius of 0.5\", true)\nnote = Text(\"In \" + @Plural(selected.dimensions, \"dimension\") + \", about \" + selected.share + \"% of points are within the fixed radius of 0.5.\", \"sm\", \"muted\")"
+   },
+   "judged": {
+    "usefulness": "ESSENTIAL",
+    "why": "The plot lets the reader see how sharply the expected share within radius 0.5 drops as dimensions are added, from 100% in 1D to 0.25% in 10D."
+   }
+  },
+  {
+   "id": "real-29333782",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "says they do not get how a line separates classes",
+   "question": "What is a decision boundary in a perceptron? I don't get how a line can separate two classes.",
+   "decision": {
+    "kind": "view",
+    "value": "picture",
+    "does": "Drag a point across the line to see how its predicted class changes.",
+    "figures": [
+     "perceptron decision boundary"
+    ]
+   },
+   "kind": "view",
+   "decideSeconds": 4,
+   "buildSeconds": 17,
+   "build": {
+    "outcome": "shown",
+    "review": "HELPFUL",
+    "program": "root = Col([title, controls, result, picture])\n$x = 2\n$y = 2\ntitle = Title(\"Move the point\", \"md\")\ncontrols = Col([Slider($x, 0, 5, 0.1, \"x\"), Slider($y, 0, 5, 0.1, \"y\")], 2)\nresult = Text(\"(\" + $x + \", \" + $y + \") predicts \" + ( $x + $y >= 5 ? \"Class A\" : \"Class B\") + ($x + $y == 5 ? \" (on the boundary)\" : \"\"))\npicture = Plot([PlotLine(1, 1, -5, \"x + y = 5\", \"chart1\"), PlotPoint($x, $y, \"(\" + $x + \", \" + $y + \")\", \"chart4\")], 0, 5, 0, 5, \"x\", \"y\", \"Move the point across the decision boundary\")"
+   },
+   "judged": {
+    "usefulness": "HELPFUL",
+    "why": "The sliders let the reader move the point across the line and watch the prediction switch from Class B to Class A as it reaches the boundary."
+   }
+  },
+  {
+   "id": "real-29333784",
+   "expect": [
+    "view",
+    "none"
+   ],
+   "note": "how a rate changes a step; a slider is defensible",
+   "question": "How does the learning rate change how a perceptron's weights move each step?",
+   "decision": {
+    "kind": "none",
+    "reason": "not_helpful"
+   },
+   "kind": "none",
+   "decideSeconds": 6
+  }
+ ]
+}

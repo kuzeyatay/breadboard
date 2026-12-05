@@ -16,6 +16,7 @@ const {
   readLearnHumanizerVersionState,
   restoreLearnAiCopy,
 } = await import("../src/lib/learn-humanizer.ts");
+const { splitBlocks } = await import("../src/lib/humanizer/loop.ts");
 
 const AIISH =
   "It is important to note that this solution serves as a testament to the " +
@@ -35,22 +36,28 @@ before(async () => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
-      requestCount += 1;
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-      const rewrittenText = String(body.text ?? "").replace(AIISH, NATURAL);
-      const payload = JSON.stringify({
-        requestId: body.requestId,
-        status: "complete",
-        modelId: "test-humanizer",
-        modelRevision: "test",
-        device: "cpu",
-        dtype: "float32",
-        originalText: body.text,
-        rewrittenText,
-        chunks: { total: 1, rewritten: 1, reverted: 0 },
-        preservation: { passed: true, warnings: [] },
-        timingMs: { load: 0, inference: 1, total: 1 },
-      });
+      // The /humanize loop: the model (ChatMock) writes, the service's /check judges.
+      let payload;
+      if (request.url.endsWith("/chat/completions")) {
+        requestCount += 1;
+        const prompt = String(body.messages?.[1]?.content ?? "");
+        const content = [...prompt.matchAll(/<p id="(\d+)">([\s\S]*?)<\/p>/g)]
+          .map((match) => `<p id="${match[1]}">${match[2].replace(AIISH, NATURAL)}</p>`)
+          .join("\n");
+        payload = JSON.stringify({ choices: [{ message: { content } }] });
+      } else {
+        const after = splitBlocks(String(body.rewrite ?? ""));
+        payload = JSON.stringify({
+          detectorAvailable: true,
+          target: 0.5,
+          overall: { original: 0.99, rewrite: 0.2 },
+          paragraphs: after.map((block, index) => ({ index, kind: block.kind, opening: "", words: 10,
+            aiLikelihood: { original: 0.99, rewrite: block.kind === "prose" ? 0.2 : null }, flags: [] })),
+          documentFlags: [], revise: [], review: [], done: true,
+          detector: { model: "test-detector", revision: "test", device: "cpu", unavailable: null },
+        });
+      }
       response.writeHead(200, {
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(payload),
@@ -61,6 +68,7 @@ before(async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   process.env.HUMANIZER_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
   process.env.HUMANIZER_SERVICE_SECRET = "learn-humanizer-test-secret";
+  process.env.OPENAI_LOCAL_BASE_URL = `http://127.0.0.1:${server.address().port}/v1`;
 });
 
 after(() => {
