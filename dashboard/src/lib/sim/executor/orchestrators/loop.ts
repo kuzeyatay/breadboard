@@ -68,13 +68,24 @@ export interface LoopContinuationResult {
 }
 
 export class LoopOrchestrator {
+  private dag: DAG
+  private state: BlockStateController
+  private resolver: VariableResolver
+  private contextExtensions: ContextExtensions | null
+  private edgeManager: EdgeManager | null
   constructor(
-    private dag: DAG,
-    private state: BlockStateController,
-    private resolver: VariableResolver,
-    private contextExtensions: ContextExtensions | null = null,
-    private edgeManager: EdgeManager | null = null
-  ) {}
+    dag: DAG,
+    state: BlockStateController,
+    resolver: VariableResolver,
+    contextExtensions: ContextExtensions | null = null,
+    edgeManager: EdgeManager | null = null
+  ) {
+    this.dag = dag
+    this.state = state
+    this.resolver = resolver
+    this.contextExtensions = contextExtensions
+    this.edgeManager = edgeManager
+  }
 
   async initializeLoopScope(ctx: ExecutionContext, loopId: string): Promise<LoopScope> {
     const loopConfig = this.dag.loopConfigs.get(loopId) as SerializedLoop | undefined

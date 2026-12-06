@@ -12,7 +12,10 @@ export class EdgeManager {
   private deactivatedEdges = new Set<string>()
   private nodesWithActivatedEdge = new Set<string>()
 
-  constructor(private dag: DAG) {}
+  private dag: DAG
+  constructor(dag: DAG) {
+    this.dag = dag
+  }
 
   processOutgoingEdges(
     node: DAGNode,

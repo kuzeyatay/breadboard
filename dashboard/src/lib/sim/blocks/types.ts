@@ -17,24 +17,25 @@ export type ParamType = 'string' | 'number' | 'boolean' | 'json' | 'array' | 'fi
 
 export type BlockCategory = 'blocks' | 'tools' | 'triggers'
 
-export enum IntegrationType {
-  AI = 'ai',
-  Analytics = 'analytics',
-  Commerce = 'commerce',
-  Communication = 'communication',
-  Databases = 'databases',
-  DevOps = 'devops',
-  Documents = 'documents',
-  Email = 'email',
-  HR = 'hr',
-  Marketing = 'marketing',
-  Observability = 'observability',
-  Productivity = 'productivity',
-  Sales = 'sales',
-  Search = 'search',
-  Security = 'security',
-  Support = 'support',
-}
+export const IntegrationType = {
+  AI: 'ai',
+  Analytics: 'analytics',
+  Commerce: 'commerce',
+  Communication: 'communication',
+  Databases: 'databases',
+  DevOps: 'devops',
+  Documents: 'documents',
+  Email: 'email',
+  HR: 'hr',
+  Marketing: 'marketing',
+  Observability: 'observability',
+  Productivity: 'productivity',
+  Sales: 'sales',
+  Search: 'search',
+  Security: 'security',
+  Support: 'support',
+} as const
+export type IntegrationType = (typeof IntegrationType)[keyof typeof IntegrationType]
 
 /**
  * Human-readable label for each canonical integration category. Used by every
@@ -171,11 +172,12 @@ export interface BlockMeta {
 }
 
 // Authentication modes for sub-blocks and summaries
-export enum AuthMode {
-  OAuth = 'oauth',
-  ApiKey = 'api_key',
-  BotToken = 'bot_token',
-}
+export const AuthMode = {
+  OAuth: 'oauth',
+  ApiKey: 'api_key',
+  BotToken: 'bot_token',
+} as const
+export type AuthMode = (typeof AuthMode)[keyof typeof AuthMode]
 
 export type GenerationType =
   | 'javascript-function-body'

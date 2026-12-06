@@ -2,11 +2,12 @@
 /**
  * Supported code execution languages
  */
-export enum CodeLanguage {
-  JavaScript = 'javascript',
-  Python = 'python',
-  Shell = 'shell',
-}
+export const CodeLanguage = {
+  JavaScript: 'javascript',
+  Python: 'python',
+  Shell: 'shell',
+} as const
+export type CodeLanguage = (typeof CodeLanguage)[keyof typeof CodeLanguage]
 
 /**
  * Type guard to check if a string is a valid CodeLanguage

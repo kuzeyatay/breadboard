@@ -16,10 +16,15 @@ import type { VariableType } from '@/lib/sim/core/stores/variables/types'
 const logger = createLogger('WorkflowResolver')
 
 export class WorkflowResolver implements Resolver {
+  private workflowVariables: Record<string, any>
+  private navigatePathAsync?: AsyncPathNavigator
   constructor(
-    private workflowVariables: Record<string, any>,
-    private navigatePathAsync?: AsyncPathNavigator
-  ) {}
+    workflowVariables: Record<string, any>,
+    navigatePathAsync?: AsyncPathNavigator
+  ) {
+    this.workflowVariables = workflowVariables
+    this.navigatePathAsync = navigatePathAsync
+  }
 
   canResolve(reference: string): boolean {
     if (!isReference(reference)) {

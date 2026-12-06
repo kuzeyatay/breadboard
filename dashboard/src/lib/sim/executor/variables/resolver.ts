@@ -155,12 +155,14 @@ export class VariableResolver {
   private resolvers: Resolver[]
   private blockResolver: BlockResolver
 
+  private state: ExecutionState
   constructor(
     workflow: SerializedWorkflow,
     workflowVariables: Record<string, any>,
-    private state: ExecutionState,
+    state: ExecutionState,
     options: { navigatePathAsync?: AsyncPathNavigator } = {}
   ) {
+    this.state = state
     this.blockResolver = new BlockResolver(workflow, options.navigatePathAsync)
     this.resolvers = [
       new LoopResolver(workflow, options.navigatePathAsync),

@@ -19,11 +19,13 @@ export class HttpError extends Error {
 export class HostedKeyRateLimitedError extends HttpError {
   readonly statusCode = 429;
 
+  readonly retryAfterMs?: number;
   constructor(
     message: string,
-    readonly retryAfterMs?: number,
+    retryAfterMs?: number,
   ) {
     super(message);
+    this.retryAfterMs = retryAfterMs;
     this.name = "HostedKeyRateLimitedError";
   }
 }

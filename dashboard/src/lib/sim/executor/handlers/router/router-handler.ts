@@ -41,7 +41,10 @@ interface RouteDefinition {
  * Supports both legacy router (block-based) and router_v2 (port-based).
  */
 export class RouterBlockHandler implements BlockHandler {
-  constructor(private pathTracker?: any) {}
+  private pathTracker?: any
+  constructor(pathTracker?: any) {
+    this.pathTracker = pathTracker
+  }
 
   canHandle(block: SerializedBlock): boolean {
     return block.metadata?.id === BlockType.ROUTER || block.metadata?.id === BlockType.ROUTER_V2

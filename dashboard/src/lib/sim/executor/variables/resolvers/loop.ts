@@ -30,10 +30,14 @@ const FOR_EACH_LOOP_CONTEXT_FIELDS = ['index', 'currentItem', 'items'] as const
 export class LoopResolver implements Resolver {
   private loopNameToId: Map<string, string>
 
+  private workflow: SerializedWorkflow
+  private navigatePathAsync?: AsyncPathNavigator
   constructor(
-    private workflow: SerializedWorkflow,
-    private navigatePathAsync?: AsyncPathNavigator
+    workflow: SerializedWorkflow,
+    navigatePathAsync?: AsyncPathNavigator
   ) {
+    this.workflow = workflow
+    this.navigatePathAsync = navigatePathAsync
     this.loopNameToId = new Map()
     for (const block of workflow.blocks) {
       if (workflow.loops[block.id] && block.metadata?.name) {

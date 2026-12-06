@@ -35,15 +35,21 @@ export interface BlockReferenceResult {
 export class InvalidFieldError extends HttpError {
   readonly statusCode = 400
 
+  public readonly blockName: string
+  public readonly fieldPath: string
+  public readonly availableFields: string[]
   constructor(
-    public readonly blockName: string,
-    public readonly fieldPath: string,
-    public readonly availableFields: string[]
+    blockName: string,
+    fieldPath: string,
+    availableFields: string[]
   ) {
     super(
       `"${fieldPath}" doesn't exist on block "${blockName}". ` +
         `Available fields: ${availableFields.length > 0 ? availableFields.join(', ') : 'none'}`
     )
+    this.blockName = blockName
+    this.fieldPath = fieldPath
+    this.availableFields = availableFields
     this.name = 'InvalidFieldError'
   }
 }

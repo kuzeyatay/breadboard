@@ -21,15 +21,16 @@ export const TRIGGER_TYPES = {
 
 export type TriggerType = (typeof TRIGGER_TYPES)[keyof typeof TRIGGER_TYPES]
 
-export enum StartBlockPath {
-  UNIFIED = 'unified_start',
-  LEGACY_STARTER = 'legacy_starter',
-  SPLIT_INPUT = 'legacy_input_trigger',
-  SPLIT_API = 'legacy_api_trigger',
-  SPLIT_CHAT = 'legacy_chat_trigger',
-  SPLIT_MANUAL = 'legacy_manual_trigger',
-  EXTERNAL_TRIGGER = 'external_trigger',
-}
+export const StartBlockPath = {
+  UNIFIED: 'unified_start',
+  LEGACY_STARTER: 'legacy_starter',
+  SPLIT_INPUT: 'legacy_input_trigger',
+  SPLIT_API: 'legacy_api_trigger',
+  SPLIT_CHAT: 'legacy_chat_trigger',
+  SPLIT_MANUAL: 'legacy_manual_trigger',
+  EXTERNAL_TRIGGER: 'external_trigger',
+} as const
+export type StartBlockPath = (typeof StartBlockPath)[keyof typeof StartBlockPath]
 
 type StartExecutionKind = 'chat' | 'manual' | 'api' | 'external'
 

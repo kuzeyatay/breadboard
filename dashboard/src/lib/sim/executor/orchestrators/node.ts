@@ -41,13 +41,24 @@ export interface NodeExecutionResult {
 }
 
 export class NodeExecutionOrchestrator {
+  private dag: DAG
+  private state: BlockStateController
+  private blockExecutor: BlockExecutor
+  private loopOrchestrator: LoopOrchestrator
+  private parallelOrchestrator: ParallelOrchestrator
   constructor(
-    private dag: DAG,
-    private state: BlockStateController,
-    private blockExecutor: BlockExecutor,
-    private loopOrchestrator: LoopOrchestrator,
-    private parallelOrchestrator: ParallelOrchestrator
-  ) {}
+    dag: DAG,
+    state: BlockStateController,
+    blockExecutor: BlockExecutor,
+    loopOrchestrator: LoopOrchestrator,
+    parallelOrchestrator: ParallelOrchestrator
+  ) {
+    this.dag = dag
+    this.state = state
+    this.blockExecutor = blockExecutor
+    this.loopOrchestrator = loopOrchestrator
+    this.parallelOrchestrator = parallelOrchestrator
+  }
 
   async executeNode(ctx: ExecutionContext, nodeId: string): Promise<NodeExecutionResult> {
     const node = this.dag.nodes.get(nodeId)

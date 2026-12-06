@@ -45,13 +45,24 @@ export interface ParallelAggregationResult {
 export class ParallelOrchestrator {
   private expander = new ParallelExpander()
 
+  private dag: DAG
+  private state: BlockStateController
+  private resolver: VariableResolver | null
+  private contextExtensions: ContextExtensions | null
+  private edgeManager: Pick<EdgeManager, 'clearDeactivatedEdgesForNodes'> | null
   constructor(
-    private dag: DAG,
-    private state: BlockStateController,
-    private resolver: VariableResolver | null = null,
-    private contextExtensions: ContextExtensions | null = null,
-    private edgeManager: Pick<EdgeManager, 'clearDeactivatedEdgesForNodes'> | null = null
-  ) {}
+    dag: DAG,
+    state: BlockStateController,
+    resolver: VariableResolver | null = null,
+    contextExtensions: ContextExtensions | null = null,
+    edgeManager: Pick<EdgeManager, 'clearDeactivatedEdgesForNodes'> | null = null
+  ) {
+    this.dag = dag
+    this.state = state
+    this.resolver = resolver
+    this.contextExtensions = contextExtensions
+    this.edgeManager = edgeManager
+  }
 
   async initializeParallelScope(ctx: ExecutionContext, parallelId: string): Promise<ParallelScope> {
     const parallelConfig = this.dag.parallelConfigs.get(parallelId)

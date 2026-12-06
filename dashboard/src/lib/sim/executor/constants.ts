@@ -17,40 +17,41 @@ export function isTriggerInternalKey(key: string): key is TriggerInternalKey {
   return TRIGGER_INTERNAL_KEYS.includes(key as TriggerInternalKey)
 }
 
-export enum BlockType {
-  PARALLEL = 'parallel',
-  LOOP = 'loop',
-  ROUTER = 'router',
-  ROUTER_V2 = 'router_v2',
-  CONDITION = 'condition',
+export const BlockType = {
+  PARALLEL: 'parallel',
+  LOOP: 'loop',
+  ROUTER: 'router',
+  ROUTER_V2: 'router_v2',
+  CONDITION: 'condition',
 
-  START_TRIGGER = 'start_trigger',
-  STARTER = 'starter',
-  TRIGGER = 'trigger',
+  START_TRIGGER: 'start_trigger',
+  STARTER: 'starter',
+  TRIGGER: 'trigger',
 
-  FUNCTION = 'function',
-  AGENT = 'agent',
-  MOTHERSHIP = 'mothership',
-  PI = 'pi',
-  API = 'api',
-  EVALUATOR = 'evaluator',
-  VARIABLES = 'variables',
+  FUNCTION: 'function',
+  AGENT: 'agent',
+  MOTHERSHIP: 'mothership',
+  PI: 'pi',
+  API: 'api',
+  EVALUATOR: 'evaluator',
+  VARIABLES: 'variables',
 
-  RESPONSE = 'response',
-  HUMAN_IN_THE_LOOP = 'human_in_the_loop',
-  WORKFLOW = 'workflow',
-  WORKFLOW_INPUT = 'workflow_input',
+  RESPONSE: 'response',
+  HUMAN_IN_THE_LOOP: 'human_in_the_loop',
+  WORKFLOW: 'workflow',
+  WORKFLOW_INPUT: 'workflow_input',
 
-  CREDENTIAL = 'credential',
-  CREDENTIAL_GROUP = 'credential_group',
+  CREDENTIAL: 'credential',
+  CREDENTIAL_GROUP: 'credential_group',
 
-  WAIT = 'wait',
+  WAIT: 'wait',
 
-  NOTE = 'note',
+  NOTE: 'note',
 
-  SENTINEL_START = 'sentinel_start',
-  SENTINEL_END = 'sentinel_end',
-}
+  SENTINEL_START: 'sentinel_start',
+  SENTINEL_END: 'sentinel_end',
+} as const
+export type BlockType = (typeof BlockType)[keyof typeof BlockType]
 
 export const TRIGGER_BLOCK_TYPES = [
   BlockType.START_TRIGGER,

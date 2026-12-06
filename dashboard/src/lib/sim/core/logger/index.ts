@@ -8,10 +8,15 @@ export type LoggerMetadata = Record<string, unknown>
 const VERBOSE = process.env.SIM_ENGINE_VERBOSE_LOGS === "1";
 
 export class Logger {
+  private module: string;
+  private metadata: LoggerMetadata;
   constructor(
-    private module: string,
-    private metadata: LoggerMetadata = {},
-  ) {}
+    module: string,
+    metadata: LoggerMetadata = {},
+  ) {
+    this.module = module;
+    this.metadata = metadata;
+  }
 
   /**
    * Sim's loggers carry per-execution correlation fields (workflowId, executionId, …).

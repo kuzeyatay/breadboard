@@ -50,12 +50,20 @@ export class ExecutionEngine {
   private cancellationPollInFlight = false
   private execLogger: Logger
 
+  private context: ExecutionContext
+  private dag: DAG
+  private edgeManager: EdgeManager
+  private nodeOrchestrator: NodeExecutionOrchestrator
   constructor(
-    private context: ExecutionContext,
-    private dag: DAG,
-    private edgeManager: EdgeManager,
-    private nodeOrchestrator: NodeExecutionOrchestrator
+    context: ExecutionContext,
+    dag: DAG,
+    edgeManager: EdgeManager,
+    nodeOrchestrator: NodeExecutionOrchestrator
   ) {
+    this.context = context
+    this.dag = dag
+    this.edgeManager = edgeManager
+    this.nodeOrchestrator = nodeOrchestrator
     this.allowResumeTriggers = this.context.metadata.resumeFromSnapshot === true
     this.execLogger = logger.withMetadata({
       workflowId: this.context.workflowId,

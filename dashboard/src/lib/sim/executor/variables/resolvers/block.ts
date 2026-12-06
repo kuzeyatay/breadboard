@@ -31,10 +31,14 @@ export class BlockResolver implements Resolver {
   private blockIdsInSubflows: Set<string>
   private subflowContainerIds: Set<string>
 
+  private workflow: SerializedWorkflow
+  private navigatePathAsync?: AsyncPathNavigator
   constructor(
-    private workflow: SerializedWorkflow,
-    private navigatePathAsync?: AsyncPathNavigator
+    workflow: SerializedWorkflow,
+    navigatePathAsync?: AsyncPathNavigator
   ) {
+    this.workflow = workflow
+    this.navigatePathAsync = navigatePathAsync
     this.nameToBlockId = new Map()
     this.blockById = new Map()
     this.blockIdsInSubflows = new Set()

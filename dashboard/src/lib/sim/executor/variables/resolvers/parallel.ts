@@ -31,10 +31,14 @@ const COLLECTION_PARALLEL_CONTEXT_FIELDS = ['index', 'currentItem', 'items'] as 
 export class ParallelResolver implements Resolver {
   private parallelNameToId: Map<string, string>
 
+  private workflow: SerializedWorkflow
+  private navigatePathAsync?: AsyncPathNavigator
   constructor(
-    private workflow: SerializedWorkflow,
-    private navigatePathAsync?: AsyncPathNavigator
+    workflow: SerializedWorkflow,
+    navigatePathAsync?: AsyncPathNavigator
   ) {
+    this.workflow = workflow
+    this.navigatePathAsync = navigatePathAsync
     this.parallelNameToId = new Map()
     for (const block of workflow.blocks) {
       if (workflow.parallels?.[block.id] && block.metadata?.name) {

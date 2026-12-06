@@ -78,12 +78,20 @@ const logger = createLogger('BlockExecutor')
 export class BlockExecutor {
   private execLogger: Logger
 
+  private blockHandlers: BlockHandler[]
+  private resolver: VariableResolver
+  private contextExtensions: ContextExtensions
+  private state: BlockStateWriter
   constructor(
-    private blockHandlers: BlockHandler[],
-    private resolver: VariableResolver,
-    private contextExtensions: ContextExtensions,
-    private state: BlockStateWriter
+    blockHandlers: BlockHandler[],
+    resolver: VariableResolver,
+    contextExtensions: ContextExtensions,
+    state: BlockStateWriter
   ) {
+    this.blockHandlers = blockHandlers
+    this.resolver = resolver
+    this.contextExtensions = contextExtensions
+    this.state = state
     this.execLogger = logger.withMetadata({
       workflowId: this.contextExtensions.metadata?.workflowId,
       workspaceId: this.contextExtensions.workspaceId,

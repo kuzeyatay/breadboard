@@ -30,13 +30,19 @@ const logger = createLogger('Serializer')
  * Structured validation error for pre-execution workflow validation
  */
 export class WorkflowValidationError extends Error {
+  public blockId?: string
+  public blockType?: string
+  public blockName?: string
   constructor(
     message: string,
-    public blockId?: string,
-    public blockType?: string,
-    public blockName?: string
+    blockId?: string,
+    blockType?: string,
+    blockName?: string
   ) {
     super(message)
+    this.blockId = blockId
+    this.blockType = blockType
+    this.blockName = blockName
     this.name = 'WorkflowValidationError'
   }
 }
