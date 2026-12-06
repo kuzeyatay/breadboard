@@ -101,6 +101,17 @@ jobs:
           $new = (Get-ChildItem D:\smoke\new\*.exe)[0].FullName
           node desktop/scripts/installed-smoke-test.mjs $new D:\smoke\evidence
 
+      # A crashed setup (0xC0000005) leaves nothing in the smoke log; Windows
+      # Error Reporting records the faulting module and offset.
+      - name: Record application crashes
+        if: failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force D:\smoke\evidence | Out-Null
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001, 1026 } -MaxEvents 20 -ErrorAction SilentlyContinue |
+            Select-Object TimeCreated, Id, ProviderName, Message | Format-List | Out-String -Width 400 |
+            Tee-Object D:\smoke\evidence\application-crashes.txt
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
