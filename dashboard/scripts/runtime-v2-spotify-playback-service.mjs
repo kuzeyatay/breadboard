@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 
 import { startRuntimeV2GatewayHttpService } from "./runtime-v2-gateway-http.mjs";
-import { createSpotifySessionProfile } from "./runtime-v2-spotify-profile.mjs";
+import { createSpotifySessionProfile, stopSpotifyProfileBrowsers } from "./runtime-v2-spotify-profile.mjs";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const VIEW_TTL_MS = 75_000;
@@ -855,6 +855,8 @@ async function closeSession(session) {
     }
     await waitForExit(child, 3_000);
   }
+  // Edge's helpers, or a browser it relaunched, outlive the spawned process.
+  await stopSpotifyProfileBrowsers(session.profile.directory);
   await session.profile.cleanup().catch(() => {
     process.stderr.write("[runtime-v2-spotify-playback] temporary profile cleanup failed\n");
   });
@@ -1073,6 +1075,11 @@ function reconnectSession(body) {
 
 async function main() {
   const configuration = runtimeConfiguration();
+  // No session belongs to this process yet: any browser still using a player
+  // profile was left by an earlier run and would never be stopped otherwise.
+  await stopSpotifyProfileBrowsers(
+    path.join(configuration.dataRoot, "database", "spotify-browser-player"),
+  );
   const expiryTimer = setInterval(() => void expireViews(), 5_000);
   expiryTimer.unref?.();
 

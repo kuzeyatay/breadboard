@@ -358,3 +358,60 @@ test(
     });
   },
 );
+
+// Edge can relaunch itself, and the relaunched browser is not the service's
+// child: killing the spawned process left it running with its profile, so a
+// dev install collected one ~350 MB headless browser and one ~500 MB profile
+// per hour overnight until the runtime's memory guard stopped the service.
+function fakeProcessList(stdout) {
+  const calls = [];
+  const spawnImpl = (command, args, options) => {
+    calls.push({ command, args, options });
+    const child = {};
+    const listeners = {};
+    child.once = (name, listener) => { listeners[name] = listener; return child; };
+    child.kill = () => {};
+    child.stdout = { setEncoding() {}, on(name, listener) { if (name === "data") queueMicrotask(() => { listener(stdout); queueMicrotask(() => listeners.close?.(0)); }); } };
+    return child;
+  };
+  return { calls, spawnImpl };
+}
+
+test("stopping a player profile's browsers stops every process that names it, and nothing else", async t => {
+  const { stopSpotifyProfileBrowsers } = await import("../scripts/runtime-v2-spotify-profile.mjs");
+  const directory = path.join(os.tmpdir(), "Data", "database", "spotify-browser-player", "user-1", "session-a");
+  const { calls, spawnImpl } = fakeProcessList([
+    `  101 /opt/edge --headless=new --user-data-dir=${directory}`,
+    `  102 /opt/edge --type=renderer --user-data-dir=${directory}`,
+    `  103 /opt/edge --user-data-dir=${path.join(path.dirname(directory), "other")}`,
+    `  104 /usr/bin/bash`,
+  ].join("\n"));
+  const killed = [];
+  t.mock.method(process, "kill", (pid) => { killed.push(pid); return true; });
+  assert.equal(await stopSpotifyProfileBrowsers(directory, { spawnImpl, platform: "linux" }), 2);
+  assert.deepEqual(killed, [101, 102]);
+  assert.equal(calls.length, 1);
+});
+
+test("the Windows sweep passes the profile path as data, never inside the command", async () => {
+  const { stopSpotifyProfileBrowsers } = await import("../scripts/runtime-v2-spotify-profile.mjs");
+  const directory = path.join(os.tmpdir(), "Data", "database", "spotify-browser-player", "user-1", "session-'; Remove-Item x");
+  const { calls, spawnImpl } = fakeProcessList("3\r\n");
+  assert.equal(await stopSpotifyProfileBrowsers(directory, { spawnImpl, platform: "win32" }), 3);
+  assert.equal(calls[0].options.shell, false);
+  assert.equal(calls[0].options.env.BREADBOARD_SPOTIFY_PROFILE_SWEEP, path.resolve(directory));
+  assert.ok(!calls[0].args.join(" ").includes("Remove-Item"));
+  assert.match(calls[0].args.join(" "), /Name='msedge\.exe' OR Name='chrome\.exe'/u);
+});
+
+test("the sweep refuses any folder outside the Spotify player profiles", async () => {
+  const { stopSpotifyProfileBrowsers } = await import("../scripts/runtime-v2-spotify-profile.mjs");
+  const { calls, spawnImpl } = fakeProcessList("");
+  assert.equal(await stopSpotifyProfileBrowsers(os.tmpdir(), { spawnImpl, platform: "win32" }), 0);
+  assert.equal(calls.length, 0);
+});
+
+test("the service stops a profile's browsers before removing it, and strays from earlier runs at startup", () => {
+  assert.match(service, /await stopSpotifyProfileBrowsers\(session\.profile\.directory\);\s*await session\.profile\.cleanup\(\)/u);
+  assert.match(service, /const configuration = runtimeConfiguration\(\);[\s\S]{0,300}await stopSpotifyProfileBrowsers\(\s*path\.join\(configuration\.dataRoot, "database", "spotify-browser-player"\)/u);
+});
