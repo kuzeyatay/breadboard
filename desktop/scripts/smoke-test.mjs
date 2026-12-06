@@ -334,7 +334,7 @@ async function exerciseInteractiveVisualizer({
     { headers: { Cookie: cookie } },
     30_000,
   );
-  const previewHtml = preview?.ok ? await preview.text() : "";
+  const previewHtml = preview?.ok ? await preview.text().catch(() => "") : "";
   const csp = preview?.headers.get("content-security-policy") ?? "";
   const runtimePresent =
     previewHtml.includes("breadboard:interactive-visualizer:v1") &&
@@ -495,7 +495,7 @@ async function main() {
   );
 
   const dashboardPage = await fetchOk(`${base}/`, {}, 15_000);
-  const dashboardHtml = dashboardPage?.ok ? await dashboardPage.text() : "";
+  const dashboardHtml = dashboardPage?.ok ? await dashboardPage.text().catch(() => "") : "";
   record(
     "dashboard HTML renders from the packaged server",
     dashboardPage?.ok === true && /<html/i.test(dashboardHtml),
