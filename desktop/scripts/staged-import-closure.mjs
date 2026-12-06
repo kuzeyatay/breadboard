@@ -13,7 +13,7 @@
 // staged location are reported so the caller can refuse the build.
 import fs from "node:fs";
 import path from "node:path";
-import { builtinModules } from "node:module";
+import { builtinModules, stripTypeScriptTypes } from "node:module";
 
 const CODE = /\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts)$/iu;
 const SUFFIXES = [
@@ -246,7 +246,30 @@ export function closeStagedImports({
     added: added.sort(),
     unresolvedBare: [...unresolvedBare].sort(),
     missingEverywhere: [...missingEverywhere].sort(),
+    // Every staged module the walk read, so callers can check what will run.
+    reached: [...visited].map((file) => path.relative(stagingRoot, file).split(path.sep).join("/")).sort(),
   };
+}
+
+/**
+ * Packaged workers load TypeScript through Node's type stripping, which
+ * rejects syntax that needs a compiler: parameter properties, enums,
+ * namespaces. Development runs the same files through a full loader, so such
+ * a file works there and kills its worker when installed (0.2.0's Garden
+ * ingestion died on `constructor(private readonly idleDays = 7)`). Returns
+ * "file: reason" for each reached .ts/.mts file Node cannot strip.
+ */
+export function unstrippableTypeScript(stagingRoot, files) {
+  const failures = [];
+  for (const file of files) {
+    if (!/\.(?:ts|mts|cts)$/iu.test(file) || /\.d\.[cm]?ts$/iu.test(file)) continue;
+    try {
+      stripTypeScriptTypes(fs.readFileSync(path.join(stagingRoot, file), "utf8"));
+    } catch (error) {
+      failures.push(`${file}: ${String(error?.message ?? error).split("\n")[0]}`);
+    }
+  }
+  return failures;
 }
 
 /**

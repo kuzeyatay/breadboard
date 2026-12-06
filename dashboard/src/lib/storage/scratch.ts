@@ -96,7 +96,10 @@ export class SharedTempSweeper {
   private queue: string[] | null = null;
   private walk: { name: string; stack: string[]; newest: number; entries: number } | null = null;
   private restingUntil = 0;
-  constructor(private readonly idleDays = 7) {}
+  private readonly idleDays: number;
+  constructor(idleDays = 7) {
+    this.idleDays = idleDays;
+  }
   async step(root: string, shouldYield: () => boolean, now = Date.now()): Promise<{ filesRemoved: number; bytesReleased: number }> {
     const result = { filesRemoved: 0, bytesReleased: 0 };
     if (now < this.restingUntil) return result;

@@ -1595,7 +1595,7 @@ log("staging finite-worker production dependency closures");
   // undici. Derive the rest from what the worker entry modules (loaded by
   // computed path from worker-src) actually import.
   {
-    const { closeStagedImports, computedSourceEntries } = await import("./staged-import-closure.mjs");
+    const { closeStagedImports, computedSourceEntries, unstrippableTypeScript } = await import("./staged-import-closure.mjs");
     const entries = computedSourceEntries(path.join(repoRoot, "dashboard", "scripts"))
       .filter((entry) => entry.startsWith("lib/"));
     const reachable = closeStagedImports({
@@ -1611,6 +1611,16 @@ log("staging finite-worker production dependency closures");
         ["dashboard-standalone", "."],
       ],
     });
+    // Known before this check existed. genoffice's engines load through
+    // genoffice-worker-imports.mjs, which strips in transform mode; lib/sim
+    // (workflow simulation) predates 0.2.0 and is still to be checked
+    // installed. Any other file fails the build.
+    const KNOWN_UNSTRIPPABLE = /^dashboard-standalone\/dashboard\/worker-src\/(?:lib\/sim\/|vendor\/genoffice\/)/u;
+    const unstrippable = unstrippableTypeScript(stagingRoot, reachable.reached)
+      .filter((entry) => !KNOWN_UNSTRIPPABLE.test(entry));
+    if (unstrippable.length) {
+      fail(`Packaged workers load TypeScript Node cannot strip (use plain fields, not parameter properties or enums):\n  ${unstrippable.join("\n  ")}`);
+    }
     const packages = [...new Set(reachable.unresolvedBare.map((entry) => entry.split(" <- ")[0]))].sort();
     for (const name of packages) {
       if (!fs.existsSync(path.join(sourceModules, ...name.split("/"), "package.json"))) {

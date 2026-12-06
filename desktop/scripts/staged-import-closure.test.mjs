@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { closeStagedImports, computedSourceEntries } from "./staged-import-closure.mjs";
+import { closeStagedImports, computedSourceEntries, unstrippableTypeScript } from "./staged-import-closure.mjs";
 
 function tree(root, files) {
   for (const [relative, contents] of Object.entries(files)) {
@@ -99,7 +99,12 @@ test("imports inside generated-source template strings and comments are not depe
       "/* import \"./a\"; */\n// import \"./b\";\nexport const entry = () => `import Video from \"./Video\";\\nimport x from \"remotion\";`;\nconst re = /[\"']/u;\n",
   });
   const result = closeStagedImports({ repoRoot, stagingRoot, entryDirectories: ["dashboard/src/lib/remotion"] });
-  assert.deepEqual(result, { added: [], unresolvedBare: [], missingEverywhere: [] });
+  assert.deepEqual(result, {
+    added: [],
+    unresolvedBare: [],
+    missingEverywhere: [],
+    reached: ["dashboard/src/lib/remotion/service.ts"],
+  });
 });
 
 test("dashboard aliases resolve against the nearest source root", (t) => {
@@ -126,4 +131,24 @@ test("a package import that will not resolve where it is installed is reported",
   });
   const result = closeStagedImports({ repoRoot, stagingRoot, entryDirectories: ["dashboard/scripts"] });
   assert.deepEqual(result.unresolvedBare, ["missing-pkg <- dashboard/scripts/a.mjs"]);
+});
+
+test("TypeScript a packaged worker reaches must survive Node's type stripping", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bb-strip-"));
+  try {
+    tree(root, {
+      "worker-src/lib/entry.ts": 'import { Sweeper } from "./scratch.ts";\nexport const sweeper: Sweeper = new Sweeper();\n',
+      // 0.2.0's Garden ingestion worker died on exactly this constructor.
+      "worker-src/lib/scratch.ts": "export class Sweeper { constructor(private readonly idleDays = 7) {} }\n",
+      "worker-src/lib/plain.ts": "export class Plain { private readonly idleDays: number; constructor(idleDays = 7) { this.idleDays = idleDays; } }\n",
+      "worker-src/lib/types.d.ts": "export enum Ignored { A }\n",
+    });
+    const reached = closeStagedImports({ repoRoot: root, stagingRoot: root, entryFiles: ["worker-src/lib/entry.ts"], checkBare: false }).reached;
+    assert.deepEqual(reached, ["worker-src/lib/entry.ts", "worker-src/lib/scratch.ts"]);
+    const failures = unstrippableTypeScript(root, [...reached, "worker-src/lib/plain.ts", "worker-src/lib/types.d.ts"]);
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /^worker-src\/lib\/scratch\.ts: .*parameter property/u);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
