@@ -78,6 +78,26 @@ function installProcesses() {
   }
 }
 
+/**
+ * An NSIS uninstaller copies itself to %TEMP%\~nsu*.tmp and relaunches from
+ * there, so the process spawnSync waited for exits at once while the copy is
+ * still removing shortcuts and registry entries. A clean install started
+ * during that cleanup crashed once (0xC0000005) on the runner.
+ */
+function uninstallerCopies() {
+  const result = powershell(
+    "Get-CimInstance Win32_Process | " +
+      "Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like '*\\~nsu*.tmp\\*' } | " +
+      "Select-Object ProcessId,Name,ExecutablePath | ConvertTo-Json -Compress",
+  );
+  try {
+    const parsed = JSON.parse(result.stdout.trim() || "[]");
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
+
 async function waitFor(predicate, timeoutMs, intervalMs = 1_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -158,7 +178,8 @@ async function runUninstaller() {
       !fs.existsSync(installedExe) &&
       !fs.existsSync(uninstaller) &&
       installDirectoryIsCleared() &&
-      installProcesses().length === 0,
+      installProcesses().length === 0 &&
+      uninstallerCopies().length === 0,
     30 * 60_000,
     2_000,
   );
