@@ -204,6 +204,7 @@ export default function ActivityPanel({
         disclosureExpanded={canDisclose ? progressOpen : undefined}
         disclosureControls={canDisclose ? progressId : undefined}
         onDisclosureToggle={canDisclose ? () => setProgressOpen((open) => !open) : undefined}
+        answer={answerContent}
       /> : null}
 
       {canDisclose && progressOpen ? (

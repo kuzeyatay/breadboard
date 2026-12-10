@@ -6,7 +6,10 @@ import { gzipSync } from "node:zlib";
 process.on("disconnect", () => process.exit(0));
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const packaged = path.join(root, "worker-src");
-const development = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR?.trim() || root;
+// The supervisor spells its canonical paths `\\?\C:\...`; Node module loading
+// rejects that namespace, so present the ordinary drive spelling.
+const development = (process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR?.trim() || root)
+  .replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
 const sourceRoot = fs.existsSync(packaged) ? packaged : path.join(development, "src");
 process.env.BREADBOARD_LEARN_SOURCE_ROOT = sourceRoot;
 await import("./learn-worker-import-hook.mjs");

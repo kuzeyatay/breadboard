@@ -97,6 +97,8 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         suggested_models=(),
         docs_url="https://gemini.google.com",
         description="Gemini through gemini.google.com in Breadboard's browser - the website's own modes and limits.",
+        # The picker's "Thinking level" submenu (see gemini_web.REASONING_EFFORTS).
+        reasoning_efforts=("low", "medium", "high"),
     ),
     ProviderSpec(
         id="anthropic",

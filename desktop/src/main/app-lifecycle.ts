@@ -1681,7 +1681,13 @@ export class AppLifecycle {
     ipcMain.handle(IPC_CHANNELS.browserHistoryCommand, (event, command: unknown) => {
       if (!this.windowForSender(event.sender) || !event.senderFrame ||
           !isNavigationAllowed(this.allowedOrigins, event.senderFrame.url) || !isBrowserHistoryCommand(command)) return false;
-      return this.windows.tabs.browserHistory.command(command);
+      const done = this.windows.tabs.browserHistory.command(command);
+      // What was recorded about reading those pages goes with the history.
+      if (done && (command.type === "clear" || command.type === "remove")) {
+        void this.windows.tabs.webReading?.forget(event.sender, new URL(event.senderFrame.url).origin,
+          command.type === "remove" ? command.url : null);
+      }
+      return done;
     });
     ipcMain.handle(IPC_CHANNELS.setBrowserRecentSearches, (event, ownerKey: unknown, searches: unknown) => {
       if (this.windows.tabs.isPrivateBrowser(event.sender)) return false;

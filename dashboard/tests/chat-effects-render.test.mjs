@@ -6,7 +6,8 @@
 //
 //   * the orb appears beside a live status line and nowhere else, so a
 //     finished turn does not sit under a frozen thought orb;
-//   * the status-line orb follows the activity, preserving `composing` for
+//   * the status line (Broski by default, the orb when switched off) follows
+//     the activity, preserving `composing` for
 //     Thinking; only volumetric orbs are reachable, with `breathing` for loaders;
 //   * every send button still renders exactly the button it rendered before,
 //     metal ring or not, disabled or not;
@@ -134,25 +135,32 @@ test("the orb renders as a canvas and stays out of the accessibility tree", () =
   assert.match(markup, /role="presentation"/);
 });
 
-test("live status rows use all seven spherical styles and reserve the sash for Thinking", () => {
+// Broski replaces the orb by default (Settings → Broski). He acts out the
+// same stage the orb would have shown for each status line, plus "waiting"
+// when the turn is parked on the user.
+test("live status rows give Broski every stage the orb had, and Thinking stays composing", () => {
   const states = new Set();
   for (const [label, expected] of [
     ["Thinking", "composing"],
     ["Planning next step", "solving"],
     ["Searching the web", "searching"],
     ["Listening", "listening"],
-    ["Waiting for permission", "connecting"],
+    ["Connecting to Hermes", "connecting"],
     ["Writing answer", "working"],
     ["Building the artifact", "weaving"],
   ]) {
     const markup = renderToStaticMarkup(
       React.createElement(AssistantResponseMeta, { active: true, label }),
     );
-    const state = /data-orb-state="([^"]+)"/.exec(markup)?.[1];
+    const state = /data-broski-stage="([^"]+)"/.exec(markup)?.[1];
     assert.equal(state, expected, label);
     states.add(state);
   }
   assert.deepEqual([...states].sort(), [...VOLUMETRIC_ORB_STATES].sort());
+  const waiting = renderToStaticMarkup(
+    React.createElement(AssistantResponseMeta, { active: true, label: "Waiting for permission" }),
+  );
+  assert.match(waiting, /data-broski-stage="waiting"/);
 });
 
 test("the generic loader is the breathing orb, with the sketch rings kept", () => {
@@ -175,7 +183,7 @@ test("the generic loader is the breathing orb, with the sketch rings kept", () =
   assert.match(sketch, /bb-loader-sketch-4/);
 });
 
-test("a live response meta shows the orb; a finished one does not", () => {
+test("Broski is on a live response meta and stays on a finished one", () => {
   const live = renderToStaticMarkup(
     React.createElement(AssistantResponseMeta, { active: true, label: "Thinking" }),
   );
@@ -183,11 +191,14 @@ test("a live response meta shows the orb; a finished one does not", () => {
     React.createElement(AssistantResponseMeta, { active: false, label: "Thinking" }),
   );
 
-  assert.match(live, /<canvas/);
+  assert.match(live, /<canvas[^>]*class="bb-broski/);
   assert.match(live, /Thinking/);
-  // The finished row still says what it did, with no orb above it.
-  assert.doesNotMatch(done, /<canvas/);
+  // Unlike the orb, Broski stays once the answer is done (he follows the cursor),
+  // and the finished row still says what it did.
+  assert.match(done, /<canvas[^>]*class="bb-broski[^"]*"[^>]*data-broski-stage="idle"/);
   assert.match(done, /Thought/);
+  // The label is centred on him rather than sitting on the line's baseline.
+  assert.match(done, /flex-wrap items-center/);
 });
 
 test("a send button renders unchanged inside the metal wrapper", () => {

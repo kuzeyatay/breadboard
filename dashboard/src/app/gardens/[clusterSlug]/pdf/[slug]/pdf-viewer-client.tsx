@@ -20,6 +20,7 @@ import { currentPdfDocumentBytes } from "@/lib/pdf-preparation";
 import { pdfAssistantDocumentKey } from "@/lib/pdf-assistant";
 import { pdfSaveQueue, PdfSaveSession } from "@/lib/pdf-save-client";
 import { loadPdfReadingPosition, savePdfReadingPosition } from "@/lib/pdf-reading-position-client";
+import { startPdfReadingDwell } from "@/lib/pdf-reading-dwell-client";
 import {
   fetchFastReadNote,
   pdfTextToMarkdown,
@@ -492,6 +493,20 @@ export default function PdfViewerClient({
     setDocumentTitle(title);
     setDraftTitle(title);
   }, [title]);
+
+  // Time spent reading each page, so answers can tell what this reader has met.
+  const readingTitleRef = useRef(title);
+  readingTitleRef.current = browserTitle?.trim() || documentTitle || title;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!documentReady || !container) return;
+    return startPdfReadingDwell({
+      source: identity,
+      title: () => readingTitleRef.current,
+      container,
+      pdfDocument: () => pdfDocumentRef.current,
+    });
+  }, [documentReady, identity]);
 
   useEffect(() => {
     const nextTitle = browserTitle?.trim() || documentTitle || title || "PDF editor";

@@ -6,12 +6,19 @@ import { externalRuntimeFilesystem as fs } from "./external-runtime-filesystem.t
 
 // The lean desktop server runs from .next-desktop/standalone, but its
 // workers and their imports live in the supervisor-selected checkout.
+// The supervisor's canonical paths use the Windows `\\?\` namespace, and Node
+// cannot start a main script spelled that way (EISDIR, lstat 'C:'): every
+// reader would die on launch and Garden pages would render empty.
+function nodeMainPath(file: string): string {
+  return file.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
+}
+
 function workerEntryPath(entry: string): string {
   const development = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR?.trim();
-  if (development) return path.join(development, entry);
+  if (development) return nodeMainPath(path.join(development, entry));
   const root = Reflect.apply(process.cwd, process, []) as string;
   const staged = path.join(root, "worker-src", entry.replace(/^src[\/]/, ""));
-  return fs.existsSync(staged) ? staged : path.join(root, entry);
+  return nodeMainPath(fs.existsSync(staged) ? staged : path.join(root, entry));
 }
 
 type Reply<T> = { result: T } | { error: string; code?: string; status?: number };
@@ -19,7 +26,7 @@ type BatchSource<T> = Iterator<unknown> | ((signal: AbortSignal) => Promise<Iter
 
 /** One reusable, cancellable process per reader. A full queue or a blocked
  * native call cannot occupy the HTTP event loop or spawn unlimited workers. */
-export function dashboardReadWorker<Job extends object, Result>(entry: string, label: string, timeoutMs = 45_000) {
+export function dashboardReadWorker<Job extends object, Result>(entry: string, label: string, timeoutMs = 45_000, idleMs = 60_000) {
   let child: ChildProcess | undefined;
   let closing: ChildProcess | undefined;
   let idle: NodeJS.Timeout | undefined;
@@ -145,7 +152,7 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
           busy = false;
           if (child) {
             const current = child;
-            idle = setTimeout(() => retire(current), 60_000).unref();
+            idle = setTimeout(() => retire(current), idleMs).unref();
           }
         }
       }

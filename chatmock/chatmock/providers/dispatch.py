@@ -23,7 +23,7 @@ from ..http import build_cors_headers
 from ..model_identity import with_resolved_model_identity
 from ..model_telemetry import record_model_attempt
 from .. import usage_ledger
-from . import anthropic, chatgpt_web, claude_code, gemini_web, openai_compatible, transport
+from . import antigravity_cli, anthropic, chatgpt_web, claude_code, gemini_web, openai_compatible, transport
 from .catalog import (
     KIND_ANTHROPIC,
     KIND_CHATGPT_OAUTH,
@@ -119,6 +119,10 @@ def _client_for_model(spec: ProviderSpec, upstream_model: str):
     """Choose the data path whose credential owner actually serves the model."""
     if spec.id == "cliproxy" and claude_code.is_claude_model(upstream_model):
         return claude_code
+    # Gemini runs through Google's own Antigravity CLI, never the proxy's
+    # Antigravity sign-in (see antigravity_cli for the terms this follows).
+    if spec.id == "cliproxy" and antigravity_cli.is_gemini_model(upstream_model):
+        return antigravity_cli
     return _client_for(spec)
 
 
@@ -135,7 +139,11 @@ def strict_single_attempt_supported(resolved: ResolvedModel) -> bool:
     # so it is not an admissible target for Learn's one-call contract.
     return not (
         resolved.provider.id == "cliproxy"
-        and claude_code.is_claude_model(resolved.upstream_model)
+        and (
+            claude_code.is_claude_model(resolved.upstream_model)
+            # Antigravity is an agent with its own loop, not one model POST.
+            or antigravity_cli.is_gemini_model(resolved.upstream_model)
+        )
     )
 
 

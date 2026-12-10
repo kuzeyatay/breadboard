@@ -53,13 +53,18 @@ export default function SpotifyAmbientBackground({ theme, spotifyColors = true, 
     setAlbum({ colors: source.colors, previousColors: source.previousColors, paletteAt: source.paletteAt,
       initiallyPaused: !album && !source.playing });
   }
-  const randomPalette = useRandomAmbientPalette(true, randomColors && pageVisible && !spotifyActive, reducedMotion);
+  // The colours follow the clock while the tab is covered too (one render per
+  // 20 s): stopped, a tab shown again opened in an old colour and turned to
+  // now's a moment later, when this caught up.
+  const randomPalette = useRandomAmbientPalette(true, randomColors && !spotifyActive, reducedMotion);
   const randomActive = randomColors && !spotifyActive;
 
   useLayoutEffect(() => {
-    // A spare may have been idle for several palette cycles. Seek once
-    // while it is parked for reveal, before its first visible frame.
-    if (phase === "hidden" || reducedMotion) return;
+    // Seek to the clock whenever the colours change, covered too (a one-off
+    // seek, no clock): a covered or prepared tab left at the start of its blend
+    // showed the previous palette, and its wallpaper canvas drew that, until it
+    // was shown and jumped to now's.
+    if (reducedMotion) return;
     // The shell's visibility event can arrive before React commits data-playing.
     // Wake the clock after that commit, including when resuming a paused light.
     document.dispatchEvent(new Event(AMBIENT_LIGHTING_CHANGE));

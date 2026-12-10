@@ -83,6 +83,7 @@ import {
   paletteFromCover,
   playerPaletteFromDominant,
 } from "@/lib/spotify/player-palette";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 export interface BrowserLink {
   label: string;
@@ -366,6 +367,7 @@ export function BrowserQuickLinks({
             onKeyDown={event => reorder.keyDown(event, link.url)}
             onClick={() => { if (reorder.canNavigate()) navigate(link.url); }}>
             <span className="browser-quick-link-icon" style={{ "--browser-link-color": link.color } as CSSProperties} aria-hidden="true">
+              <TerminalGlass />
               <BrowserSiteIcon src={link.iconUrl} pageUrl={link.url} fallback={link.glyph} />
             </span>
             <span>{link.label}</span>
@@ -374,6 +376,7 @@ export function BrowserQuickLinks({
         ))}
         <button type="button" className="browser-quick-link browser-add-shortcut" draggable={false} onClick={() => openEditor()}>
           <span ref={addFrameRef} className="browser-quick-link-icon" aria-hidden="true">
+            <TerminalGlass />
             <span className="browser-add-shortcut-plus">+</span>
             <BrowserSketchOutline targetRef={addFrameRef} index={2} disconnected />
           </span>
@@ -2006,6 +2009,7 @@ export function BrowserDock({
 
   return (
     <div ref={dockRef} className="browser-dock" role="group" aria-label="Quick tools">
+      <TerminalGlass />
       <BrowserSketchOutline targetRef={dockRef} index={8} />
       <DockPopover
         panel="time"

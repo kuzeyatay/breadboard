@@ -47,7 +47,24 @@ def _real_user(message: Any) -> bool:
         and message.get("role") == "user"
         and not any(message.get(flag) for flag in _SYNTHETIC_FLAGS)
         and bool(_text(message.get("content")).strip())
+        and not _text(message.get("content")).lstrip().startswith(_COMPACTION_PREFIX)
     )
+
+
+# Breadboard puts skill, tool and mode guidance before what the person typed
+# and marks where their words start (dashboard lib/hermes/commands.ts). The
+# check must judge the answer against those words: a /bullshit-detector turn
+# sent 43k characters of skill text first, so the first 6,000 characters held
+# no request at all, the check asked for a fact-check report, and a finished
+# essay was blocked into seven more minutes of work (2026-12-07, 14:42).
+_USER_REQUEST_MARKER = "[User request]\n"
+_COMPACTION_PREFIX = "[CONTEXT COMPACTION"
+
+
+def own_words(text: str) -> str:
+    """The person's own words in a user message, without Breadboard's guidance."""
+    index = text.rfind(_USER_REQUEST_MARKER)
+    return (text[index + len(_USER_REQUEST_MARKER):] if index >= 0 else text).strip()
 
 
 def _tool_failed(content: str) -> bool:
@@ -86,7 +103,7 @@ def turn_summary(messages: list[Any]) -> dict[str, Any] | None:
     last = next((i for i in range(len(messages) - 1, -1, -1) if _real_user(messages[i])), None)
     if last is None:
         return None
-    earlier = [_text(m.get("content"))[:600] for m in messages[:last] if _real_user(m)][-4:]
+    earlier = [own_words(_text(m.get("content")))[:600] for m in messages[:last] if _real_user(m)][-4:]
     names: dict[str, str] = {}
     operations: dict[str, str] = {}
     tools: list[dict[str, Any]] = []
@@ -112,7 +129,7 @@ def turn_summary(messages: list[Any]) -> dict[str, Any] | None:
                 **({"failure": {"message": content[:200]}} if failed else {"summary": _evidence(content)}),
             })
     return {
-        "request": _text(messages[last].get("content"))[:6000],
+        "request": own_words(_text(messages[last].get("content")))[:6000],
         "earlier": earlier,
         "tools": tools[-40:],
     }

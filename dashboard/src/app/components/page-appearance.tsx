@@ -24,6 +24,7 @@ import RainAppearanceChoice from "./rain-appearance-choice";
 import { useSpotifyAmbientSource } from "./spotify-ambient-context";
 import styles from "./page-appearance.module.css";
 import panelStyles from "./utility-panel.module.css";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 const AsciiWallpaperGallery = lazy(() => import("./ascii-wallpaper-gallery"));
 type BackgroundSource = "Generated" | "Human" | "ASCII";
@@ -70,6 +71,7 @@ export default function PageAppearance({ page, ownerKey, initialOpen = false, tr
       <div className={styles.anchor} data-page={page} data-placement={placement} data-dock-height-follower>
         <Dialog.Trigger asChild>
           <button type="button" className={styles.customizeButton} onPointerEnter={warmWallpaperPreviews} onFocus={warmWallpaperPreviews} onPointerDown={warmWallpaperPreviews} aria-label="Customize appearance" title="Customize appearance">
+            <TerminalGlass look="search" />
             <TriggerIcon size={22} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </Dialog.Trigger>

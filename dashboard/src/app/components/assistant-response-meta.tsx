@@ -9,6 +9,7 @@ import {
 } from "@/lib/chat-token-usage";
 import { parseChatTimestamp } from "@/lib/chat-time-separators";
 import ThinkingOrb, { orbStateForLabel } from "@/app/components/effects/thinking-orb";
+import BroskiPersona, { useBroskiEnabled } from "@/app/components/effects/broski/broski-persona";
 import BotAvatar from "./bots/bot-avatar";
 import { useConversationBot } from "./bots/bot-conversation";
 import { useLoadingTextReveal } from "./loading-text-reveal";
@@ -36,6 +37,7 @@ export default function AssistantResponseMeta({
   disclosureExpanded,
   disclosureControls,
   onDisclosureToggle,
+  answer,
 }: {
   active: boolean;
   shimmer?: boolean;
@@ -56,8 +58,13 @@ export default function AssistantResponseMeta({
   disclosureExpanded?: boolean;
   disclosureControls?: string;
   onDisclosureToggle?: () => void;
+  /** The answer text so far; Broski reacts to it when the turn ends. */
+  answer?: string;
 }) {
   const bot = useConversationBot();
+  const broski = useBroskiEnabled();
+  // Broski is much taller than a line of text: centre the label on him.
+  const centerOnBroski = broski && !bot;
   const labelReveal = useLoadingTextReveal(active);
   const [now, setNow] = useState(() => Date.now());
 
@@ -154,6 +161,10 @@ export default function AssistantResponseMeta({
         <BotAvatar avatar={bot.avatar} name={bot.name} size={32}
           state={!active ? "sleeping" : /waiting|permission|your answer/i.test(label) ? "default" : "working"}
           paused={!active} />
+      ) : broski ? (
+        // Broski replaces the orb, and unlike it stays on a finished answer.
+        <BroskiPersona label={label} active={active} failed={failed} answer={answer}
+          fallback={active ? <ThinkingOrb state={orbStateForLabel(label)} size={20} className="self-center" /> : null} />
       ) : active ? (
         <ThinkingOrb state={orbStateForLabel(label)} size={20} className="self-center" />
       ) : null}
@@ -210,12 +221,12 @@ export default function AssistantResponseMeta({
             aria-expanded={disclosureExpanded}
             aria-controls={disclosureControls}
             title={disclosureExpanded ? "Hide thinking updates" : "Show thinking updates"}
-            className="assistant-response-trigger -ml-1 flex min-w-0 cursor-pointer flex-wrap items-baseline gap-x-1 rounded-md px-1 py-1 text-left text-sm leading-6 text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-heading)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--botanical)]"
+            className={`assistant-response-trigger -ml-1 flex min-w-0 cursor-pointer flex-wrap ${centerOnBroski ? "items-center" : "items-baseline"} gap-x-1 rounded-md px-1 py-1 text-left text-sm leading-6 text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-heading)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--botanical)]`}
           >
             {metaContents}
           </button>
         ) : (
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1 py-1 text-sm leading-6 text-[var(--ink-muted)]">
+          <div className={`flex min-w-0 flex-wrap ${centerOnBroski ? "items-center" : "items-baseline"} gap-x-1 py-1 text-sm leading-6 text-[var(--ink-muted)]`}>
             {metaContents}
           </div>
         )}

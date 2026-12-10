@@ -12,6 +12,8 @@ import DesktopTitleBar from "@/app/components/desktop-title-bar";
 import { chunkRecoveryScript } from "@/app/components/chunk-recovery";
 import { friendlyFetchScript } from "@/lib/failure-explanations";
 import { interactionHydrationBootstrapScript } from "@/app/components/interaction-hydration-bridge";
+import { bootWallpaperImage, bootWallpaperKey } from "@/lib/terminal-boot-wallpaper";
+import { randomAmbientPalette, RANDOM_AMBIENT_PERIOD_MS } from "@/lib/random-ambient-palette";
 import InteractionHydrationGate from "@/app/components/interaction-hydration-gate";
 import NavigationProgress from "@/app/components/navigation-progress";
 import NavigationTrail from "@/app/components/navigation-trail";
@@ -66,6 +68,9 @@ const ibmPlexMono = localFont({
  */
 const themeInitializationScript = `(()=>{const key="breadboard:theme";const launch=new URLSearchParams(location.search).get("theme");let theme=launch==="dark"||launch==="light"?launch:null;if(!theme){try{const stored=localStorage.getItem(key);if(stored==="dark"||stored==="light")theme=stored}catch{}}if(theme){try{localStorage.setItem(key,theme)}catch{}document.documentElement.dataset.theme=theme}})()`;
 
+/** The Terminal's wallpaper as it last looked, in now's colours (lib/terminal-boot-wallpaper.ts), painted before the first frame. */
+const terminalWallpaperScript = `(()=>{try{const d=document.documentElement,t=d.dataset.theme;if(!t)return;const u=(${bootWallpaperImage})(localStorage.getItem(${JSON.stringify(bootWallpaperKey(""))}+t),Date.now(),t==="dark",${randomAmbientPalette},${RANDOM_AMBIENT_PERIOD_MS});if(u){d.style.setProperty("--bb-boot-wallpaper",'url("'+u+'")');d.dataset.bootWallpaper=""}}catch{}})()`;
+
 /**
  * Electron's preload exposes `window.breadboardDesktop` before any page script
  * runs, so the desktop flag belongs here rather than in a client effect. It has
@@ -109,6 +114,7 @@ export default function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitializationScript }} />
+        <script dangerouslySetInnerHTML={{ __html: terminalWallpaperScript }} />
         <script dangerouslySetInnerHTML={{ __html: desktopChromeScript }} />
         <script dangerouslySetInnerHTML={{ __html: chunkRecoveryScript }} />
         <script dangerouslySetInnerHTML={{ __html: friendlyFetchScript }} />

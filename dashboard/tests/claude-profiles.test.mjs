@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addProfile, preferProfile, profileRows, profileStore, rememberProfile, restProfile, servingProfile } from "../scripts/claude-profiles.mjs";
+import { addProfile, claudeRoot, preferProfile, profileRows, profileStore, rememberProfile, restProfile, servingProfile } from "../scripts/claude-profiles.mjs";
 import { resumeOptions } from "../scripts/claude-accounts-cli.mjs";
 import { validateManagedSetupRequest } from "../scripts/runtime-v2-managed-setup-executor.mjs";
 
@@ -50,4 +50,30 @@ test("resume preserves permission, model and tool settings without submitting th
   assert.deepEqual(resumeOptions(["-p", "run once", "--model", "sonnet", "-r", "old", "--permission-mode", "plan", "--tools", ""], help),
     ["-p", "--model", "sonnet", "--permission-mode", "plan", "--tools", ""]);
   assert.throws(() => resumeOptions(["--new-permission-mode", "read-only"], help), /unrecognized/);
+});
+
+test("a folder re-signed to another subscription is not offered as its old account", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "bb-claude-identity-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stale = "12345678-1234-4123-8123-123456789abc";
+  const twin = "87654321-4321-4321-8321-cba987654321";
+  const record = email => JSON.stringify({ oauthAccount: { emailAddress: email, accountUuid: "uuid-" + email } });
+  writeFileSync(path.join(root, ".claude.json"), record("one@example.test"));
+  rememberProfile(root, "default", { loggedIn: true, email: "one@example.test" });
+  for (const [id, recorded] of [[stale, "one@example.test"], [twin, "two@example.test"]]) {
+    mkdirSync(path.join(profileStore(root), id), { recursive: true });
+    writeFileSync(path.join(profileStore(root), id, ".claude.json"), record("two@example.test"));
+    rememberProfile(root, id, { loggedIn: true, email: recorded });
+  }
+  // The stale record used to hide the real one@ folder and offer two@ twice.
+  const rows = profileRows(root);
+  assert.deepEqual(rows.map(row => row.email).sort(), ["one@example.test", "two@example.test"]);
+  assert.ok(rows.some(row => row.id === "default"));
+});
+
+test("a Claude running on one pooled account still resolves the whole pool", () => {
+  const root = path.resolve(os.tmpdir(), "bb-pool");
+  const folder = path.join(root, ".breadboard", "accounts", "12345678-1234-4123-8123-123456789abc");
+  assert.equal(claudeRoot({ CLAUDE_CONFIG_DIR: folder }), root);
+  assert.equal(claudeRoot({ CLAUDE_CONFIG_DIR: root }), root);
 });

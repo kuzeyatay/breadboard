@@ -10,6 +10,8 @@ import imageViewerStyle from "../styles/imageViewer.scss"
 // @ts-ignore
 import pageUnderstandingScript from "../scripts/pageUnderstanding.inline"
 import pageUnderstandingStyle from "../styles/pageUnderstanding.scss"
+// @ts-ignore
+import readingDwellScript from "../scripts/readingDwell.inline"
 import longDocumentStyle from "../styles/longDocument.scss"
 import { pageAuthorshipStatus } from "../../../../dashboard/src/lib/page-authorship"
 
@@ -32,7 +34,7 @@ const Content: QuartzComponent = ({ fileData, tree }: QuartzComponentProps) => {
   )
 }
 
-Content.afterDOMLoaded = `${sourceVisualsScript}\n${imageViewerScript}\n${pageUnderstandingScript}`
+Content.afterDOMLoaded = `${sourceVisualsScript}\n${imageViewerScript}\n${pageUnderstandingScript}\n${readingDwellScript}`
 Content.css = `${imageViewerStyle}\n${pageUnderstandingStyle}\n${longDocumentStyle}`
 
 export default (() => Content) satisfies QuartzComponentConstructor

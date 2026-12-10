@@ -107,7 +107,7 @@ export function storedFilePreviewSource(attachment: {
   };
 }
 
-function PreviewContextMenu({
+export function PreviewContextMenu({
   source,
   children,
 }: {

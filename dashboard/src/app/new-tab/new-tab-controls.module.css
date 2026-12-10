@@ -507,3 +507,65 @@
   margin-left: 6px;
   font-size: 12px;
 }
+
+/* The document and attach buttons as glass droplets at the field's end
+   (new-tab-search.tsx): the field ends before them and the glass draws each
+   as a droplet beside it, which the button rides. */
+.search > .droplet {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.droplet:hover { color: var(--ink-heading); }
+/* Each button rides its droplet. */
+.search[data-droplets="apart"] > .droplet {
+  translate: var(--glass-drop-x, 0px) 0;
+  scale: var(--glass-drop-size, 1);
+}
+/* GlassSearch's icon: it comes in as its droplet lands (SEARCH.iconFrom .7,
+   iconTo .99, iconScale .4, iconBlur 7px): fades up, grows from its centre
+   and clears. Hidden until the glass draws, so the buttons don't show in
+   place first and then jump back into the field to bud out. */
+.search[data-droplets="apart"] > .droplet > svg {
+  --focus: clamp(0, calc((var(--glass-drop-out, 1) - 0.7) / 0.29), 1);
+  opacity: var(--focus);
+  scale: calc(0.4 + 0.6 * var(--focus));
+  filter: blur(calc((1 - var(--focus)) * 7px));
+}
+.search[data-droplets][data-glass-host]:not([data-glass-ready]) > .droplet {
+  opacity: 0;
+}
+.search[data-droplets] { border-radius: 27px; corner-shape: round; }
+/* The results the glass field grows into (new-tab-search.tsx): below its row,
+   left of the droplets (2 × (DROP + DROP_GAP) + 4 = 120px), as tall as the
+   field has opened so far. */
+.search[data-droplets] > :global(.browser-search-suggestions[data-bare]) {
+  top: 54px;
+  left: 0;
+  right: 120px;
+  height: 0;
+  max-height: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.search[data-droplets] > :global(.browser-search-suggestions[data-bare]) > :global(.browser-suggestion-scroll) {
+  display: grid;
+  padding: 0 6px 6px;
+  max-height: min(360px, calc(100vh - 240px));
+  overflow-y: auto;
+  scrollbar-width: none;
+}

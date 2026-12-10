@@ -180,6 +180,7 @@ import { isClarificationAnswerMessage, type CourseCorrectionBoundary } from "@/l
 import { useSteerOnSend } from "@/app/components/hermes/use-steer-on-send";
 import { interactiveVisualizerCommandForArtifact } from "@/lib/hermes/interactive-visualizer-skills";
 import ChatJumpToBottom from "@/app/components/chat-jump-to-bottom";
+import { chatAnswerReadingId } from "@/lib/chat-reading-dwell-client";
 import ChatMessageRail, {
   type ChatMessageRailItem,
 } from "@/app/components/chat-message-rail";
@@ -2501,6 +2502,7 @@ const ChatTranscript = memo(function ChatTranscript({
             gap={24}
             resetKey={chatSessionId}
             getItemKey={transcriptRowKey}
+            readingId={(row: TranscriptRow) => chatAnswerReadingId(row.message)}
             estimateSize={transcriptRowHeight}
             renderItem={({ message: originalMessage, index: i }) => {
               const delegatedWorkers = delegatedWorkersForMessage(messages, i);

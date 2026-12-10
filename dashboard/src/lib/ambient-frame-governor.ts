@@ -203,6 +203,9 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
     if (scanTimer) view.clearInterval(scanTimer);
     scanTimer = visible ? view.setInterval(rescan, RESCAN_MS) : 0;
     rescan();
+    // Shown again: bring the wallpaper to the wall clock now, before the next
+    // frame, not on the first tick a frame or two after the old picture.
+    if (visible) tick();
   };
   const unsubscribe = presentation?.subscribe(visibilityChanged);
   doc.addEventListener?.("visibilitychange", visibilityChanged);

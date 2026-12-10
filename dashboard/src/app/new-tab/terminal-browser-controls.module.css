@@ -1,4 +1,4 @@
-.controls { position: relative; display: flex; flex: none; align-items: center; gap: 3px; }
+.controls { position: relative; display: flex; flex: none; align-items: center; gap: 14px; } /* the web toolbar's gap (.browser-toolbar, globals.css) */
 .dialog { position: fixed; inset: 0 16px 0 auto; width: min(480px, calc(100vw - 32px)); height: min(640px, calc(100vh - 64px)); padding: 0; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--paper-surface); color: var(--ink); box-shadow: 0 18px 64px rgb(0 0 0 / 20%); overflow: hidden; }
 .dialog::backdrop { background: rgb(0 0 0 / 16%); }
 .dialog[open] { display: flex; flex-direction: column; }

@@ -21,12 +21,22 @@ message-content .markdown``, and ``message-actions`` appears in a response
 once it is finished. The mode picker (``[data-test-id=bard-mode-menu-button]``)
 only opens on a real (CDP) mouse click; its options are
 ``gem-mode-menu [role=menuitemradio] .label``. Signed out it offers "Auto"
-only. Not measured: the signed-in picker, image upload previews, and the
-temporary-chat control - those paths are best effort.
+only. Not measured: image upload previews - best effort.
+
+The page is in the Google account's own language, and ``?hl=en`` is no way
+round that: measured 2026-12-06 on a Turkish account, the English UI drops the
+mode picker (and with it every Gemini 4 model) altogether. So nothing here
+reads a visible label or an aria-label. Controls are found by class and icon
+ligature (``.send-button``, ``.temp-chat-button``, ``stop``), and models by the
+picker's language-free option ids (``bard-mode-option-<hex>``). Signed in, the
+picker lists Auto and the plan's models (sublabels ``4 Hydrogen``, ``4 Neon``;
+``upsell_*`` options are not on the plan), then a "Thinking level" item whose
+submenu is Low / Medium / High - that is reasoning effort, not a model.
 """
 
 import json
 import queue
+import unicodedata
 import re
 import threading
 import time
@@ -57,6 +67,8 @@ POLL_SECONDS = 0.4
 LOGIN_TIMEOUT_SECONDS = 15 * 60
 IMAGE_ATTACH_TIMEOUT_SECONDS = 60
 SIGNED_OUT_MODELS = [{"slug": "auto", "title": "Auto", "description": "Adapts to your needs", "tags": []}]
+# The thinking-level submenu, weakest first; the site lists them in this order.
+REASONING_EFFORTS = ("low", "medium", "high")
 
 
 # --------------------------------------------------------------------------
@@ -100,8 +112,21 @@ def _write_state(**changes: Any) -> Dict[str, Any]:
 
 
 def cached_models() -> List[Dict[str, Any]]:
-    rows = [r for r in cached_state().get("models") or [] if isinstance(r, dict) and isinstance(r.get("slug"), str)]
+    # Rows without an option id come from a build that slugged the localized
+    # labels (and listed thinking levels as models); they cannot be chosen.
+    rows = [
+        r
+        for r in cached_state().get("models") or []
+        if isinstance(r, dict) and isinstance(r.get("slug"), str) and r.get("optionId")
+    ]
     return rows or list(SIGNED_OUT_MODELS)
+
+
+def models_stale() -> bool:
+    state = cached_state()
+    return bool(state.get("signedIn")) and not any(
+        isinstance(r, dict) and r.get("optionId") for r in state.get("models") or []
+    )
 
 
 def cached_model_ids() -> List[str]:
@@ -174,12 +199,16 @@ _SNAPSHOT = (
   const responses = [...document.querySelectorAll('model-response')];
   const last = responses[responses.length - 1];
   const body = last && (last.querySelector('message-content .markdown') || last.querySelector('message-content'));
-  const labels = [...document.querySelectorAll('input-area-v2 button, input-container button')].map(b => b.getAttribute('aria-label') || '');
+  // While generating, the send button turns into Stop: class and icon change, the label is localized.
+  const send = document.querySelector('.send-button');
+  const icon = send && send.querySelector('mat-icon');
+  const iconName = icon ? (icon.getAttribute('fonticon') || icon.innerText || '').trim() : '';
   const alert = [...document.querySelectorAll('[role=alert], snack-bar-container, .mat-mdc-snack-bar-label')].map(e => e.innerText.trim()).filter(Boolean).join(' ');
   return {
     count: responses.length,
     text: body ? md(body) : '',
-    generating: labels.some(l => /^stop/i.test(l)),
+    generating: !!send && (/\bstop\b/.test(send.className) || /^stop/.test(iconName)),
+    sendState: send ? `${send.className} | ${iconName}` : '',
     finished: !!(last && last.querySelector('message-actions')),
     alert: alert.slice(0, 400),
   };
@@ -187,10 +216,11 @@ _SNAPSHOT = (
 )
 
 _SESSION = r"""(() => {
-  const account = document.querySelector('a[aria-label*="Google Account"], a[href*="SignOutOptions"]');
+  // The chip's label is "Google Account: Name (email)" in the page's own language.
+  const account = document.querySelector('a[href*="SignOutOptions"]');
   const label = account ? (account.getAttribute('aria-label') || '') : '';
   const email = (label.match(/\(([^()\s]+@[^()\s]+)\)/) || [])[1] || null;
-  const name = (label.match(/Google Account:\s*([^\n(]+)/) || [])[1] || null;
+  const name = (label.match(/^[^:]*:\s*([^\n(]+)/) || [])[1] || null;
   const signInButton = document.querySelector('[data-test-id=sign-in-button], a[href*="ServiceLogin"]');
   return { signedIn: !!account && !signInButton, email, name: name && name.trim() };
 })()"""
@@ -226,40 +256,85 @@ _ATTACH = r"""(async (urls) => {
 _ATTACHED = "document.querySelectorAll('input-area-v2 img, uploader-file-preview, [data-test-id*=file-preview]').length"
 
 _SEND = r"""(() => {
-  const button = document.querySelector('button[aria-label="Send message"]');
+  const button = document.querySelector('.send-button button, button.send-button');
   if (!button) return 'no_button';
   if (button.getAttribute('aria-disabled') === 'true' || button.disabled) return 'disabled';
   button.click();
   return 'sent';
 })()"""
 
-_STOP = "(() => { const b = [...document.querySelectorAll('button')].find(b => /^stop response/i.test(b.getAttribute('aria-label') || '')); if (b) b.click(); return !!b; })()"
+_STOP = r"""(() => {
+  const host = document.querySelector('.send-button');
+  const icon = host && host.querySelector('mat-icon');
+  const name = icon ? (icon.getAttribute('fonticon') || icon.innerText || '').trim() : '';
+  const b = host && (/\bstop\b/.test(host.className) || /^stop/.test(name)) ? (host.querySelector('button') || host) : null;
+  if (b) b.click();
+  return !!b;
+})()"""
 
 _TEMPORARY = r"""(() => {
-  const b = [...document.querySelectorAll('button, a')].find(b => /temporary chat/i.test(b.getAttribute('aria-label') || b.getAttribute('mattooltip') || ''));
+  const host = document.querySelector('.temp-chat-button');
+  const b = host && (host.querySelector('button') || host);
   if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
   return !!b;
 })()"""
 
-_RECT = r"""((selector, label) => {
+_RECT = r"""((selector, index) => {
   const nodes = [...document.querySelectorAll(selector)];
-  const el = label == null ? nodes[0] : nodes.find(n => ((n.querySelector('.label') || n).innerText || '').trim().toLowerCase() === label);
+  const el = nodes[index == null ? 0 : index];
   if (!el) return null;
   const r = el.getBoundingClientRect();
   return [r.x + r.width / 2, r.y + r.height / 2];
 })"""
 
 _MODE_BUTTON = "[data-test-id=bard-mode-menu-button]"
-_MODE_ITEMS = "[data-test-id=gem-mode-menu] [role=menuitemradio]"
-_MODE_ROWS = r"""[...document.querySelectorAll('[data-test-id=gem-mode-menu] [role=menuitemradio]')].map(n => {
-  const label = ((n.querySelector('.label') || n).innerText || '').trim();
-  const all = (n.innerText || '').replace(/\s+/g, ' ').trim();
-  return { title: label, description: all.slice(label.length).trim(), checked: n.getAttribute('aria-checked') === 'true' };
-})"""
+# The picker's rows: models (radio items with an option id) and the
+# thinking-level opener (a plain menuitem) whose levels sit in a nested
+# submenu-container.
+_MODEL_ITEMS = "[data-test-id=gem-mode-menu] [role=menuitemradio][data-test-id^=bard-mode-option-]"
+_THINKING_OPENER = "[data-test-id=gem-mode-menu] > [role=menuitem]"
+_THINKING_ITEMS = "[data-test-id=gem-mode-menu] .submenu-container [role=menuitemradio]"
+_ROWS = r"""((selector) => [...document.querySelectorAll(selector)].map(n => ({
+  optionId: n.getAttribute('data-test-id') || null,
+  title: ((n.querySelector('.label') || n).innerText || '').trim(),
+  description: ((n.querySelector('.sublabel') || {}).innerText || '').trim(),
+  checked: n.getAttribute('aria-checked') === 'true',
+})))"""
+_MODEL_ROWS = f"({_ROWS})({json.dumps(_MODEL_ITEMS)})"
+_THINKING_ROWS = f"({_ROWS})({json.dumps(_THINKING_ITEMS)})"
+
+# "4 Neon", "4 Hydrogen", "3.5 Flash": a version, then a name.
+_MODEL_SUBLABEL = re.compile(r"^\d+(?:\.\d+)*\s+[^\W\d][\w .-]*$")
 
 
 def _slug(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    folded = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+
+
+def _model_slug(row: Dict[str, Any], index: int) -> str:
+    """The id a model is chosen by, the same in every UI language.
+
+    The title describes the mode in the page's language ("Daha ayrintili
+    analiz"); the sublabel is the model itself ("4 Neon"), so it names the id
+    when it has one. The first row without one is the site's adaptive Auto.
+    """
+    sub = str(row.get("description") or "").strip()
+    if _MODEL_SUBLABEL.match(sub):
+        return f"gemini-{_slug(sub)}"
+    if index == 0:
+        return "auto"
+    return _slug(str(row.get("title") or "")) or f"mode-{index}"
+
+
+def _model_rows(raw: Any) -> List[Dict[str, Any]]:
+    rows = [r for r in raw or [] if isinstance(r, dict) and r.get("title")]
+    return [
+        {**r, "slug": _model_slug(r, i)}
+        for i, r in enumerate(rows)
+        # An upsell row opens the plan page; it is not a model this account has.
+        if "upsell" not in str(r.get("optionId") or "").lower()
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -312,9 +387,9 @@ class _Page:
             time.sleep(0.3)
         raise ProviderError("gemini.google.com did not show its composer.", status_code=503, phase="prepare", replay_safe=True)
 
-    def click(self, selector: str, label: str | None = None) -> bool:
+    def click(self, selector: str, index: int | None = None) -> bool:
         """A real mouse click: Gemini's menus ignore element.click()."""
-        expression = f"({_RECT})({json.dumps(selector)}, {json.dumps(label)})"
+        expression = f"({_RECT})({json.dumps(selector)}, {json.dumps(index)})"
         deadline = time.time() + 5  # controls render a moment after the composer
         while not (point := self.evaluate(expression)):
             if time.time() > deadline:
@@ -332,45 +407,72 @@ class _Page:
         for kind in ("keyDown", "keyUp"):
             self.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, timeout=5)
 
+    def _open_picker(self) -> List[Dict[str, Any]]:
+        """Open the mode picker and return its model rows ([] when there is none)."""
+        for _ in range(2):  # a click while the page is still settling can go unanswered
+            if not self.click(_MODE_BUTTON):
+                return []
+            for _ in range(10):
+                time.sleep(0.3)
+                rows = self.evaluate(_MODEL_ROWS) or []
+                if rows:
+                    return _model_rows(rows)
+            self.escape()
+            time.sleep(0.5)
+        return []
+
     def modes(self) -> List[Dict[str, Any]]:
-        if not self.click(_MODE_BUTTON):
-            return []
+        rows = self._open_picker()
+        if rows:
+            self.escape()
+        return rows
+
+    def choose_mode(self, slug: str, effort: str | None = None) -> None:
+        rows = self._open_picker()
+        if not rows:
+            if slug == "auto":
+                return  # no picker (signed out): the site's own default answers
+            raise ProviderError(
+                f"gemini.google.com shows no model picker, so {slug!r} cannot be chosen. "
+                f"Sign in to {LABEL} in Settings, Providers.",
+                status_code=400,
+                phase="prepare",
+            )
+        match = next((r for r in rows if r["slug"] == slug), None)
+        if match is None:
+            self.escape()
+            raise ProviderError(
+                f"Gemini does not offer {slug!r} on this account. Sync models in Settings, Providers, {LABEL}.",
+                status_code=400,
+                phase="prepare",
+            )
+        if not match.get("checked"):
+            self.click(f'[data-test-id="{match["optionId"]}"]')
+            time.sleep(0.5)
+        if effort in REASONING_EFFORTS:
+            # Choosing a model closes the picker; the thinking level is in it too.
+            if not self.evaluate(f"!!document.querySelector({json.dumps(_THINKING_OPENER)})"):
+                self._open_picker()
+            self._choose_thinking(effort)
+        if self.evaluate("!!document.querySelector('[data-test-id=gem-mode-menu]')"):
+            self.escape()
+
+    def _choose_thinking(self, effort: str) -> None:
+        """Low / Medium / High in the thinking-level submenu, when this model has one."""
+        if not self.click(_THINKING_OPENER):
+            return
         rows: List[Dict[str, Any]] = []
         for _ in range(10):
             time.sleep(0.3)
-            rows = self.evaluate(_MODE_ROWS) or []
+            rows = self.evaluate(_THINKING_ROWS) or []
             if rows:
                 break
-        self.escape()
-        return rows
-
-    def choose_mode(self, slug: str) -> None:
-        current = f"document.querySelector('{_MODE_BUTTON}')?.getAttribute('aria-label') || ''"
-        for _ in range(2):  # a click while the page is still settling can go unanswered
-            if not self.click(_MODE_BUTTON):
-                return  # no picker on this page: the site's own default answers
-            for _ in range(10):
-                time.sleep(0.3)
-                rows = self.evaluate(_MODE_ROWS) or []
-                match = next((r for r in rows if _slug(r.get("title") or "") == slug), None)
-                if match:
-                    if match.get("checked"):
-                        self.escape()
-                    else:
-                        self.click(_MODE_ITEMS, (match["title"] or "").lower())
-                        time.sleep(0.4)
-                    return
-                if rows:
-                    break
-            self.escape()
-            if _slug(str(self.evaluate(current)).rsplit("currently", 1)[-1]) == slug:
-                return
-            time.sleep(0.5)
-        raise ProviderError(
-            f"Gemini does not offer the {slug!r} mode on this account. Sync models in Settings, Providers, {LABEL}.",
-            status_code=400,
-            phase="prepare",
-        )
+        if not rows:
+            return
+        index = min(REASONING_EFFORTS.index(effort), len(rows) - 1)
+        if not rows[index].get("checked"):
+            self.click(_THINKING_ITEMS, index)
+            time.sleep(0.4)
 
     def close(self) -> None:
         self.cdp.close()
@@ -447,11 +549,15 @@ def _record(page: _Page, *, models: bool) -> Dict[str, Any]:
         "checkedAt": web._now_iso(),
     }
     if models:
-        rows = page.modes()
         shaped = [
-            {"slug": _slug(r["title"]), "title": r["title"], "description": r.get("description") or "", "tags": []}
-            for r in rows
-            if isinstance(r, dict) and r.get("title")
+            {
+                "slug": r["slug"],
+                "title": r["title"],
+                "description": r.get("description") or "",
+                "optionId": r.get("optionId"),
+                "tags": [],
+            }
+            for r in page.modes()
         ]
         if shaped:
             changes.update(models=shaped, modelsAt=web._now_iso())
@@ -576,14 +682,19 @@ def sync_models() -> Dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-def _submit(page: _Page, model: str, prompt: str, images: List[str]) -> int:
+def _submit(page: _Page, model: str, prompt: str, images: List[str], effort: str | None = None) -> int:
     """Open a fresh chat, pick the mode, type, send. Returns the answer count before sending."""
     page.navigate(APP_URL)
+    if models_stale():
+        try:
+            _record(page, models=True)  # the cache predates option ids: learn them now
+        except ProviderError:
+            pass
     try:
         page.evaluate(_TEMPORARY)  # signed in only; keeps turns out of the person's Gemini history
     except ProviderError:
         pass
-    page.choose_mode(model)
+    page.choose_mode(model, effort)
     before = int(page.evaluate("document.querySelectorAll('model-response').length") or 0)
     if images:
         page.evaluate(f"({_ATTACH})({json.dumps(images)})", await_promise=True, timeout=60)
@@ -675,6 +786,7 @@ def request_chat(
     messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
     tools_offered = bool(web._tool_entries(payload.get("tools")))
     prompt = web.compose_prompt(messages, payload.get("tools"))
+    effort = web._effort_from_payload(payload)
     if not prompt.strip():
         return web._WebResponse(400, {"error": {"message": "The request had no message to send."}})
     completion_id = f"chatcmpl-{uuid4().hex}"
@@ -699,7 +811,7 @@ def request_chat(
 
     try:
         page = _ensure_page(lane)
-        before = _submit(page, upstream_model, prompt, web._image_data_urls(messages))
+        before = _submit(page, upstream_model, prompt, web._image_data_urls(messages), effort)
     except ProviderError as exc:
         if isinstance(exc, web._PageUnresponsive):
             _drop_page(lane)
@@ -824,7 +936,10 @@ def call_model(call: ModelCall, credentials: ResolvedCredentials, upstream_model
     if isinstance(call.system, str) and call.system.strip():
         messages.append({"role": "system", "content": call.system})
     messages.extend(call.messages or [])
-    response = request_chat(credentials, {"messages": messages}, upstream_model, stream=False)
+    payload: Dict[str, Any] = {"messages": messages}
+    if isinstance(call.reasoning_effort, str) and call.reasoning_effort.strip():
+        payload["reasoning_effort"] = call.reasoning_effort.strip()
+    response = request_chat(credentials, payload, upstream_model, stream=False)
     if response.status_code >= 400:
         raise ProviderError(
             transport.error_message(response, credentials.provider_id),  # type: ignore[arg-type]

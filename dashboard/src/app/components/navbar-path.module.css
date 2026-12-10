@@ -9,25 +9,21 @@
   color: var(--ink);
   -webkit-app-region: no-drag;
 }
-.controls { display: flex; flex: none; align-items: center; gap: 2px; }
+.controls { display: flex; flex: none; align-items: center; gap: 8px; }
 .withActions { flex-wrap: wrap; }
 .trailingActions { display: flex; flex: none; align-items: center; gap: 7px; margin-inline-start: auto; }
-.withActions > :global(.browser-address-form) { flex: 1 1 16rem; max-width: none; }
-.controls > :is(a, button) {
+.withActions > :global(.browser-address-form) { flex: 1 1 16rem; }
+/* Their pill look is the browser toolbar's (globals.css, Safari-style chrome). */
+.controls :is(a, button) {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
   color: var(--ink-muted);
-  background: transparent;
   cursor: pointer;
 }
 .controls svg { width: 16px; height: 16px; stroke-width: 1.65; }
 .controls button:disabled { opacity: .35; cursor: default; }
-.controls :is(a, button:enabled):hover, .trail a:hover {
+.trail a:hover {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink-heading);
 }
@@ -39,6 +35,10 @@
   pointer-events: none;
 }
 .part { display: inline-flex; flex: none; align-items: center; }
+/* The current page's name gives way first (ellipsis) so the brand stays in view. */
+.part:last-child { flex: 0 1 auto; min-width: 3rem; }
+.part:last-child :is(a, h1) { min-width: 0; }
+.part:last-child h1 { overflow: hidden; }
 .menuTrigger {
   display: inline-flex; flex: none; align-items: center; padding: 0;
   border: 0; border-radius: 4px; background: transparent; color: var(--ink-muted);
@@ -88,4 +88,19 @@
 }
 @media (max-width: 600px) {
   .withActions > :global(.browser-address-form) { order: 1; flex-basis: 100%; }
+}
+
+/* Safari centres the address pill on the window, whatever the buttons
+   beside it: on a wide bar it sits in the navbar (position: relative) instead
+   of the flow. Narrow bars keep the wrapped layout above. */
+@media (min-width: 761px) {
+  .bar { position: static; }
+  .bar > :global(.browser-address-form) {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    translate: -50% 0;
+    width: min(680px, calc(100% - 360px));
+    margin: 0;
+  }
 }

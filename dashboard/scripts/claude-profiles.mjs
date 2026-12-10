@@ -10,7 +10,35 @@ const path = /** @type {typeof import("node:path")} */ (Reflect.apply(getBuiltin
 export const isProfileId = id => id === "default" || (typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id));
 
 export function claudeRoot(env = process.env) {
-  return path.resolve(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || os.homedir(), ".claude"));
+  const configured = path.resolve(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || os.homedir(), ".claude"));
+  // A Claude started on one pooled account exports that account's folder as
+  // CLAUDE_CONFIG_DIR. Anything it launches must still see the whole pool,
+  // not an empty pool rooted inside one account.
+  const parent = path.dirname(configured);
+  const name = path.basename(configured);
+  if (name !== "default" && isProfileId(name) && path.basename(parent) === "accounts"
+      && path.basename(path.dirname(parent)) === ".breadboard") return path.dirname(path.dirname(parent));
+  return configured;
+}
+
+/**
+ * The account a profile folder is actually signed in to, read from Claude
+ * Code's own account record (never its credential). A `/login` inside the
+ * folder changes this without Breadboard seeing it, so recorded emails go stale.
+ */
+export function signedInAccount(root, id, home = os.homedir()) {
+  const directory = profileDir(root, id);
+  const files = [path.join(directory, ".claude.json")];
+  // With no CLAUDE_CONFIG_DIR the CLI keeps its record beside ~/.claude.
+  if (id === "default" && path.resolve(directory) === path.resolve(home, ".claude")) files.push(path.join(home, ".claude.json"));
+  for (const file of files) {
+    let account;
+    try { account = JSON.parse(fs.readFileSync(file, "utf8"))?.oauthAccount; } catch { continue; }
+    const email = typeof account?.emailAddress === "string" && account.emailAddress.trim() ? account.emailAddress.trim() : null;
+    const uuid = typeof account?.accountUuid === "string" && account.accountUuid.trim() ? account.accountUuid.trim() : null;
+    if (email || uuid) return { email, uuid };
+  }
+  return null;
 }
 
 export function profileStore(root) {
@@ -62,16 +90,19 @@ export function profileRows(root) {
     const info = read(metadata(root, id));
     if (info?.loggedIn === false || (!info && id !== "default")) return [];
     const resetAt = Number(read(path.join(store, id + ".reset"))) || 0;
-    return [{ id, email: info?.email ?? null, connectedAt: info?.connectedAt ?? null, resetAt }];
+    const live = signedInAccount(root, id);
+    return [{ id, email: live?.email ?? info?.email ?? null, account: live?.uuid ?? null, connectedAt: info?.connectedAt ?? null, resetAt }];
   }).sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)
     || String(a.connectedAt ?? "").localeCompare(String(b.connectedAt ?? "")));
-  const emails = new Set();
+  // Two folders signed in to one subscription share one quota: switching
+  // between them is no switch at all, so only the first of them is offered.
+  const seen = new Set();
   return rows.filter(row => {
-    const email = row.email?.toLowerCase();
-    if (email && emails.has(email)) return false;
-    if (email) emails.add(email);
+    const identities = [row.account && "uuid:" + row.account, row.email && "email:" + row.email.toLowerCase()].filter(Boolean);
+    if (identities.some(identity => seen.has(identity))) return false;
+    identities.forEach(identity => seen.add(identity));
     return true;
-  });
+  }).map(({ account: _account, ...row }) => row);
 }
 
 export function servingProfile(root, now = Date.now()) {

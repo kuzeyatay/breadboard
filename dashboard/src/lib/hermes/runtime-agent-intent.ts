@@ -48,6 +48,11 @@ interface DeliverableRule {
   /** The deliverable, matched in the action's direct object (or its whole target). */
   noun?: RegExp;
   inTarget?: boolean;
+  /**
+   * The noun must name the thing being made, not something the request is
+   * about: "write an essay about this course" asks for an essay, not a course.
+   */
+  deliverable?: boolean;
   /** An imperative or question shape the verb parser cannot see ("quiz me on"). */
   phrase?: RegExp;
   /** The rule stands down when the request also matches this. */
@@ -74,6 +79,7 @@ const RULES: readonly DeliverableRule[] = [
     id: "bolt-slides",
     verbs: CREATE,
     noun: new RegExp(`\\b${DECK}\\b`, "i"),
+    deliverable: true,
     unless: /\b(?:pptx?|power\s*point|keynote|google\s+slides?)\b/i,
   },
   {
@@ -87,24 +93,28 @@ const RULES: readonly DeliverableRule[] = [
     id: "paper-orchestra",
     verbs: /write|draft|author|compose|prepare/,
     noun: /\b(?:research|academic|scientific|conference|journal)\s+paper\b/i,
+    deliverable: true,
   },
   {
     id: "classroom",
     verbs: CREATE,
     // Not "class": "create a class" is code far more often than teaching.
     noun: new RegExp(String.raw`\b(?:lesson|course|lecture|mini[- ]course)\b${NOT_SOFTWARE}`, "i"),
+    deliverable: true,
   },
   { id: "classroom", phrase: /\bteach\s+me\b[^.?!]*\bas\s+an?\s+(?:lesson|course|class)\b/i },
   {
     id: "music-producer",
     verbs: /create|make|generate|compose|produce/,
     noun: new RegExp(String.raw`\b(?:song|track|beat|melody|instrumental|jingle|soundtrack|music|tune)\b${NOT_SOFTWARE}`, "i"),
+    deliverable: true,
     unless: /\bplaylist\b/i,
   },
   {
     id: "hardware-blueprint",
     verbs: /design|build|make|create|wire\s+up|wire/,
     noun: /\b(?:circuit|schematic|wiring(?:\s+diagram)?|pcb|arduino|esp32|esp8266|raspberry\s+pi|microcontroller)\b/i,
+    deliverable: true,
   },
   {
     id: "socials-manager",
@@ -146,6 +156,7 @@ const RULES: readonly DeliverableRule[] = [
     id: "meeting-notes",
     verbs: /write|draft|make|create|produce|prepare/,
     noun: /\bmeeting\s+(?:notes|minutes|summary|recap)\b/i,
+    deliverable: true,
   },
   { id: "meeting-notes", phrase: /\bwhat\s+(?:was|were|did\s+(?:we|they|i))\s+(?:said|decided|agreed|discussed|say|decide|agree|discuss)\b[^.?!]*\bmeeting\b/i },
   { id: "deep-research", phrase: /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)*(?:do|run|start|kick\s+off)\s+(?:a\s+|some\s+)?deep\s+research\b/im },
@@ -156,10 +167,39 @@ const RULES: readonly DeliverableRule[] = [
     id: "vox-director",
     verbs: CREATE,
     noun: /\bvox[- ]style\b|\bvox\s+(?:explainer|video)\b/i,
+    deliverable: true,
   },
 ];
 
-const INSTRUMENT_VERBS = /use|run|launch|start|invoke|open/;
+// The head of a direct object: "me a short lesson on X" -> "short lesson".
+// Leading recipients and determiners go, and the phrase ends at the first word
+// that opens a qualifier ("about", "on", "that", "these"...), so a topic named
+// later in the sentence never stands in for the thing being made.
+const HEAD_LEADING = new Set(["me", "us", "a", "an", "the", "some", "one", "my", "our", "your", "this", "that", "these", "those", "another", "new"]);
+const HEAD_STOP = new Set([
+  "about", "on", "of", "for", "from", "in", "into", "with", "through", "throughout", "regarding",
+  "explaining", "covering", "describing", "summarizing", "summarising", "comparing", "discussing", "based",
+  "to", "by", "at", "as", "like", "using", "that", "which", "who", "where", "when", "so", "and", "or", "but",
+  "this", "these", "those", "it", "them", "used", "is", "are", "was", "were",
+]);
+const HEAD_MAX_WORDS = 4;
+// "a deck of slides", "a set of lessons": the thing made follows the "of".
+const HEAD_CONTAINERS = new Set(["deck", "set", "series", "pack", "collection", "couple", "few", "bunch", "number"]);
+
+function objectHead(object: string): string {
+  const words = object.toLowerCase().match(/[\p{L}\p{N}$][\p{L}\p{N}'’-]*/gu) ?? [];
+  let index = 0;
+  while (index < words.length && HEAD_LEADING.has(words[index])) index += 1;
+  const head: string[] = [];
+  for (; index < words.length && head.length < HEAD_MAX_WORDS; index += 1) {
+    const containerOf = words[index] === "of" && HEAD_CONTAINERS.has(head[head.length - 1] ?? "");
+    if (HEAD_STOP.has(words[index]) && !containerOf) break;
+    head.push(words[index]);
+  }
+  return head.join(" ");
+}
+
+const INSTRUMENT_VERBS =/use|run|launch|start|invoke|open/;
 
 function escape(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -236,7 +276,8 @@ export function runtimeAgentRoute(
     }
     for (const action of actions) {
       if (!rule.verbs || !rule.noun || !actionMatches(action, rule.verbs)) continue;
-      if (!rule.noun.test(rule.inTarget ? action.target : action.object)) continue;
+      const scope = rule.inTarget ? action.target : rule.deliverable ? objectHead(action.object) : action.object;
+      if (!rule.noun.test(scope)) continue;
       const extra =
         agent.id === "bolt-slides" && /\b(?:a|one|single)\s+(?:\w+\s+)?slide\b(?!\s*(?:deck|show))/i.test(action.target)
           ? ` --slides ${BOLT_SLIDES_MIN_SLIDES}` // "a slide" is one idea; the agent's floor is a short deck.

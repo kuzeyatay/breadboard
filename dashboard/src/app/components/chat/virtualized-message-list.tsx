@@ -34,6 +34,7 @@ import { elementScroll, observeElementOffset, useVirtualizer, type Virtualizer }
 
 import { CHAT_OVERSCAN, chatViewportRange } from "@/app/components/chat/chat-row-identity";
 import type { ChatVirtualBridge } from "@/app/components/use-chat-auto-scroll";
+import { CHAT_READING_ATTRIBUTE, startChatReadingDwell } from "@/lib/chat-reading-dwell-client";
 
 /** Layout effects are the point here, but this file also renders on the server. */
 const useIsomorphicLayoutEffect =
@@ -79,6 +80,12 @@ export type VirtualizedMessageListProps<T> = {
    * for server rendering, where there is no element to observe.
    */
   initialRect?: { width: number; height: number };
+  /**
+   * The saved Bread answer a row shows (its `msg_` id), or null. When given,
+   * time spent reading those answers is recorded as reading time, like Garden
+   * pages and PDFs (see lib/reading-dwell).
+   */
+  readingId?: (item: T, index: number) => string | null;
 };
 
 export default function VirtualizedMessageList<T>({
@@ -94,6 +101,7 @@ export default function VirtualizedMessageList<T>({
   className,
   surface,
   initialRect,
+  readingId,
 }: VirtualizedMessageListProps<T>) {
   const count = items.length;
 
@@ -124,6 +132,14 @@ export default function VirtualizedMessageList<T>({
 
   const releaseTimerRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Rows carry their answer's id; the tracker reads whatever rows are mounted.
+  const tracksReading = Boolean(readingId);
+  useEffect(() => {
+    const list = containerRef.current;
+    const scroller = scrollRef.current;
+    if (!tracksReading || !list || !scroller) return;
+    return startChatReadingDwell({ list, scroller });
+  }, [tracksReading, scrollRef, resetKey]);
   const virtualizerRef = useRef<Virtualizer<HTMLElement, Element> | null>(null);
   const renderedRangeRef = useRef<readonly [number | undefined, number | undefined]>([undefined, undefined]);
   const observeOffsetRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null);
@@ -563,6 +579,7 @@ export default function VirtualizedMessageList<T>({
           <div
             key={virtualRow.key}
             data-index={virtualRow.index}
+            {...(readingId ? { [CHAT_READING_ATTRIBUTE]: readingId(item, virtualRow.index) ?? undefined } : {})}
             ref={measureRow}
             style={{
               position: "absolute",

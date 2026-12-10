@@ -12,6 +12,7 @@ import { addDays, dateOf, nowStamp, startOfDay, todayDate } from "@/lib/calendar
 import { BrowserSketchOutline } from "./browser-home-widgets";
 import { DockPopover } from "./browser-dock-popovers";
 import styles from "./browser-dock-popovers.module.css";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 export default function BrowserHomeCalendar({ open, onOpenChange, active = true }: {
   open: boolean;
@@ -98,6 +99,7 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
       onOpenChange={onOpenChange}
       trigger={
         <button ref={cardRef} type="button" className="browser-home-calendar" aria-label="Open calendar widget">
+          <TerminalGlass />
           <BrowserSketchOutline targetRef={cardRef} index={3} />
           <span className="browser-home-calendar-heading">
             <CalendarDays size={14} aria-hidden="true" />

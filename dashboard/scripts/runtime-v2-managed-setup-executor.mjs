@@ -432,7 +432,7 @@ async function claudeAccountOperation(action, context, profile) {
   const root = claudeRoot(context.env);
   const envFor = id => ({
     ...claudeAccountEnvironment(context.env),
-    ...(id === "default" ? {} : { CLAUDE_CONFIG_DIR: profileDir(root, id) }),
+    ...(id === "default" && !context.env.CLAUDE_CONFIG_DIR ? {} : { CLAUDE_CONFIG_DIR: profileDir(root, id) }),
   });
   const invoke = (id, args, timeoutMs = CLAUDE_ACCOUNT_TIMEOUT_MS) => runManagedSetupCommand(command, args, {
     cwd: context.dataRoot, env: envFor(id), signal: context.signal, timeoutMs,
@@ -454,7 +454,16 @@ async function claudeAccountOperation(action, context, profile) {
   if (action === "profiles") {
     const status = await statusFor("default");
     const hasStore = fs.existsSync(profileStore(root));
-    if (hasStore) rememberProfile(root, "default", status);
+    if (hasStore) {
+      rememberProfile(root, "default", status);
+      // Re-read every pooled folder, not only the default one: a sign-out or a
+      // `/login` to another subscription inside a folder must show up here
+      // before Settings offers it as a separate account to switch to.
+      const others = profileRows(root).filter(row => row.id !== "default");
+      await Promise.all(others.map(async row => {
+        try { rememberProfile(root, row.id, await statusFor(row.id)); } catch { /* Keep the last known state. */ }
+      }));
+    }
     const rows = profileRows(root).filter(row => row.id !== "default" || status.loggedIn)
       .map(row => row.id === "default" ? { ...row, email: status.email } : row);
     return { ok: true, message: "Claude accounts checked.", detail: JSON.stringify({

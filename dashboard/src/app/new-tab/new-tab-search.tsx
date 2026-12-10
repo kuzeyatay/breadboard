@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, CalendarDays, File, FileText, Hash, LayoutGrid, ListTodo, MessageSquareText, Plus, Search, Sprout, X, type LucideIcon } from "lucide-react";
 import NavigationLink from "@/app/components/navigation-link";
@@ -23,6 +23,19 @@ import { LOCAL_DOCUMENT_ACCEPT, setLocalDocument } from "@/lib/local-document";
 import { useNewTabSearchHistory } from "./use-new-tab-search-history";
 import controls from "./new-tab-controls.module.css";
 import styles from "./new-tab-search.module.css";
+import { TerminalGlass, TerminalGlassContext } from "./terminal-glass";
+import { stepSpring, type Spring } from "@/vendor/liquid-glass/engine";
+
+/** The field's two trailing buttons as glass droplets (GlassSearch's layers): size and gap, px. */
+const DROP = 52;
+const DROP_GAP = 6;
+/** The glass field's own height, and the gap between its row and the results it grows into. */
+const FIELD = 54;
+const LIST_GAP = 6;
+/** GlassSearch's SEARCH.opening / SEARCH.closing springs (mass, stiffness, damping → omega, zeta). */
+const spring = (mass: number, stiffness: number, damping: number) => ({ omega: Math.sqrt(stiffness / mass), zeta: damping / (2 * Math.sqrt(stiffness * mass)) });
+const OPENING = spring(7, 586, 132);
+const CLOSING = spring(4, 307, 132);
 
 const ICONS: Record<SearchType, LucideIcon> = { garden: Sprout, note: FileText, file: File,
   chat: MessageSquareText, task: ListTodo, event: CalendarDays, room: Hash, place: LayoutGrid };
@@ -48,6 +61,9 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const [dismissedPrompt, setDismissedPrompt] = useState<string | null>(null);
   const promptDescriptionId = useId();
   const [query, setQuery] = useState("");
+  // On glass, the document and attach buttons stand apart from the field as
+  // two glass droplets (GlassSearch's layers), always: no merging.
+  const glass = useContext(TerminalGlassContext);
   const [submitted, setSubmitted] = useState(false);
   const [focused, setFocused] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
@@ -132,9 +148,61 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
 
   useEffect(() => {
     if (suggestionsOpen && highlighted >= 0) {
-      dropdown.current?.children[highlighted]?.scrollIntoView({ block: "nearest" });
+      dropdown.current?.querySelectorAll('[role="option"]')[highlighted]?.scrollIntoView({ block: "nearest" });
     }
   }, [highlighted, suggestionsOpen]);
+
+  // Under glass the field grows down into its results, as GlassSearch does: its
+  // height rides a spring and the list shows through as it opens; shut, it keeps
+  // the rows it had until it has closed over them. The space the field took in
+  // the page stays the same (a negative margin takes back what it grows by).
+  const lastSuggestions = useRef(suggestions);
+  if (suggestionsOpen) lastSuggestions.current = suggestions;
+  const [wasOpen, setWasOpen] = useState(suggestionsOpen);
+  const [closing, setClosing] = useState(false);
+  if (wasOpen !== suggestionsOpen) {
+    setWasOpen(suggestionsOpen);
+    setClosing(!suggestionsOpen && glass);
+  }
+  const listShown = suggestionsOpen || closing;
+  const grow = useRef<Spring>({ x: 0, v: 0 });
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    if (!glass) {
+      grow.current = { x: 0, v: 0 };
+      el.style.height = el.style.paddingBottom = el.style.marginBottom = el.style.zIndex = "";
+      return;
+    }
+    const list = dropdown.current;
+    const scroller = list?.querySelector<HTMLElement>(".browser-suggestion-scroll");
+    const goal = suggestionsOpen && scroller ? scroller.offsetHeight + LIST_GAP : 0;
+    const s = grow.current;
+    const paint = () => {
+      const h = Math.max(0, s.x);
+      el.style.height = `${FIELD + h}px`;
+      el.style.paddingBottom = `${h}px`;
+      el.style.marginBottom = `${-h}px`;
+      el.style.zIndex = h > 0.5 ? "20" : "";
+      if (list) list.style.height = `${Math.max(0, h - LIST_GAP)}px`;
+      el.dispatchEvent(new Event("glass-measure"));
+    };
+    const land = () => {
+      s.x = goal; s.v = 0; paint();
+      if (!goal) setClosing(false);
+    };
+    // At rest and open, a new count of rows (typing) takes its height at once.
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || (goal && s.x > 0.5 && Math.abs(s.v) < 0.5)) { land(); return; }
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60;
+      last = now;
+      if (stepSpring(s, goal, goal ? OPENING : CLOSING, dt)) { paint(); raf = requestAnimationFrame(tick); } else land();
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [glass, suggestionsOpen, suggestions.length]);
 
   function clear() {
     setAccepted(null); setDismissedInline(null);
@@ -264,7 +332,8 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
 
   return (
     <>
-      <div ref={frame} className={controls.search} role="search"
+      <div ref={frame} className={controls.search} role="search" data-droplets={glass ? "apart" : undefined}
+        style={glass ? { paddingRight: 2 * (DROP + DROP_GAP) + 4 } : undefined}
         onFocus={() => window.clearTimeout(blurTimer.current)}
         onBlur={event => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -277,6 +346,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
             setFocused(false); setHighlighted(-1);
           }, 120);
         }}>
+        <TerminalGlass look="search" droplet="apart" restHeight={DROP + 2} />
         <Search size={19} aria-hidden="true" />
         <div className={controls.searchField}>
         {idlePrompt && <PromptSuggestionOverlay key={idlePrompt} placeholder="Search" text={idlePrompt} compact={false}
@@ -318,11 +388,13 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           <ArrowUpRight size={18} aria-hidden="true" />
         </button>}
         <button type="button" onClick={() => filePicker.current?.click()} aria-label="Open a document in Breadboard"
-          title="Open a PDF, Office file, image or video in Breadboard" className={controls.clearSearch}>
+          title="Open a PDF, Office file, image or video in Breadboard" className={glass ? controls.droplet : controls.clearSearch}
+          {...(glass ? dropletProps(1) : {})}>
           <FileText size={18} aria-hidden="true" />
         </button>
         <button type="button" onClick={() => void attachToGoogle()} aria-label="Attach a document to Google Search"
-          title="Attach a PDF or image to Google Search (AI Mode)" className={controls.clearSearch}
+          title="Attach a PDF or image to Google Search (AI Mode)" className={glass ? controls.droplet : controls.clearSearch}
+          {...(glass ? dropletProps(0) : {})}
           disabled={attachingToGoogle} aria-busy={attachingToGoogle}>
           <Plus size={18} aria-hidden="true" />
         </button>
@@ -334,8 +406,8 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           startNavigationProgress(); router.push("/open");
         }} />
         <BrowserSketchOutline targetRef={frame} index={0} />
-        {suggestionsOpen && <BrowserSuggestionList id="new-tab-search-suggestions" dropdownRef={dropdown}
-          suggestions={suggestions} highlighted={highlighted} onHighlight={setHighlighted}
+        {(glass ? listShown : suggestionsOpen) && <BrowserSuggestionList id="new-tab-search-suggestions" dropdownRef={dropdown} bare={glass}
+          suggestions={suggestionsOpen ? suggestions : lastSuggestions.current} highlighted={highlighted} onHighlight={setHighlighted}
           onChoose={suggestion => void choose(suggestion)}
           onRemoveHistory={(_value, suggestion) => {
             setHighlighted(-1);
@@ -403,4 +475,16 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
       </section> : children}
     </>
   );
+}
+
+/** A droplet button rides its droplet: where it is from its place, and its size (glass-layer sets both). */
+function dropletProps(fromEnd: number) {
+  return {
+    "data-glass-drop": "",
+    style: {
+      right: fromEnd * (DROP + DROP_GAP),
+      width: DROP,
+      height: DROP,
+    } as CSSProperties,
+  };
 }

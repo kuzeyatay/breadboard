@@ -436,6 +436,17 @@ test('the completion audit sees the start and end of a long answer, not only its
   assert.ok(prompt.length < 14_000);
 });
 
+test('the Stop hook lets a full-length answer end the turn without asking the check', async () => {
+  const { completionStopDecision, COMPLETE_ANSWER_CHARS } = await import('../src/lib/hermes/completion-audit.ts');
+  let asked = false;
+  const incomplete = async () => { asked = true; return '{"status":"incomplete","remaining":"Fact-check every claim."}'; };
+  const essay = await completionStopDecision({ userId: 1, request: 'add the missing details to the essay',
+    answer: 'A dog lies behind a fence. '.repeat(Math.ceil(COMPLETE_ANSWER_CHARS / 27)), earlier: [],
+    tools: [{ toolName: 'factcheck_run', success: false, failure: { message: 'workspace 502' } }], call: incomplete });
+  assert.equal(essay.decision, undefined);
+  assert.equal(asked, false);
+});
+
 test('the Stop hook decision blocks an unfinished working turn and skips questions, voice and errors', async () => {
   const { completionStopDecision } = await import('../src/lib/hermes/completion-audit.ts');
   const work = [{ toolName: 'terminal', success: true, operation: 'python humanize2.py paste 2', summary: 'Pasted section 2' }];
@@ -461,4 +472,21 @@ test('the Stop hook decision blocks an unfinished working turn and skips questio
   const broken = await completionStopDecision({ userId: 1, request: 'x', answer: 'y', earlier: [], tools: work,
     call: async () => { throw new Error('down'); } });
   assert.equal(broken.decision, undefined);
+});
+
+test('a delivered answer is not re-run because a read named by its verb failed earlier in it', () => {
+  // 2026-12-06: a finished 75k-character lecture essay was followed by a second,
+  // unrequested recovery turn because these reads had failed along the way.
+  const tools = [
+    { toolName: 'garden_search', success: false, failure: { message: 'Semantic search worker disconnected.' } },
+    { toolName: 'document_skill_read', success: false, failure: { message: 'No ready document skill named "lecture-1".' } },
+    { toolName: 'workspace_list', success: false, failure: { message: 'Workspace reader worker disconnected.' } },
+    { toolName: 'garden_get_source_excerpt', success: true },
+  ];
+  assert.deepEqual(taskRecoveryCheckpoint({ status: 'completed', tools, completedTextAnswer: true, turn: 1 }), {});
+  // A failed write still keeps the job open, even with a read verb nearby.
+  const write = [{ toolName: 'workspace_write', success: false, failure: { message: 'Workspace reader worker disconnected.' } }];
+  assert.equal(taskRecoveryCheckpoint({ status: 'completed', tools: write, completedTextAnswer: true, turn: 1 }).checkpoint?.code, 'task_tool_failed');
+  const mixed = [{ toolName: 'calendar_get_or_create_event', success: false, failure: { message: 'HTTP 500' } }];
+  assert.equal(taskRecoveryCheckpoint({ status: 'completed', tools: mixed, completedTextAnswer: true, turn: 1 }).checkpoint?.code, 'task_tool_failed');
 });

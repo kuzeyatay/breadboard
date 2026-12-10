@@ -229,7 +229,7 @@
   /* Dashboard's logo establishes the application-navbar measure. Every other
      route keeps the same row so switching pages or Electron tabs never shifts
      the boundary between chrome and content. */
-  --breadboard-navbar-height: 69px;
+  --breadboard-navbar-height: 52px;
   --browser-dock-height: 104px;
   --browser-dock-bottom: 18px;
   --terminal-collapsed-height: calc((var(--browser-dock-height) + var(--browser-dock-bottom)) / 2);
@@ -2590,7 +2590,7 @@ html[data-breadboard-desktop="true"] body > .browser-shell {
   display: flex;
   flex: 0 0 var(--breadboard-navbar-height);
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   height: var(--breadboard-navbar-height);
   overflow: visible;
   padding: 5px 14px;
@@ -2749,6 +2749,95 @@ html[data-breadboard-desktop="true"] body > .browser-shell {
     inset 0 1px 0 color-mix(in srgb, white 72%, transparent),
     0 0 0 3px color-mix(in srgb, var(--botanical) 13%, transparent),
     0 5px 18px rgba(15, 23, 18, 0.06);
+}
+
+/* Safari-style chrome in the chat composer's neumorphic material
+   (.neu-composer): every toolbar button stands in its own raised pill, back
+   and forward share one, and the address field is a pill too. Buttons inside
+   a pill are the composer's own: round, flat, muted until hovered. */
+.browser-toolbar-button,
+.browser-toolbar-pill,
+.browser-address-form {
+  border: 1px solid color-mix(in srgb, var(--neu-border) 55%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--neu-surface);
+  box-shadow:
+    4px 5px 11px var(--neu-shadow),
+    -4px -4px 10px var(--neu-highlight),
+    inset 1px 1px 0 color-mix(in srgb, var(--paper-raised) 64%, transparent);
+}
+/* Only the address bar is a squircle; the buttons stay neumorphic circles. */
+.browser-address-form {
+  corner-shape: squircle;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.browser-address-form:focus-within {
+  border-color: color-mix(in srgb, var(--neu-focus) 52%, var(--neu-border));
+  background: var(--neu-surface);
+  box-shadow:
+    4px 5px 11px var(--neu-shadow),
+    -4px -4px 10px var(--neu-highlight),
+    inset 1px 1px 0 color-mix(in srgb, var(--paper-raised) 64%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--neu-focus) 14%, transparent);
+}
+/* Safari's proportions: a short bar, round 32px buttons, and an address
+   pill of reading width in the middle rather than the full width. */
+.browser-toolbar-button {
+  width: 32px;
+  height: 32px;
+}
+.browser-address-form {
+  height: 34px;
+  max-width: 680px;
+  margin-inline: auto;
+}
+/* The address pill sits in the same place on every screen: the middle of
+   the window, in the browser toolbar as in every page's navbar (navbar-path).
+   Every navbar is the same height, so it lines up vertically too. */
+@media (min-width: 761px) {
+  .browser-toolbar > .browser-address-form {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    translate: -50% 0;
+    width: min(680px, calc(100% - 360px));
+    margin: 0;
+  }
+  /* Out of the flow, the pill no longer pushes the right-hand buttons over. */
+  .browser-toolbar > .browser-address-form + * {
+    margin-left: auto;
+  }
+}
+.breadboard-flower-navbar {
+  padding-block: 0 !important;
+  align-items: center;
+}
+.browser-toolbar-pill {
+  display: flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0;
+}
+.browser-toolbar-pill > .browser-toolbar-button {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.browser-toolbar-button:not(:disabled):hover {
+  background: var(--paper-strong);
+  color: var(--ink-heading);
+}
+.browser-toolbar-button:not(:disabled):active {
+  box-shadow: var(--neu-inset-shadow);
+}
+.browser-toolbar-pill > .browser-toolbar-button:not(:disabled):active {
+  box-shadow: none;
 }
 
 /* Enough people flagged this website as AI-generated (Crumbs AI flags). */
@@ -4384,6 +4473,10 @@ html[data-theme="dark"] .browser-home-calendar {
 @keyframes browser-suggestions-enter {
   from { opacity: 0.35; transform: translateY(-2px); }
   to { opacity: 1; transform: none; }
+}
+
+.browser-suggestion-scroll {
+  display: contents;
 }
 
 .browser-suggestion-row {
@@ -9245,11 +9338,21 @@ b {
   max-width: min(100%, 52rem);
   min-width: 0;
   margin-inline-end: auto;
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-radius: 1.5rem;
+  corner-shape: squircle;
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);
+  overflow-wrap: anywhere;
+}
+
+/* Dark theme keeps the charcoal bubble. */
+html[data-theme="dark"] .bb-bot-reply {
+  border-color: transparent;
   background: #2c2a2c;
   color: #e9ede5;
-  overflow-wrap: anywhere;
+  box-shadow: none;
 }
 
 .bb-bot-reply .chat-markdown > :first-child {

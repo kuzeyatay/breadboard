@@ -13,11 +13,27 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from chatmock.providers import claude_code, dispatch, openai_compatible, pxpipe
+from chatmock.providers import claude_code, claude_profiles, dispatch, openai_compatible, pxpipe
 from chatmock.providers.catalog import provider_spec
 from chatmock.providers.registry import resolve_model
 from chatmock.providers.store import ResolvedCredentials
 from chatmock.providers.types import ProviderError
+
+_module_patches: list = []
+
+
+def setUpModule():
+    # Learned system splits go to a throwaway file, never ChatMock's real home.
+    directory = tempfile.mkdtemp(prefix="claude-code-splits-")
+    _module_patches.append(patch.object(claude_code, "_split_path", return_value=Path(directory) / "splits.json"))
+    _module_patches.append(patch.object(claude_code, "_split_state", None))
+    for active in _module_patches:
+        active.start()
+
+
+def tearDownModule():
+    while _module_patches:
+        _module_patches.pop().stop()
 
 
 class RequestUsageTests(unittest.TestCase):
@@ -476,10 +492,23 @@ class ToolServerTests(unittest.TestCase):
 
 _LIVE_FAKE_CLI = """
 import json, os, pathlib, sys, time
-sys.stdin.read()
+def read():
+    line = sys.stdin.readline()
+    return json.loads(line) if line.strip() else None
+first = read()
+pathlib.Path("first-input.json").write_text(json.dumps(first))
 def out(frame):
     sys.stdout.write(json.dumps(frame) + chr(10))
     sys.stdout.flush()
+limited = os.environ.get("FAKE_CLI_LIMIT_AT_START")
+if limited and not pathlib.Path("limited-once").exists():
+    # This account is out of quota: it says so and, like the real CLI with
+    # stdin open, waits for another message instead of exiting.
+    pathlib.Path("limited-once").write_text("1")
+    out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(limited)}})
+    out({"type": "result", "is_error": True, "result": "Claude usage limit reached"})
+    read()
+    sys.exit(0)
 usage = {"input_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100}
 pathlib.Path("seen-live-marker").write_text(str(pathlib.Path("live.json").is_file()))
 step = 1
@@ -515,6 +544,30 @@ while True:
     out({"type": "assistant", "message": {"id": "msg_2", "content": [{"type": "text", "text": text}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": text})
     break
+# Like the real CLI with stdin left open: wait for the next user message, and
+# answer a model switch in place.
+turn = 1
+while True:
+    frame = read()
+    if frame is None:
+        break
+    if frame.get("type") == "control_request":
+        request = frame["request"]
+        pathlib.Path("model-switched").write_text(request.get("model", ""))
+        out({"type": "control_response", "response": {"subtype": "success",
+             "request_id": frame["request_id"], "response": {"model": request.get("model")}}})
+        continue
+    turn += 1
+    pathlib.Path(f"turn-{turn}.json").write_text(json.dumps(frame))
+    said = json.loads(frame["message"]["content"][-1]["text"])["content"]
+    text = "You said: " + said
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {**usage, "output_tokens": 1}}}})
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+        "delta": {"type": "text_delta", "text": text}}})
+    out({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+        "usage": {**usage, "output_tokens": 4}}})
+    out({"type": "assistant", "message": {"id": f"msg_t{turn}", "content": [{"type": "text", "text": text}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": text})
 """
 
 
@@ -534,9 +587,14 @@ class LiveSessionTests(unittest.TestCase):
         self.cwds = []
         real_popen = subprocess.Popen
 
+        self.cwd_existed = []
+        self.envs = []
+
         def popen(command, **kwargs):
             self.launched.append(list(command))
             self.cwds.append(kwargs.get("cwd"))
+            self.cwd_existed.append(os.path.isdir(kwargs.get("cwd") or ""))
+            self.envs.append((kwargs.get("env") or {}).get("CLAUDE_CONFIG_DIR"))
             return real_popen([sys.executable, str(self.script)], **kwargs)
 
         self.enterContext(patch.object(claude_code, "_claude_executable", return_value="claude"))
@@ -574,6 +632,119 @@ class LiveSessionTests(unittest.TestCase):
         # The second step only counts its own model request.
         self.assertEqual(completion["usage"]["completion_tokens"], 7)
         self.assertEqual(len(self.launched), 1)
+        # The turn ended on an answer: the CLI is kept for the next user turn.
+        self.assertEqual(len(claude_code._live_sessions), 1)
+        self.assertTrue(next(iter(claude_code._live_sessions)).startswith("conversation:"))
+        self.assertTrue(Path(self.cwds[0]).exists())
+
+    def _answered_turn(self):
+        question, message = self._first_step()
+        call = message["tool_calls"][0]
+        conversation = [
+            *question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha, beta"},
+        ]
+        body = claude_code._run_cli({"messages": conversation, "tools": self.TOOLS}, "claude-opus-5-5", ceiling=60)
+        answer = claude_code._completion(body, "claude-opus-5-5")["choices"][0]["message"]
+        return [*conversation, answer]
+
+    def test_the_next_user_turn_continues_the_same_cli_with_only_the_new_message(self) -> None:
+        history = self._answered_turn()
+        heard = []
+        body = claude_code._run_cli(
+            {"messages": [*history, {"role": "user", "content": "thanks"}], "tools": self.TOOLS},
+            "claude-opus-5-5", ceiling=60, on_text=heard.append,
+        )
+        completion = claude_code._completion(body, "claude-opus-5-5")
+        self.assertEqual(completion["choices"][0]["message"]["content"], "You said: thanks")
+        self.assertEqual(heard, ["You said: thanks"])
+        self.assertEqual(completion["usage"]["completion_tokens"], 4)
+        self.assertEqual(len(self.launched), 1)
+        # Only the new turn was written, not the conversation again.
+        sent = json.loads((Path(self.cwds[0]) / "turn-2.json").read_text())
+        blocks = sent["message"]["content"]
+        self.assertEqual([json.loads(block["text"]) for block in blocks], [{"role": "user", "content": "thanks"}])
+        # And the turn after that continues it again.
+        history = [*history, {"role": "user", "content": "thanks"}, completion["choices"][0]["message"]]
+        body = claude_code._run_cli(
+            {"messages": [*history, {"role": "user", "content": "bye"}], "tools": self.TOOLS}, "claude-opus-5-5",
+        )
+        self.assertEqual(body["structured_output"]["content"], "You said: bye")
+        self.assertEqual(len(self.launched), 1)
+
+    def test_hermes_dropping_last_turns_context_still_continues(self) -> None:
+        context = "\n\n<turn_context>\n[Provided by the application for this turn.]\n\nGrants: none\n</turn_context>"
+        question = [{"role": "system", "content": "Be Bread."}, {"role": "user", "content": "List my gardens" + context}]
+        body = claude_code._run_cli({"messages": question, "tools": self.TOOLS}, "claude-opus-5-5")
+        message = claude_code._completion(body, "claude-opus-5-5")["choices"][0]["message"]
+        call = message["tool_calls"][0]
+        sent = [*question, message, {"role": "tool", "tool_call_id": call["id"], "content": "alpha"}]
+        body = claude_code._run_cli({"messages": sent, "tools": self.TOOLS}, "claude-opus-5-5")
+        answer = claude_code._completion(body, "claude-opus-5-5")["choices"][0]["message"]
+        # What Hermes sends next: last turn's context gone from its user
+        # message, reasoning replayed on its assistant messages, and this
+        # turn's context on the new message.
+        replayed = [
+            question[0],
+            {"role": "user", "content": "List my gardens"},
+            {**message, "reasoning_content": "thinking..."},
+            sent[-1],
+            {**answer, "reasoning_content": "more thinking"},
+            {"role": "user", "content": "thanks" + context},
+        ]
+        body = claude_code._run_cli({"messages": replayed, "tools": self.TOOLS}, "claude-opus-5-5")
+        self.assertTrue(body["structured_output"]["content"].startswith("You said: thanks"))
+        self.assertEqual(len(self.launched), 1)
+
+    def test_another_model_is_switched_in_place(self) -> None:
+        history = self._answered_turn()
+        body = claude_code._run_cli(
+            {"messages": [*history, {"role": "user", "content": "and now?"}], "tools": self.TOOLS},
+            "claude-sonnet-5-5",
+        )
+        self.assertEqual(body["structured_output"]["content"], "You said: and now?")
+        self.assertEqual(len(self.launched), 1)
+        self.assertEqual((Path(self.cwds[0]) / "model-switched").read_text(), "claude-sonnet-5-5")
+        self.assertEqual(next(iter(claude_code._live_sessions.values())).model, "claude-sonnet-5-5")
+
+    def _fresh_instead(self, messages, closes=True, **payload):
+        session = next(iter(claude_code._live_sessions.values()))
+        with patch.object(claude_code, "_launch", return_value=SimpleNamespace(
+            returncode=0, stdout=json.dumps({"type": "result", "is_error": False, "result": "fresh"}),
+            stderr="", requests=[], drafted=None, reply=None,
+        )) as launch:
+            body = claude_code._run_cli({"messages": messages, "tools": self.TOOLS, **payload}, "claude-opus-5-5")
+        self.assertEqual(body["structured_output"]["content"], "fresh")
+        launch.assert_called_once()
+        if closes:
+            session.process.process.wait(timeout=10)
+            self.assertFalse(session.process.alive())
+        return launch
+
+    def test_an_edited_answer_starts_a_fresh_cli(self) -> None:
+        history = self._answered_turn()
+        history[-1] = {**history[-1], "content": "Something else"}
+        # Nothing matches the paused CLI, which is left to expire.
+        launch = self._fresh_instead([*history, {"role": "user", "content": "thanks"}], closes=False)
+        # The fresh call reads the whole conversation, as before.
+        self.assertIn("Something else", launch.call_args.kwargs["input"])
+
+    def test_another_effort_starts_a_fresh_cli(self) -> None:
+        history = self._answered_turn()
+        self._fresh_instead([*history, {"role": "user", "content": "thanks"}], reasoning_effort="high")
+
+    def test_a_regenerated_answer_starts_a_fresh_cli(self) -> None:
+        history = self._answered_turn()
+        with patch.object(claude_code, "_launch", return_value=SimpleNamespace(
+            returncode=0, stdout=json.dumps({"type": "result", "is_error": False, "result": "fresh"}),
+            stderr="", requests=[], drafted=None, reply=None,
+        )) as launch:
+            body = claude_code._run_cli({"messages": history[:-1], "tools": self.TOOLS}, "claude-opus-5-5")
+        self.assertEqual(body["structured_output"]["content"], "fresh")
+        launch.assert_called_once()
+
+    def test_the_switch_ends_the_cli_with_its_turn(self) -> None:
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_CONVERSATION_SESSIONS": "0"}):
+            self._answered_turn()
         self.assertEqual(claude_code._live_sessions, {})
         self.assertFalse(Path(self.cwds[0]).exists())
 
@@ -635,6 +806,22 @@ class LiveSessionTests(unittest.TestCase):
         session.process.process.wait(timeout=10)
         self.assertFalse(session.process.alive())
 
+    def test_a_limited_account_hands_the_call_to_the_next_in_a_working_directory(self) -> None:
+        root = Path(os.environ["CLAUDE_CONFIG_DIR"])
+        sibling = "12345678-1234-4123-8123-123456789abc"
+        store = root / ".breadboard" / "accounts"
+        store.mkdir(parents=True)
+        (store / (sibling + ".json")).write_text(json.dumps({"loggedIn": True, "email": "two@example.test"}))
+        (store / "preferred.json").write_text(json.dumps("default"))
+        with patch.dict(os.environ, {"FAKE_CLI_LIMIT_AT_START": str(int(time.time()) + 5000)}):
+            _question, message = self._first_step()
+        self.assertTrue(message["tool_calls"])
+        # Only the CLI runs in a call directory (stopping a CLI also spawns a process).
+        clis = [existed for cwd, existed in zip(self.cwds, self.cwd_existed) if cwd]
+        self.assertEqual(clis, [True, True])
+        self.assertTrue([env for env, cwd in zip(self.envs, self.cwds) if cwd][-1].endswith(
+            "12345678-1234-4123-8123-123456789abc"))
+
     def test_the_switch_turns_live_sessions_off(self) -> None:
         with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS": "0"}):
             _question, message = self._first_step()
@@ -642,6 +829,111 @@ class LiveSessionTests(unittest.TestCase):
         self.assertEqual(claude_code._live_sessions, {})
         command = self.launched[0]
         self.assertEqual(command[command.index("--max-turns") + 1], "5")
+
+
+class SharedSystemTests(unittest.TestCase):
+    """The system prompt keeps what chats share; each chat's own part opens its conversation."""
+
+    COMMON = "\n\n".join(f"Shared rule {n}: " + "be precise. " * 40 for n in range(12))
+
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "splits.json"
+        self.enterContext(patch.object(claude_code, "_split_path", return_value=self.path))
+        self.enterContext(patch.object(claude_code, "_split_state", None))
+        os.environ.pop("CHATMOCK_CLAUDE_CODE_SHARED_SYSTEM", None)
+
+    def chat(self, persona):
+        return self.COMMON + "\n\n" + persona + "\n\nArtifact rules."
+
+    def test_a_later_chat_keeps_only_the_shared_part_in_the_system_prompt(self):
+        first = claude_code._shared_system_split(self.chat("Persona: pirate."))
+        self.assertEqual(first, (self.chat("Persona: pirate."), ""))
+        kept, moved = claude_code._shared_system_split(self.chat("Persona: poet."))
+        self.assertEqual(kept, self.COMMON)
+        self.assertEqual(moved, "Persona: poet.\n\nArtifact rules.")
+        self.assertEqual(kept + "\n\n" + moved, self.chat("Persona: poet."))
+        # The next chat finds the same shared part, which is now cached.
+        self.assertEqual(claude_code._shared_system_split(self.chat("Persona: chef."))[0], self.COMMON)
+
+    def test_a_chat_keeps_its_split_even_after_a_restart(self):
+        claude_code._shared_system_split(self.chat("Persona: pirate."))
+        claude_code._shared_system_split(self.chat("Persona: poet."))
+        with patch.object(claude_code, "_split_state", None):
+            self.assertEqual(claude_code._shared_system_split(self.chat("Persona: pirate.")),
+                             (self.chat("Persona: pirate."), ""))
+            self.assertEqual(claude_code._shared_system_split(self.chat("Persona: poet."))[0], self.COMMON)
+        self.assertNotIn("pirate", self.path.read_text())
+
+    def test_a_short_shared_part_is_not_split_off(self):
+        claude_code._shared_system_split("Be Bread.\n\nPersona: pirate.")
+        self.assertEqual(claude_code._shared_system_split("Be Bread.\n\nPersona: poet."),
+                         ("Be Bread.\n\nPersona: poet.", ""))
+
+    def test_the_switch_keeps_the_whole_message(self):
+        claude_code._shared_system_split(self.chat("Persona: pirate."))
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_SHARED_SYSTEM": "0"}):
+            self.assertEqual(claude_code._shared_system_split(self.chat("Persona: poet.")),
+                             (self.chat("Persona: poet."), ""))
+
+
+class CacheTtlTests(unittest.TestCase):
+    """The CLI writes the 5-minute prompt cache unless the 1-hour one is asked for."""
+
+    def test_the_five_minute_cache_is_the_default(self):
+        env = {"ENABLE_PROMPT_CACHING_1H": "1"}
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_CACHE_TTL": ""}):
+            claude_code._set_cache_ttl(env)
+        self.assertEqual(env, {"FORCE_PROMPT_CACHING_5M": "1"})
+
+    def test_the_hour_cache_can_be_kept(self):
+        env = {"FORCE_PROMPT_CACHING_5M": "1"}
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_CACHE_TTL": "1h"}):
+            claude_code._set_cache_ttl(env)
+        self.assertEqual(env, {})
+
+
+class HeldSessionLimitTests(unittest.TestCase):
+    """Few paused CLIs are kept, and a waiting conversation gives way first."""
+
+    def setUp(self):
+        self.addCleanup(LiveSessionTests._close_all)
+        LiveSessionTests._close_all()
+        self.closed = []
+
+    def _session(self, name):
+        session = SimpleNamespace(
+            name=name, expires=0.0, calls={}, digests=[],
+            process=SimpleNamespace(alive=lambda: True),
+        )
+        session.close = lambda: self.closed.append(name)
+        return session
+
+    def test_each_session_is_kept_under_its_own_key(self):
+        claude_code._keep(self._session("step"), frozenset({"call_1"}))
+        claude_code._keep(self._session("chat"), "conversation:a")
+        self.assertEqual(claude_code._live_sessions[frozenset({"call_1"})].name, "step")
+        self.assertEqual(claude_code._live_sessions["conversation:a"].name, "chat")
+
+    def test_the_oldest_waiting_conversation_is_closed_beyond_the_limit(self):
+        with patch.dict(os.environ, {"CHATMOCK_CLAUDE_CODE_MAX_CONVERSATIONS": "2"}):
+            claude_code._keep(self._session("step"), frozenset({"call_1"}))
+            for name in ("one", "two", "three"):
+                claude_code._keep(self._session(name), f"conversation:{name}")
+                time.sleep(0.01)
+        self.assertEqual(self.closed, ["one"])
+        self.assertEqual(
+            sorted(session.name for session in claude_code._live_sessions.values()), ["step", "three", "two"],
+        )
+
+    def test_a_full_house_drops_a_conversation_before_a_paused_turn(self):
+        with patch.object(claude_code, "_MAX_LIVE_SESSIONS", 3):
+            claude_code._keep(self._session("chat"), "conversation:a")
+            time.sleep(0.01)
+            claude_code._keep(self._session("step-1"), frozenset({"call_1"}))
+            claude_code._keep(self._session("step-2"), frozenset({"call_2"}))
+            claude_code._keep(self._session("step-3"), frozenset({"call_3"}))
+        self.assertEqual(self.closed, ["chat"])
 
 
 class LiveToolServerTests(unittest.TestCase):
@@ -757,6 +1049,45 @@ class ClaudeCodeBridgeTests(unittest.TestCase):
             claude_code._parse_cli_result('{"is_error":true,"result":"Invalid API key"}', "", 1)
         self.assertNotEqual(error.exception.status_code, 429)
         self.assertFalse((self.profile_root / ".breadboard" / "accounts").exists())
+
+    def test_a_refused_sign_in_hands_the_call_to_the_next_account_without_a_rest(self):
+        sibling = "12345678-1234-4123-8123-123456789abc"
+        store = self.profile_root / ".breadboard" / "accounts"
+        store.mkdir(parents=True)
+        (store / (sibling + ".json")).write_text(json.dumps({"loggedIn": True, "email": "two@example.test"}))
+        (store / "preferred.json").write_text(json.dumps("default"))
+        refused = SimpleNamespace(returncode=1, stdout=json.dumps(
+            {"type": "result", "is_error": True, "result": "OAuth token has been revoked. Please run /login."}), stderr="")
+        success = SimpleNamespace(returncode=0, stdout=json.dumps(_cli_body(content="handled")), stderr="")
+        payload = {"messages": [{"role": "user", "content": "test"}]}
+        with (patch.object(claude_code, "_claude_executable", return_value="claude"),
+              patch.object(claude_code, "_launch", side_effect=[refused, success]) as launch):
+            self.assertEqual(claude_code._run_cli(payload, "claude-sonnet-5")["structured_output"]["content"], "handled")
+        self.assertEqual([c.kwargs["env"]["CLAUDE_CONFIG_DIR"] for c in launch.call_args_list],
+                         [str(self.profile_root), str(store / sibling)])
+        self.assertFalse((store / "default.reset").exists())
+
+    def test_folders_signed_in_to_one_subscription_count_once(self):
+        stale = "12345678-1234-4123-8123-123456789abc"
+        other = "87654321-4321-4321-8321-cba987654321"
+        store = self.profile_root / ".breadboard" / "accounts"
+        for account, recorded, actual in ((stale, "one@example.test", "two@example.test"),
+                                          (other, "two@example.test", "two@example.test")):
+            (store / account).mkdir(parents=True)
+            (store / (account + ".json")).write_text(json.dumps({"loggedIn": True, "email": recorded}))
+            (store / account / ".claude.json").write_text(json.dumps(
+                {"oauthAccount": {"emailAddress": actual, "accountUuid": "uuid-" + actual}}))
+        (self.profile_root / ".claude.json").write_text(json.dumps(
+            {"oauthAccount": {"emailAddress": "one@example.test", "accountUuid": "uuid-one"}}))
+        # The stale record once hid the real one@ folder and offered two@ twice.
+        offered = claude_profiles.candidates(self.profile_root)
+        self.assertEqual(len(offered), 2)
+        self.assertIn("default", offered)
+
+    def test_a_session_on_one_account_still_sees_the_whole_pool(self):
+        folder = self.profile_root / ".breadboard" / "accounts" / "12345678-1234-4123-8123-123456789abc"
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(folder)}):
+            self.assertEqual(claude_profiles.root(), self.profile_root.resolve())
 
     def test_only_claude_subscription_models_are_intercepted(self) -> None:
         self.assertTrue(claude_code.is_claude_model("claude-sonnet-5"))

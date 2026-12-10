@@ -87,9 +87,29 @@ function readOnlyCommand(command: string): boolean {
 
 const NAME_LOOKUP = /^(?:Get-Command|gcm|Get-Help|where(?:\.exe)?|which)(?=\s|$)/i;
 
+// Tools name their verb (`workspace_list`, `document_skill_read`,
+// `gmail_get_message`), so a read is recognisable without listing every one.
+// The hand lists above kept missing new readers: 2026-12-06, a delivered
+// 75k-character lecture essay was followed by a second, unrequested turn
+// because `workspace_list` and `document_skill_read` had failed earlier in it.
+// A name that also carries a write verb is never treated as a read.
+const READ_VERB_SEGMENTS = new Set(['read', 'list', 'get', 'search', 'grep', 'find', 'query', 'describe',
+  'retrieve', 'lookup', 'inspect', 'view', 'status', 'peek', 'stat']);
+const WRITE_VERB_SEGMENTS = new Set(['write', 'create', 'update', 'delete', 'remove', 'send', 'run', 'execute',
+  'exec', 'publish', 'export', 'import', 'set', 'save', 'upload', 'generate', 'edit', 'patch', 'post', 'put',
+  'apply', 'install', 'move', 'rename', 'copy', 'play', 'start', 'stop', 'launch', 'submit', 'reply', 'append',
+  'insert', 'add', 'commit', 'push', 'merge', 'archive', 'schedule', 'book', 'pay', 'buy', 'order']);
+
+function readVerbToolName(name: string): boolean {
+  const segments = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return segments.some(segment => READ_VERB_SEGMENTS.has(segment)) &&
+    !segments.some(segment => WRITE_VERB_SEGMENTS.has(segment));
+}
+
 export function readOnlyTaskTool(tool: RecoveryToolResult): boolean {
   const name = String(tool.toolName ?? '');
   if (EVIDENCE_LOOKUPS.has(name) || READ_ONLY_TOOLS.has(name)) return true;
+  if (readVerbToolName(name)) return true;
   // The display summary can be the error text, so the call's own action or
   // command comes first; computer_use errors also lead with the action name.
   const operation = [tool.operation, tool.summary, tool.failure?.message]

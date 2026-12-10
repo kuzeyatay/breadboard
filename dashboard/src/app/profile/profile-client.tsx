@@ -100,6 +100,8 @@ import {
   setChatRailSoundEnabled,
   subscribeChatRailSound,
 } from "@/lib/chat-lens-sound";
+import { setBroskiEnabled } from "@/app/components/effects/broski/broski-stage";
+import { useBroskiEnabled } from "@/app/components/effects/broski/broski-persona";
 import {
   browserNavigationControl,
   type BrowserNavigationControl,
@@ -839,6 +841,34 @@ function TerminalWindowPanel({ initialEnabled }: { initialEnabled: boolean }) {
           <p className="mt-0.5 text-xs leading-5 text-gray-500">Command output is available in chat in either mode.</p>
         </div>
         <Switch checked={enabled} label="Run terminals headlessly" busy={busy} onChange={toggle} />
+      </div>
+      {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
+    </Card>
+  );
+}
+
+function BroskiPanel() {
+  const enabled = useBroskiEnabled();
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <Card title="Broski" hint="A 3D character that thinks, reacts and watches your cursor.">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-white">Replace the thinking orb with Broski</p>
+          <p className="mt-0.5 text-xs leading-5 text-gray-500">
+            {enabled
+              ? "Broski takes the orb’s place in every answer, acts out each stage, and stays after the answer finishes."
+              : "Answers show the thinking orb."}
+          </p>
+        </div>
+        <Switch
+          checked={enabled}
+          label="Replace the thinking orb with Broski"
+          busy={false}
+          onChange={() => setError(setBroskiEnabled(!enabled)
+            ? null : "Breadboard could not save this preference on this device.")}
+        />
       </div>
       {error && <p className="mt-4 text-xs text-red-400" role="alert">{error}</p>}
     </Card>
@@ -2786,6 +2816,10 @@ export default function ProfileClient({
 
           <Packed>
             <ThemePanel />
+          </Packed>
+
+          <Packed>
+            <BroskiPanel />
           </Packed>
 
           <Packed>

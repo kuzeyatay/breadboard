@@ -9,6 +9,7 @@ import { NOTE_BODY_LIMIT, NOTE_TITLE_LIMIT } from "@/lib/terminal-note";
 import { useNotepadPosition } from "./use-notepad-position";
 import { useTerminalNote } from "./use-terminal-note";
 import styles from "./new-tab-notepad.module.css";
+import { TerminalGlass } from "./terminal-glass";
 
 const NOTE_IMAGE_RE = /!\[[^\]]*\]\((\/api\/profile\/terminal-note\/image\?id=[a-f0-9]{32})\)/g;
 
@@ -84,6 +85,7 @@ export default function NewTabNotepad({ ownerKey, topAnchorRef }: { ownerKey: st
   return <div ref={viewport} className={styles.viewport} data-terminal-notepad-layer data-dock-height-follower>
     <aside ref={panelRef} aria-labelledby={headingId} className={styles.notepad}
       data-terminal-notepad data-ready={ready} data-dragging={dragging} data-collapsed={collapsed} data-enlarged={enlarged}>
+      <TerminalGlass />
       <BrowserSketchOutline targetRef={panelRef} index={4} />
       <header className={styles.header}>
         <button type="button" className={styles.handle} {...handleProps} aria-label="Move notepad" title="Drag to move · Arrow keys to reposition">

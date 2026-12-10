@@ -37,7 +37,7 @@ export default function NavBar({
   shortcuts = DEFAULT_NAVBAR_SHORTCUTS,
 }: Props) {
   return (
-    <nav className="breadboard-flower-navbar neu-surface-subtle relative flex items-center px-3.5 py-2.5 border-b border-gray-800 shrink-0">
+    <nav className="breadboard-flower-navbar neu-surface-subtle relative flex items-center px-3.5 py-2 border-b border-gray-800 shrink-0">
       <NavbarFlowerWind showFlowers={showFlowers} />
       <NavbarPath heading={heading} backFallback={backFallback} trailingActions={showActions ? <>
         <NavigationLink newTab label="Settings"

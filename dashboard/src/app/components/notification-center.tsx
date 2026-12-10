@@ -14,6 +14,7 @@ import NotificationCenterSettings from "./notification-center-settings";
 import appearanceStyles from "./page-appearance.module.css";
 import styles from "./notification-center.module.css";
 import panelStyles from "./utility-panel.module.css";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 // Previews (markdown with KaTeX) and question replies (metal-fx) render only
 // when the center has notices; keep them out of the home startup bundle.
@@ -74,6 +75,7 @@ export default function NotificationCenter({ notifications, status, onRefresh, o
         <Dialog.Trigger asChild>
           <button type="button" className={`${appearanceStyles.customizeButton} ${styles.bell}`}
             aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"} title="Notifications">
+            <TerminalGlass look="search" />
             <Bell size={22} strokeWidth={1.65} aria-hidden="true" />
             {unreadCount > 0 && <span className={styles.unreadDot} aria-hidden="true" />}
           </button>

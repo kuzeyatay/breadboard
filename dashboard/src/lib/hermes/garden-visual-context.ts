@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent } from "mdast";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
@@ -41,8 +42,63 @@ function isTrackingPixel(imagePath: string): boolean {
   } catch { return false; }
 }
 
+interface ParsedImageReferences {
+  images: SourceImageReference[];
+  contexts: Map<number, string>;
+  size: number;
+}
+
+// Parsing a large OCR source book takes seconds, and every figure search used
+// to parse every candidate page again. The result depends only on the page
+// text and its source_images, so keep recent results by their digest. Only
+// compact contexts are kept, never the page text, and the total is bounded.
+const parsedReferences = new Map<string, ParsedImageReferences>();
+const PARSED_REFERENCES_LIMIT = 32 * 1024 * 1024;
+let parsedReferencesSize = 0;
+
+/** A cached slice of a parsed page would otherwise keep that whole page alive in V8. */
+function detached(value: string): string;
+function detached(value: string | undefined): string | undefined;
+function detached(value: string | undefined) {
+  if (value === undefined) return value;
+  // Both round trips are lossless: latin1 for one-byte text, utf16le for anything else.
+  const encoding = /[^\x00-\xff]/.test(value) ? "utf16le" : "latin1";
+  return Buffer.from(value, encoding).toString(encoding);
+}
+
 /** Keep OCR/transcript context inside its own page/section, never the whole book. */
 export function sourceImageReferences(content: string, sourceImages: readonly string[] = []) {
+  const key = createHash("sha256").update(JSON.stringify(sourceImages)).update("\n").update(content).digest("base64");
+  let parsed = parsedReferences.get(key);
+  if (parsed) {
+    // Most recently used last, so eviction drops the oldest pages first.
+    parsedReferences.delete(key);
+    parsedReferences.set(key, parsed);
+  } else {
+    parsed = parseSourceImageReferences(content, sourceImages);
+    if (parsed.size <= PARSED_REFERENCES_LIMIT / 4) {
+      parsed = {
+        // Keep each record's own key order; results are serialized as JSON.
+        images: parsed.images.map(image => Object.fromEntries(Object.entries(image)
+          .map(([field, value]) => [field, typeof value === "string" ? detached(value) : value])) as SourceImageReference),
+        contexts: new Map([...parsed.contexts].map(([page, text]) => [page, detached(text)])),
+        size: parsed.size,
+      };
+      parsedReferences.set(key, parsed);
+      parsedReferencesSize += parsed.size;
+      for (const [oldest, entry] of parsedReferences) {
+        if (parsedReferencesSize <= PARSED_REFERENCES_LIMIT) break;
+        parsedReferences.delete(oldest);
+        parsedReferencesSize -= entry.size;
+      }
+    }
+  }
+  const { images, contexts } = parsed;
+  // Callers own their copies; the cached records stay unchanged.
+  return { images: images.map(image => ({ ...image })), pageContext: (page: number) => contexts.get(page) ?? "" };
+}
+
+function parseSourceImageReferences(content: string, sourceImages: readonly string[]): ParsedImageReferences {
   const tree = fromMarkdown(content);
   const definitions = new Map<string, string>();
   const sections: Section[] = [];
@@ -140,7 +196,11 @@ export function sourceImageReferences(content: string, sourceImages: readonly st
       pageNumber: page ? Number(page) : undefined, timestamp: page ? byPage.get(Number(page))?.[0]?.timestamp : undefined,
       context: page ? pageContext(Number(page)) : "" });
   }
-  return { images, pageContext };
+  // Resolve every page's context now so the cache does not keep the sections.
+  let size = 0;
+  for (const page of byPage.keys()) size += pageContext(page).length;
+  for (const image of images) size += image.imagePath.length + image.caption.length + image.context.length + 64;
+  return { images, contexts, size };
 }
 
 export function visualSearchTerms(query: string): string[] {
@@ -149,7 +209,33 @@ export function visualSearchTerms(query: string): string[] {
     .split(/[^\p{L}\p{N}]+/u).filter(term => term && !stop.has(term)))];
 }
 
+// Ranking normalizes the same figure context several times per search, and
+// again on the next search. Keep recent results, bounded by their total length.
+const normalizedText = new Map<string, string>();
+const NORMALIZED_TEXT_LIMIT = 8 * 1024 * 1024;
+let normalizedTextSize = 0;
+
 export function normalizeVisualSearchText(text: string): string {
+  let normalized = normalizedText.get(text);
+  if (normalized !== undefined) {
+    normalizedText.delete(text);
+    normalizedText.set(text, normalized);
+    return normalized;
+  }
+  normalized = normalizeText(text);
+  if (text.length <= 64 * 1024) {
+    normalizedText.set(detached(text), detached(normalized));
+    normalizedTextSize += text.length + normalized.length;
+    for (const [oldest, value] of normalizedText) {
+      if (normalizedTextSize <= NORMALIZED_TEXT_LIMIT) break;
+      normalizedText.delete(oldest);
+      normalizedTextSize -= oldest.length + value.length;
+    }
+  }
+  return normalized;
+}
+
+function normalizeText(text: string): string {
   const folded = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
   // Retain both spellings: a source may call a multilayer perceptron "multi-layer".
   const compounds = folded.match(/[\p{L}\p{N}]+(?:[-‐‑][\p{L}\p{N}]+)+/gu);

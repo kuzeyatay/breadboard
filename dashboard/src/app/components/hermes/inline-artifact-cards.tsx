@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import ArtifactCardContent from "./artifact-card-content";
-import AttachmentPreviewDialog from "@/app/components/attachment-preview-dialog";
+import { PreviewContextMenu } from "@/app/components/attachment-preview-dialog";
 import { ArtifactLinkContext, artifactLinkTarget } from "./artifact-link-context";
 import type { PresentedArtifact } from "@/lib/hermes/artifact-types";
 import { shouldRenderInteractiveVisualizerInline } from "@/lib/hermes/interactive-visualizer-skills";
@@ -595,12 +595,19 @@ function InlineArtifactFileCard({
           {fileContent}
         </button>
       ) : pdfHref ? (
-        <AttachmentPreviewDialog
-          source={{ kind: "pdf", name: artifact.title, href: pdfHref }}
-          className={openClasses}
-        >
-          {fileContent}
-        </AttachmentPreviewDialog>
+        // A PDF opens in the artifact side panel like every other artifact;
+        // the full PDF viewer stays one right-click away.
+        <PreviewContextMenu source={{ kind: "pdf", name: artifact.title, href: pdfHref }}>
+          <button
+            type="button"
+            onClick={() => void context.openArtifact(artifact.id, artifact.version)}
+            className={openClasses}
+            title={`${context.openId === artifactViewerKey(artifact) ? "Close" : "Open"} ${artifact.title}`}
+            aria-pressed={context.openId === artifactViewerKey(artifact)}
+          >
+            {fileContent}
+          </button>
+        </PreviewContextMenu>
       ) : videoHref ? (
         <a href={videoHref} className={openClasses} title={`Play ${artifact.title} in the video player`}>
           {fileContent}

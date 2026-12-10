@@ -83,6 +83,8 @@ import { usePageAppearance } from "@/app/components/use-page-appearance";
 import PageAppearance from "@/app/components/page-appearance";
 import DashboardNotifications from "@/app/components/dashboard-notifications";
 import SpotifyAmbientBackground from "@/app/components/spotify-ambient-background";
+import AmbientCanvas, { BootWallpaperRelease } from "@/app/components/ambient-canvas";
+import { TerminalGlass, TerminalGlassProvider, TerminalGlassTabs } from "@/app/new-tab/terminal-glass";
 import AsciiArtwork from "@/app/components/ascii-artwork";
 import RainBackground from "@/app/components/rain-background";
 import { SpotifyAmbientProvider } from "@/app/components/spotify-ambient-context";
@@ -241,6 +243,9 @@ export default function DashboardClient({
   const [isCreatingGarden, setIsCreatingGarden] = useState(false);
   const creatingGardenRef = useRef(false);
   const [clusterView, setClusterView] = useState<ClusterView>("mine");
+  // Set by the Gardens tabs: only then do new cards wait for their glass
+  // (combined-home.module.css). On load they are shown as rendered.
+  const [gardenViewSwitched, setGardenViewSwitched] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [myClusters, setMyClusters] = useState(initialClusters);
   const [publicClusters, setPublicClusters] = useState(initialPublicClusters);
@@ -2307,8 +2312,28 @@ export default function DashboardClient({
       ? null
       : myClusters.find((cluster) => cluster.id === confirmDeleteId) ?? null;
 
+  // Terminal home over the ambient wallpaper: widgets, shortcuts, garden cards
+  // and buttons are liquid glass (new-tab/terminal-glass.tsx).
+  const glassOn = Boolean(home && appearance.ambientBackground);
+
+  // The parts of the page that do not change with the Gardens tab, kept as the
+  // same elements so React skips them: switching My/Public/Organization
+  // re-rendered the whole Terminal (300–390 ms in the desktop app, 2026-12-09).
+  const ownerKey = userEmail.trim().toLowerCase();
+  const terminalScope = clusterView === "public" ? "public" : "mine";
+  const ambientBackground = useMemo(() => appearance.ambientBackground && <SpotifyAmbientBackground theme={appearance.theme} spotifyColors={appearance.spotifyBackground} randomColors={appearance.randomColorsBackground} />,
+    [appearance.ambientBackground, appearance.theme, appearance.spotifyBackground, appearance.randomColorsBackground]);
+  const ambientCanvas = useMemo(() => <AmbientCanvas />, []);
+  const pageAppearance = useMemo(() => <PageAppearance page={appearancePage} ownerKey={ownerKey} triggerIcon={home ? "palette" : "pencil"} placement={home ? "terminal" : "page"} />,
+    [appearancePage, ownerKey, home]);
+  const launcher = useMemo(() => home && <CombinedHomeLauncher data={home} navigation={<NavBar email={userEmail} username={username} shortcuts={navbarShortcuts} showFlowers={showNavbarFlowers} showActions={false} trailingActions={<TerminalBrowserControls ownerKey={home.widgetOwnerKey} />} />} />,
+    [home, userEmail, username, navbarShortcuts, showNavbarFlowers]);
+  const agentTerminal = useMemo(() => <LazyDashboardAgentTerminal scope={terminalScope} restoreOwnerKey={ownerKey} initialPanel={initialTerminalPanel} initialChatId={initialTerminalChatId} backdropImage={bgImage} />,
+    [terminalScope, ownerKey, initialTerminalPanel, initialTerminalChatId, bgImage]);
+
   return (
     <SpotifyAmbientProvider ownerKey={home?.widgetOwnerKey ?? userEmail.trim().toLowerCase()}>
+    <TerminalGlassProvider enabled={glassOn} dark={appearance.theme === "dark"}>
     <div
       // Marks the pixels the terminal dock's glass bar refracts.
       data-glass-scene-root
@@ -2340,18 +2365,25 @@ export default function DashboardClient({
       />}
 
       {home && <div aria-hidden={appearance.asciiBackground ? undefined : true} className={`browser-start-page ${homeStyles.backdrop}`} data-has-wallpaper={Boolean(bgImage || appearance.asciiBackground)} data-spotify-ambient={appearance.ambientBackground || undefined} style={bgImage ? { backgroundImage: `url("${bgImage}")` } : undefined}>
-        {appearance.ambientBackground && <SpotifyAmbientBackground theme={appearance.theme} spotifyColors={appearance.spotifyBackground} randomColors={appearance.randomColorsBackground} />}
+        {ambientBackground}
         {appearance.asciiBackground && <AsciiArtwork slug={appearance.asciiBackground} />}
-        {appearance.rainMode !== "off" && <RainBackground theme={appearance.theme} mode={appearance.rainMode} />}
+        {!glassOn && appearance.rainMode !== "off" && <RainBackground theme={appearance.theme} mode={appearance.rainMode} />}
       </div>}
-      {home && <div aria-hidden="true" className={`browser-start-page ${homeStyles.rings}`} />}
-      <PageAppearance page={appearancePage} ownerKey={userEmail.trim().toLowerCase()} triggerIcon={home ? "palette" : "pencil"} placement={home ? "terminal" : "page"} />
+      {home && <div aria-hidden="true" data-terminal-rings className={`browser-start-page ${homeStyles.rings}`} />}
+      {/* The wallpaper and rings as one canvas, so the widgets' glass can picture them. */}
+      {glassOn && ambientCanvas}
+      {home && appearance.ready && !glassOn && <BootWallpaperRelease theme={appearance.theme} />}
+      {/* The canvas is opaque and paints over the backdrop, so the rain falls on top of it. */}
+      {glassOn && appearance.rainMode !== "off" && <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: -1, pointerEvents: "none" }}>
+        <RainBackground theme={appearance.theme} mode={appearance.rainMode} />
+      </div>}
+      {pageAppearance}
 
 
       {/* Persistent, top-left: what is scheduled to run on its own. */}
       {!home && <ScheduledChatsDock />}
 
-      {home && <CombinedHomeLauncher data={home} navigation={<NavBar email={userEmail} username={username} shortcuts={navbarShortcuts} showFlowers={showNavbarFlowers} showActions={false} trailingActions={<TerminalBrowserControls ownerKey={home.widgetOwnerKey} />} />} />}
+      {launcher}
 
       <input
         ref={transferInputRef}
@@ -2392,6 +2424,9 @@ export default function DashboardClient({
           </div>}
 
           <div className={home ? homeStyles.gardenControls : "flex flex-col gap-3 sm:flex-row sm:items-center"}>
+            {glassOn ? <TerminalGlassTabs label="Gardens" dark={appearance.theme === "dark"} value={clusterView} onValueChange={(view) => { setGardenViewSwitched(true); setClusterView(view); }}
+              options={[{ value: "mine", label: "My gardens" }, { value: "public", label: "Public gardens" },
+                ...(organizations.length > 0 ? [{ value: "organization" as const, label: "Organization" }] : [])]} /> :
             <div className="neu-segmented flex rounded-lg border border-gray-800 bg-gray-900/60 p-1">
               <button
                 type="button"
@@ -2434,10 +2469,14 @@ export default function DashboardClient({
                   Organization
                 </button>
               )}
-            </div>
+            </div>}
 
             {home && <LinkContextMenu href="/garden?view=private" label="Explore all gardens">
-              <Link href="/garden?view=private" prefetch={false} onNavigate={(event) => { event.preventDefault(); window.location.assign("/garden?view=private"); }} className="neu-button px-4 py-2 text-sm font-medium text-gray-300 border border-gray-700 rounded-lg hover:border-gray-500 hover:text-white transition-colors">Explore All</Link>
+              <Link href="/garden?view=private" prefetch={false} onNavigate={(event) => { event.preventDefault(); window.location.assign("/garden?view=private"); }} data-solid-pill={glassOn || undefined}
+                className={glassOn
+                  // A solid pill like the gardens switch's track, beside it.
+                  ? `inline-flex h-10 items-center rounded-full px-5 text-[13px] font-semibold transition-colors ${appearance.theme === "dark" ? "bg-neutral-900 text-neutral-300 hover:text-white" : "bg-neutral-200 text-neutral-600 hover:text-neutral-900"}`
+                  : "neu-button px-4 py-2 text-sm font-medium text-gray-300 border border-gray-700 rounded-lg hover:border-gray-500 hover:text-white transition-colors"}>Explore All</Link>
             </LinkContextMenu>}
             {!home && <div className="relative min-w-0 flex-1">
               <svg
@@ -2497,6 +2536,7 @@ export default function DashboardClient({
             onClick={() => openModal(null)}
             className="neu-button-primary inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-gray-950 transition-colors hover:bg-gray-100"
           >
+            <TerminalGlass />
             <svg
               className="h-3.5 w-3.5"
               fill="none"
@@ -2514,6 +2554,7 @@ export default function DashboardClient({
               onClick={() => openClusterFolderModal(null)}
               className="neu-button inline-flex items-center gap-1.5 rounded-lg border border-gray-800 px-3 py-1.5 text-xs text-gray-400 transition-colors hover:border-gray-600 hover:text-white"
             >
+              <TerminalGlass />
               <svg
                 className="h-3.5 w-3.5"
                 fill="none"
@@ -2537,6 +2578,7 @@ export default function DashboardClient({
             className="neu-button inline-flex items-center gap-1.5 rounded-lg border border-gray-800 px-3 py-1.5 text-xs text-gray-400 transition-colors hover:border-gray-600 hover:text-white disabled:opacity-40"
             title="Import a .garden or .cluster file"
           >
+            <TerminalGlass />
             {transferBusy === "import" ? (
               <Spinner className="h-3.5 w-3.5" />
             ) : (
@@ -2651,6 +2693,7 @@ export default function DashboardClient({
                   {section.cards.length > 0 && (
                     <div
                       className="mt-2 grid"
+                      data-garden-grid={gardenViewSwitched ? "switched" : ""}
                       style={{
                         gridTemplateColumns: `repeat(auto-fill, ${CARD_GRID_UNIT}px)`,
                         gridAutoRows: `${CARD_GRID_UNIT}px`,
@@ -2715,6 +2758,7 @@ export default function DashboardClient({
                                 : undefined
                             }
                           >
+                            <TerminalGlass hue={cluster.border_color} />
                             {canManage && colorClusterId === cluster.id && (
                               <div
                                 data-card-action="true"
@@ -3665,14 +3709,9 @@ export default function DashboardClient({
         onDismissToast={dismissToast}
       />
 
-      <LazyDashboardAgentTerminal
-        scope={clusterView === "public" ? "public" : "mine"}
-        restoreOwnerKey={userEmail.trim().toLowerCase()}
-        initialPanel={initialTerminalPanel}
-        initialChatId={initialTerminalChatId}
-        backdropImage={bgImage}
-      />
+      {agentTerminal}
     </div>
+    </TerminalGlassProvider>
     </SpotifyAmbientProvider>
   );
 }

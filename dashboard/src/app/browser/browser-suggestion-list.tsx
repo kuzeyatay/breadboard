@@ -3,6 +3,7 @@
 import type { RefObject } from "react";
 import type { SearchSuggestion } from "./browser-recent-searches";
 import { SearchGlyph } from "./browser-site-icon";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 const STROKE = { fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
@@ -26,6 +27,7 @@ export function BrowserSuggestionList<T extends SearchSuggestion>({
   onRemoveHistory,
   address = false,
   dropdownRef,
+  bare = false,
 }: {
   id: string;
   suggestions: readonly T[];
@@ -35,9 +37,14 @@ export function BrowserSuggestionList<T extends SearchSuggestion>({
   onRemoveHistory: (value: string, suggestion: T) => void;
   address?: boolean;
   dropdownRef?: RefObject<HTMLDivElement | null>;
+  /** Inside a glass field that grows into it (the Terminal search): no box or glass of its own. */
+  bare?: boolean;
 }) {
   return (
-    <div ref={dropdownRef} id={id} className={`browser-search-suggestions ${address ? "browser-address-suggestions" : ""}`} role="listbox" aria-label={address ? "Address suggestions and recent searches" : "Search suggestions and recent searches"}>
+    <div ref={dropdownRef} id={id} className={`browser-search-suggestions ${address ? "browser-address-suggestions" : ""}`} role="listbox" aria-label={address ? "Address suggestions and recent searches" : "Search suggestions and recent searches"} data-bare={bare || undefined}>
+      {!bare && <TerminalGlass look="search" />}
+      {/* display: contents, except under glass: the glass can't sit in a box that scrolls. */}
+      <div className="browser-suggestion-scroll">
       {suggestions.map((suggestion, index) => (
         <div
           key={suggestion.id ?? `${suggestion.source}-${suggestion.value}`}
@@ -82,6 +89,7 @@ export function BrowserSuggestionList<T extends SearchSuggestion>({
           ) : null}
         </div>
       ))}
+      </div>
     </div>
   );
 }

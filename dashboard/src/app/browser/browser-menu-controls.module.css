@@ -1,4 +1,4 @@
-.trigger { flex: none; border-radius: 10px; }
+.trigger { flex: none; border-radius: 999px; corner-shape: round; }
 .trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--ink-muted) 16%, transparent); }
 .trigger:active { transform: scale(.97); }
 .trigger:focus-visible { outline: 2px solid var(--botanical); outline-offset: 1px; }

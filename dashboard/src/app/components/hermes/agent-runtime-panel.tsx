@@ -68,6 +68,7 @@ import { ReplyText, useLoadingTextReveal } from "@/app/components/loading-text-r
 import ChatDisclaimer from "@/app/components/chat/chat-disclaimer";
 import SideChatSurface from "@/app/components/side-chat-surface";
 import { useConfirmDialog } from "@/app/components/confirm-dialog";
+import { chatAnswerReadingId } from "@/lib/chat-reading-dwell-client";
 import ChatMessageRail, {
   type ChatMessageRailItem,
 } from "@/app/components/chat-message-rail";
@@ -2578,6 +2579,7 @@ export default function AgentRuntimePanel({
                 gap={20}
                 resetKey={sessionId}
                 getItemKey={transcriptRowKey}
+                readingId={(row: TranscriptRow) => chatAnswerReadingId(row.message)}
                 estimateSize={transcriptRowHeight}
                 renderItem={({ message: originalMessage, index }) => {
                 const delegatedWorkers = delegatedWorkersForMessage(messages, index);

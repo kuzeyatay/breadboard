@@ -179,7 +179,7 @@ const GATEWAY_GROUPS: Readonly<Record<string, string>> = {
  */
 export const CHATGPT_WEB_PROVIDER_ID = 'openaiweb';
 export const CHATGPT_WEB_GROUP_LABEL = 'OpenAI (web)';
-/** gemini.google.com driven the same way; its slugs are the site's modes (`auto`, `pro`). */
+/** gemini.google.com driven the same way; its slugs are `auto` and the picker's models (`gemini-4-neon`). */
 export const GEMINI_WEB_PROVIDER_ID = 'googleweb';
 export const GEMINI_WEB_GROUP_LABEL = 'Google (web)';
 
@@ -306,7 +306,10 @@ export function formatAssistantModelName(modelId: string): string {
     return `${formatChatgptWebModelName(slug)} (web)`;
   }
   if (modelId.toLowerCase().startsWith(`${GEMINI_WEB_PROVIDER_ID}/`)) {
-    const mode = modelId.slice(modelId.indexOf('/') + 1).split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    // `gemini-4-neon` names the model (from the picker's sublabel); `auto` is the site's own choice.
+    const slug = modelId.slice(modelId.indexOf('/') + 1);
+    if (/^gemini-/i.test(slug)) return `${formatClaudeModelName(slug)} (web)`;
+    const mode = slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     return `Gemini ${mode} (web)`;
   }
   // Routes may be nested (`openrouter/google/gemini-…`). Every path segment

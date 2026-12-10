@@ -41,6 +41,7 @@ import {
   estimateChatRowHeight,
 } from '@/app/components/chat/chat-row-identity';
 import ChatJumpToBottom from '@/app/components/chat-jump-to-bottom';
+import { chatAnswerReadingId } from "@/lib/chat-reading-dwell-client";
 import ChatMessageRail, {
   type ChatMessageRailItem,
 } from '@/app/components/chat-message-rail';
@@ -1085,6 +1086,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
                   gap={20}
                   resetKey={activeId}
                   getItemKey={chatRowKey}
+                  readingId={chatAnswerReadingId}
                   estimateSize={estimateTerminalRowHeight}
                   renderItem={renderTranscriptRow}
                 />

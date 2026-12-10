@@ -28,7 +28,7 @@ function bounds() {
   // In reader mode the tree is tucked off the left edge (a 1rem strip reveals it), so the file takes the width.
   // While the tucked tree is revealed (hover or keyboard focus) the file steps aside so the tree stays usable.
   const reader = document.documentElement.getAttribute("reader-mode") === "on" && innerWidth > 800
-  const revealed = document.querySelector(".sidebar.left")?.matches(":hover, :has(:focus-visible)") ?? false
+  const revealed = document.querySelector(".sidebar.left")?.matches(":not([data-reader-tucked]):is(:hover, :has(:focus-visible))") ?? false
   const left = reader && !revealed ? 16 : tree && tree.width > 0 && innerWidth > 800 ? tree.right : Math.max(0, rect.left)
   post({ type: "second-brain:file-bounds", slug: document.body.dataset.slug, open, left, top, width: innerWidth - left - 12, height: Math.max(200, innerHeight - top) })
 }

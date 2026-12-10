@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { browserDailyQuote, browserQuoteAuthor, BROWSER_DAILY_QUOTES } from "./browser-daily-quotes";
 import { BrowserSketchOutline } from "./browser-home-widgets";
+import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
 export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
   const quoteRef = useRef<HTMLElement | null>(null);
@@ -33,6 +34,7 @@ export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
 
   return (
     <figure ref={quoteRef} className="browser-daily-quote" aria-label="Daily quote">
+      <TerminalGlass />
       <BrowserSketchOutline targetRef={quoteRef} index={2} />
       <blockquote className="browser-daily-quote-full">“{daily.quote}”</blockquote>
       <figcaption className="browser-daily-quote-full">— {browserQuoteAuthor(daily)}</figcaption>

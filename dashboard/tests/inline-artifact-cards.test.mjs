@@ -299,7 +299,7 @@ test("markdown artifacts can be added to the Garden artifacts folder", () => {
   assert.match(gardenWorkspace, /void fetchDocuments\(\)/);
 });
 
-test("PDF artifact cards preview in the attachment popup with full PDF viewer destinations", () => {
+test("PDF artifact cards open the side viewer like every artifact, with full PDF viewer destinations on right-click", () => {
   assert.match(viewer, /export function artifactPdfHref/);
   assert.match(
     viewer,
@@ -307,7 +307,8 @@ test("PDF artifact cards preview in the attachment popup with full PDF viewer de
   );
   assert.match(cards, /const pdfHref = artifactPdfHref\(artifact\)/);
   for (const surface of [cards, artifactPanel]) {
-    assert.match(surface, /<AttachmentPreviewDialog\s+source=\{\{ kind: "pdf", name: artifact\.title, href: pdfHref \}\}/);
+    assert.match(surface, /<PreviewContextMenu source=\{\{ kind: "pdf", name: artifact\.title, href: pdfHref \}\}>\s*<button/);
+    assert.doesNotMatch(surface, /<AttachmentPreviewDialog/);
     assert.doesNotMatch(surface, /<a href=\{pdfHref\}/);
   }
   assert.doesNotMatch(viewer.slice(viewer.indexOf("export function artifactPdfHref"), viewer.indexOf("export function artifactVideoHref")), /artifact\.renderer !== "pdf-file"/);

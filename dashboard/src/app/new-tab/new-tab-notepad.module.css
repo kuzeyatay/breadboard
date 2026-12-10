@@ -28,6 +28,10 @@
   pointer-events: auto;
 }
 .notepad[data-ready="false"] { visibility: hidden; }
+/* Placed (its saved position read), it fades in rather than popping into place. */
+.notepad[data-ready="true"] { animation: notepad-appear 0.28s ease-out both; }
+@keyframes notepad-appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .notepad[data-ready="true"] { animation: none; } }
 .notepad[data-dragging="true"] { will-change: transform; }
 .notepad[data-enlarged="true"] { width: min(560px, calc(100% - 24px)); height: min(540px, calc(100% - 24px)); }
 .notepad[data-collapsed="true"] { width: min(220px, calc(100% - 24px)); height: auto; }

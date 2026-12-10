@@ -13,6 +13,7 @@ import {
   WebContentsView,
   dialog,
   net,
+  powerMonitor,
   screen,
   session,
   systemPreferences,
@@ -36,6 +37,7 @@ import { installWindowSurfaceRecovery } from "./window-surface-recovery";
 import { notificationVisibleRects, watchNotificationVisibility, setNotificationViewVisible, trackTransparentNotificationView } from "./notification-visible-region";
 import { ChatNotificationDelivery, isChatNotificationCardVisible } from "./chat-notification-delivery";
 import { isWindowAttended } from "./window-attention";
+import { WebReadingTracker, type WebReadingTarget } from "./web-reading-tracker";
 import { annotationPageUrl, browserOrganizationWidth, normalizeAnnotationTarget, type BrowserAnnotationTarget } from "../shared/browser-annotations";
 import { browserAnnotationCaptureScript, browserAnnotationPaintScript } from "./browser-annotations-dom";
 import { BrowserPreferenceStore } from "./browser-preferences";
@@ -384,7 +386,7 @@ export const BROWSER_TAB_PATH = "/browser";
 export const NOTIFICATION_OVERLAY_PATH = "/notification-overlay";
 export const NOTIFICATION_OVERLAY_MAX_WIDTH = 608;
 /** Matches dashboard's --breadboard-navbar-height exactly. */
-export const BROWSER_TOOLBAR_HEIGHT = 69;
+export const BROWSER_TOOLBAR_HEIGHT = 52;
 /** Compact trusted row containing the user's saved browser pages. */
 export const BROWSER_BOOKMARKS_HEIGHT = 34;
 /** A trusted launcher remains visible beside every untrusted web page. */
@@ -1083,6 +1085,8 @@ export class TabManager {
     host: Host; tab: Tab; origin: string; muted: boolean;
   }>();
   readonly browserHistory: BrowserHistory;
+  /** Reading time on websites, for what answers may assume the reader has met. */
+  readonly webReading: WebReadingTracker;
   private browserExtensionPaths: string[];
   private readonly browserExtensionInstalls = new Map<string, Promise<boolean>>();
   private readonly browserExtensionInstallErrors = new Map<string, { state: "failed" | "unsupported"; message: string }>();
@@ -1100,6 +1104,23 @@ export class TabManager {
   private authenticationTimer: ReturnType<typeof setTimeout> | null = null;
   private authenticationRetries = 0;
   private restoreGeneration = 0;
+
+  /** The page in front of each attended window, when it is an ordinary website
+   * in the signed-in person's own browsing (never private or AI-run pages). */
+  private webReadingTargets(): WebReadingTarget[] {
+    if (this.sessionFrozen || !this.authenticatedUser) return [];
+    const targets: WebReadingTarget[] = [];
+    for (const host of this.hosts.values()) {
+      if (host.privateBrowsing || host.window.isDestroyed() || !isWindowAttended(host.window)) continue;
+      const tab = host.tabs.find(candidate => candidate.id === host.activeId);
+      const browser = tab?.browser;
+      const page = browser?.contents;
+      if (!tab || !browser || !page || page.isDestroyed() || browser.showingHome || browser.pdfViewer ||
+          browser.privatePartition || browser.automationRunId || tab.automationRunId) continue;
+      targets.push({ page, chrome: tab.contents, shellUrl: browser.shellUrl, url: page.getURL(), title: tab.title });
+    }
+    return targets;
+  }
 
   constructor(options: TabManagerOptions) {
     this.options = options;
@@ -1184,6 +1205,11 @@ export class TabManager {
         }
       }
     }, () => this.sessionFrozen ? null : this.authenticatedUser ?? null);
+    this.webReading = new WebReadingTracker({
+      targets: () => this.webReadingTargets(),
+      idleSeconds: () => { try { return powerMonitor.getSystemIdleTime(); } catch { return 0; } },
+      log: message => this.log(message),
+    });
     this.browserNotificationPages = new BrowserNotificationPages(
       options.browserPreferencesConfigDir ?? options.browserExtensionsConfigDir ?? app.getPath("userData"),
       this.browserPreferences.snapshot().sites, this.browserHistory.snapshot().items, message => this.log(message),
@@ -7090,7 +7116,12 @@ export class TabManager {
 
   /** "Never offload tab": the user's explicit choice, else on for Terminal tabs. */
   private keepsLoaded(tab: Tab): boolean {
-    return tab.keepLoaded ?? (!!tab.browser?.terminalHomeTitle || this.isTerminalTab(tab));
+    // A Terminal tab that navigated in place to a website keeps the Terminal
+    // renderer behind the site; pin both only while the Terminal is on screen
+    // (home or its rail). Otherwise every link opened from Terminal held two
+    // renderers forever, ~0.5-1 GB per tab (2026-12-08).
+    const terminalShown = !!tab.browser?.terminalHomeTitle && (tab.browser.showingHome || tab.browser.terminalOpen);
+    return tab.keepLoaded ?? (terminalShown || this.isTerminalTab(tab));
   }
 
   /** The document has arrived and the renderer has composited it where it now sits. */

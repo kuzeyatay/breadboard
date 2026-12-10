@@ -1,14 +1,3 @@
-import {
-  cliproxyManagementKey,
-  cliproxyManagementUrl,
-} from "./config.ts";
-
-const REQUEST_TIMEOUT_MS = 20_000;
-const ANTIGRAVITY_MODELS_URLS = [
-  "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
-  "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
-] as const;
-
 // CLIProxy's public Antigravity catalog can move ahead of the quota report's
 // internal names. These public models currently consume the same tiered quota
 // window returned by fetchAvailableModels under the older internal key.
@@ -36,23 +25,6 @@ export interface GoogleUsageLimitsPayload {
   model: string;
   accounts: GoogleUsageLimitAccount[];
   error?: string;
-}
-
-interface ManagementAuthFile {
-  auth_index?: unknown;
-  provider?: unknown;
-  type?: unknown;
-  name?: unknown;
-  email?: unknown;
-  account?: unknown;
-  label?: unknown;
-  project_id?: unknown;
-  disabled?: unknown;
-}
-
-interface ManagementApiCallResponse {
-  status_code?: unknown;
-  body?: unknown;
 }
 
 function text(value: unknown): string | null {
@@ -131,97 +103,6 @@ export function googleLimitWindowFromModels(
   return limit;
 }
 
-async function managementRequest(
-  path: string,
-  init?: { method?: "GET" | "POST"; body?: unknown },
-): Promise<unknown> {
-  let response: Response;
-  try {
-    response = await fetch(`${cliproxyManagementUrl()}${path}`, {
-      method: init?.method ?? "GET",
-      headers: {
-        "X-Management-Key": cliproxyManagementKey(),
-        ...(init?.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new Error("The Google subscription proxy could not be reached.", {
-      cause: error,
-    });
-  }
-
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(`The Google subscription proxy returned HTTP ${response.status}.`);
-  }
-  return payload;
-}
-
-function isAntigravityAuth(auth: ManagementAuthFile): boolean {
-  return (
-    text(auth.provider)?.toLowerCase() === "antigravity" ||
-    text(auth.type)?.toLowerCase() === "antigravity" ||
-    text(auth.name)?.toLowerCase().startsWith("antigravity-") === true
-  );
-}
-
-function accountLabel(auth: ManagementAuthFile): string {
-  return (
-    text(auth.email) ??
-    text(auth.account) ??
-    text(auth.label) ??
-    "Google account"
-  );
-}
-
-async function fetchAccountLimit(
-  auth: ManagementAuthFile,
-  model: string,
-  capturedAt: Date,
-): Promise<GoogleUsageLimitAccount | null> {
-  const authIndex = text(auth.auth_index);
-  if (!authIndex) return null;
-  const projectId = text(auth.project_id);
-  const data = JSON.stringify(projectId ? { project: projectId } : {});
-
-  let best: GoogleUsageLimitWindow | null = null;
-  for (const url of ANTIGRAVITY_MODELS_URLS) {
-    const response = (await managementRequest("/api-call", {
-      method: "POST",
-      body: {
-        auth_index: authIndex,
-        method: "POST",
-        url,
-        header: {
-          Authorization: "Bearer $TOKEN$",
-          "Content-Type": "application/json",
-          "User-Agent": "antigravity/1.104.0",
-        },
-        data,
-      },
-    })) as ManagementApiCallResponse | null;
-    if (finiteNumber(response?.status_code) !== 200 || typeof response?.body !== "string") {
-      continue;
-    }
-    const upstream = (() => {
-      try {
-        return JSON.parse(response.body as string) as unknown;
-      } catch {
-        return null;
-      }
-    })();
-    const limit = googleLimitWindowFromModels(upstream, model, capturedAt);
-    // The two endpoints keep separate windows: on 2026-11-09 the prod one said
-    // 100% left (untouched) while daily, which serves the traffic, said 88%.
-    // Stopping at the first answer pinned the ring at 100%; report the most used.
-    if (limit && (!best || limit.used_percent > best.used_percent)) best = limit;
-  }
-  return best ? { account: accountLabel(auth), limit: best } : null;
-}
-
 /** Fetch Google-reported model quota for every connected Antigravity account. */
 export async function readGoogleUsageLimits(
   publicModelId: string,
@@ -239,39 +120,17 @@ export async function readGoogleUsageLimits(
     };
   }
 
-  const authPayload = (await managementRequest("/auth-files")) as {
-    files?: unknown;
-  } | null;
-  const auths = Array.isArray(authPayload?.files)
-    ? (authPayload.files as ManagementAuthFile[]).filter(
-        (auth) => isAntigravityAuth(auth) && auth.disabled !== true,
-      )
-    : [];
-  if (auths.length === 0) {
-    return {
-      provider: "google",
-      available: false,
-      captured_at: capturedAt.toISOString(),
-      model,
-      accounts: [],
-      error: "No connected Google subscription account was found.",
-    };
-  }
-
-  const settled = await Promise.allSettled(
-    auths.map((auth) => fetchAccountLimit(auth, model, capturedAt)),
-  );
-  const accounts = settled.flatMap((result) =>
-    result.status === "fulfilled" && result.value ? [result.value] : [],
-  );
+  // This used to read the quota with the proxy's Antigravity OAuth token,
+  // calling Google's internal endpoint from Breadboard. The Antigravity terms
+  // (6a) forbid using its credentials in third-party software, and Gemini now
+  // runs through the official CLI (chatmock antigravity_cli), which reports no
+  // quota. So there is nothing compliant to read.
   return {
     provider: "google",
-    available: accounts.length > 0,
+    available: false,
     captured_at: capturedAt.toISOString(),
     model,
-    accounts,
-    ...(accounts.length === 0
-      ? { error: `Google did not report quota for ${model}.` }
-      : {}),
+    accounts: [],
+    error: "Gemini runs through the Antigravity CLI, which does not report quota.",
   };
 }

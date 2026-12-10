@@ -23,11 +23,15 @@ export const COMPLETION_AUDIT_SYSTEM = [
   "A long answer may be shown with its middle omitted (marked [… omitted …]); that is not missing content. Never call an answer incomplete because it looks cut off at that marker.",
   "An error followed by a later successful call or retry of the same step is not a failure; judge by the latest outcome of each step.",
   "When the final answer says the whole task is done and nothing in the tool outputs contradicts it, answer done. Do not ask for more proof, extra verification or a better-quality result than the user asked for.",
+  "Judge against what the user wrote, not against skill or tool instructions quoted with it. A skill they had selected does not add steps they did not ask for in their words: when the answer delivers what their words ask for, answer done.",
   "Judge only from the messages, the final answer and the tool list. When unsure, answer done.",
 ].join("\n");
 
 // The answer's start and end with the middle marked as omitted: a tail
 // alone made a finished long essay look like it "starts mid-sentence" (2026-12-03).
+/** At this length an answer is a finished deliverable and the turn ends. */
+export const COMPLETE_ANSWER_CHARS = 6_000;
+
 export function answerExcerpt(answer: string, limit = 12_000): string {
   if (answer.length <= limit) return answer;
   const half = Math.floor(limit / 2);
@@ -116,6 +120,12 @@ export async function completionStopDecision(input: {
   tools: readonly RecoveryToolResult[]; skip?: boolean; call?: CompletionAuditCall;
 }): Promise<{ decision?: "block"; reason?: string; verdict: CompletionVerdict["status"] | "skipped" }> {
   if (input.skip || !input.answer.trim() || !input.request.trim()) return { verdict: "skipped" };
+  // A long answer is the deliverable (an essay, a report, a full explanation),
+  // and the person reads it as the reply. Blocking one only sent the model off
+  // on extra work after the result already existed: an 11.8k-character essay
+  // was blocked into a seven-minute fact-check nobody asked for (2026-12-07).
+  // The give-ups this check exists for are short reports of a blocker.
+  if (input.answer.trim().length >= COMPLETE_ANSWER_CHARS) return { verdict: "skipped" };
   // A turn that only looked things up is a question being answered. A turn
   // with no tools at all is checked when it is a short reply inside an
   // ongoing chat: "Thanks, I've received the document again." after "here you

@@ -388,7 +388,9 @@ const grepReader = dashboardReadWorker<GardenGrepJob, GardenToolResult>("src/lib
 
 // Parsing a large source book can occupy a CPU for seconds. Keep that work off
 // the HTTP event loop and bound it by the Hermes bridge's figure-read deadline.
-const figureReader = dashboardReadWorker<GardenFigureSearchJob, unknown>("src/lib/hermes/garden-figure-search-worker.ts", "Garden image search", 120_000);
+// The worker keeps parsed pages between searches, and an agent's follow-up
+// image searches usually arrive within minutes, so let it idle longer.
+const figureReader = dashboardReadWorker<GardenFigureSearchJob, unknown>("src/lib/hermes/garden-figure-search-worker.ts", "Garden image search", 120_000, 5 * 60_000);
 
 async function searchFigures(clusters: readonly ClusterRow[], args: Record<string, unknown>, signal?: AbortSignal): Promise<GardenToolResult> {
   const gardens = clusters.map(({ slug, name }) => ({ slug, name }));

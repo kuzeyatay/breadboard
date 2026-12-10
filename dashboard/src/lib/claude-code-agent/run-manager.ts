@@ -240,6 +240,27 @@ export interface StartClaudeCodeRunInput {
   autonomyTier: AutonomyTier;
 }
 
+const CLAUDE_SIGN_IN_REFUSED = /oauth[^.\n]{0,40}(?:revoked|expired|invalid)|authentication_error|authentication_failed|invalid (?:api key|bearer token|authentication credentials)|token (?:has been |was )?(?:revoked|expired|invalidated)|please run \/login|not logged in/i;
+
+// A Claude Code session exports these to what it runs; a claude started with
+// them acts as part of that session rather than as its own account's run.
+const CLAUDE_HOST_SESSION_VARIABLES = [
+  "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION",
+];
+
+/** Each pooled account runs on its own folder's sign-in and nothing inherited. */
+function accountEnvironment(root: string, id: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // The default account keeps the CLI's own default (its record sits beside
+  // ~/.claude then); an inherited value may name one pooled folder instead.
+  if (id !== "default" || env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = profileDir(root, id);
+  // An inherited token would override the folder's sign-in, so every account would be the same one.
+  for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", ...CLAUDE_HOST_SESSION_VARIABLES]) delete env[key];
+  return env;
+}
+
 export function startRun(input: StartClaudeCodeRunInput): { runId: string; status: RunStatus } {
   const executable = claudeExecutable();
   const hermes = hermesRuntime();
@@ -304,11 +325,12 @@ export function startRun(input: StartClaudeCodeRunInput): { runId: string; statu
     attempted.add(id);
     const child = spawn(executable!, transcript ? [...args, "--resume", transcript] : args, {
       cwd: input.workingDirectory, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-      env: id === "default" ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: profileDir(root, id) },
+      env: accountEnvironment(root, id),
     });
     run.child = child;
     let sessionId = "";
     let limited = false;
+    let signInRefused = false;
     let failedResult = false;
     let resetAt = 0;
     const turn = transcript ? userMessage("Continue the interrupted request from the saved conversation.", []) : userMessage(text, input.images ?? []);
@@ -327,7 +349,12 @@ export function startRun(input: StartClaudeCodeRunInput): { runId: string; statu
           resetAt = Number(limit.resetsAt) * 1000;
         }
         if (frame.error === "rate_limit") limited = true;
-        if (frame.type === "result") failedResult = frame.is_error === true;
+        // A revoked or invalidated sign-in on this folder; another account can still answer.
+        if (frame.error === "authentication_failed" || frame.api_error_status === 401) signInRefused = true;
+        if (frame.type === "result") {
+          failedResult = frame.is_error === true;
+          if (failedResult && typeof frame.result === "string" && CLAUDE_SIGN_IN_REFUSED.test(frame.result)) signInRefused = true;
+        }
         ingestClaudeEvent(run, frame);
       } catch { /* not a protocol line */ }
     };
@@ -353,6 +380,19 @@ export function startRun(input: StartClaudeCodeRunInput): { runId: string; statu
       ingestLine(buffer);
       buffer = "";
       if (run.status !== "running") return;
+      if (!limited && (signInRefused || CLAUDE_SIGN_IN_REFUSED.test(run.stderr)) && (code !== 0 || failedResult)) {
+        // Not a quota rest: the folder stays in the pool for its owner to reconnect.
+        const fallback = nextAccount();
+        if (fallback) {
+          const saved = sessionTranscript(root, id, sessionId) ?? transcript;
+          run.stderr = "";
+          run.answer = "";
+          run.lastText = "";
+          startAttempt(fallback.id, saved);
+          return;
+        }
+        run.stderr = `${run.stderr}\nClaude's sign-in was refused for every available account. Reconnect the account in Settings.`;
+      }
       if (limited && (code !== 0 || failedResult)) {
         try {
           restProfile(root, id, resetAt);

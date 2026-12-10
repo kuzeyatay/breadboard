@@ -73,8 +73,8 @@
           clip-path: inset(0 0 0 calc(100% - 1rem));
         }
 
-        &:hover,
-        &:has(:focus-visible) {
+        // data-reader-tucked: just toggled on from inside the tree (readermode.inline.ts).
+        &:not([data-reader-tucked]):is(:hover, :has(:focus-visible)) {
           clip-path: none;
         }
       }
@@ -98,8 +98,7 @@
     opacity: 0;
     transition: opacity 0.2s ease;
 
-    &:hover,
-    &:has(:focus-visible) {
+    &:not([data-reader-tucked]):is(:hover, :has(:focus-visible)) {
       opacity: 1;
     }
   }

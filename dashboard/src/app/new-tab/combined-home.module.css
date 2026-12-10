@@ -32,6 +32,47 @@
   --home-widget-shadow: 0 14px 38px rgb(0 0 0 / 25%);
 }
 
+/* Before the page's scripts run, the Terminal paints the ambient wallpaper as
+   it last looked (a small picture the wallpaper canvas keeps, set by the
+   inline script in app/layout.tsx), so its first frame is not a bare
+   background that the wallpaper then replaces. The live wallpaper stays
+   hidden until the canvas's first frame, which fades in from this picture
+   (components/ambient-canvas.tsx). */
+:global(html[data-boot-wallpaper]) .surface::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: var(--bb-boot-wallpaper) center / 100% 100% no-repeat;
+}
+:global(html[data-boot-wallpaper]) .surface .backdrop {
+  visibility: hidden;
+}
+
+/* A widget's glass arrives as a fade: its own fill, border and shadow give way
+   while the glass fades in over them (terminal-glass.tsx sets the mark). */
+.surface :global([data-glass-host][data-glass-arriving]) {
+  transition: background-color 0.32s ease-out, border-color 0.32s ease-out, box-shadow 0.32s ease-out !important;
+}
+.surface :global([data-glass-host][data-glass-arriving] > canvas[aria-hidden]) {
+  animation: glass-arrive 0.32s ease-out both;
+}
+@keyframes glass-arrive {
+  from { opacity: 0; }
+}
+/* A garden card the Gardens switcher shows (not one there on load) has no glass for a moment:
+   shown, its solid fill came first and turned to glass a moment later. It waits
+   for its glass, at most 0.6 s (then it shows as it is), and comes in with it. */
+.surface :global([data-garden-grid="switched"] [data-glass-host]:not([data-glass-ready])) { opacity: 0; animation: garden-card-wait 0.2s 0.6s forwards; }
+.surface :global([data-garden-grid] [data-glass-host][data-glass-arriving]) { animation: glass-arrive 0.32s ease-out both; }
+@keyframes garden-card-wait { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .surface :global([data-garden-grid] [data-glass-host][data-glass-arriving]) { animation: none; }
+  .surface :global([data-glass-host][data-glass-arriving]) { transition: none !important; }
+  .surface :global([data-glass-host][data-glass-arriving] > canvas[aria-hidden]) { animation: none; }
+}
+
 .backdrop:global(.browser-start-page) {
   position: absolute;
   inset: 0;
@@ -118,6 +159,8 @@
 }
 
 .accessories :global(.browser-daily-quote) { display: flex; padding-block: 11px 9px; }
+/* The top row shares the dock's edges. */
+.accessories :is(:global(.browser-daily-quote), :global(.browser-home-calendar)) { border-radius: 28px; }
 /* The color field is already soft. Tint the stationary widgets so each
    lighting frame can pass underneath without running a blur per widget. */
 .surface:has(> .backdrop [data-spotify-background][data-active="true"]) {
@@ -171,6 +214,54 @@
    Clear that floor here so it cannot hide the home material underneath. */
 .surface :global([data-terminal-presentation="dock"] [data-terminal-chat] .bb-chat-scroller) {
   background: transparent;
+}
+
+/* Liquid glass (new-tab/terminal-glass.tsx). While the ambient canvas draws,
+   it is the wallpaper and the rings (the glass can picture a canvas, not the
+   CSS), so those step aside. On glass the host's own fill, border, shadow,
+   outline and hand-drawn sketch lines go: the library's own rule for that
+   loses to the theme rules on the quote and calendar, hence the weight. The
+   search field and its list take GlassSearch's pill and rounded sheet. */
+/* The canvas is opaque: black until its first frame, which in the desktop app
+   comes half a second after it mounts. Until then the picture under it shows. */
+.surface :global(canvas[data-ambient-canvas]:not([data-drawing])) { visibility: hidden; }
+.surface:has(canvas[data-ambient-canvas][data-drawing]) :is(.backdrop, :global([data-spotify-background]), :global([data-terminal-rings])) {
+  /* The whole wallpaper box, not only its lights: it lies under the opaque
+     canvas, and left visible it is still a full-screen layer the browser
+     draws for nothing (measured: 16% of the page's drawn layer area). Its
+     styles and animations still run, which is what the canvas reads. */
+  visibility: hidden;
+}
+.surface.surface.surface :global([data-glass-host][data-glass-ready]:not([role="radiogroup"])) {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.surface :global([data-glass-host][data-glass-ready] .browser-sketch-outline) {
+  display: none;
+}
+/* Garden cards' corners are wide enough for a bevel like the other widgets'. */
+.surface .gardens :global(.dashboard-garden-card[data-glass-host]) {
+  border-radius: 24px;
+}
+.surface :global([role="search"][data-glass-host]) {
+  border-radius: 27px;
+}
+.surface :global(.browser-search-suggestions[data-glass-host]) {
+  border-radius: 24px;
+  padding: 0;
+  max-height: none;
+  overflow: hidden;
+}
+.surface :global(.browser-search-suggestions[data-glass-host] > .browser-suggestion-scroll) {
+  display: grid;
+  padding: 6px;
+  max-height: min(360px, calc(100vh - 180px));
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 /* Match the original quote's wallpaper tint on the other two outer surfaces. */
@@ -267,14 +358,14 @@
 .surface .gardens :is(:global(.neu-popover), :global(.dashboard-garden-card-overlay)) {
   --home-widget-backdrop: blur(18px) saturate(125%);
 }
-.surface .gardens :is(button, a):not([aria-label^="Use border color"], [aria-label^="Resize"]) {
+.surface .gardens :is(button, a):not([aria-label^="Use border color"], [aria-label^="Resize"], [role="radio"], [data-solid-pill]) {
   background: var(--home-widget-tint);
   color: var(--browser-wallpaper-foreground);
   box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
   -webkit-backdrop-filter: var(--home-widget-backdrop, blur(18px) saturate(125%));
   backdrop-filter: var(--home-widget-backdrop, blur(18px) saturate(125%));
 }
-.surface .gardens :is(button, a):not([aria-label^="Use border color"], [aria-label^="Resize"]):hover {
+.surface .gardens :is(button, a):not([aria-label^="Use border color"], [aria-label^="Resize"], [role="radio"], [data-solid-pill]):hover {
   background: color-mix(in srgb, var(--home-widget-tint), var(--browser-wallpaper-foreground) 12%);
 }
 .surface .gardens :global(.dashboard-garden-card-controls) > :global(.dashboard-garden-icon-action),

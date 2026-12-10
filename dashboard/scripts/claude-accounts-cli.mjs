@@ -14,7 +14,9 @@ const root = claudeRoot();
 const executable = process.env.CLAUDE_CLI_PATH || (process.platform === "win32" ? "claude.exe" : "claude");
 
 function environment(id) {
-  return id === "default" ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: profileDir(root, id) };
+  // An inherited CLAUDE_CONFIG_DIR can name one pooled account's folder; the
+  // default account is the pool root itself.
+  return id === "default" && !process.env.CLAUDE_CONFIG_DIR ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: profileDir(root, id) };
 }
 
 function invoke(id, args, capture = false) {

@@ -40,9 +40,25 @@ from chatmock.providers.registry import (
     reasoning_efforts_for,
     resolve_model,
 )
+from chatmock.providers import antigravity_cli
 from chatmock.providers.router import ProviderRouter
 from chatmock.providers.store import ResolvedCredentials
 from chatmock.providers.types import ModelCall, ProviderError
+
+
+# These tests use `cliproxy/gemini-*` ids as fixtures for routing, failover and
+# cooldown behaviour, with the proxy's client mocked. Gemini itself now runs
+# through the Antigravity CLI (covered by test_antigravity_cli), so here it
+# keeps the generic proxy path the fixtures mock.
+_gemini_cli_off = patch.object(antigravity_cli, "is_gemini_model", return_value=False)
+
+
+def setUpModule() -> None:
+    _gemini_cli_off.start()
+
+
+def tearDownModule() -> None:
+    _gemini_cli_off.stop()
 
 
 class FakeResponse:

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, RotateCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { desktopTabsBridge, navigateBrowserFromHome, sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
@@ -175,21 +175,24 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
   }
 
   const parent = path.at(-2);
-  const parentLink = parent && <a href={parent.href} onClick={followLink} data-navigation-progress={beforeLeave ? "ignore" : undefined}
-    aria-label={`Back to ${parent.label}`} title={`Back to ${parent.label}`}><ArrowLeft /></a>;
+  const parentLink = parent && <a href={parent.href} className="browser-toolbar-button" onClick={followLink} data-navigation-progress={beforeLeave ? "ignore" : undefined}
+    aria-label={`Back to ${parent.label}`} title={`Back to ${parent.label}`}><ChevronLeft /></a>;
   const fallback = !onBack && hasBack === false && (backFallback || parentLink);
   const linkProps = { onClick: followLink, "data-navigation-progress": beforeLeave ? "ignore" as const : undefined };
   return <div className={children || trailingActions ? `${styles.bar} ${styles.withActions}` : styles.bar}>
     <div className={styles.controls}>
-      {fallback || <button type="button" disabled={hasBack === false && !onBack} aria-label="Back" title="Back" onClick={() => {
+      {/* Back and forward share one pill, as in Safari. */}
+      <div className="browser-toolbar-pill">
+      {fallback || <button type="button" className="browser-toolbar-button" disabled={hasBack === false && !onBack} aria-label="Back" title="Back" onClick={() => {
         if (onBack) onBack(hasBack ?? canGoBack());
         else void leave(() => window.history.back());
-      }}><ArrowLeft /></button>}
-      <button type="button" disabled={!hasForward && !tab?.terminalForward} aria-label="Forward" title="Forward" onClick={() => void leave(async () => {
+      }}><ChevronLeft /></button>}
+      <button type="button" className="browser-toolbar-button" disabled={!hasForward && !tab?.terminalForward} aria-label="Forward" title="Forward" onClick={() => void leave(async () => {
         if (tab?.terminalForward) await sendDesktopTabsCommand({ type: "forward", targetTabId: tab.id, generation: tab.generation, presentationRevision: tabs?.presentationRevision });
         else window.history.forward();
-      })}><ArrowRight /></button>
-      <button type="button" aria-label="Refresh" title="Refresh" onClick={() => void leave(() => window.location.reload())}><RotateCw /></button>
+      })}><ChevronRight /></button>
+      </div>
+      <button type="button" className="browser-toolbar-button" aria-label="Refresh" title="Refresh" onClick={() => void leave(() => window.location.reload())}><RotateCw /></button>
     </div>
     {children}
     <div className="browser-address-form">

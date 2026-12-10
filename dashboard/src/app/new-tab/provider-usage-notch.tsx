@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Activity, RefreshCw } from "lucide-react";
@@ -25,6 +25,7 @@ import {
   type NotchActivityState,
   type NotchProviderId,
 } from "@/lib/usage-notch";
+import { TerminalGlassContext } from "./terminal-glass";
 import { useAgentActivity } from "./use-agent-activity";
 import { useChatgptResets } from "./use-chatgpt-resets";
 import { useProviderUsage } from "./use-provider-usage";
@@ -181,10 +182,11 @@ export default function ProviderUsageNotch() {
     clearClose();
     if (!pinned) closeTimer.current = setTimeout(() => setOpen(null), 120);
   }
+  const glass = useContext(TerminalGlassContext);
   function dismiss() { clearClose(); setOpen(null); setPinned(null); }
 
   return (
-    <aside className={styles.dock} aria-label="Provider usage" data-provider-usage-notch="">
+    <aside className={styles.dock} aria-label="Provider usage" data-provider-usage-notch="" data-glass={glass || undefined}>
       <motion.div className={styles.body}
         initial={{ opacity: 0, transform: reduced ? "none" : "translateX(100%)" }}
         animate={{ opacity: 1, transform: "translateX(0%)" }}
@@ -228,7 +230,7 @@ export default function ProviderUsageNotch() {
               <Popover.Portal forceMount>
                 <AnimatePresence>
                 {expanded && <Popover.Content forceMount asChild side="left" align="start" sideOffset={20} alignOffset={-52} collisionPadding={12}
-                  className={styles.card} aria-label={`${provider.label} usage details`}
+                  className={styles.card} data-glass={glass || undefined} aria-label={`${provider.label} usage details`}
                   onPointerEnter={clearClose} onPointerLeave={leave}
                   onOpenAutoFocus={(event) => event.preventDefault()}
                   onCloseAutoFocus={(event) => { if (!returnFocus.current) event.preventDefault(); }}
@@ -276,7 +278,7 @@ export default function ProviderUsageNotch() {
         })}
         {!usage.providers.length && <Popover.Root>
           <Popover.Trigger asChild><button type="button" className={styles.provider} aria-label="Provider usage status"><span className={styles.ring}><Activity size={21} aria-hidden="true" /></span><span className={styles.percent}>—</span></button></Popover.Trigger>
-          <Popover.Portal><Popover.Content className={styles.card} side="left" sideOffset={20} collisionPadding={12} aria-label="Provider usage status">
+          <Popover.Portal><Popover.Content className={styles.card} data-glass={glass || undefined} side="left" sideOffset={20} collisionPadding={12} aria-label="Provider usage status">
             <header className={styles.cardHeader}><h2>Provider Usage</h2></header>
             <p className={styles.status}>{usage.catalogError ?? (usage.catalogReady ? "No providers with live usage limits are connected. Add a subscription in Settings → Providers." : "Reading your connected providers.")}</p>
             {usage.catalogReady && <button type="button" className={styles.retry} onClick={() => void usage.loadCatalog()}>Try again</button>}

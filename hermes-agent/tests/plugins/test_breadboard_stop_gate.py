@@ -36,6 +36,22 @@ def test_turn_summary_uses_the_last_real_user_message():
     assert "Another Breadboard action" in summary["tools"][1]["failure"]["message"]
 
 
+def test_turn_summary_judges_the_persons_words_not_the_skill_guidance_before_them():
+    skill = "[Reviewed skill guidance: bullshit-detector]\n" + "Fact-check every claim. " * 2000
+    messages = [
+        {"role": "user", "content": "[CONTEXT COMPACTION \u2014 REFERENCE ONLY] earlier turns"},
+        {"role": "user", "content": f"{skill}\n\n[User request]\nwrite the essay"},
+        {"role": "assistant", "content": "Here it is."},
+        {"role": "user", "content": [
+            {"type": "text", "text": f"{skill}\n\n[User request]\nadd the missing details to the essay"},
+            {"type": "image_url", "image_url": {"url": "data:"}},
+        ]},
+    ]
+    summary = turn_summary(messages)
+    assert summary["request"] == "add the missing details to the essay"
+    assert summary["earlier"] == ["write the essay"]
+
+
 def test_turn_summary_records_the_command_and_a_nonzero_exit():
     messages = [
         {"role": "user", "content": "rewrite section 2"},

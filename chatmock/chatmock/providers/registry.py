@@ -291,6 +291,12 @@ def external_model_ids() -> List[str]:
             listed = gemini_web.cached_model_ids() + configured
         else:
             listed = configured + discovery.discovered_models_for(spec, configured)
+        if spec.id == "cliproxy":
+            # Gemini comes from the Antigravity CLI's own list, not the proxy's
+            # Antigravity sign-in (see antigravity_cli).
+            from . import antigravity_cli
+
+            listed = [m for m in listed if not antigravity_cli.is_gemini_model(m)] + antigravity_cli.cached_models()
         for model in listed:
             candidate = f"{spec.id}/{model}"
             if candidate not in ids:

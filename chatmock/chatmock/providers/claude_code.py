@@ -34,6 +34,7 @@ from typing import Any, Dict, Iterator, List
 import requests
 
 from ..temp_cleanup import SessionLease
+from ..utils import eprint
 from . import claude_profiles, pxpipe
 from .store import ResolvedCredentials
 from .types import ModelCall, ProviderError
@@ -534,10 +535,19 @@ class _CliProcess:
         accept_draft: bool = False,
         on_text: Any = None,
         hand_over: bool = False,
+        keep_stdin: bool = False,
     ) -> None:
         self.native_functions = native_functions
         self.accept_draft = accept_draft
         self.hand_over = hand_over
+        # A live CLI keeps reading stdin after its first message, so a later
+        # user turn can be handed to it (see ``_continue_conversation``). It
+        # then finishes a turn with a ``result`` frame instead of exiting.
+        self.keep_stdin = keep_stdin
+        self.turn_done = threading.Event()
+        self.control: Dict[str, Dict[str, Any]] = {}
+        self.control_seen = threading.Condition()
+        self.stdin_lock = threading.Lock()
         self.lock = threading.Lock()
         self.kept: List[str] = []
         self.errors: List[str] = []
@@ -571,14 +581,44 @@ class _CliProcess:
     def _feed(self) -> None:
         try:
             assert self.process.stdin is not None
-            self.process.stdin.write(self._input)
+            with self.stdin_lock:
+                self.process.stdin.write(self._input)
+                self.process.stdin.flush()
         except (OSError, ValueError):
             pass
         finally:
-            try:
-                self.process.stdin.close()  # type: ignore[union-attr]
-            except (OSError, ValueError):
-                pass
+            if not self.keep_stdin:
+                try:
+                    self.process.stdin.close()  # type: ignore[union-attr]
+                except (OSError, ValueError):
+                    pass
+
+    def send(self, frame: Dict[str, Any]) -> bool:
+        """Write one stream-json frame to a CLI that keeps reading stdin."""
+        if not self.keep_stdin or not self.alive():
+            return False
+        try:
+            with self.stdin_lock:
+                assert self.process.stdin is not None
+                self.process.stdin.write(json.dumps(frame, ensure_ascii=False, separators=(",", ":")) + "\n")
+                self.process.stdin.flush()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def request_control(self, request: Dict[str, Any], timeout: float = 30.0) -> Dict[str, Any] | None:
+        """Send a control request (such as ``set_model``) and wait for its response."""
+        request_id = f"bb_{uuid.uuid4().hex}"
+        if not self.send({"type": "control_request", "request_id": request_id, "request": request}):
+            return None
+        deadline = time.monotonic() + timeout
+        with self.control_seen:
+            while request_id not in self.control:
+                left = deadline - time.monotonic()
+                if left <= 0 or not self.alive():
+                    return None
+                self.control_seen.wait(min(left, 0.5))
+            return self.control.pop(request_id)
 
     def _pump_stdout(self) -> None:
         assert self.process.stdout is not None
@@ -605,6 +645,24 @@ class _CliProcess:
                     return
             except (ValueError, AttributeError):
                 pass
+        if '"control_response"' in line:
+            try:
+                frame = json.loads(line)
+            except ValueError:
+                frame = None
+            response = frame.get("response") if isinstance(frame, dict) else None
+            if frame.get("type") == "control_response" and isinstance(response, dict):  # type: ignore[union-attr]
+                with self.control_seen:
+                    self.control[str(response.get("request_id"))] = response
+                    self.control_seen.notify_all()
+                return
+        if self.keep_stdin and '"result"' in line:
+            try:
+                frame = json.loads(line)
+            except ValueError:
+                frame = None
+            if isinstance(frame, dict) and frame.get("type") == "result":
+                self.turn_done.set()
         self.kept.append(line)
         if self.accept_draft and '"assistant"' in line[:64]:
             try:
@@ -637,6 +695,7 @@ class _CliProcess:
             self.reply = _ReplyWatch()
             self.on_text = on_text
             self.last_output = time.monotonic()
+            self.turn_done.clear()
 
     def wait(
         self,
@@ -658,6 +717,10 @@ class _CliProcess:
                 now = time.monotonic()
                 if park and self.reply.handed_over.is_set():
                     return self._outcome(None, parked=True)
+                if park and self.turn_done.is_set():
+                    # The turn is over and the CLI is waiting for the next
+                    # user message; it is kept if the answer allows it.
+                    return self._outcome(None, parked=True, ended=True)
                 if self.native_call.is_set() or self.draft.matched or self.reply.handed_over.is_set():
                     _kill_tree(self.process)
                     returncode = 0
@@ -677,7 +740,7 @@ class _CliProcess:
                     worker.join(timeout=5)
         return self._outcome(returncode)
 
-    def _outcome(self, returncode: Any, parked: bool = False) -> SimpleNamespace:
+    def _outcome(self, returncode: Any, parked: bool = False, ended: bool = False) -> SimpleNamespace:
         with self.lock:
             drafted = self.draft.text.strip() if self.draft.matched else None
             requests_usage = list(self.requests_usage)
@@ -696,6 +759,7 @@ class _CliProcess:
                 drafted=drafted,
                 reply=self.reply if self.reply.handed_over.is_set() else None,
                 live=self if parked else None,
+                ended=ended,
             )
 
 
@@ -740,6 +804,7 @@ def _launch(
         accept_draft=accept_draft,
         on_text=on_text,
         hand_over=hand_over,
+        keep_stdin=park,
     )
     return process.wait(ceiling=ceiling, idle_limit=idle_limit, cancel=cancel, park=park)
 
@@ -768,6 +833,45 @@ def _live_sessions_enabled() -> bool:
     return os.environ.get("CHATMOCK_CLAUDE_CODE_LIVE_SESSIONS", "").strip().lower() not in {
         "0", "false", "no", "off",
     }
+
+
+def _set_cache_ttl(env: Dict[str, str]) -> None:
+    """Use Anthropic's 5-minute prompt cache unless CHATMOCK_CLAUDE_CODE_CACHE_TTL=1h.
+
+    On a subscription the CLI writes the 1-hour cache, billed at twice the
+    input price; the 5-minute cache is billed at 1.25x. Cache writes were half
+    of what Breadboard's Claude turns cost (ledger 2026-11-28..12-06, weighted
+    at API prices): every tool result and answer is written as the chat grows,
+    a cost the OpenAI route does not have. The 1-hour cache only pays off when
+    a chat pauses 5-60 minutes; replaying that week, the 5-minute cache cost
+    13-16% less overall, the re-writes after such pauses included. Answers do
+    not change, only what the provider bills for keeping the prompt.
+    """
+    ttl = os.environ.get("CHATMOCK_CLAUDE_CODE_CACHE_TTL", "").strip().lower()
+    if ttl in {"1h", "60m", "3600"}:
+        env.pop("FORCE_PROMPT_CACHING_5M", None)
+        return
+    env["FORCE_PROMPT_CACHING_5M"] = "1"
+    env.pop("ENABLE_PROMPT_CACHING_1H", None)
+
+
+def _conversation_sessions_enabled() -> bool:
+    """CHATMOCK_CLAUDE_CODE_CONVERSATION_SESSIONS=0 ends each CLI with its turn again."""
+    return os.environ.get("CHATMOCK_CLAUDE_CODE_CONVERSATION_SESSIONS", "").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+_DEFAULT_MAX_CONVERSATIONS = 3
+
+
+def _max_conversations() -> int:
+    """How many CLIs may wait for a user's next message at once (0 keeps none)."""
+    try:
+        value = int(os.environ.get("CHATMOCK_CLAUDE_CODE_MAX_CONVERSATIONS", "") or _DEFAULT_MAX_CONVERSATIONS)
+    except ValueError:
+        value = _DEFAULT_MAX_CONVERSATIONS
+    return max(0, min(value, _MAX_LIVE_SESSIONS))
 
 
 def _live_ttl_seconds() -> int:
@@ -821,10 +925,23 @@ class _LiveSession:
         tools_key: str,
         native_functions: "frozenset[str]",
         account: str = "default",
+        model: str = "",
+        effort: str = "",
+        reads_images: bool = False,
+        functions_key: str = "",
     ) -> None:
         self.process = process
+        # The offered functions without the model, which a later turn may change.
+        self.functions_key = functions_key
+        # A paused conversation's messages, one digest each, then its answer.
+        self.digests: List[str] = []
         # The Claude account the paused CLI is signed in as; it cannot change mid-session.
         self.account = account
+        # What the CLI was started with. A later turn on another model switches
+        # it in place (``set_model``); another effort needs a new CLI.
+        self.model = model
+        self.effort = effort
+        self.reads_images = reads_images
         self.directory = directory
         directory.detached = True
         self.tools_key = tools_key
@@ -835,7 +952,8 @@ class _LiveSession:
 
     def close(self) -> None:
         self.process.kill()
-        self.directory.close()
+        if self.directory.detached:
+            self.directory.close()
 
     def hand_results(self, results: List[Dict[str, Any]]) -> None:
         path = Path(self.directory.path) / f"results-{self.step}.json"
@@ -845,27 +963,59 @@ class _LiveSession:
         self.step += 1
 
 
-_live_sessions: Dict["frozenset[str]", _LiveSession] = {}
+# Keyed by the ids of the calls a paused step waits on, or, for a CLI whose
+# turn has ended, by ``_conversation_key`` of the conversation it holds.
+_live_sessions: Dict[Any, _LiveSession] = {}
 _live_lock = threading.Lock()
 
 
 def _park(session: _LiveSession, calls: List[Dict[str, Any]]) -> None:
     """Give each call an id and keep the session until Hermes answers them."""
     session.calls = {}
+    session.digests = []
     for call in calls:
         call["id"] = f"call_{uuid.uuid4().hex}"
         session.calls[call["id"]] = {"name": call.get("name"), "arguments": call.get("arguments")}
+    _keep(session, frozenset(session.calls))
+
+
+def _is_conversation(key: Any) -> bool:
+    return isinstance(key, str) and key.startswith("conversation:")
+
+
+def _keep(session: _LiveSession, key: Any) -> None:
+    """Hold ``session`` under ``key`` until it is claimed or expires.
+
+    A paused CLI holds about 225 MB (measured 2026-12-06), so few are kept.
+    Conversations waiting for the user's next message go first, oldest first,
+    before a CLI paused inside a turn; there are at most
+    ``_max_conversations()`` of them.
+    """
     session.expires = time.monotonic() + _live_ttl_seconds()
     closing: List[_LiveSession] = []
+
+    def evict(candidates: List[Any]) -> None:
+        oldest = min(candidates, key=lambda held: _live_sessions[held].expires)
+        closing.append(_live_sessions.pop(oldest))
+
     with _live_lock:
         now = time.monotonic()
-        for key, other in list(_live_sessions.items()):
+        for held, other in list(_live_sessions.items()):
             if other.expires <= now or not other.process.alive():
-                closing.append(_live_sessions.pop(key))
+                closing.append(_live_sessions.pop(held))
+        replaced = _live_sessions.pop(key, None)
+        if replaced is not None and replaced is not session:
+            closing.append(replaced)
+        if _is_conversation(key):
+            while True:
+                waiting = [held for held in _live_sessions if _is_conversation(held)]
+                if not waiting or len(waiting) < _max_conversations():
+                    break
+                evict(waiting)
         while len(_live_sessions) >= _MAX_LIVE_SESSIONS:
-            oldest = min(_live_sessions, key=lambda key: _live_sessions[key].expires)
-            closing.append(_live_sessions.pop(oldest))
-        _live_sessions[frozenset(session.calls)] = session
+            waiting = [held for held in _live_sessions if _is_conversation(held)]
+            evict(waiting or list(_live_sessions))
+        _live_sessions[key] = session
     for other in closing:
         other.close()
     timer = threading.Timer(_live_ttl_seconds() + 5, _expire_live)
@@ -956,6 +1106,157 @@ def _claim_live(messages: List[Any], tools_key: str) -> tuple[_LiveSession, List
     return session, results
 
 
+# Conversation sessions: the same idea carried across user turns. A Hermes turn
+# used to end by killing its CLI, so the next user message started a fresh one
+# that read the whole chat again as JSON text. Two things made that expensive
+# on Anthropic's cache, which bills writes above plain input (the CLI asks for
+# the 1-hour cache: 2x):
+# - Everything the last turn added (each tool call and result) had been cached
+#   in the live CLI in its native form, and was now written a second time in
+#   its text form.
+# - The cache is found again only within about 20 blocks of the request's
+#   breakpoint. A turn of more than ~20 tool steps put the previous cached
+#   point out of reach, and the whole chat was written again (ledger,
+#   2026-12-02: 192k and 322k tokens rewritten on the first call of the turns
+#   that followed 16- and 30-step turns).
+# Now a CLI whose turn ended on an answer stays paused, like Claude Code's own
+# interactive session or T3 Code's long-lived query per thread. When the next
+# request is exactly that conversation plus that answer plus new user
+# messages, only the new messages are written to the same CLI. Another model
+# is switched in place (``set_model``, as T3 Code does). Anything else — an
+# edited or regenerated history, other functions, another effort, an image in
+# the new turn — starts a fresh CLI exactly as before.
+_CONTINUABLE_ROLES = frozenset({"user", "system", "developer"})
+# Hermes appends the application's per-turn context to the current user
+# message when it sends it, and leaves it off that message on later turns
+# (hermes-agent/agent/turn_context.py). The paused CLI keeps the copy it was
+# sent, a few hundred tokens, as Claude Code keeps its own reminders; the
+# newest turn's context still arrives with the newest message.
+_TURN_CONTEXT = re.compile(r"(?:\n\n)?<turn_context>\n.*</turn_context>\s*\Z", re.DOTALL)
+
+
+def _without_turn_context(content: Any) -> Any:
+    if isinstance(content, str):
+        return _TURN_CONTEXT.sub("", content)
+    if isinstance(content, list) and content:
+        last = content[-1]
+        if isinstance(last, dict) and isinstance(last.get("text"), str) and last["text"].startswith("<turn_context>"):
+            return content[:-1]
+    return content
+
+
+def _message_digest(message: Any) -> str:
+    """What makes a message part of the conversation the model saw, as a digest."""
+    if not isinstance(message, dict):
+        return hashlib.sha256(json.dumps(message, default=str).encode("utf-8")).hexdigest()
+    content = message.get("content")
+    if message.get("role") == "user":
+        content = _without_turn_context(content)
+    calls = message.get("tool_calls")
+    shape = {
+        "role": message.get("role"),
+        "content": content if content not in ("", None) else None,
+        "tool_calls": [
+            {
+                "id": call.get("id"),
+                "name": (call.get("function") or {}).get("name"),
+                "arguments": (call.get("function") or {}).get("arguments"),
+            }
+            for call in calls if isinstance(call, dict)
+        ] if isinstance(calls, list) and calls else None,
+        "tool_call_id": message.get("tool_call_id"),
+    }
+    return hashlib.sha256(
+        json.dumps(shape, sort_keys=True, ensure_ascii=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+
+def _conversation_key(functions_key: str, digests: List[str], answer: str) -> str:
+    digest = hashlib.sha256(functions_key.encode("utf-8"))
+    for item in digests:
+        digest.update(item.encode("ascii"))
+    digest.update(b"\x00" + answer.strip().encode("utf-8"))
+    return "conversation:" + digest.hexdigest()
+
+
+def _report_miss(digests: List[str]) -> None:
+    """Say where the closest paused conversation parted from this request.
+
+    A continuation that never matches still works (a fresh CLI answers it),
+    so without this line a broken match would only show up as quota.
+    """
+    with _live_lock:
+        held = [session.digests for session in _live_sessions.values() if session.digests]
+    if not held:
+        return
+    best = 0
+    for known in held:
+        shared = 0
+        for mine, theirs in zip(digests, known):
+            if mine != theirs:
+                break
+            shared += 1
+        best = max(best, shared)
+    if best < 2:
+        # Another chat: agreeing on the system message alone is no near miss.
+        return
+    where = (
+        "its history matches but the last answer differs"
+        if best == len(digests)
+        else f"the closest agreed on the first {best}"
+    )
+    eprint(f"claude-code: no paused conversation continues this request ({len(digests)} messages; {where})")
+
+
+def _answer_text(message: Any) -> str | None:
+    """A plain assistant answer's text, or None when it is not one."""
+    if not isinstance(message, dict) or message.get("role") != "assistant" or message.get("tool_calls"):
+        return None
+    return _tool_result_text(message.get("content"))
+
+
+def _has_image(messages: List[Any]) -> bool:
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any(_image_part_url(part) for part in content):
+            return True
+    return False
+
+
+def _claim_conversation(
+    messages: List[Any], functions_key: str, effort: str
+) -> tuple[_LiveSession, List[Any]] | None:
+    """The paused CLI whose conversation this request continues, with the new messages.
+
+    The request must be the conversation that CLI answered last, then that
+    answer, then only new user (or system) messages.
+    """
+    index = len(messages) - 1
+    while index >= 0 and isinstance(messages[index], dict) and messages[index].get("role") in _CONTINUABLE_ROLES:
+        index -= 1
+    tail = list(messages[index + 1:])
+    if index < 0 or not tail:
+        return None
+    answer = _answer_text(messages[index])
+    if answer is None:
+        return None
+    digests = [_message_digest(message) for message in messages[:index]]
+    key = _conversation_key(functions_key, digests, answer)
+    with _live_lock:
+        session = _live_sessions.pop(key, None)
+    if session is None:
+        _report_miss(digests)
+        return None
+    if (
+        not session.process.alive()
+        or session.effort != effort
+        or (_has_image(tail) and not session.reads_images)
+    ):
+        session.close()
+        return None
+    return session, tail
+
+
 def _parkable(completed: Any, body: Dict[str, Any], native_functions: "frozenset[str]") -> bool:
     """Every Breadboard call in the reply made it into the body, so each one will get a result."""
     reply = getattr(completed, "reply", None)
@@ -1018,8 +1319,13 @@ def _settle(
     session: _LiveSession | None,
     native_functions: "frozenset[str]",
     native: bool,
+    conversation: List[Any] | None = None,
 ) -> Dict[str, Any]:
-    """The step's body; a CLI left paused on function calls is kept for the next step."""
+    """The step's body; a CLI left paused on function calls is kept for the next step.
+
+    A CLI whose turn ended on an answer is kept for the next user turn when
+    ``conversation`` (the messages it was answering) is given.
+    """
     live = getattr(completed, "live", None)
     try:
         body = _body_from(completed, native_functions, native)
@@ -1029,8 +1335,24 @@ def _settle(
         elif live is not None:
             live.kill()
         raise
+    structured = body.get("structured_output") if isinstance(body, dict) else None
+    answer = structured.get("content") if isinstance(structured, dict) else None
     if live is not None and session is not None and _parkable(completed, body, native_functions):
         _park(session, body["structured_output"]["tool_calls"])
+    elif (
+        live is not None
+        and session is not None
+        and getattr(completed, "ended", False)
+        and conversation is not None
+        and isinstance(answer, str)
+        and answer.strip()
+        and not structured.get("tool_calls")
+        and _conversation_sessions_enabled()
+        and _max_conversations() > 0
+    ):
+        session.calls = {}
+        session.digests = [_message_digest(message) for message in conversation]
+        _keep(session, _conversation_key(session.functions_key, session.digests, answer))
     elif session is not None:
         session.close()
     elif live is not None:
@@ -1045,6 +1367,68 @@ def _continue_live(
     ceiling: int | None,
     cancel: "threading.Event | None",
     on_text: Any,
+    conversation: List[Any] | None = None,
+) -> Dict[str, Any]:
+    return _resume(
+        session,
+        lambda: session.hand_results(results),
+        ceiling=ceiling, cancel=cancel, on_text=on_text, conversation=conversation,
+    )
+
+
+def _continue_conversation(
+    session: _LiveSession,
+    turns: List[Any],
+    model: str,
+    *,
+    ceiling: int | None,
+    cancel: "threading.Event | None",
+    on_text: Any,
+    conversation: List[Any],
+) -> Dict[str, Any] | None:
+    """Hand the new user turn to the CLI that answered the last one.
+
+    Returns None, with the session closed, when the CLI cannot take it (it
+    refused the model switch, or has gone); the caller then starts a fresh CLI.
+    """
+    upstream = pxpipe.upstream_model(model)
+    if session.model != model:
+        if pxpipe.is_efficient_model(model) != pxpipe.is_efficient_model(session.model):
+            # The efficient route is a different base URL, fixed at launch.
+            session.close()
+            return None
+        response = session.process.request_control({"subtype": "set_model", "model": upstream})
+        if not response or response.get("subtype") != "success":
+            session.close()
+            return None
+        session.model = model
+    turns, _image_count = _extract_image_files(turns, _image_dir())
+    frame = json.loads(_conversation_input(turns))
+
+    def hand_over() -> None:
+        if not session.process.send(frame):
+            raise _HandOverFailed()
+
+    try:
+        return _resume(
+            session, hand_over, ceiling=ceiling, cancel=cancel, on_text=on_text, conversation=conversation,
+        )
+    except _HandOverFailed:
+        return None
+
+
+class _HandOverFailed(Exception):
+    """The paused CLI could not be given the next message (it has gone)."""
+
+
+def _resume(
+    session: _LiveSession,
+    hand_over: Any,
+    *,
+    ceiling: int | None,
+    cancel: "threading.Event | None",
+    on_text: Any,
+    conversation: List[Any] | None,
 ) -> Dict[str, Any]:
     streaming = ceiling is not None
     budget = ceiling if streaming else _request_timeout_seconds()
@@ -1053,7 +1437,7 @@ def _continue_live(
     )
     session.process.next_step(on_text)
     try:
-        session.hand_results(results)
+        hand_over()
         completed = session.process.wait(ceiling=budget, cancel=cancel, park=True)
     except _CliStopped as exc:
         session.close()
@@ -1062,7 +1446,7 @@ def _continue_live(
         session.close()
         raise
     try:
-        return _settle(completed, session, session.native_functions, native=True)
+        return _settle(completed, session, session.native_functions, native=True, conversation=conversation)
     except ProviderError as exc:
         if exc.status_code == 429:
             # The account reached its limit partway through the turn. Record it
@@ -1366,6 +1750,96 @@ def _split_conversation(messages: List[Any]) -> tuple[str, List[Any]]:
     return "\n\n".join(lead), list(messages[index:])
 
 
+# Shared system prefix. The CLI caches its whole system prompt as one block
+# (tested 2026-12-06: no cache point inside it, also not with
+# --append-system-prompt), so a chat whose system message differs anywhere
+# from the last one wrote all of it again: ledger, a new chat's first call read
+# ~21k cached tokens and wrote ~40k. What differs between chats (persona,
+# preferences, plan mode, the sections chosen for its tools) is not knowable
+# here, so the boundary is learned: the system prompt keeps the longest run of
+# leading paragraphs this message shares with earlier chats' system messages,
+# and the rest opens the conversation as a system turn, word for word. Each
+# system message keeps the split it got the first time, so a chat never moves
+# its own cached prefix. Only hashes are stored.
+_SPLITS_FILE = "claude_code_system_splits.json"
+_SPLIT_MIN_CHARS = 4000
+_SPLIT_MEMORY = 96
+_split_lock = threading.Lock()
+_split_state: Dict[str, Any] | None = None
+
+
+def _split_path() -> Path:
+    from ..utils import get_home_dir
+
+    return Path(get_home_dir()) / _SPLITS_FILE
+
+
+def _split_store() -> Dict[str, Any]:
+    global _split_state
+    if _split_state is None:
+        try:
+            loaded = json.loads(_split_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = {}
+        known = loaded.get("known") if isinstance(loaded, dict) else None
+        chosen = loaded.get("chosen") if isinstance(loaded, dict) else None
+        _split_state = {
+            "known": [entry for entry in known if isinstance(entry, list)] if isinstance(known, list) else [],
+            "chosen": chosen if isinstance(chosen, dict) else {},
+        }
+    return _split_state
+
+
+def _shared_system_enabled() -> bool:
+    """CHATMOCK_CLAUDE_CODE_SHARED_SYSTEM=0 keeps the whole system message in the system prompt."""
+    return os.environ.get("CHATMOCK_CLAUDE_CODE_SHARED_SYSTEM", "").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _shared_system_split(system: str) -> tuple[str, str]:
+    """(the part kept in the CLI's system prompt, the part that opens the conversation)."""
+    if not system or not _shared_system_enabled():
+        return system, ""
+    paragraphs = system.split("\n\n")
+    running = hashlib.sha256()
+    prefixes: List[str] = []
+    for index, paragraph in enumerate(paragraphs):
+        running.update((("\n\n" if index else "") + paragraph).encode("utf-8"))
+        prefixes.append(running.copy().hexdigest()[:24])
+    whole = prefixes[-1]
+    with _split_lock:
+        store = _split_store()
+        count = store["chosen"].get(whole)
+        if not isinstance(count, int) or not 0 < count <= len(paragraphs):
+            count = len(paragraphs)
+            best = 0
+            for known in store["known"]:
+                if known[-1:] == [whole]:
+                    continue
+                shared = 0
+                for mine, theirs in zip(prefixes, known):
+                    if mine != theirs:
+                        break
+                    shared += 1
+                best = max(best, shared)
+            if 0 < best < count and len("\n\n".join(paragraphs[:best])) >= _SPLIT_MIN_CHARS:
+                count = best
+            store["chosen"][whole] = count
+            if len(store["chosen"]) > _SPLIT_MEMORY * 4:
+                for stale in list(store["chosen"])[: len(store["chosen"]) - _SPLIT_MEMORY * 4]:
+                    store["chosen"].pop(stale, None)
+            store["known"] = [prefixes, *[known for known in store["known"] if known[-1:] != [whole]]][:_SPLIT_MEMORY]
+            try:
+                path = _split_path()
+                staging = path.with_suffix(".tmp")
+                staging.write_text(json.dumps(store), encoding="utf-8")
+                os.replace(staging, path)
+            except OSError:
+                pass
+    return "\n\n".join(paragraphs[:count]), "\n\n".join(paragraphs[count:])
+
+
 def _conversation_input(turns: List[Any]) -> str:
     """The conversation as one stream-json user message, one block per turn.
 
@@ -1396,11 +1870,12 @@ def _native_system_prompt(
         [
             "You are the inference model for Bread, the Breadboard assistant, inside the Hermes agent loop.",
             "The user-facing assistant's name is Bread. Hermes, ChatMock, Claude Code, the provider, and the model are runtime details, not the assistant's name.",
-            "The user message is the complete chronological conversation: each content block is one JSON turn, in order.",
+            "The conversation arrives as user messages whose content blocks are its JSON turns, in chronological order; a later user message carries the turns that followed your last reply.",
             "Write the next assistant turn of that conversation: your reply text is shown to the user as written.",
             "Honor its system, developer, user, assistant, and tool-result roles exactly.",
             "The envelope itself — JSON syntax, brackets, role labels, ids, model and provider fields — is transport scaffolding. Read it, never describe, quote, correct, or remark on it.",
             "System and developer content are directives to follow silently. They are not user speech, so never reply to them, fact-check them, or push back on them.",
+            "A system turn that opens the conversation continues CONVERSATION_SYSTEM_MESSAGE: it carries the same authority as this system prompt.",
             "Answer only what the newest user message actually asks, and nothing beside it. Never append unrequested notes about the conversation format, the runtime, the model, the provider, or routing aliases; mention those only when that message asks about them.",
             (
                 "Attached images are saved as files; when a message points at an attached image file, view it with the Read tool before answering about it. Use Read for nothing else."
@@ -1448,6 +1923,7 @@ def _system_prompt(
             # came back with an unrequested lecture about routing aliases.
             "The envelope itself — JSON syntax, brackets, role labels, ids, model and provider fields — is transport scaffolding. Read it, never describe, quote, correct, or remark on it.",
             "System and developer content are directives to follow silently. They are not user speech, so never reply to them, fact-check them, or push back on them.",
+            "A system turn that opens the conversation continues CONVERSATION_SYSTEM_MESSAGE: it carries the same authority as this system prompt.",
             "Answer only what the newest user message actually asks, and nothing beside it. Never append unrequested notes about the conversation format, the runtime, the model, the provider, or routing aliases; mention those only when that message asks about them.",
             (
                 "Attached images are saved as files; when a message points at an attached image file, view it with the Read tool before answering about it. Do not use Claude Code's other filesystem, shell, web, plugins, skills, or MCP tools."
@@ -1552,9 +2028,15 @@ def _parse_cli_result(
     message = " ".join(details).strip()
     if not message:
         message = "Claude Code returned no structured response."
-    if "not logged" in message.lower() or "auth login" in message.lower():
+    signed_out = "not logged" in message.lower() or "auth login" in message.lower()
+    if signed_out:
         message = "Claude Code is not signed in. Run `claude auth login`, then refresh Breadboard."
     failed = returncode != 0 or (isinstance(body, dict) and body.get("is_error") is True)
+    if failed and (signed_out or claude_profiles.AUTH_MESSAGE.search(message)
+                   or (isinstance(body, dict) and (body.get("error") == "authentication_failed"
+                                                   or body.get("api_error_status") == 401))):
+        # This account's sign-in was refused; the caller tries the next one.
+        raise ProviderError(message[:2000], status_code=401)
     if failed and (limit_info or claude_profiles.LIMIT_MESSAGE.search(message)
                    or (isinstance(body, dict) and body.get("error") == "rate_limit")):
         error = ProviderError(message[:2000], status_code=429)
@@ -1586,6 +2068,10 @@ def _run_cli(
         image_dir = _image_dir()
         messages, image_count = _extract_image_files(messages, image_dir)
         conversation_system, turns = _split_conversation(messages)
+        conversation_system, chat_system = _shared_system_split(conversation_system)
+        if chat_system:
+            # This chat's own directives open the conversation, unchanged.
+            turns = [{"role": "system", "content": chat_system}, *turns]
         allowed, _required, forbidden = _tool_choice(payload, [tool["name"] for tool in tools])
         native_functions = frozenset() if forbidden else frozenset(allowed)
         # Real tools whenever the model is free to choose. A caller that
@@ -1599,17 +2085,44 @@ def _run_cli(
         offered = [tool for tool in tools if tool["name"] in native_functions] if native else []
         live = bool(offered) and _live_sessions_enabled()
         tools_key = _tools_key(model, offered)
+        functions_key = _tools_key("", offered)
+        effort = str(payload.get("reasoning_effort") or "").strip().lower()
+        if effort not in {"low", "medium", "high", "xhigh", "max"}:
+            effort = ""
         if live:
             claimed = _claim_live(original_messages, tools_key)
             if claimed is not None:
                 try:
-                    return _continue_live(*claimed, ceiling=ceiling, cancel=cancel, on_text=on_text)
+                    return _continue_live(
+                        *claimed, ceiling=ceiling, cancel=cancel, on_text=on_text,
+                        conversation=original_messages,
+                    )
                 except ProviderError as exc:
-                    if exc.status_code != 429:
+                    if exc.status_code not in (401, 429):
                         raise
                     # Limited mid-turn: answer this step with a fresh call on
                     # the next account (it reads the whole conversation, as
                     # every step did before live sessions) instead of failing it.
+            else:
+                resumed = _claim_conversation(original_messages, functions_key, effort)
+                if resumed is not None:
+                    session, new_turns = resumed
+                    try:
+                        body = _continue_conversation(
+                            session, new_turns, model, ceiling=ceiling, cancel=cancel,
+                            on_text=on_text, conversation=original_messages,
+                        )
+                    except ProviderError as exc:
+                        if exc.status_code not in (401, 429):
+                            raise
+                        # As above: the next account answers with a fresh call.
+                        if exc.status_code == 429:
+                            claude_profiles.mark_limited(
+                                claude_profiles.root(), session.account, getattr(exc, "reset_at", None)
+                            )
+                        body = None
+                    if body is not None:
+                        return body
         prompt_path = Path(temp_dir) / "system-prompt.txt"
         prompt_path.write_text(
             _native_system_prompt(bool(offered), image_count, conversation_system)
@@ -1686,17 +2199,18 @@ def _run_cli(
                 else ["--json-schema", json.dumps(schema, ensure_ascii=False, separators=(",", ":"))]
             ),
         ]
-        effort = str(payload.get("reasoning_effort") or "").strip().lower()
-        if effort in {"low", "medium", "high", "xhigh", "max"}:
+        if effort:
             command[4:4] = ["--effort", effort]
         env = os.environ.copy()
-        for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+        for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+                    *claude_profiles.HOST_SESSION_VARIABLES):
             env.pop(key, None)
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         env["NO_COLOR"] = "1"
         # The CLI would otherwise hide a large tool list behind its own tool
         # search, and the model would have to look each function up first.
         env["ENABLE_TOOL_SEARCH"] = "false"
+        _set_cache_ttl(env)
         if live:
             # A paused call is answered when Hermes returns, which can take
             # as long as the session is kept; the CLI must not give up first.
@@ -1725,10 +2239,13 @@ def _run_cli(
         directory = claude_profiles.root()
         deadline = time.monotonic() + budget
         last_limit = None
+        last_auth = None
         accounts = claude_profiles.candidates(directory)
         for account in accounts:
             attempt_env = env.copy()
-            if account != "default":
+            if account != "default" or "CLAUDE_CONFIG_DIR" in attempt_env:
+                # Also for the default account: an inherited CLAUDE_CONFIG_DIR
+                # may name one pooled account's folder rather than the pool.
                 attempt_env["CLAUDE_CONFIG_DIR"] = str(claude_profiles.config_dir(directory, account))
             try:
                 completed = _launch(
@@ -1748,12 +2265,34 @@ def _run_cli(
                 )
                 paused = getattr(completed, "live", None)
                 session = (
-                    _LiveSession(paused, call_directory, tools_key, native_functions, account)
+                    _LiveSession(
+                        paused, call_directory, tools_key, native_functions, account,
+                        model=model, effort=effort, reads_images=bool(image_count),
+                        functions_key=functions_key,
+                    )
                     if paused is not None
                     else None
                 )
-                return _settle(completed, session, native_functions, native)
+                if session is not None:
+                    # The session runs in this call's directory, which the
+                    # next account's attempt still needs if this one fails
+                    # (2026-12-06: a limited answer closed the session, took
+                    # the directory along, and the next launch failed with
+                    # "directory name is invalid"). The call keeps it until
+                    # the session is actually kept.
+                    call_directory.detached = False
+                body = _settle(completed, session, native_functions, native, conversation=original_messages)
+                if session is not None:
+                    with _live_lock:
+                        kept = any(held is session for held in _live_sessions.values())
+                    call_directory.detached = kept
+                return body
             except ProviderError as exc:
+                if exc.status_code == 401:
+                    # A revoked or invalidated sign-in on this folder must not
+                    # end the request while another account can answer it.
+                    last_auth = exc
+                    continue
                 if exc.status_code != 429:
                     raise
                 claude_profiles.mark_limited(directory, account, getattr(exc, "reset_at", None))
@@ -1767,6 +2306,13 @@ def _run_cli(
                 raise ProviderError(f"Claude Code could not be started: {exc}") from exc
         if last_limit:
             raise last_limit
+        if last_auth and len(accounts) == 1:
+            raise last_auth
+        if last_auth:
+            raise ProviderError(
+                "Claude's sign-in was refused for every available account. Reconnect the account in Settings.",
+                status_code=401,
+            ) from last_auth
         if not claude_profiles.candidates(directory, include_resting=True):
             raise ProviderError("Claude Code is signed out. Connect an Anthropic account in Settings.", status_code=401)
         raise ProviderError("All Claude accounts have reached their usage limit. Check retry times in Settings.", status_code=429)

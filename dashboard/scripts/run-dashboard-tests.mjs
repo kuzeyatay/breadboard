@@ -72,6 +72,7 @@ export const SERIAL_BROWSER_TEST_FILES = Object.freeze([
   "thinking-progress-restore.test.mjs",
   "text-highlight-persistence.test.mjs",
   "page-understanding-ui.test.mjs",
+  "reading-dwell-browser.test.mjs",
   "terminal-highlight-click-ui.test.mjs",
   "inline-answer-actions-browser.test.mjs",
   "inline-answer-design-browser.test.mjs",

@@ -48,6 +48,8 @@
   gap: 24px;
   padding: 22px 0 18px;
   border-radius: 24px 0 0 24px;
+  /* Circular, like its inverse corners (the page draws squircles by default). */
+  corner-shape: round;
   background: var(--notch-surface);
 }
 
@@ -62,6 +64,63 @@
 }
 .body::before { bottom: 100%; background: radial-gradient(circle at 0 0, transparent 31.5px, var(--notch-surface) 32px); }
 .body::after { top: 100%; background: radial-gradient(circle at 0 100%, transparent 31.5px, var(--notch-surface) 32px); }
+
+/* On the Terminal's glass the notch is frosted glass in its own silhouette:
+   white glass in the light theme, black in the dark, like the buttons beside it,
+   with the ink following the glass. The glass kit draws only rounded rectangles,
+   so the body and its inverse corners are one backdrop-blurred material instead,
+   which keeps the curves continuous. The corners hang off the dock (not the body):
+   a blurred element hides the page from blurs inside it. */
+.dock[data-glass] > .body {
+  background: var(--notch-glass-fill);
+  -webkit-backdrop-filter: blur(8px) saturate(2);
+  backdrop-filter: blur(8px) saturate(2);
+}
+.dock[data-glass] > .body::before, .dock[data-glass] > .body::after { display: none; }
+.dock[data-glass]::before, .dock[data-glass]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 32px;
+  height: 32px;
+  pointer-events: none;
+  background: var(--notch-glass-fill);
+  -webkit-backdrop-filter: blur(8px) saturate(2);
+  backdrop-filter: blur(8px) saturate(2);
+}
+.dock[data-glass]::before { bottom: 100%; mask: radial-gradient(circle at 0 0, transparent 31.5px, #000 32px); }
+.dock[data-glass]::after { top: 100%; mask: radial-gradient(circle at 0 100%, transparent 31.5px, #000 32px); }
+@media (max-width: 700px), (max-height: 650px) {
+  .dock[data-glass]::before, .dock[data-glass]::after { width: 28px; height: 28px; }
+  .dock[data-glass]::before { mask: radial-gradient(circle at 0 0, transparent 27.5px, #000 28px); }
+  .dock[data-glass]::after { mask: radial-gradient(circle at 0 100%, transparent 27.5px, #000 28px); }
+}
+/* Its cards follow the theme too: white in the light theme, black in the dark. */
+.dock[data-glass], .card[data-glass] {
+  --notch-surface: #fff;
+  --notch-ink: #1d1d1f;
+  --notch-muted: #6e6e73;
+  --notch-status: #6e6e73;
+  --notch-control: #f3f3f3;
+  --notch-control-ink: #404040;
+  --notch-control-border: #d5d5d5;
+  --notch-track: rgb(0 0 0 / 12%);
+  --notch-glass-fill: rgb(255 255 255 / 74%);
+  color-scheme: light;
+}
+:global(html[data-theme="dark"]) .dock[data-glass],
+:global(html[data-theme="dark"]) .card[data-glass] {
+  --notch-surface: #000;
+  --notch-ink: #fff;
+  --notch-muted: #909090;
+  --notch-status: #a3a3a3;
+  --notch-control: #111;
+  --notch-control-ink: #bcbcbc;
+  --notch-control-border: #404040;
+  --notch-track: rgb(255 255 255 / 18%);
+  --notch-glass-fill: rgb(0 0 0 / 74%);
+  color-scheme: dark;
+}
 
 .provider {
   display: flex;

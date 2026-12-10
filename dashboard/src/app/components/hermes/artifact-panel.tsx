@@ -21,7 +21,7 @@ import styles from "./artifact-panel.module.css";
 import ArtifactCardContent from "./artifact-card-content";
 import BreadboardLoader from "../breadboard-loader";
 import { useLoadingTextReveal } from "../loading-text-reveal";
-import AttachmentPreviewDialog from "@/app/components/attachment-preview-dialog";
+import { PreviewContextMenu } from "@/app/components/attachment-preview-dialog";
 import { artifactVersionKey } from "./use-learn-artifacts";
 import { ChevronDown } from "lucide-react";
 import { groupArtifactVersions } from "@/lib/hermes/artifact-search";
@@ -922,12 +922,19 @@ export default function ArtifactPanel({
                 />
               ) : null}
               {mode === "idle" && pdfHref ? (
-                <AttachmentPreviewDialog
-                  source={{ kind: "pdf", name: artifact.title, href: pdfHref }}
-                  className={openClasses}
-                >
-                  {rowInner}
-                </AttachmentPreviewDialog>
+                // A PDF opens in the side viewer like every other artifact;
+                // the full PDF viewer stays one right-click away.
+                <PreviewContextMenu source={{ kind: "pdf", name: artifact.title, href: pdfHref }}>
+                  <button
+                    type="button"
+                    onClick={() => toggleOpenArtifact(artifactVersionKey(artifact))}
+                    title={`${openId === artifactVersionKey(artifact) ? "Close" : "Open"} ${artifact.title}`}
+                    aria-pressed={openId === artifactVersionKey(artifact)}
+                    className={openClasses}
+                  >
+                    {rowInner}
+                  </button>
+                </PreviewContextMenu>
               ) : mode === "idle" && videoHref ? (
                 <a href={videoHref} className={openClasses} title={`Play ${artifact.title} in the video player`}>
                   {rowInner}

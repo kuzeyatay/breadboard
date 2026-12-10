@@ -255,6 +255,36 @@ export async function gardenSourceFigures(contentPath: string, gardenSlug: strin
   };
 }
 
+const letterOrNumber = /^[\p{L}\p{N}]$/u;
+const letterOrNumberCodePoints = new Map<number, boolean>();
+
+/** Same result as `s.replace(/[^\p{L}\p{N}]+/gu, "")`, which took ~0.4 s on an 8 MB source book. */
+function lettersAndNumbers(s: string): string {
+  const kept: string[] = [];
+  let start = -1;
+  for (let i = 0; i < s.length;) {
+    const code = s.charCodeAt(i);
+    let width = 1;
+    let keep: boolean;
+    if (code < 0x80) {
+      keep = (code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a);
+    } else {
+      const point = s.codePointAt(i)!;
+      if (point > 0xffff) width = 2;
+      let cached = letterOrNumberCodePoints.get(point);
+      // A lone surrogate is never a letter or number, exactly as with the regex.
+      if (cached === undefined) letterOrNumberCodePoints.set(point, cached = letterOrNumber.test(String.fromCodePoint(point)));
+      keep = cached;
+    }
+    if (keep) { if (start < 0) start = i; }
+    else if (start >= 0) { kept.push(s.slice(start, i)); start = -1; }
+    i += width;
+  }
+  if (start === 0) return s;
+  if (start > 0) kept.push(s.slice(start));
+  return kept.join("");
+}
+
 // A page can match a term via its text, its source ledger, or a saved description
 // of an image it embeds. Reject impossible pages before building their Markdown trees.
 function figurePageFilter(terms: string[], slug: string, visuals: SourceVisual[], descriptions: VisualDescriptionCache) {
@@ -262,7 +292,7 @@ function figurePageFilter(terms: string[], slug: string, visuals: SourceVisual[]
   const required = terms.filter(term => !defaults.includes(term) && !/\d/.test(term))
     .map(term => ({ term, imageNames: new Set<string>() }));
   if (!required.length) return undefined;
-  const fold = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const fold = (s: string) => lettersAndNumbers(s.normalize("NFKD").toLowerCase());
   const ledger = new Map<string, string[]>();
   for (const visual of visuals) {
     if (!visual) continue;

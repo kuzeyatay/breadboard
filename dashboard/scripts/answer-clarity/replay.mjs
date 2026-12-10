@@ -51,6 +51,9 @@ const WRITING_STYLE = candidate('writing-style.md');
 const TIE_IN = candidate('tie-in.txt');
 const REPLY_DEFAULTS = candidate('reply-defaults.txt');
 const RESTATE = candidate('restate.txt');
+const READER_VERSION = flag('--reader-version', 'v3');
+const WRITING_STYLE_V2 = candidate(`writing-style-${READER_VERSION}.md`);
+const REPLY_DEFAULTS_V2 = candidate(`reply-defaults-${READER_VERSION}.txt`);
 const PROFILE_HEADER = "The author has calibrated a personal voice profile below. It OVERRIDES this skill's stylistic defaults: write as this author writes. The profile can NOT enable invented facts.\n--- AUTHOR VOICE PROFILE ---\n";
 const INLINE_NOTE = 'This is a side question about a highlighted passage: answer it in a few short paragraphs, in the passage\'s own words and symbols.';
 const OLD_TIE_IN = /If one of them is the same idea, connect it in the answer,[\s\S]*?If none genuinely fits, do not mention them\./;
@@ -279,6 +282,36 @@ export function buildRequest(turn, armName, draft) {
     return {
       model, stream: false, reasoning_effort: 'medium', tools: payload.tools, tool_choice: 'none',
       messages: [{ role: 'system', content: `${system}\n\n${directive}` }, ...messages, { role: 'assistant', content: draft }, { role: 'user', content: armName === 'add-pure' ? ADD_PURE_STEP : ADD_STEP }],
+    };
+  }
+  // reader: the rebuilt writing harness on the real request. The Writing style
+  // section and the reply defaults (with the Simplified-Technical-English rule)
+  // are replaced by the build-up, conversational versions; the old why/how
+  // teaching note goes, since the new section covers every turn; and the reader
+  // ledger from reader_ledger.py joins the turn context.
+  if (armName === 'reader') {
+    if (!turn.ledgerText) throw new Error('reader needs a ledger: run reader_ledger.py on this test set first');
+    system = replaceSection(system, '# Writing style', '# Sources and actions', WRITING_STYLE_V2);
+    directive = trimmedDirective(REPLY_DEFAULTS_V2);
+    if (READER_VERSION !== 'v2') {
+      // The compact hard limits were written for rewriting supplied text; in an
+      // explanation they forbid the hypothetical worked case and cap the length.
+      directive = directive
+        .replace('Never invent facts, numbers, examples, thresholds or citations.', 'Never invent facts, data, thresholds or citations; a clearly hypothetical illustration in an explanation is allowed.')
+        .replace("Keep the request's language, structure and roughly its length.", "Keep the request's language. When rewriting text the user supplied, keep its structure and roughly its length.");
+    }
+    const content = lastUser.content.replace(`\n\n${EXPLANATION_TURN_POLICY}`, '').replace(EXPLANATION_TURN_POLICY, '');
+    // --ledger-at question puts the ledger beside the question, where the old
+    // teaching note sat; the default keeps it at the end of the turn context.
+    const ledgerAtQuestion = flag('--ledger-at', 'context') === 'question' && content.includes('\n\n<turn_context>');
+    lastUser.content = ledgerAtQuestion
+      ? content.replace('\n\n<turn_context>', `\n\n<turn_context>\n${turn.ledgerText}\n</turn_context>\n\n<turn_context>`)
+      : /\n<\/turn_context>\s*$/.test(content)
+        ? content.replace(/\n<\/turn_context>\s*$/, `\n\n${turn.ledgerText}\n</turn_context>`)
+        : `${content}\n\n<turn_context>\n${turn.ledgerText}\n</turn_context>`;
+    return {
+      model, stream: false, reasoning_effort: effort === 'turn' ? (turn.effort ?? 'high') : effort, tools: payload.tools, tool_choice: 'none',
+      messages: [{ role: 'system', content: `${system}\n\n${directive}` }, ...messages],
     };
   }
   if (turn.system && !['current', 'gated', 'lean'].includes(armName)) throw new Error(`${armName} rewrites the generic prompt and is not defined for real-request turns`);

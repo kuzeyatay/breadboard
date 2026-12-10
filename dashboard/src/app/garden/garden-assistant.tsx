@@ -55,6 +55,7 @@ import {
 import VirtualizedMessageList from '@/app/components/chat/virtualized-message-list';
 import { chatRowKey, estimateChatRowHeight } from '@/app/components/chat/chat-row-identity';
 import ChatJumpToBottom from '@/app/components/chat-jump-to-bottom';
+import { chatAnswerReadingId } from '@/lib/chat-reading-dwell-client';
 import ChatMessageRail, { type ChatMessageRailItem } from '@/app/components/chat-message-rail';
 import ChatMessageAttachments from '@/app/components/chat-message-attachments';
 import { gardenPagePreviewHref } from '@/lib/garden-page-preview';
@@ -3060,6 +3061,7 @@ export default function GardenAssistant({
               gap={16}
               resetKey={activeChatId}
               getItemKey={chatRowKey}
+              readingId={chatAnswerReadingId}
               estimateSize={estimateAssistantRowHeight}
               renderItem={renderTranscriptRow}
             />
