@@ -26,7 +26,8 @@ export async function POST(request: Request) {
     })();
     if (!created) return NextResponse.json({ error: 'This computer already has an account.' }, { status: 409 });
     return NextResponse.json({ success: true }, { status: 201 });
-  } catch {
+  } catch (error) {
+    console.error('[register] first-account setup failed:', error);
     return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
   }
 }
