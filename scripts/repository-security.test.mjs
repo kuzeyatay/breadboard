@@ -1,8 +1,42 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import vm from "node:vm";
-import { unsafeTrackedPath } from "./check-repository-security.mjs";
+import { historyScanOptions, unsafeTrackedPath } from "./check-repository-security.mjs";
+
+test("exact moves still check protected paths and edited moves scan the entire new file", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-security-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+  const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  const commit = message => {
+    git("add", "--force", "--all");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+      "commit", "--quiet", "--no-gpg-sign", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "--quiet");
+  write("original.txt", "unchanged content\n");
+  write("before.txt", "retained first line\nretained second line\nold ending\n");
+  const base = commit("before");
+  git("mv", "original.txt", ".env.local");
+  git("mv", "before.txt", "after.txt");
+  write("after.txt", "retained first line\nretained second line\nnew ending\n");
+  write("created.txt", "new file content\n");
+  const history = historyScanOptions(base, commit("after"));
+  const paths = git("log", ...history.paths).split(/\r?\n/);
+  assert.deepEqual(paths.filter(unsafeTrackedPath), [".env.local"]);
+  const patch = git("log", "--format=", "--patch", ...history.content);
+  assert.match(patch, /rename to \.env\.local/);
+  assert.doesNotMatch(patch, /^\+unchanged content/m);
+  for (const line of ["retained first line", "retained second line", "new ending", "new file content"]) {
+    assert.ok(patch.split(/\r?\n/).includes("+" + line), line);
+  }
+});
 
 test("runtime state and generated builds cannot enter the index", () => {
   for (const file of ["UI-TARS/sessions/owned-processes.json", "ui-tars/sessions/owned-processes.json", "stirling-pdf/engine/.env",

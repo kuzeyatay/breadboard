@@ -35,6 +35,16 @@ function git(args) {
   return result.stdout.trimEnd();
 }
 
+export function historyScanOptions(base, head) {
+  const range = `${base}..${head}`;
+  // Every destination needs a path check, even for an unchanged file.
+  // Only identical blobs can move without adding content to the secret scan.
+  return {
+    paths: ["--format=", "--name-only", "--diff-filter=AM", "--no-renames", range],
+    content: [range, "--find-renames=100%", "--no-textconv", "--no-ext-diff"],
+  };
+}
+
 export function main(args = process.argv.slice(2)) {
   // Always inspect the whole index: an ignored file can still be tracked.
   const headIndex = args.indexOf("--head");
@@ -59,13 +69,14 @@ export function main(args = process.argv.slice(2)) {
     if (!/^[a-f0-9]{40}$/.test(base ?? "")) throw new Error("A full base commit SHA is required.");
     const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", base, head], { cwd: root });
     if (ancestor.status !== 0) throw new Error("Security scan base is unavailable or is not an ancestor of HEAD.");
-    const historicalPaths = git(["log", "--format=", "--name-only", "--diff-filter=AM", "--no-renames", `${base}..${head}`]);
+    const history = historyScanOptions(base, head);
+    const historicalPaths = git(["log", ...history.paths]);
     const historicalBlocked = [...new Set(historicalPaths.split(/\r?\n/).filter(Boolean).filter(unsafeTrackedPath))];
     if (historicalBlocked.length) {
       console.error("New history contains private runtime files or generated builds:\n" + historicalBlocked.join("\n"));
       return 1;
     }
-    scanArgs.push(`--log-opts=${base}..${head} --no-renames --no-textconv --no-ext-diff`);
+    scanArgs.push(`--log-opts=${history.content.join(" ")}`);
   }
   const scan = spawnSync(process.env.GITLEAKS_BIN || "gitleaks", scanArgs, { cwd: root, stdio: "inherit" });
   if (scan.error) {
