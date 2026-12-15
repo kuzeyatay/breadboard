@@ -9,6 +9,21 @@ import type { Locator, Page } from "@playwright/test";
 const DEFAULT_UI_TIMEOUT_MS = 2 * 60_000;
 const DEFAULT_UPLOAD_TIMEOUT_MS = 2 * 60_000;
 
+/** An empty, isolated profile must offer local setup, never an existing account. */
+export async function assertFirstAccountSetup(page: Page, timeout: number): Promise<void> {
+  await expect(page.getByRole("heading", {
+    name: "Welcome to Breadboard", exact: true,
+  })).toBeVisible({ timeout });
+  expect(new URL(page.url()).pathname).toBe("/auth/login");
+  await expect(page.getByLabel("Your name", { exact: true })).toBeEditable();
+  for (const label of ["Password or PIN", "Confirm"]) {
+    const field = page.getByLabel(label, { exact: true });
+    await expect(field).toBeEditable();
+    await expect(field).toHaveAttribute("type", "password");
+  }
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
+}
+
 export interface QaUserCredentials {
   readonly username: string;
   readonly email: string;
@@ -65,6 +80,7 @@ export async function registerAndSignIn(
       .first().waitFor({ state: "visible", timeout: timeoutMs });
     if (await ownerName.isVisible()) {
       await waitForSubmitHandler(page, timeoutMs);
+      await assertFirstAccountSetup(page, timeoutMs);
       await ownerName.fill(credentials.username);
       await page.getByLabel("Password or PIN", { exact: true }).fill(credentials.password);
       await page.getByLabel("Confirm", { exact: true }).fill(credentials.password);

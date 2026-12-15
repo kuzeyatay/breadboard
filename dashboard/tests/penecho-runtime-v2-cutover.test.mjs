@@ -496,6 +496,7 @@ test("PenEcho status is observational and Quartz cards heartbeat then release on
     "penechoBoard.inline.ts",
   );
   const boardBinding = source(
+    "vendor",
     "penecho",
     "src",
     "client",

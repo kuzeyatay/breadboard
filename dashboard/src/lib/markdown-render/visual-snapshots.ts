@@ -74,6 +74,15 @@ export class PdfVisualSnapshots {
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
     try {
+      // A sandboxed srcdoc inside about:blank can terminate Edge. Give the
+      // parent document a site before mounting a frame. Serve the empty host
+      // once, entirely in memory, before evaluating any document content.
+      const host = "https://pdf-snapshot.invalid/";
+      await page.route(host, route => route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><html></html>",
+      }), { times: 1 });
+      await page.goto(host);
       const blocks = await page.evaluate(html => {
         const parsed = new DOMParser().parseFromString(html, "text/html");
         return Array.from(parsed.querySelectorAll("code.breadboard-visual-block, code.breadboard-generated-visual-block"), code => ({

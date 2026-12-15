@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(os.environ.get("BREADBOARD_TEST_REPO", Path(__file__).resolve().parents[2]))
 SOURCE = Path(os.environ.get("BREADBOARD_TEST_CANDIDATE", ROOT))
-FILE = SOURCE / "vibe-trading/agent/src/agent/grounding.py"
+FILE = SOURCE / "vendor/Vibe-Trading/agent/src/agent/grounding.py"
 spec = importlib.util.spec_from_file_location("owned_grounding_scope", FILE)
 grounding = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = grounding

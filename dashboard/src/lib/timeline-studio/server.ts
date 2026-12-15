@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import "server-only";
 
 import { spawn } from "node:child_process";
@@ -14,7 +15,7 @@ const ORIGIN = `http://127.0.0.1:${TIMELINE_STUDIO_PORT}`;
 
 let starting: Promise<{ port: number }> | null = null;
 
-const home = () => path.join(repositoryRoot(), "timeline-studio");
+const home = () => componentPath(repositoryRoot(), "timeline-studio");
 export const studioDataDir = () => path.join(dashboardDataDir(), "timeline-studio");
 
 async function healthy(): Promise<boolean> {

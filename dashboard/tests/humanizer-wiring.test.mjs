@@ -302,10 +302,10 @@ test("the model weights are not in the repository and not in the installer", () 
     }
   };
   const found = [];
-  walk(path.join(repoRoot, "humanizer-service"), found);
+  walk(path.join(repoRoot, "services", "humanizer-service"), found);
   assert.deepEqual(found, [], "model weights must never be committed");
 
-  const notices = fromRepo("humanizer-service/THIRD_PARTY_NOTICES.md");
+  const notices = fromRepo("services/humanizer-service/THIRD_PARTY_NOTICES.md");
   assert.match(notices, /cive202\/humanize-ai-text-bart-large/);
   assert.match(notices, /facebook\/bart-large/);
   assert.match(notices, /Downloaded separately by the user/);

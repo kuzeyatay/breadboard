@@ -5,7 +5,7 @@ skills, its connected MCP servers, its files — and hands back the answer plus
 anything the run left in the workspace outbox.
 
 It is the one agent whose runtime Breadboard genuinely wraps rather than ports:
-the cloned `openwork/` server is started as a real service and driven over its
+the cloned `vendor/openwork/` server is started as a real service and driven over its
 own HTTP API.
 
 ## Why it is built this way
@@ -149,7 +149,7 @@ Breadboard can do for you.
 
 | Path | What it is |
 | --- | --- |
-| `openwork/` | The upstream clone, and the source of truth for the server |
+| `vendor/openwork/` | The upstream clone, and the source of truth for the server |
 | `dashboard/src/lib/openwork/identity.ts` | The slash command and its grammar |
 | `dashboard/src/lib/openwork/runtime.ts` | Locating the clone, Bun, the prepared server and the engine |
 | `dashboard/src/lib/openwork/setup.ts` | Preparing the server out of the clone, and the fingerprint that detects a pull |

@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+import { fixtureFonts } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
@@ -15,16 +16,21 @@ test('artifact browser filters, sorts, keeps chat widgets, attaches and fits nar
     import Archive from './src/app/components/hermes/artifact-panel';
     function App(){const [attached,setAttached]=useState(new Set());return <Archive compact hideHeader gardenSlug="demo" sourceSurface="garden_chat" attachedArtifactIds={attached} onToggleArtifactAttachment={async item=>{window.attachCalls=(window.attachCalls||0)+1;setAttached(current=>{const next=new Set(current);if(!next.delete(item.id))next.add(item.id);return next;});}}/>;}
     createRoot(document.getElementById('root')).render(<App/>);
-  ` }, outfile: 'fixture.js', bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': path.join(root, 'src') }, plugins: [{ name: 'viewer-boundaries', setup(builder) {
+  ` }, outfile: 'fixture.js', loader: fixtureFonts, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', alias: { '@': path.join(root, 'src') }, plugins: [{ name: 'viewer-boundaries', setup(builder) {
     builder.onResolve({ filter: /^\.\/artifact-(viewer|image-studio|video-studio)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'tsx', resolveDir: root, contents: args.path.endsWith('viewer') ? `
       import React from 'react';
-      export default function Viewer(){return null;}
+      import {createPortal} from 'react-dom';
+      import {useArtifactDockHost} from './src/app/components/hermes/artifact-dock-host';
+      export default function Viewer({artifact,onClose}){
+        const host=useArtifactDockHost();
+        return artifact && host ? createPortal(<button onClick={onClose}>Close viewer for {artifact.title}</button>,host) : null;
+      }
       export const ARTIFACT_BROWSER_EVENT='artifact-browser',ARTIFACT_AI_EDIT_EVENT='artifact-edit',GARDEN_DOCUMENTS_CHANGED_EVENT='garden-changed';
       export const artifactDescription=item=>item.kind,artifactPdfHref=item=>item.kind==='pdf'?'/artifacts/'+item.id+'/pdf?conversationId='+item.conversationId+'&version='+item.version:null,artifactVideoHref=()=>null,artifactUrl=item=>'/thumb/'+item.id;
       export const deleteArtifactRequest=async()=>{},highlightArtifactRequest=async()=>{};
       export function ArtifactFileIcon(){return <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/></svg>}
-      export const ArtifactArchiveIcon=ArtifactFileIcon;
+      export const ArtifactArchiveIcon=ArtifactFileIcon, useFileExplorerAvailable=()=>false;
     ` : 'export default function Studio(){return null;}' }));
   } }] });
   const utilityCss = await postcss([tailwind()]).process('@import "tailwindcss" source(none); @source "../src/app/components/hermes/artifact-panel.tsx"; @source "../src/app/components/hermes/artifact-card-content.tsx"; @source "../src/app/components/attachment-preview-dialog.tsx"; @source "../src/app/components/link-context-menu.tsx";', { from: path.join(root, 'tests/archive-fixture.css') });
@@ -46,7 +52,8 @@ test('artifact browser filters, sorts, keeps chat widgets, attaches and fits nar
     let learnRequests=0;
     await page.context().route('http://localhost:53148/**',route=>{
       const url=new URL(route.request().url());
-      if(url.pathname==='/artifacts/paper/pdf')return route.fulfill({contentType:'text/html',body:'<main>Full PDF viewer</main>'});
+      if(url.pathname==='/fixture.js')return route.fulfill({ contentType:'text/javascript; charset=utf-8',body:js });
+      if(url.pathname==='/artifacts/paper/pdf')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<main>Full PDF viewer</main>'});
       if(url.pathname==='/api/hermes/artifacts'){
         assert.equal(url.searchParams.get('presentation'),'archive');
         return route.fulfill({json:{artifacts:items}});
@@ -56,7 +63,7 @@ test('artifact browser filters, sorts, keeps chat widgets, attaches and fits nar
         return route.fulfill({status:409,json:{error:'Learn is currently running.'}});
       }
       if(url.pathname.startsWith('/thumb/'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="120"><rect width="100" height="120" fill="#dce9d6"/><path d="M0 95 42 30 70 75 100 40V120H0" fill="#56785a"/><circle cx="75" cy="25" r="14" fill="#eab26f"/></svg>'});
-      return route.fulfill({contentType:'text/html',body:`<style>:root{--paper-surface:#fafbf9;--paper-strong:#edf1e9;--paper-raised:#fff;--line:#dde3d8;--line-strong:#bec8b7;--ink:#343c31;--ink-heading:#293824;--ink-muted:#737f6c;--botanical:#48663a}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif}#root{height:100dvh}${css}</style><div id="root"></div><script>${js}</script>`});
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:`<style>:root{--paper-surface:#fafbf9;--paper-strong:#edf1e9;--paper-raised:#fff;--line:#dde3d8;--line-strong:#bec8b7;--ink:#343c31;--ink-heading:#293824;--ink-muted:#737f6c;--botanical:#48663a}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif}#root{height:100dvh}${css}</style><div id="root"></div><script src="/fixture.js"></script>`});
     });
     await page.goto('http://localhost:53148/');
     const cards=page.locator('.bb-neu-artifact-card');
@@ -73,7 +80,10 @@ test('artifact browser filters, sorts, keeps chat widgets, attaches and fits nar
     assert.equal(await page.getByRole('dialog').count(),0,'a PDF opens in the side viewer, not a popup');
     const openPdf=page.getByTitle('Close '+pdfTitle,{exact:true});
     assert.equal(await openPdf.getAttribute('aria-pressed'),'true');
-    await openPdf.click();
+    const closeViewer=page.getByRole('button',{name:'Close viewer for '+pdfTitle,exact:true});
+    await closeViewer.click();
+    await closeViewer.waitFor({state:'detached'});
+    assert.equal(await pdfTrigger.getAttribute('aria-pressed'),'false');
     await pdfTrigger.click({button:'right'});
     assert.equal(await page.getByRole('dialog').count(),0,'right click must not open the preview');
     const newTab=page.getByRole('menuitem',{name:'Open PDF in new tab',exact:true});

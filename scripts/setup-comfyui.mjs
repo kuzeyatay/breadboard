@@ -13,6 +13,7 @@
 // often a licence decision) worth several gigabytes, so ComfyUI is left with an
 // empty models directory and the UI says so plainly.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { createStatusWriter } from "./voicebox-status.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cloneRoot = process.env.COMFYUI_ROOT?.trim() || path.join(repoRoot, "comfyui");
+const cloneRoot = process.env.COMFYUI_ROOT?.trim() || componentPath(repoRoot, "comfyui");
 const environment =
   process.env.COMFYUI_ENV_DIR?.trim() || path.join(repoRoot, ".runtime", "comfyui-venv");
 const windows = process.platform === "win32";

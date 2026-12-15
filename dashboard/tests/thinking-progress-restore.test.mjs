@@ -1,3 +1,4 @@
+import { responseDisclosure } from "./helpers/response-disclosure.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -179,7 +180,7 @@ test('a writer event arriving after cancellation cannot be published as a finish
 test("direct provider deltas and completed reasoning items checkpoint before the answer", async () => {
   const turn = newTurn();
   const emitted = [];
-  await eventLoop("conversations/direct-turn-service.ts", "stream", {
+  await eventLoop("conversations/direct-turn-service.ts", "current", {
     input: turn, persistAssistantProgress, createResponseTextRecovery,
     reasoningTextFromOutputItem, assistantTextFromOutputItem,
     emit(event) {
@@ -188,7 +189,7 @@ test("direct provider deltas and completed reasoning items checkpoint before the
       assert.equal(restore(turn).content, "");
       assert.equal(restore(turn).reasoning, emitted.map(item => item.text).join(""));
     },
-    stream: (async function* () {
+    current: (async function* () {
       yield { type: "response.reasoning_summary_text.delta", output_index: 0, delta: "Comparing notes." };
       yield { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", summary: [{ type: "summary_text", text: "Comparing notes." }] } };
       yield { type: "response.output_item.done", output_index: 1, item: { type: "reasoning", summary: [{ type: "summary_text", text: " Checking examples." }] } };
@@ -217,7 +218,7 @@ test("the session event pump saves progress and emits positions for replay over 
     adoptSavedProgress: () => {},
     emit: event => emitted.push(structuredClone(event)),
     emitArtifactEvents: () => {}, emitAgentLaunchRequests: () => {},
-  }, `let sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop, openClarifyRequestId;
+  }, `let supervisionFailure, sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop, openClarifyRequestId;
       let streamRun = {id: 'run'}, assistantMessageId = 'current', assistantText = '', reasoning = '';
       const narrationSegments = [];`)();
   const restored = restore(turn);
@@ -367,7 +368,7 @@ test("refreshing during a real Garden stream keeps the Thinking dropdown availab
       await page.goto(`http://127.0.0.1:${server.address().port}`);
       for (let refresh = 0; refresh < 3; refresh++) {
         if (refresh) await page.reload();
-        await page.getByRole("button", { name: /^Thinking/ }).click();
+        await responseDisclosure(page, "Thinking").click();
         const updates = page.getByRole("list", { name: "Thinking updates" });
         await updates.waitFor({ state: "visible" });
         assert.equal(await updates.locator("li").count(), 3);

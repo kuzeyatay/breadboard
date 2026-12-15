@@ -4,6 +4,7 @@
 //   genoffice-host/resources/ wasm and the xlsx sidecar the hosts load
 // Needs an upstream checkout with dependencies installed (and the sidecar built
 // with cargo): node scripts/build-genoffice-apps.mjs --upstream C:/tmp/genoffice-upstream [app...]
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -18,7 +19,7 @@ const hostSource = path.join(dashboardRoot, "genoffice-host-src");
 const hostOut = path.join(dashboardRoot, "genoffice-host");
 const args = process.argv.slice(2);
 const flag = args.indexOf("--upstream");
-const upstream = path.resolve(flag >= 0 ? args[flag + 1] : process.env.GENOFFICE_UPSTREAM || path.join(dashboardRoot, "..", "genoffice"));
+const upstream = path.resolve(flag >= 0 ? args[flag + 1] : process.env.GENOFFICE_UPSTREAM || componentPath(path.dirname(dashboardRoot), "genoffice"));
 const apps = args.filter((value, index) => !value.startsWith("--") && index !== flag + 1);
 const selected = apps.length ? apps : OFFICE_APPS;
 if (!existsSync(path.join(upstream, "node_modules", "vite"))) throw new Error(`Run npm ci in ${upstream} first: its renderers build with its own vite.`);
@@ -149,7 +150,7 @@ for (const app of selected) {
 }
 await copyResources();
 // Provenance: the outputs must come from the same pin as the vendored Docs editor.
-const pin = (await readFile(path.join(dashboardRoot, "..", "genoffice", "BREADBOARD_UPSTREAM_COMMIT"), "utf8")).trim();
+const pin = (await readFile(componentPath(path.dirname(dashboardRoot), "genoffice", "BREADBOARD_UPSTREAM_COMMIT"), "utf8")).trim();
 const { execFileSync } = await import("node:child_process");
 const head = execFileSync("git", ["-C", upstream, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (head !== pin) throw new Error(`GenOffice checkout is at ${head}; Breadboard pins ${pin}.`);

@@ -6,6 +6,7 @@
 //
 //   node scripts/setup-paper-orchestra.mjs
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +31,7 @@ fs.mkdirSync(home, { recursive: true });
 if (!fs.existsSync(python)) run("uv", ["venv", "--python", "3.11", venv]);
 // The Streamlit demo is not used by Breadboard.
 const requirements = path.join(home, "requirements.txt");
-fs.writeFileSync(requirements, fs.readFileSync(path.join(repo, "paper-orchestra", "requirements.txt"), "utf8")
+fs.writeFileSync(requirements, fs.readFileSync(componentPath(repo, "paper-orchestra", "requirements.txt"), "utf8")
   .split(/\r?\n/).filter((line) => line.trim() && line.trim() !== "streamlit").join("\n"));
 run("uv", ["pip", "install", "--python", python, "-r", requirements]);
 

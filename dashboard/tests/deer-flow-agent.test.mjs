@@ -13,7 +13,7 @@ import path from "node:path";
 import test from "node:test";
 
 const dashboardRoot = path.resolve(import.meta.dirname, "..");
-const cloneRoot = path.resolve(dashboardRoot, "..", "deer-flow");
+const cloneRoot = path.resolve(dashboardRoot, "..", "vendor", "deer-flow");
 const cloned = fs.existsSync(path.join(cloneRoot, "backend", "app", "gateway", "app.py"));
 const backendSource = (relative) =>
   fs.readFileSync(path.join(cloneRoot, "backend", relative), "utf8");

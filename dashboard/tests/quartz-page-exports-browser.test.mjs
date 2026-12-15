@@ -35,7 +35,12 @@ test("bottom page actions copy source, download Markdown and export a PDF after 
         assert.equal(decodeURIComponent(url.pathname), "/api/documents/notes/fields");
         assert.equal(url.searchParams.get("clusterSlug"), "demo");
         return route.fulfill(failRead ? { status: 500, json: { error: "Cannot read the note. Try again." } } :
-          { json: { success: true, content, fileName: "Fields.md", title: "Fields", folderTitle: "Notes", sourceSlug: "demo/notes/fields" } });
+          { json: { success: true, content, fileName: "Fields.md", title: "Fields", folderTitle: "Notes", sourceSlug: "demo/notes/fields",
+            ...(url.searchParams.get("render") === "1" ? { reader: {
+              slug: "demo/notes/fields", title: "Fields", kind: "note",
+              html: "<h2>Scalar fields</h2><p>Rendered content is intentionally different from Markdown.</p><div class=\"bb-page-understanding\"><label><input type=\"checkbox\"> I understand this</label></div>",
+            } } : {}),
+          } });
       }
       if (url.pathname === "/api/markdown-to-pdf") {
         pdfs++;
@@ -107,7 +112,7 @@ test("bottom page actions copy source, download Markdown and export a PDF after 
     // Desktop exports use the acknowledged native save path.
     await page.evaluate(() => { window.breadboardDesktop = { savePdfDownload: async request => { window.pdfSaved = request; return { ok: true, filename: "Fields notes (1).pdf" }; } }; });
     await frame.getByRole("button", { name: "Download PDF", exact: true }).click();
-    await frame.getByRole("status").filter({ hasText: "Saved to Downloads: Fields notes (1).pdf" }).waitFor();
+    await frame.getByRole("status").filter({ hasText: "Saved: Fields notes (1).pdf" }).waitFor();
     assert.equal(await page.evaluate(() => new TextDecoder().decode(window.pdfSaved.data)), "%PDF-1.7\nfixture\n%%EOF");
 
     // Clipboard fallback works in an iframe without delegated clipboard access.
@@ -120,9 +125,9 @@ test("bottom page actions copy source, download Markdown and export a PDF after 
     assert.equal(await frame.locator("body").evaluate(() => window.fallbackCopy), content);
     await page.setViewportSize({ width: 390, height: 900 });
     assert.equal(await buttons.evaluate(element => element.scrollWidth <= element.clientWidth), true);
-    await page.screenshot({ path: path.join(root, "../qa/quartz-page-exports-mobile.png") });
+    await page.screenshot({ path: path.join(root, ".tmp-quartz-page-exports-mobile.png") });
     await page.setViewportSize({ width: 1100, height: 1000 });
-    await page.screenshot({ path: path.join(root, "../qa/quartz-page-exports.png") });
+    await page.screenshot({ path: path.join(root, ".tmp-quartz-page-exports.png") });
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

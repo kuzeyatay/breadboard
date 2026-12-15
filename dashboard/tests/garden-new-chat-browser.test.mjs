@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const root = path.resolve(import.meta.dirname, '..');
 const source = fs.readFileSync(path.join(root, 'src/app/garden/garden-assistant.tsx'), 'utf8');
 const tree = ts.createSourceFile('assistant.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = new Set(['startNewChat', 'openChatSession', 'createChatSession', 'ensureTurnSession', 'loadQuartzChatSelection', 'persistQuartzChatSelection']);
+const names = new Set(['startNewChat', 'openChatSession', 'createChatSession', 'ensureTurnSession', 'loadQuartzChatSelection']);
 const handlers = [];
 let historyEffect, newChatButton;
 function visit(node) {
@@ -35,7 +35,7 @@ import React,{useRef,useState,useEffect} from 'react';import{createRoot}from'rea
 import{useChatDraft}from'@/app/components/hermes/use-chat-draft';
 const old={id:1,title:'Existing chat',messages:[{role:'assistant',content:'Existing answer'}],updated_at:'2026-09-29'};
 const loadQuartzChatSessions=()=>JSON.parse(localStorage.getItem('fixture-cache')||'null')||[old],persistQuartzChatSessions=()=>{},MAX_QUARTZ_CHAT_SESSIONS=60;
-const QUARTZ_CHAT_SELECTION_KEY_PREFIX='second-brain:quartz-ai-selection:';
+import {persistQuartzChatSelection,QUARTZ_CHAT_SELECTION_KEY_PREFIX} from '@/lib/chat-surface-launch-client';
 const withRecoveredAssistant=m=>m,preserveInlineQuestionMessages=m=>m,reconcileInlineQuestionMessages=m=>m;
 window.requests=[];window.fetch=(url,init={})=>{
   window.requests.push({url,method:init.method||'GET',priority:init.priority,body:init.body});
@@ -45,7 +45,8 @@ window.requests=[];window.fetch=(url,init={})=>{
   });
 };
 function App(){
- const activeClusterSlug='ec-2',clusterLabel='EC 2',chatIsStreaming=false,pageKey=undefined,historyScope=activeClusterSlug;
+ const knowledge=null,knowledgeKey=null,map=new Map();
+ const activeClusterSlug='ec-2',clusterLabel='EC 2',chatIsStreaming=false,pageKey=undefined,historyScope=activeClusterSlug,hasActiveCluster=Boolean(activeClusterSlug||knowledge);
  const [chatSessions,setChatSessions]=useState([old]),[activeChatId,setActiveChatId]=useState(1),[createdChatId,setCreatedChatId]=useState(null);
  const [messages,setMessages]=useState(old.messages),[showHistory,setShowHistory]=useState(true),[temporaryChat,setTemporaryChat]=useState(false);
  const [input,setInput]=useState(''),[permission,setPermissionRequest]=useState('Old permission');

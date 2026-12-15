@@ -53,7 +53,7 @@ test("PDF navigation restores its page across browser/server restarts and change
     ` },
     plugins: [{ name: "surrounding-controls", setup(builder) {
       const stubs = {
-        "next/navigation": "export const useRouter=()=>({back(){},push(){},refresh(){}});",
+        "next/navigation": "export const useRouter=()=>({back(){},push(){},refresh(){}}), usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);",
         "next/link": "export default function Link({children,...props}){return <a {...props}>{children}</a>}",
         "@/app/components/navigation-progress": "export const startNavigationProgress=()=>{};",
         "@/app/components/startup-readiness": "export const useStartupLoading=()=>{};",

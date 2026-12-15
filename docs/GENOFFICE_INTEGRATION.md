@@ -7,7 +7,7 @@ paginated Word-style canvas and ribbon used for human DOCX editing.
 
 The source is pinned to GenOffice commit
 `f68df70e222d47aa08211f9a2d7748c610d1d6aa`. The preserved upstream clone is
-under `genoffice/`; its `BREADBOARD_UPSTREAM_COMMIT` file is the source of truth.
+under `vendor/genoffice/`; its `BREADBOARD_UPSTREAM_COMMIT` file is the source of truth.
 These packages are retained:
 
 - `docx-engine`
@@ -82,9 +82,9 @@ those formats.
 ## Updating the pin
 
 1. Review the target GenOffice commit and its Apache-2.0 licensing files.
-2. Replace the retained `genoffice/` tree at that commit, keeping the seven
+2. Replace the retained `vendor/genoffice/` tree at that commit, keeping the seven
    packages, Docs renderer/shared sources, and the root licensing/readme files.
-3. Update `genoffice/BREADBOARD_UPSTREAM_COMMIT`.
+3. Update `vendor/genoffice/BREADBOARD_UPSTREAM_COMMIT`.
 4. Read every retained `package.json`, re-check the transitive
    `@genoffice/*` dependency closure, and update dashboard runtime dependency
    versions if the manifests changed.

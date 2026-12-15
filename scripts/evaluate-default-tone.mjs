@@ -2,6 +2,7 @@
 // builders, never injects Unslop or a personal profile from the test harness.
 // Responses are retained for human review; lint scores alone do not judge tone.
 // node --experimental-strip-types scripts/evaluate-default-tone.mjs --base-url http://127.0.0.1:55504/v1 --model cliproxy/gemini-3.8-flash-high --model gpt-6-luna --out qa/default-tone-20261106/replies.json
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -19,7 +20,7 @@ const base = args.includes('--base-url') ? value('--base-url').replace(/\/$/, ''
 const models = args.flatMap((arg, index) => arg === '--model' ? [args[index + 1]] : []);
 if (!models.length) throw new Error('Supply the models actually used by the running app with --model.');
 const output = path.resolve(args.includes('--out') ? value('--out') : 'qa/default-tone/replies.json');
-const profile = path.join(process.env.UNSLOP_SKILL_DIR || path.join(root, 'unslop'), 'references', 'style-profile.md');
+const profile = path.join(process.env.UNSLOP_SKILL_DIR || componentPath(root, 'unslop'), 'references', 'style-profile.md');
 if (fs.existsSync(profile)) throw new Error('This evaluation requires no saved profile; it will not remove or replace one.');
 const decision = {
   mode: 'knowledge', requestedOutcome: 'Answer the question', implementationRequired: false,
@@ -28,7 +29,7 @@ const decision = {
   allowedOperations: ['knowledge_work'], allowedCommandPatterns: [],
   selectedConditionalSkills: [], selectedConnections: [], createdAt: new Date().toISOString(),
 };
-const source = relative => fs.readFileSync(path.join(root, relative), 'utf8');
+const source = relative => fs.readFileSync(componentPath(root, relative), 'utf8');
 const compile = (surface, options = {}) => breadSystemPrompt(composeHermesSystemPrompt({surface, decision, ...options}));
 const fixtures = [
   {id: 'terminal', endpoint: 'chat/completions', system: compile('dashboard_terminal'), question: 'Why does coffee cool faster in a wide mug than in a narrow one?', tools: true},

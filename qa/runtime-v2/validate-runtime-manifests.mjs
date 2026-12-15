@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { componentRelative } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -358,7 +359,7 @@ function validateServiceInstallProbe(
       // authoritative at launch. Hot source and packaged staged files, by
       // contrast, must already exist in their respective immutable app roots.
       if (modes.has("hot")) {
-        existingRegularFile(repoRoot, file.path, `${fileLabel} (development)`);
+        existingRegularFile(repoRoot, componentRelative(repoRoot, file.path), `${fileLabel} (development)`);
       }
       if (modes.has("packaged")) {
         existingRegularFile(stagedAppRoot, file.path, `${fileLabel} (packaged)`);

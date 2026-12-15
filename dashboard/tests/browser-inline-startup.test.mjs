@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright';
 import { expect } from '@playwright/test';
 
@@ -34,7 +34,7 @@ test('cold browser highlights send with their chat panel covered and animation f
   // Execute the browser's actual lazy-mount gate and effects, both production
   // native bridge clients, the real widget and the real inline request/stream
   // hook. Only native IPC and the remote answer service are represented here.
-  const bundle = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+  const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     alias: { '@': path.join(root, 'src') }, logLevel: 'silent',
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState,useRef,useEffect,useMemo} from 'react';
@@ -89,12 +89,12 @@ test('cold browser highlights send with their chat panel covered and animation f
       }
     ` }, plugins: [{ name: 'unrelated-artifact-ui', setup(builder) {
       builder.onResolve({ filter: /inline-artifact-cards$/ }, () => ({ path: 'artifacts', namespace: 'fixture' }));
-      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const primeInlineArtifacts=async()=>[]; export const InlineArtifactCardsProvider=({children})=>children; export default()=>null;', loader: 'tsx' }));
+      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const primeInlineArtifacts=async()=>[],useInlineArtifactPrefetch=()=>false,useInlineArtifactScope=()=>null,useInlineArtifactViewer=()=>null,useRegisterInlineArtifact=()=>null; export const InlineArtifactCardsProvider=({children})=>children; export default()=>null;', loader: 'tsx' }));
     } }] });
   const requests = [];
   const suggestions = [];
   const server = createServer(async (request, response) => {
-    if (request.url === '/bundle.js') { response.setHeader('content-type', 'text/javascript'); response.end(bundle.outputFiles[0].text); return; }
+    if (request.url === '/bundle.js') { response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(fixtureScript); return; }
     if (request.url === '/api/chat-prompt-suggestion') {
       let body = ''; for await (const chunk of request) body += chunk;
       suggestions.push(JSON.parse(body));
@@ -108,7 +108,7 @@ test('cold browser highlights send with their chat panel covered and animation f
       response.end(`data: ${JSON.stringify({ type: 'delta', text: 'Delivered answer ' + requests.length })}\n\ndata: [DONE]\n\n`); return;
     }
     if (request.url?.startsWith('/api/')) { response.setHeader('content-type', 'application/json'); response.end('{}'); return; }
-    response.setHeader('content-type', 'text/html');
+    response.setHeader('content-type', 'text/html; charset=utf-8');
     response.end('<div id="root"></div><script src="/bundle.js"></script>' + (request.url.startsWith('/owner') ? '' : '<iframe src="/owner" style="display:none"></iframe>'));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

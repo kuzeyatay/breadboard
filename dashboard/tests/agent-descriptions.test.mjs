@@ -9,18 +9,18 @@ const source = (relative) => fs.readFileSync(path.join(dashboardRoot, relative),
 test("the Agents picker explains every first-party agent in user-facing terms", () => {
   const hub = source("src/app/components/hermes/command-hub.tsx");
   for (const description of [
-    "Takes a research project from idea to report",
+    "Research an idea, plan experiments, and produce a report you can review",
     "Clicks, types, and completes visual tasks",
-    "Opens a real browser to visit sites",
-    "Finds current information across social platforms",
-    "Investigates a question through several rounds of web research",
-    "Breaks a complex problem into connected questions",
-    "Drafts a tailored post for each connected social platform",
+    "Browse websites, fill forms, and gather information",
+    "Search social platforms, video sites, GitHub, and the web for answers with sources",
+    "Investigate a question through several rounds of web research and get a report with sources",
+    "Investigate a complex problem and map its questions, findings, and suggested changes",
+    "Draft posts for each social platform. Review them before choosing what to schedule",
     "Reads, edits, and tests the local project linked to this Garden",
-    "Uses Codex to read, edit, and test the local project",
-    "Coordinates several coding workers on larger changes",
+    "Use Codex to build, fix, and test the project linked to this Garden",
+    "Use a team of coding agents to plan, implement, and review larger changes in the linked project",
   ]) {
-    assert.match(hub, new RegExp(description));
+    assert.ok(hub.includes(description), "Missing agent description: " + description);
   }
 
   assert.doesNotMatch(

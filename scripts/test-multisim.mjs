@@ -10,7 +10,7 @@ mkdirSync(path.join(root, ".tmp"), { recursive: true });
 const temp = mkdtempSync(path.join(root, ".tmp", "multisim-tests-"));
 const descriptor = path.join(root, ".runtime", "multisim.json");
 const configuredNgspice = existsSync(descriptor) ? JSON.parse(readFileSync(descriptor, "utf8")).ngspice : null;
-const result = spawnSync(python, ["-m", "pytest", "multisim-service/tests", "--basetemp", temp, ...process.argv.slice(2)], {
+const result = spawnSync(python, ["-m", "pytest", "services/multisim-service/tests", "--basetemp", temp, ...process.argv.slice(2)], {
   cwd: root, stdio: "inherit", windowsHide: true, env: {
     ...process.env, BREADBOARD_REQUIRE_NGSPICE: "1",
     ...(configuredNgspice && !process.env.BREADBOARD_NGSPICE ? { BREADBOARD_NGSPICE: configuredNgspice } : {}),

@@ -1,5 +1,5 @@
-/** Browser-safe model defaults shared by every Breadboard AI surface. */
-export const DEFAULT_MODEL = 'gpt-5.6-sol';
+import { DEFAULT_MODEL } from './default-model.ts';
+export { DEFAULT_MODEL };
 
 /** An explicit opt-out, persisted and routed without choosing a fallback. */
 export const NO_MODEL_SENTINEL = 'none';

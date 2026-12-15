@@ -5,14 +5,14 @@ garment in a photo is found, cut out on its own transparent background, filed in
 a local library, and photographed again on you.
 
 The runtime is [tandpfun/wardrobe](https://github.com/tandpfun/wardrobe), cloned
-at `wardrobe/`. Breadboard drives it; it does not reimplement it.
+at `vendor/wardrobe/`. Breadboard drives it; it does not reimplement it.
 
 ---
 
 ## What shape this is, and why
 
 `docs/ADDING_AN_AGENT.md` names three shapes. This is a **wrapped runtime**, and
-the liveness test is unusually clear-cut: `wardrobe/scripts/import-job-api.mjs`
+the liveness test is unusually clear-cut: `vendor/wardrobe/scripts/import-job-api.mjs`
 already owns the entire pipeline.
 
 - garment detection, with a bounding box per item and a strict JSON schema

@@ -1,10 +1,11 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dashboardRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = path.resolve(dashboardRoot, "..");
-const sourceRoot = path.join(repositoryRoot, "Vvvebjs");
+const sourceRoot = componentPath(repositoryRoot, "Vvvebjs");
 const bridgeRoot = path.join(dashboardRoot, "src", "vendor", "vvveb");
 const outputRoot = path.join(dashboardRoot, "public", "vvveb-editor");
 

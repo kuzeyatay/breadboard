@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath } from "../runtime-v2/path-policy.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
@@ -43,7 +44,7 @@ export function resolveOpenPlanterRoot(
   if (env.BREADBOARD_QA_MODE === "1") {
     return explicit && isOpenPlanterClone(explicit) ? explicit : null;
   }
-  const candidates = [explicit, path.join(repositoryRoot(), "OpenPlanter")].filter(
+  const candidates = [explicit, componentPath(repositoryRoot(), "OpenPlanter")].filter(
     (value): value is string => Boolean(value),
   );
   return candidates.find(isOpenPlanterClone) ?? null;

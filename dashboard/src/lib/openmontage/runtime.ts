@@ -17,6 +17,7 @@
 // Reach's portable ffmpeg, the desktop shell's `ffmpeg-static` — so a working
 // install needs no admin rights and no second copy of anything.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
@@ -102,7 +103,7 @@ export function resolveOpenMontageRoot(env: NodeJS.ProcessEnv = process.env): st
   const candidates = [
     openMontageRuntimeRoot(),
     explicit,
-    path.join(repositoryRoot(), "OpenMontage"),
+    componentPath(repositoryRoot(), "OpenMontage"),
   ];
   return (
     candidates.find(
@@ -236,7 +237,7 @@ function resolveMediaBinary(
   const candidates: { path: string | null; source: string }[] = [
     { path: explicitDir ? path.join(explicitDir, exe) : null, source: "configured" },
     { path: explicitDir, source: "configured" },
-    { path: path.join(root, "agent-reach", ".tools", "bin", exe), source: "agent-reach" },
+    { path: componentPath(root, "agent-reach", ".tools", "bin", exe), source: "agent-reach" },
     {
       path: path.join(root, "desktop", "node_modules", `${name}-static`, exe),
       source: "ffmpeg-static",

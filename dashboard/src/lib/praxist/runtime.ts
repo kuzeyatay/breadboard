@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath } from "../runtime-v2/path-policy.ts";
 import {
   externalRuntimeSpawn as spawn,
@@ -55,7 +56,7 @@ function directPath(candidate: string, kind: "file" | "directory"): string | nul
 }
 
 export function resolvePraxistRoot(env: NodeJS.ProcessEnv = process.env): string | null {
-  const candidates = [configured(env.PRAXIST_ROOT), path.join(repositoryRoot(), "PRAXIST")]
+  const candidates = [configured(env.PRAXIST_ROOT), componentPath(repositoryRoot(), "PRAXIST")]
     .filter((candidate): candidate is string => Boolean(candidate));
   for (const candidate of candidates) {
     if (

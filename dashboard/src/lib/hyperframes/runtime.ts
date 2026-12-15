@@ -14,6 +14,7 @@
 // compatible headless browser in durable data storage; media encoding reuses
 // Breadboard's bundled tools, Agent Reach, or PATH.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { createHash } from "node:crypto";
 import { dashboardDataDir, repositoryRoot, runtimeV2ConfiguredPayloadRoot } from "../runtime-paths.ts";
@@ -92,7 +93,7 @@ export function resolveHyperframesRoot(
 ): string | null {
   const candidates = [
     configured(env.HYPERFRAMES_ROOT),
-    path.join(repositoryRoot(), "hyperframes"),
+    componentPath(repositoryRoot(), "hyperframes"),
   ];
   return (
     candidates.find(
@@ -276,7 +277,7 @@ function resolveFfmpegPiece(
   if (executableFile(desktop)) {
     return { found: true, path: desktop, source: "Breadboard media tools" };
   }
-  const shared = path.join(
+  const shared = componentPath(
     repositoryRoot(),
     "agent-reach",
     ".tools",

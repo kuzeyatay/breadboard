@@ -106,6 +106,10 @@ test("chat draft formatting preserves the selection, undo, and send behavior", {
   await toolbar.getByRole("button", { name: "Text style: Heading 2" }).click();
   await menu.getByRole("menuitemradio", { name: "Text", exact: true }).click();
   await expect(message).toHaveValue("Circuit\nResistor");
+  // Applying a style replaces the selection. Wait for the toolbar for that
+  // selection to mount before testing its Escape handler.
+  await expect(message).toBeFocused();
+  await expect(toolbar.getByRole("button", { name: "Text style: Text", exact: true })).toBeVisible();
   await message.press("Escape");
   await expect(toolbar).toBeHidden();
 

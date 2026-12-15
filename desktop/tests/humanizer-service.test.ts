@@ -107,7 +107,7 @@ function repositoryRoot(): string {
   // depth is a build detail nothing else should depend on.
   let directory = __dirname;
   for (let step = 0; step < 8; step += 1) {
-    if (fs.existsSync(path.join(directory, "humanizer-service", "breadboard_humanizer"))) {
+    if (fs.existsSync(path.join(directory, "services", "humanizer-service", "breadboard_humanizer"))) {
       return directory;
     }
     directory = path.dirname(directory);

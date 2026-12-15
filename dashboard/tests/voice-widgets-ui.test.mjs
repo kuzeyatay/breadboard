@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
+import { fixtureFonts } from "./helpers/bundle-browser-script.mjs";
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import { chromium } from 'playwright';
@@ -53,6 +54,7 @@ const garden = {
 
 test('voice shows chat widgets, supports their controls, and keeps display payloads out of speech', { timeout: 60000 }, async t => {
   const bundle = await esbuild.build({
+    loader: fixtureFonts,
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState} from 'react';import{createRoot}from'react-dom/client';
       import Voice from './src/app/components/voice-conversation-overlay';

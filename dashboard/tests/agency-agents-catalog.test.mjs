@@ -164,10 +164,15 @@ test("a missing explicit catalog reports an installation problem and persona gui
   assert.equal((persona.match(/<\/agency_agent_persona>/g) ?? []).length, 1);
 });
 
-test("a stale environment override cannot mask Breadboard's managed catalog", () => {
+function checkManagedRoot(checkout) {
   const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-managed-agents-"));
   temporaryRoots.push(repoRoot);
-  const managedRoot = path.join(repoRoot, "agency-agents");
+  if (checkout) {
+    fs.mkdirSync(path.join(repoRoot, "scripts"));
+    fs.copyFileSync(new URL("../../scripts/checkout-layout.json", import.meta.url),
+      path.join(repoRoot, "scripts/checkout-layout.json"));
+  }
+  const managedRoot = path.join(repoRoot, checkout ? "vendor" : "", "agency-agents");
   fs.mkdirSync(path.join(managedRoot, "design"), { recursive: true });
   fs.writeFileSync(path.join(managedRoot, "divisions.json"), JSON.stringify({
     divisions: {
@@ -195,4 +200,12 @@ test("a stale environment override cannot mask Breadboard's managed catalog", ()
     if (previousRepoRoot === undefined) delete process.env.BREADBOARD_REPO_ROOT;
     else process.env.BREADBOARD_REPO_ROOT = previousRepoRoot;
   }
+}
+
+test("a stale environment override cannot mask Breadboard's managed catalog", () => {
+  checkManagedRoot(true);
+});
+
+test("a packaged installation still looks for the flat managed catalog", () => {
+  checkManagedRoot(false);
 });

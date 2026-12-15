@@ -6,6 +6,7 @@
 // `remotion-runtime/projects/<id>` holding the plan, the sources, the assets
 // and the renders, so a later request can change one scene and render again.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -42,7 +43,7 @@ export interface VideoRenderResult extends VideoRequest {
 export function remotionRuntimeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return env.REMOTION_RUNTIME_ROOT?.trim()
     ? path.resolve(env.REMOTION_RUNTIME_ROOT.trim())
-    : path.join(repositoryRoot(), "remotion-runtime");
+    : componentPath(repositoryRoot(), "remotion-runtime");
 }
 
 /**

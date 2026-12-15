@@ -34,7 +34,7 @@ agent card keep their existing chat contract.
 ## Local setup
 
 The authoritative dependency instructions are in
-[`ShapeR/INSTALL.md`](../ShapeR/INSTALL.md). ShapeR currently targets a Python
+[`vendor/ShapeR/INSTALL.md`](../vendor/ShapeR/INSTALL.md). ShapeR currently targets a Python
 3.10 CUDA environment and includes legacy CUDA extensions such as TorchSparse;
 the ordinary Breadboard Node environment is not sufficient. The experimental
 single-view path additionally needs the `depth_anything_3` package.
@@ -82,5 +82,5 @@ filesystem path, executable, environment variable, or free-form command.
 
 ShapeR is distributed primarily under CC BY-NC 4.0, with additional notices in
 its checkout. Treat Formsmith output and deployment as non-commercial unless
-your use is permitted by those terms. Review `ShapeR/LICENSE` and
-`ShapeR/NOTICE` before distributing a build or generated assets.
+your use is permitted by those terms. Review `vendor/ShapeR/LICENSE` and
+`vendor/ShapeR/NOTICE` before distributing a build or generated assets.

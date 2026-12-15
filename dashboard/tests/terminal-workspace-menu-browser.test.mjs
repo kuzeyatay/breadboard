@@ -14,7 +14,7 @@ const source = fs.readFileSync(path.join(root, "src/app/components/hermes/termin
 const tree = ts.createSourceFile("sidebar.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const buttons = tree.statements.filter(node => ts.isFunctionDeclaration(node) && ["NavButton", "NewChatIcon"].includes(node.name?.text)).map(node => node.getText(tree)).join("\n");
 
-test("Primary opens Bread and remembers when it is folded", { timeout: 60000 }, async t => {
+test("Bots opens Bread and remembers the folded state from Primary", { timeout: 60000 }, async t => {
   const bundle = await build({ bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic",
     loader: { ".css": "empty" },
     plugins: [{ name: "unopened-panels", setup(build) {
@@ -27,7 +27,7 @@ test("Primary opens Bread and remembers when it is folded", { timeout: 60000 }, 
       import Sidebar from '@/app/components/hermes/terminal-sidebar';
       const base = {active:false, pinned:false, unread:false, highlight:null, updatedAt:'2026-12-01'};
       createRoot(document.getElementById('root')).render(<Sidebar
-        chats={[{...base,id:'owner',title:'Bread',titlePrefix:'Primary'},{...base,id:'note',title:'Notes'}]}
+        showBots chats={[{...base,id:'owner',title:'Bread',titlePrefix:'Primary',defaultBotContacted:true},{...base,id:'note',title:'Notes'}]}
         onOpenChat={chat=>window.opened=chat.id} collapsed={false} loading={false} panels={[]} />);
     ` } });
   const executablePath = [chromium.executablePath(), "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(fs.existsSync);
@@ -42,7 +42,7 @@ test("Primary opens Bread and remembers when it is folded", { timeout: 60000 }, 
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
   }
   await mount();
-  const group = page.getByRole("button", { name: /^Primary/ });
+  const group = page.getByRole("button", { name: /^Bots/ });
   const bread = page.getByRole("button", { name: "Bread", exact: true });
   await bread.click();
   assert.equal(await page.evaluate(() => window.opened), "owner");
@@ -55,6 +55,12 @@ test("Primary opens Bread and remembers when it is folded", { timeout: 60000 }, 
   assert.equal(await group.getAttribute("aria-expanded"), "false");
   await group.click();
   await bread.waitFor();
+  // Older accounts stored the fold state under the previous section name.
+  await page.evaluate(() => localStorage.setItem("breadboard:terminal-sidebar:sections", '{"primary":false}'));
+  await mount();
+  await group.waitFor();
+  assert.equal(await group.getAttribute("aria-expanded"), "false");
+  assert.equal(await bread.count(), 0);
 });
 
 test("the pen workspace menu works from a blank chat in both rail sizes", { timeout: 60000 }, async t => {
@@ -109,8 +115,14 @@ test("the pen workspace menu works from a blank chat in both rail sizes", { time
   await pen.focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menu", { name: "New chat workspace" }).waitFor();
+  await page.getByRole("menuitemradio", { name: "Physics" }).waitFor();
   await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "detached" });
   assert.equal(await page.getByRole("menu").count(), 0);
+  // Escape returns keyboard focus after the portal unmounts. Let Radix
+  // finish that return before a new pointer interaction opens the menu.
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "New chat");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await pen.click({ button: "right", force: true });
   await page.getByRole("menuitemradio", { name: "Physics" }).waitFor();
   await page.getByRole("menuitemradio", { name: "No workspace" }).click();

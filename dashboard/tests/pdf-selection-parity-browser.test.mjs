@@ -1,23 +1,26 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import postcss from 'postcss';
+import tailwindcss from '@tailwindcss/postcss';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { build } from 'esbuild';
+import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium, expect } from '@playwright/test';
 
 // Exercise the reader, session hook, runtime panel and selection UI together.
 // Only the unrelated composer widgets and HTTP/model boundary are replaced.
 test('PDF marks support repeated text, drag selection, inline answers and nested follow-ups', { timeout: 60_000 }, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  const bundle = await build({ bundle: true, write: false, outfile: 'bundle.js', platform: 'browser', format: 'iife', jsx: 'automatic',
+  const script = await bundleBrowserScript({ bundle: true, write: false, outfile: 'bundle.js', platform: 'browser', format: 'iife', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useRef} from 'react'; import {createRoot} from 'react-dom/client';
       import PdfAssistant from './src/app/components/pdf-assistant';
       function App(){
         const container=useRef(null);
-        const pdf=useRef({numPages:1,getPage:async()=>({getTextContent:async()=>({items:[{str:'Repeated phrase. Repeated phrase.'}]})})});
+        const pdf=useRef({numPages:1,getDownloadInfo:async()=>({length:4}),getPage:async()=>({getTextContent:async()=>({items:[{str:'Repeated phrase. Repeated phrase.'}]})})});
         return <><div id="scroller" ref={container}><div className="page" data-page-number="1">
           <div className="textLayer"><span id="first">Repeated phrase. </span><span id="second">Repeated phrase. </span></div>
         </div></div><PdfAssistant documentKey="pdf:1234abcd" title="Study guide" fileName="studyguide.pdf"
@@ -43,22 +46,26 @@ test('PDF marks support repeated text, drag selection, inline answers and nested
   const saved = new Map();
   const turns = [];
   const messages = [];
+  const stylesheet = fileURLToPath(new URL('../src/app/globals.css',import.meta.url));
+  const css = (await postcss([tailwindcss({base:root})]).process(readFileSync(stylesheet,'utf8'),{from:stylesheet})).css;
   const pending = [];
   const starWrites = [];
   let stars = [];
   let aborts = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/style.css') {
+      response.setHeader('content-type','text/css; charset=utf-8'); response.end(css); return;
+    }
     if (url.pathname === '/bundle.js') {
-      response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(bundle.outputFiles.find(f=>f.path.endsWith('.js')).text); return;
+      response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(script); return;
     }
     if (!url.pathname.startsWith('/api/')) {
-      response.setHeader('content-type', 'text/html; charset=utf-8'); response.end(`<!doctype html><style>
+      response.setHeader('content-type', 'text/html; charset=utf-8'); response.end(`<!doctype html><link rel="stylesheet" href="/style.css"><style>
         body{margin:0;font:16px Arial;--selection-yellow:#ffe08a;--selection-highlight-blue:#8cf}
         #scroller{position:absolute;left:20px;top:30px;width:800px;height:650px;overflow:auto}
-        .page{position:relative;width:800px;height:1200px;border:9px solid transparent}.textLayer{position:absolute;inset:0;font:20px/30px monospace}
+        .page{position:relative;box-sizing:content-box;width:800px;height:1200px;border:9px solid transparent}.textLayer{position:absolute;inset:0;font:20px/30px monospace}
         #first,#second{position:absolute;left:40px;top:80px}#second{top:220px}
-        .absolute{position:absolute}.inset-0{inset:0}.pointer-events-none{pointer-events:none}.hidden{display:none}
         #pdf-assistant-panel:not(.hidden){position:fixed;right:20px;top:20px;bottom:20px;width:420px;background:#eee}
         .bb-composer-overlay{position:fixed;right:30px;bottom:20px;width:380px}
         .bb-inline-answer,.bb-chat-selection-menu{position:fixed;background:white;border:1px solid #888;padding:12px;box-sizing:border-box}
@@ -88,6 +95,12 @@ test('PDF marks support repeated text, drag selection, inline answers and nested
       }
       saved.set(body.key, entries);
       response.end(JSON.stringify({entries:[...entries.values()],acknowledged:(body.mutations??[]).map(m=>m.operationId)})); return;
+    }
+    if (url.pathname === '/api/generative-ui/interactive') { response.end('{"status":"none"}'); return; }
+    if (url.pathname === '/api/hermes/commands') { response.end(JSON.stringify(commandCatalog())); return; }
+    if (url.pathname === '/api/assistant-preferences') {
+      response.end(JSON.stringify({model:'gpt-5.6-sol',reasoningEffort:'medium',agentMode:false,superAgent:false}));
+      return;
     }
     if (url.pathname === '/api/pdf-assistant/view-decision') { response.end('{"captureView":false}'); return; }
     if (url.pathname === '/api/chat-attachments/documents') {
@@ -289,7 +302,11 @@ test('PDF marks support repeated text, drag selection, inline answers and nested
   const question=page.locator('[data-starred-message-target]');
   await expect(question).toContainText('Explain in the main chat');
   await expect(question).toBeFocused();
-  await page.locator('#pdf-assistant-panel .bb-chat-scroller').getByRole('button',{name:'Star message',exact:true}).last().click();
+  const restoredAnswer=page.locator('#pdf-assistant-panel .bb-chat-scroller [data-notification-message]')
+    .filter({hasText:'The phrase appears twice.'});
+  const finalAnswer=restoredAnswer.and(page.locator('[data-notification-message*="'+turns[4].clientMessageId+'"]'));
+  await expect(finalAnswer).toHaveCount(1);
+  await finalAnswer.getByRole('button',{name:'Star message',exact:true}).click();
   await expect.poll(() => starWrites.length).toBe(3);
   assert.equal(starWrites.at(-1).messageId, turns[4].clientMessageId);
   assert.equal(starWrites.at(-1).sourceUrl, starWrites[0].sourceUrl);

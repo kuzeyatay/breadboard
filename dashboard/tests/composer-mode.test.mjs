@@ -16,7 +16,7 @@ const store = await import('../src/lib/conversations/store.ts');
 const { prepareTurn } = await import('../src/lib/hermes/dispatch-core.ts');
 after(() => { db.close(); rmSync(dataRoot, { recursive: true, force: true }); });
 
-const codexPlan = readFileSync(new URL('../../codex/codex-rs/collaboration-mode-templates/templates/plan.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const codexPlan = readFileSync(new URL('../../vendor/codex/codex-rs/collaboration-mode-templates/templates/plan.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
 test('mode switches preserve the draft and other leading capabilities', () => {
   const original = '/office /reference:123 Build a report\nKeep this formatting.';

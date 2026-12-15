@@ -11,6 +11,7 @@
 // to spawn `.cmd`/`.bat` without `shell: true`, and `shell: true` would put the
 // user's objective through a command-line parser.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { repositoryRoot } from "../runtime-paths.ts";
 import { runtimeProcessPath, sameRuntimePath } from "../../../scripts/runtime-v2-paths.mjs";
 import {
@@ -65,7 +66,7 @@ function isRufloRoot(candidate: string): boolean {
 export function resolveRufloRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
     env.RUFLO_ROOT?.trim(),
-    path.join(repositoryRoot(), "ruflo"),
+    componentPath(repositoryRoot(), "ruflo"),
   ].filter((candidate): candidate is string => Boolean(candidate));
   return (
     candidates.find((candidate) => isRufloRoot(candidate)) ?? null

@@ -3,6 +3,7 @@
 // in the job's `public/` folder, which the fixed entry reads with staticFile().
 // The same track can be analysed first, so a video can be cut to its beat.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -56,7 +57,7 @@ export function mediaTool(name: "ffmpeg" | "ffprobe" | "yt-dlp", env: NodeJS.Pro
   if (override) return override;
   const file = process.platform === "win32" ? `${name}.exe` : name;
   for (const directory of ["desktop/build-resources/bin", "desktop/resources/bin"]) {
-    const candidate = path.join(repositoryRoot(), directory, file);
+    const candidate = componentPath(repositoryRoot(), directory, file);
     if (fs.existsSync(candidate)) return candidate;
   }
   return name;
@@ -293,7 +294,7 @@ export function analyzeSamples(samples: Float32Array, sampleRate: number, offset
 function trackCacheDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return env.REMOTION_RUNTIME_ROOT?.trim()
     ? path.join(path.resolve(env.REMOTION_RUNTIME_ROOT.trim()), "cache")
-    : path.join(repositoryRoot(), "remotion-runtime", "cache");
+    : componentPath(repositoryRoot(), "remotion-runtime", "cache");
 }
 
 /**

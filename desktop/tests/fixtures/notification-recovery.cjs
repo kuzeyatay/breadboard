@@ -18,6 +18,10 @@ const until = async (probe, label) => {
   throw Error('Timed out: ' + label);
 };
 app.whenReady().then(async () => {
+  const { powerMonitor } = require('electron');
+  const { ATTENDED_IDLE_SECONDS } = require('../../dist/main/window-attention.js');
+  let idleSeconds = 0;
+  powerMonitor.getSystemIdleTime = () => idleSeconds;
   let unavailable = true, requests = 0;
   const server = http.createServer((req, res) => {
     if (req.url === '/notification-overlay') {
@@ -77,6 +81,14 @@ app.whenReady().then(async () => {
   assert.deepEqual(await overlay.contents.executeJavaScript('notices.map(n=>n.id)'),['after-crash']);
   assert.ok(overlay.view.getBounds().y>=0,'recovered card is on screen');
   assert.equal(manager.viewChildren(window).at(-1),overlay.view,'recovered card is above the page');
+  // Losing attention must park the recovered card without losing its contents.
+  idleSeconds = ATTENDED_IDLE_SECONDS;
+  manager.setNotificationsVisible(true);
+  await until(() => overlay.view.getBounds().y < 0, 'idle foreground host parks its card');
+  idleSeconds = 0;
+  manager.setNotificationsVisible(true);
+  await until(() => overlay.view.getBounds().y >= 0, 'returning to the host reveals the same card');
+  assert.deepEqual(await overlay.contents.executeJavaScript('notices.map(n=>n.id)'),['after-crash']);
 
   // A replaced/closed overlay must not keep retrying or resurrect itself.
   unavailable=true;

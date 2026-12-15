@@ -1,4 +1,4 @@
-import path from "node:path";
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { randomUUID } from "node:crypto";
 import { renameRuntimeFileSync } from "./runtime-v2-atomic-file.mjs";
 import { sameRuntimePath, runtimePathWithin, runtimeProcessPath } from "./runtime-v2-paths.mjs";
@@ -7,6 +7,9 @@ import { sameRuntimePath, runtimePathWithin, runtimeProcessPath } from "./runtim
 // into the standalone application. Neither a request nor a manifest supplies a
 // module name or a storage root here; bulk authority comes from the native host.
 const fs = Reflect.apply(Reflect.get(process, "getBuiltinModule"), process, ["node:fs"]);
+// Turbopack traces static path joins even when the file read is opaque.
+// All paths here belong to mutable storage or separately staged services.
+const path = Reflect.apply(Reflect.get(process, "getBuiltinModule"), process, ["node:path"]);
 export const BULK_READY_MARKER = ".breadboard-bulk-ready.json";
 const IDENTIFIER = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const VENV_SERVICES = new Set([
@@ -139,7 +142,7 @@ export function managedVenvRoot(dataRoot, serviceId, environment = process.env) 
 
 /** A desktop release ships this compiled MCP and its dependencies under the application root. */
 export function packagedGoogleImagesRoot(appRoot) {
-  const root = directAncestors(appRoot, path.join(appRoot, "mcp-google-images-search"));
+  const root = directAncestors(appRoot, componentPath(appRoot, "mcp-google-images-search"));
   if (fs.existsSync(path.join(root, "package-lock.json"))) return null;
   const receipt = directAncestors(root, path.join(root, "BREADBOARD_SOURCE_COMMIT"));
   const stat = fs.lstatSync(receipt, {throwIfNoEntry:false});

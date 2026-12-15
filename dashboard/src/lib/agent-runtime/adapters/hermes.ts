@@ -680,11 +680,14 @@ export class HermesRuntimeAdapter implements AgentRuntime {
 
   async startRun(input: StartRuntimeRunInput): Promise<void> {
     const session = this.requireSession(input);
+    // A stop or disposal during workspace restoration invalidates this send
+    // just as it does while waiting for background maintenance.
+    const generation = session.startGeneration ?? 0;
     await prepareStoredWorkspace(session.runtimeDirectory);
+    if (generation !== (session.startGeneration ?? 0)) throw new DOMException("Aborted", "AbortError");
     // A submitted turn owns its lease through the normal stream/maintenance
     // lifecycle, including while its provider and attachments are preparing.
     this.clearPreparationLeaseTimer(session);
-    const generation = session.startGeneration ?? 0;
     // A model/reasoning change must wait too: config.set mutates the same
     // agent that is still summarizing the completed turn.
     await session.maintenanceComplete;

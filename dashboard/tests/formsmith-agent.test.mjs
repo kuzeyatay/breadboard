@@ -66,7 +66,7 @@ test("upload ids are user-scoped and cannot become paths", () => {
 test("the local checkout and bridge are discovered without a configured path", () => {
   const found = source.resolveShapeRRoot({});
   assert.ok(found);
-  assert.equal(path.resolve(found.root), path.join(repositoryRoot, "ShapeR"));
+  assert.equal(path.resolve(found.root), path.join(repositoryRoot, "vendor", "ShapeR"));
   assert.equal(source.isShapeRClone(found.root), true);
   assert.equal(path.resolve(source.shapeRBridgePath()), path.join(repositoryRoot, "scripts", "shaper-bridge.py"));
 });

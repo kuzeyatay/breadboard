@@ -99,6 +99,13 @@ test("Garden menu panels open at the right edge, including after collapse and ov
     await page.getByRole("navigation", { name: "Terminal actions" }).getByRole("button", { name: button, exact: true }).click();
     const panel = page.getByRole("complementary", { name: label, exact: true });
     await expect(panel.getByRole("heading", { name: label, exact: true })).toBeVisible({ timeout: 2_000 });
+    // A heading can be visible during the first frame of the drawer transition.
+    // Wait for the open bounds before checking its position and hit target.
+    await expect.poll(async () => {
+      const current = await panel.boundingBox();
+      return Boolean(current && current.width >= 320 && current.height > 300 &&
+        Math.abs(current.x + current.width - 1440) < 1);
+    }, { timeout: 2_000, message: label + " should reach the right edge" }).toBe(true);
     const box = await panel.boundingBox();
     assert.ok(box && box.width >= 320 && box.height > 300, `${label} has a usable size`);
     assert.ok(Math.abs(box.x + box.width - 1440) < 1, `${label} stays on the right edge`);

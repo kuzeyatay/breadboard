@@ -439,6 +439,24 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
 
 export type BreadboardDesktopApi = ReturnType<typeof createDesktopApi>;
 
+/** The welcome screen needs startup controls only. Keep the dashboard's
+ * file, browser and workspace APIs out of this local document. */
+export function startupApi(api: BreadboardDesktopApi) {
+  return {
+    awaitDashboardReady: api.awaitDashboardReady,
+    claimStartupSound: api.claimStartupSound,
+    continueToDashboard: api.continueToDashboard,
+    copyDiagnostics: api.copyDiagnostics,
+    getStartupSound: api.getStartupSound,
+    getStartupState: api.getStartupState,
+    getVersions: api.getVersions,
+    onStartupState: api.onStartupState,
+    openLogsFolder: api.openLogsFolder,
+    quit: api.quit,
+    retryService: api.retryService,
+  };
+}
+
 /** Runs in the page world; keep this function self-contained for serialization. */
 export function installBackgroundReadPriority(): void {
   const host = window as typeof window & { __breadboardBackgroundReadPriority?: boolean };
@@ -535,10 +553,12 @@ export function installCadNavigationHint(onDemand = false): () => void {
 
 if (typeof process !== "undefined" && typeof process.versions.electron === "string") {
   const electron = require("electron") as typeof import("electron");
+  const api = createDesktopApi(electron.ipcRenderer as IpcRenderer);
+  const isStartup = location.protocol === "file:" && location.pathname.endsWith("/startup/index.html");
   electron.contextBridge.exposeInMainWorld(
     "breadboardDesktop",
-    {
-      ...createDesktopApi(electron.ipcRenderer as IpcRenderer),
+    isStartup ? startupApi(api) : {
+      ...api,
       getPathForFile: (file: File) => electron.webUtils.getPathForFile(file),
     },
   );

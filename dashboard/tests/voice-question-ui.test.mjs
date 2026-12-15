@@ -45,12 +45,14 @@ test('voice companion speaks tool questions, hears their answers and narrates th
     // Next inlines other NEXT_PUBLIC_/env reads at build time; a browser has no process.
     banner: { js: 'var process = globalThis.process || { env: {} };' },
     plugins: [{ name: 'voice-fixtures', setup(build) {
+      build.onResolve({ filter: /^next\/navigation$/ }, args => ({path:args.path,namespace:'fixture'}));
       build.onResolve({ filter: /(use-agent-session|use-assistant-intelligence|chat-notification-inbox|voice-assistant-runtime|subscription-live|prepare-client|request-client)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: modulePath }) => {
         let contents;
         // Each stub re-exports the real module and overrides only what this
         // test fakes, so new exports elsewhere in the panel tree keep building.
-        if (modulePath.endsWith('use-agent-session')) contents = `
+        if (modulePath==='next/navigation') contents = 'export const useRouter=()=>({refresh(){},push(){},replace(){}}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search);';
+        else if (modulePath.endsWith('use-agent-session')) contents = `
           export * from './src/app/components/hermes/use-agent-session.ts';
           import {useState} from 'react';
           export const isActiveAgentRunState=state=>state==='running'||state==='waiting_for_permission';

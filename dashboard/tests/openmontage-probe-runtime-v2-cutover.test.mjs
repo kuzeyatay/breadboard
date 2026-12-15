@@ -454,7 +454,7 @@ test("the worker reports staged application source as installable without execut
       async loadStatus(layout) {
         assert.equal(layout.root, null);
         assert.equal(process.env.OPENMONTAGE_ROOT, managedRoot);
-        assert.notEqual(process.env.OPENMONTAGE_ROOT, path.resolve(dashboardRoot, "..", "OpenMontage"));
+        assert.notEqual(process.env.OPENMONTAGE_ROOT, path.resolve(dashboardRoot, "..", "vendor", "OpenMontage"));
         return expected;
       },
     });

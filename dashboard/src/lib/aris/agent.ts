@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import {
   externalRuntimeLstat,
   externalRuntimePathExists,
@@ -57,9 +58,9 @@ function rootCandidates(env: NodeJS.ProcessEnv): string[] {
   const breadboardRoot = env.BREADBOARD_REPO_ROOT?.trim();
   return [
     configured ? path.resolve(configured) : "",
-    breadboardRoot ? path.resolve(breadboardRoot, CLONE_DIRECTORY) : "",
-    path.resolve(process.cwd(), CLONE_DIRECTORY),
-    path.resolve(process.cwd(), "..", CLONE_DIRECTORY),
+    breadboardRoot ? componentPath(path.resolve(breadboardRoot), CLONE_DIRECTORY) : "",
+    componentPath(process.cwd(), CLONE_DIRECTORY),
+    componentPath(path.resolve(process.cwd(), ".."), CLONE_DIRECTORY),
   ].filter(Boolean);
 }
 

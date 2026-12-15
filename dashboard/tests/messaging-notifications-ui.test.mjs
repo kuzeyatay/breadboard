@@ -31,6 +31,14 @@ test("messaging switches save independently, survive reload, and retain their st
     if (url.pathname === "/style.css") { res.setHeader("Content-Type", "text/css"); res.end(css); return; }
     if (url.pathname.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
+      if (url.pathname === "/api/telegram/initiative") {
+        res.end(JSON.stringify({
+          settings: { mode: "off", quietStart: "22:00", quietEnd: "07:00", sources: {},
+            pausedUntil: null, morningBrief: false, callFirst: false },
+          recent: [], watching: [], lastRun: null, looking: false,
+        }));
+        return;
+      }
       if (url.pathname === "/api/messaging-notifications") {
         if (req.method === "PATCH") {
           let body = ""; for await (const chunk of req) body += chunk;

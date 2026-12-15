@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import "server-only";
 
 import { spawn } from "node:child_process";
@@ -19,7 +20,7 @@ export interface DooryAccess { port: number; ticket: string; token: string }
 let starting: Promise<DooryAccess> | null = null;
 let lastFailure: { at: number; message: string } | null = null;
 
-const home = () => path.join(repositoryRoot(), "doory");
+const home = () => componentPath(repositoryRoot(), "doory");
 const data = () => path.join(dashboardDataDir(), "doory");
 // Its own venv beside its data: runtime-v2 service venvs are an allowlisted, Rust-mirrored namespace.
 const venv = () => path.join(data(), ".venv");

@@ -167,7 +167,7 @@ test("Claude subscription model ids are stable and isolated from other subscript
   assert.equal(claudeCode.isClaudeCodeModel("cliproxy/claude-sonnet-5"), true);
   assert.equal(claudeCode.isClaudeCodeModel("gemini-3-pro"), false);
 
-  const dispatch = source("../chatmock/chatmock/providers/dispatch.py");
+  const dispatch = source("../services/chatmock/chatmock/providers/dispatch.py");
   assert.match(dispatch, /spec\.id == "cliproxy" and claude_code\.is_claude_model/);
   assert.match(dispatch, /return claude_code/);
 });
@@ -362,7 +362,7 @@ test("an empty auth dir is not an error", () => {
 });
 
 test("ChatMock registers cliproxy as a keyless provider", () => {
-  const catalog = source("../chatmock/chatmock/providers/catalog.py");
+  const catalog = source("../services/chatmock/chatmock/providers/catalog.py");
   assert.match(catalog, /id="cliproxy"/);
   // Subscription models must not demand an API key from the user.
   assert.match(catalog, /id="cliproxy"[\s\S]*?requires_api_key=False/);
@@ -488,7 +488,7 @@ test("environment API keys do not configure pay-per-token providers", () => {
   // A stray OPENAI_API_KEY (frequently ChatMock's own `local` placeholder)
   // was marking OpenAI configured and filling the model picker with ids that
   // answer 401. Env keys for key-requiring providers are now opt-in.
-  const store = source("../chatmock/chatmock/providers/store.py");
+  const store = source("../services/chatmock/chatmock/providers/store.py");
   assert.match(store, /def env_provider_keys_allowed\(\)/);
   assert.match(store, /CHATMOCK_ALLOW_ENV_PROVIDER_KEYS/);
   assert.match(store, /if spec\.requires_api_key and not env_provider_keys_allowed\(\)/);

@@ -1,14 +1,15 @@
+import { responseDisclosure } from "./helpers/response-disclosure.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import esbuild from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 
 test("thinking opens with provider text alone, streams in place, and survives restored responses", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await esbuild.build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -34,12 +35,12 @@ test("thinking opens with provider text alone, streams in place, and survives re
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
-    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.addScriptTag({ content: fixtureScript });
     await page.evaluate(() => window.update({label: 'Compacting conversation'}));
     await page.getByRole('button', {name: /Compacting conversation/}).waitFor({timeout: 2000});
     assert.equal(await page.getByRole('list', {name: 'Thinking updates'}).count(), 0);
     await page.evaluate(() => window.update({label: 'Thinking'}));
-    const toggle = page.getByRole("button", { name: /Thinking/ });
+    const toggle = responseDisclosure(page, "Thinking");
     await toggle.click();
     const updates = page.getByRole("list", { name: "Thinking updates" });
     await updates.waitFor({ state: "visible" });
@@ -48,20 +49,20 @@ test("thinking opens with provider text alone, streams in place, and survives re
     await page.getByText("Comparing the notes with the question. Checking the examples.", {exact: true}).waitFor();
     assert.equal(await page.evaluate(() => window.thinkingNode === document.querySelector('[data-response-progress] li')), true);
     await page.evaluate(() => window.update({completedAt: '2026-09-23T14:37:07.984Z', answer: 'The finished introduction.'}));
-    await page.getByRole("button", {name: /^Thought/}).waitFor();
+    await responseDisclosure(page, "Thought").waitFor();
     assert.equal(await page.locator('.assistant-response-meta').getAttribute('data-response-state'), 'complete', 'durable completion overrides a stale streaming connection');
     assert.match(await page.locator('.assistant-response-metrics').textContent(), /5m 45s/);
     assert.equal(await page.locator('.thinking-shimmer,.thinking-token-arrow').count(), 0);
     await page.evaluate(() => window.update({completedAt: undefined, answer: ''}));
-    await page.getByRole("button", {name: /^Thinking/}).waitFor();
+    await responseDisclosure(page, "Thinking").waitFor();
     await page.evaluate(() => window.update({active: false, answer: 'The finished introduction.'}));
-    await page.getByRole("button", {name: /^Thought/}).waitFor();
+    await responseDisclosure(page, "Thought").waitFor();
     assert.equal(await updates.isVisible(), true);
     await page.evaluate(() => window.update({reasoning: 'The finished introduction.'}));
     await updates.waitFor({state: "detached"});
-    assert.equal(await page.getByRole("button", {name: /^Thought/}).count(), 0);
+    assert.equal(await responseDisclosure(page, "Thought").count(), 0);
     await page.evaluate(() => window.update({reasoning: 'Saved thinking summary.', notes: ['I checked the source notes.']}));
-    await page.getByRole("button", {name: /^Thought/}).waitFor();
+    await responseDisclosure(page, "Thought").waitFor();
     assert.equal(await updates.locator('li').count(), 2);
     const transferFunction = String.raw`H(s)=\frac{1+s/\omega_z}{(1+s/\omega_{p1})(1+s/\omega_{p2})}`;
     const ordering = String.raw`\omega_{p1}<\omega_{p2}<\omega_z`;
@@ -75,7 +76,7 @@ test("thinking opens with provider text alone, streams in place, and survives re
     assert.equal(await updates.locator('li').count(), 2);
     assert.equal(await updates.locator('li').last().textContent(), 'Checking MATLAB workspace access.');
     await page.evaluate(note => window.update({active: true, answer: '', reasoning: note, notes: []}), mathNote);
-    await page.getByRole('button', {name: /^Thinking/}).waitFor();
+    await responseDisclosure(page, "Thinking").waitFor();
     assert.deepEqual(await updates.locator('annotation[encoding="application/x-tex"]').allTextContents(), [transferFunction, ordering, values]);
     await page.evaluate(() => window.update({reasoning: 'Streaming $x_1'}));
     await updates.getByText('Streaming $x_1', {exact: true}).waitFor();
@@ -84,7 +85,7 @@ test("thinking opens with provider text alone, streams in place, and survives re
     assert.deepEqual(await updates.locator('annotation[encoding="application/x-tex"]').allTextContents(), ['x_1', 'x^2']);
     const literalNote = 'The meter costs $5 and the cable costs $10.\n`\\(x_1\\)`\n\n```tex\n\\[x^2\\]\n```';
     await page.evaluate(note => window.update({active: false, reasoning: '', notes: [note]}), literalNote);
-    await page.getByRole('button', {name: /^Thought/}).waitFor();
+    await responseDisclosure(page, "Thought").waitFor();
     assert.equal(await updates.locator('.katex').count(), 0);
     assert.match(await updates.textContent(), /costs \$5 and the cable costs \$10/);
     assert.deepEqual(await updates.locator('code').allTextContents(), [String.raw`\(x_1\)`, String.raw`\[x^2\]` + '\n']);

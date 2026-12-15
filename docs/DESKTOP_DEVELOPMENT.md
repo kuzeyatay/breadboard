@@ -259,10 +259,11 @@ breadboard/
 |-- dashboard/        Next.js application, APIs, persistence, and UI
 |-- desktop/          Electron shell and desktop packaging
 |-- native/           Rust Runtime V2 supervisor and shared protocols
-|-- runtime-v2/       Runtime manifests and service contracts
 |-- hermes-agent/     Conversational agent runtime
 |-- hermes-config/    Breadboard agent, system, and tool configuration
-|-- chatmock/         Local OpenAI-compatible provider bridge
+|-- services/         Local services including ChatMock, CAD and Multisim
+|-- tools/            OpenScience CLI and Remotion runtime
+|-- vendor/           Integrated upstream source trees
 |-- quartz/           Garden source and generated Quartz site
 |-- docs/             Architecture, operations, and integration guides
 |-- qa/               Electron, runtime, memory, and packaged-app QA
@@ -270,8 +271,8 @@ breadboard/
 `-- shared/           Cross-runtime shared assets and contracts
 ```
 
-Additional top-level directories are pinned source snapshots of the upstream
-projects Breadboard integrates. They are committed as ordinary monorepo files,
+The runtime manifests live in `desktop/runtime-v2/manifests/`. The source
+projects under `vendor/` are snapshots. They are committed as ordinary monorepo files,
 not Git submodules, so a normal clone contains the integration source. See the
 [source snapshot manifest](VENDORED_REPOSITORIES.md) for revisions, licenses,
 deliberate size exclusions, and the refresh procedure.

@@ -21,7 +21,7 @@ Terminal / Garden chat
 
 ## Why the upstream workflow is not used
 
-The cloned `vox-director/` is an **agent skill**: `SKILL.md`, a reference
+The cloned `vendor/vox-director/` is an **agent skill**: `SKILL.md`, a reference
 library, and a pile of stage scripts. Its automated path runs end to end on one
 vendor — `ATLASCLOUD_API_KEY`, with `google/nano-banana-2` drawing the posters,
 `google/gemini-omni-flash` animating them, `xai/tts-v1` narrating and
@@ -202,7 +202,7 @@ and reported in the reply.
 
 | Path | What it is |
 | --- | --- |
-| `vox-director/` | The upstream clone, kept as the source of the method and the engine |
+| `vendor/vox-director/` | The upstream clone, kept as the source of the method and the engine |
 | `dashboard/scripts/vox_local.py` | Breadboard's driver: imports the clone's modules, never its provider |
 | `dashboard/src/lib/vox-director/identity.ts` | Command, id, name, flag parsing |
 | `dashboard/src/lib/vox-director/types.ts` | The production, structurally faithful to upstream's `beats.json` |
@@ -226,7 +226,7 @@ and reported in the reply.
 
 ## Verified
 
-On Windows 11, with the clone at `vox-director/`, Python 3.14 + Pillow 12.3,
+On Windows 11, with the clone at `vendor/vox-director/`, Python 3.14 + Pillow 12.3,
 the desktop shell's ffmpeg and ffprobe, ChatMock on `gpt-5.6-sol`, and Voicebox
 answering on 17493 with its Kokoro preset voices.
 

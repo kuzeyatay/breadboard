@@ -168,14 +168,28 @@ export function partitionDashboardTestFiles(discoveredFiles) {
   };
 }
 
-export function dashboardTestLanes(discoveredFiles) {
+export function dashboardTestLanes(discoveredFiles, platform = process.platform) {
   const partition = partitionDashboardTestFiles(discoveredFiles);
+  // Windows limits a child command line to 32,767 UTF-16 code units.
+  // Reserve room for the executable and flags. Count quotes and separators too.
+  const limit = platform === "win32" ? 24_000 : Infinity;
+  const batches = [[]];
+  let used = 0;
+  for (const file of partition.parallel) {
+    const cost = path.join("tests", file).length + 3;
+    if (used && used + cost > limit) {
+      batches.push([]);
+      used = 0;
+    }
+    batches.at(-1).push(file);
+    used += cost;
+  }
   return [
-    {
-      id: "parallel",
+    ...batches.map((files, index) => ({
+      id: index === 0 ? "parallel" : "parallel-" + (index + 1),
       mode: "parallel",
-      files: partition.parallel,
-    },
+      files,
+    })),
     ...partition.browser.map((file) => ({
       id: `browser:${file}`,
       mode: "serial-browser",

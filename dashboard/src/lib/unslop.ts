@@ -5,6 +5,7 @@
 // stay in sync. Both sides resolve the repo the same way: the UNSLOP_SKILL_DIR
 // env var, else a sibling `unslop/` clone found by walking up from the CWD.
 
+import { componentPath } from "../../scripts/runtime-v2-paths.mjs";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -20,7 +21,7 @@ function candidateDirs(): string[] {
   // breadboard/unslop. Walk up from the CWD looking for a sibling `unslop/`.
   let current = process.cwd();
   for (let i = 0; i < 6; i += 1) {
-    dirs.push(path.join(current, "unslop"));
+    dirs.push(componentPath(current, "unslop"));
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;

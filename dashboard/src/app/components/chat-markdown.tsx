@@ -166,8 +166,13 @@ function rehypeImageGalleries() {
   return group;
 }
 
-function MarkdownFigure({ node }: { node?: HastNode }) {
+function MarkdownFigure({ node, children }: { node?: HastNode; children?: ReactNode }) {
   const child = node?.children?.[0];
+  // The diagram plugin already restricts its output to static SVG nodes.
+  // Only gallery figures derive their content from an image URL.
+  if (node?.properties?.['data-chat-diagram'] !== undefined && child?.tagName === 'svg') {
+    return <figure data-chat-diagram="" data-selection-exclude="">{children}</figure>;
+  }
   const link = child?.tagName === 'a' ? child : null;
   const image = (link ? link.children?.[0] : child)?.properties;
   const src = String(image?.src ?? '');

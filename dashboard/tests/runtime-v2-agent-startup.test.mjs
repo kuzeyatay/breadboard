@@ -15,6 +15,7 @@ const directories = {
   formsmith: "shaper",
   "trading-agent": "tradingagents",
   "agent-tars": "ui-tars",
+  "claude-code": "claude-code-agent",
 };
 const managers = {
   "deep-research": "runtime-worker-run-manager.ts",

@@ -12,6 +12,7 @@
 // pointing back at the clone's. That is what lets many decks be built from one
 // install while the checkout stays exactly as it was cloned.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { externalRuntimePathExists } from "../external-runtime-filesystem.ts";
 import { dashboardDataDir, repositoryRoot, runtimeV2ToolchainRoot } from "../runtime-paths.ts";
@@ -43,7 +44,7 @@ export function resolveBoltSlidesRoot(env: NodeJS.ProcessEnv = process.env): str
   if (env.BREADBOARD_QA_MODE === "1") return isCheckout(explicit) ? explicit : null;
   const candidates = [
     explicit,
-    path.join(repositoryRoot(), "bolt-slides"),
+    componentPath(repositoryRoot(), "bolt-slides"),
   ];
   return candidates.find(isCheckout) ?? null;
 }

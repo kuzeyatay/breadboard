@@ -19,7 +19,9 @@ async function runCommand(command, { allowFailure = false } = {}) {
   const result = await executeTerminalCommand({ identity: { jobId: "windows-controls-test" }, request: {
     command,
     workspaceRoot: root,
-    maxRuntimeMs: 45_000,
+    // The Windows helper documents 120 to 300 seconds per document.
+    // Even the virtual driver can take 50 seconds just to validate the queue.
+    maxRuntimeMs: command.includes(" -Action print -Path ") ? 120_000 : 45_000,
   } }, new AbortController().signal, { checkpoint() {} });
   if (allowFailure) return result;
   assert.equal(result.exitCode, 0, result.stderr);
@@ -165,7 +167,7 @@ $result = & ${quote(helper)} -Action cancel-print -PrinterName 'Test queue' -Job
   assert.deepEqual(result.Remaining, [13]);
 });
 
-test("native print preflight creates no job/output, and the Windows PDF driver creates a real PDF", windows, async (t) => {
+test("native print preflight creates no job/output, and the Windows PDF driver creates a real PDF", { ...windows, timeout: 600_000 }, async (t) => {
   const printers = await run("-Action printers");
   const printer = printers.Printers.find((item) => item.DriverName === "Microsoft Print To PDF" && !item.WorkOffline);
   if (!printer) { t.skip("Microsoft Print to PDF is not installed"); return; }

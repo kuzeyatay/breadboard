@@ -19,7 +19,7 @@ Terminal / Garden chat
 
 ## Why it is built this way
 
-The cloned `vimax/` is a **complete Python runtime** — an agent loop, a TUI, a
+The cloned `vendor/vimax/` is a **complete Python runtime** — an agent loop, a TUI, a
 web UI and three pipelines (Idea2Video, Script2Video, Novel2Video). Unusually
 for a vendored clone, the thing that cannot be run here is not the code: it is
 the *providers*. Every one of ViMax's renderers is hard-wired to a specific paid
@@ -40,8 +40,8 @@ What ViMax is actually valuable for is its **method**, and that ports cleanly:
   frame**, which is the seam a video model renders across.
 
 So the pipeline is ported natively in TypeScript over ChatMock, with the prompts
-kept close to the originals (`vimax/agents/*.py`) and the data model kept
-structurally faithful to the pydantic interfaces (`vimax/interfaces/*.py`).
+kept close to the originals (`vendor/vimax/agents/*.py`) and the data model kept
+structurally faithful to the pydantic interfaces (`vendor/vimax/interfaces/*.py`).
 
 ## Drawing the frames
 
@@ -163,9 +163,9 @@ short.
 
 | Path | What it is |
 | --- | --- |
-| `vimax/` | The upstream clone, kept as the reference for prompts and interfaces |
-| `dashboard/src/lib/vimax/prompts.ts` | The crew, ported from `vimax/agents/*.py` |
-| `dashboard/src/lib/vimax/types.ts` | The production, ported from `vimax/interfaces/*.py` |
+| `vendor/vimax/` | The upstream clone, kept as the reference for prompts and interfaces |
+| `dashboard/src/lib/vimax/prompts.ts` | The crew, ported from `vendor/vimax/agents/*.py` |
+| `dashboard/src/lib/vimax/types.ts` | The production, ported from `vendor/vimax/interfaces/*.py` |
 | `dashboard/src/lib/vimax/schemas.ts` | Every model output and the stored-artifact contract |
 | `dashboard/src/lib/vimax/model-client.ts` | The forced tool calls through ChatMock |
 | `dashboard/src/lib/vimax/pipeline.ts` | The staged production |

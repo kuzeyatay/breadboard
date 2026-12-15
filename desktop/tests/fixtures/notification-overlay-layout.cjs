@@ -20,6 +20,9 @@ const until = async (probe, label) => {
   throw Error('Timed out: ' + label);
 };
 app.whenReady().then(async () => {
+  // The host's last real input can be hours ago on an unattended runner.
+  // Provide recent input inside this Electron process only.
+  require('electron').powerMonitor.getSystemIdleTime = () => 0;
   const server = http.createServer((_req, res) => {
     res.setHeader('content-type', 'text/html');
     res.end(`<!doctype html><style>

@@ -1,3 +1,4 @@
+import { componentPath } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -5,7 +6,7 @@ import { closeStagedImports } from "./staged-import-closure.mjs";
 
 /** Stage the trusted runner and the pinned upstream source, without mutable state. */
 export function stageFreeCADAssets(repoRoot, stagingRoot) {
-  const source = path.join(repoRoot, "freecad-service");
+  const source = componentPath(repoRoot, "freecad-service");
   const target = path.join(stagingRoot, "freecad-service");
   for (const name of ["runner.py", "upstream.json", "vendor"]) {
     fs.cpSync(path.join(source, name), path.join(target, name), {

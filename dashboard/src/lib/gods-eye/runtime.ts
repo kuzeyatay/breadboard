@@ -10,6 +10,7 @@
 // in it. Google Maps is an optional high-detail source; without it the clone
 // starts on its keyless OSM + Re:Earth terrain globe.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import {
   externalRuntimePathExists,
@@ -56,7 +57,7 @@ function checkoutPath(candidate: string | null): string | null {
 export function resolveGodsEyeRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const explicit = configured(env.GODS_EYE_ROOT);
   if (env.BREADBOARD_QA_MODE === "1") return checkoutPath(explicit);
-  const candidates = [explicit, path.join(repositoryRoot(), "gods-eye-view")];
+  const candidates = [explicit, componentPath(repositoryRoot(), "gods-eye-view")];
   for (const candidate of candidates) {
     const checkout = checkoutPath(candidate);
     if (checkout) return checkout;

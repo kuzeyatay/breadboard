@@ -14,13 +14,14 @@
 // (tsc + tsc-alias), which emits runnable CommonJS beside the sources —
 // `src/index.js` is the entry point Breadboard spawns.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cloneRoot = path.join(repoRoot, "mcp-google-images-search");
+const cloneRoot = componentPath(repoRoot, "mcp-google-images-search");
 
 function run(args, label) {
   console.log(`[google-images] ${label}.`);

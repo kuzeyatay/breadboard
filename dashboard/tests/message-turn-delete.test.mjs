@@ -62,6 +62,7 @@ function seed(rows) {
       token_usage TEXT,
       created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
       updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:01.000Z');
+    CREATE VIEW conversation_message_reads AS SELECT * FROM conversation_messages;
     CREATE TABLE chat_messages (
       id INTEGER PRIMARY KEY,
       canonical_message_id INTEGER);

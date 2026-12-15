@@ -349,7 +349,7 @@ test("deep research sends memory beside the question, never inside it", () => {
     "the engine embeds the query in a <prompt> tag to generate search terms",
   );
 
-  const api = repoSource("deep-research/src/api.ts");
+  const api = repoSource("vendor/deep-research/src/api.ts");
   assert.match(api, /userContext,/);
   assert.match(api, /MAX_USER_CONTEXT_LENGTH/);
   const summarize = api.slice(api.indexOf("function summarize"), api.indexOf("app.post('/runs'"));
@@ -362,7 +362,7 @@ test("deep research sends memory beside the question, never inside it", () => {
   // The requester's background is the first parameter and stays in the system
   // prompt. What follows it may grow — the writing standard is selected there
   // too — but user context must never become part of the research question.
-  const prompt = repoSource("deep-research/src/prompt.ts");
+  const prompt = repoSource("vendor/deep-research/src/prompt.ts");
   assert.match(prompt, /systemPrompt = \(\n\s+userContext\?: string,/);
   assert.match(prompt, /userContext\?\.trim\(\) \?\? ''/);
 });

@@ -2,6 +2,7 @@
 // Cross-platform launcher for ChatMock (local OpenAI-compatible backend, :8765).
 // Preserves the existing invocation used by start.bat.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +11,7 @@ import { exitIfAlreadyRunning } from "./service-probe.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 loadRootEnv(repoRoot);
-const chatmockDir = path.join(repoRoot, "chatmock");
+const chatmockDir = componentPath(repoRoot, "chatmock");
 const python = process.platform === "win32" ? "python" : "python3";
 const port = /^\d+$/.test(process.env.CHATMOCK_PORT ?? "")
   ? process.env.CHATMOCK_PORT

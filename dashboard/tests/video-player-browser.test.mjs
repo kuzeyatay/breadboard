@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { build } from "esbuild";
+import { fixtureFonts } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
@@ -22,6 +23,7 @@ test("video controls stay readable and work; generated videos play above their o
   assert.equal(fixture.status, 0, fixture.stderr?.toString());
   const videoBytes = fs.readFileSync(fixturePath);
   const bundle = await build({
+    loader: fixtureFonts,
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import Player from './src/app/components/video-player-client';
@@ -35,7 +37,7 @@ test("video controls stay readable and work; generated videos play above their o
       builder.onResolve({ filter: /(^|\/)(artifact-viewer|artifact-image-studio|artifact-image-preview|artifact-video-studio|inline-interactive-visualizer|use-desktop-tabs|desktop-browser-tabs)$/ }, args => ({ path: args.path, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({ loader: "tsx", resolveDir: root, contents:
         args.path.endsWith("use-desktop-tabs") ? "export const useDesktopTabs=()=>window.testTabs||null;export const useDesktopTabsEnabled=()=>!!window.testTabs?.enabled;" :
-        args.path.endsWith("desktop-browser-tabs") ? "export const sendDesktopTabsCommand=async command=>{window.tabCommand=command;return true;};export const desktopTabsBridge=()=>undefined;export const openInDesktopTab=()=>false;export const openBrowserInDesktop=()=>false;export const navigateBrowserFromHome=()=>false;" :
+        args.path.endsWith("desktop-browser-tabs") ? "export const sendDesktopTabsCommand=async command=>{window.tabCommand=command;return true;};export const desktopTabsBridge=()=>undefined;export const openInDesktopTab=()=>false;export const openBrowserInDesktop=()=>false;export const navigateBrowserFromHome=()=>false;export const openBrowserAgentRunInDesktop=()=>false;export const chatgptWebTabRelayAvailable=()=>false;" :
         args.path.endsWith("artifact-viewer") ? `
           export default function Viewer(){return null;}
           export const ARTIFACT_BROWSER_EVENT='artifact-event', artifactDescription=artifact=>artifact.kind;
@@ -61,6 +63,7 @@ test("video controls stay readable and work; generated videos play above their o
     const baseArtifact = {kind:"video", renderer:"video-file", title:"Generated film", filename:"film.webm", status:"ready", version:2, conversationId:"chat-1", assistantMessageId:"reply-1", previewAvailable:true, downloadAvailable:true, metadata:{}};
     await page.route("http://localhost:53149/**", route => {
       const url = new URL(route.request().url());
+      if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
       if (url.pathname === "/api/hermes/artifacts") return route.fulfill({json:{artifacts:[
         {...baseArtifact,id:"film"}, {...baseArtifact,id:"other",assistantMessageId:"reply-2"},
         {...baseArtifact,id:"pending",status:"pending"}, {...baseArtifact,id:"download-only",previewAvailable:false},
@@ -72,7 +75,7 @@ test("video controls stay readable and work; generated videos play above their o
         const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),videoBytes.length-1):videoBytes.length-1;
         return route.fulfill({status:206,contentType:"video/webm",headers:{"Accept-Ranges":"bytes","Content-Range":`bytes ${start}-${end}/${videoBytes.length}`},body:videoBytes.subarray(start,end+1)});
       }
-      return route.fulfill({contentType:"text/html",body:`<html><head><style>${css}</style></head><body style="margin:0"><div id="root"></div><script>${js}</script></body></html>`});
+      return route.fulfill({contentType:"text/html; charset=utf-8",body:`<html><head><style>${css}</style></head><body style="margin:0"><div id="root"></div><script src="/fixture.js"></script></body></html>`});
     });
     await page.goto("http://localhost:53149/player");
     const video = page.locator("video");

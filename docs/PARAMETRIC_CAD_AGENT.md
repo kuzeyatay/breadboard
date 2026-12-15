@@ -28,7 +28,7 @@ the CadQuery program plus its parameter set is the canonical design.
 | Authenticated downloads | `api/hermes/artifacts/[artifactId]/download` | Same auth helpers (`requireUserId`) for `api/cad/projects/.../files/...`; no client-supplied paths |
 | SQLite schema | `dashboard/src/lib/db.ts` + per-feature `ensure*Schema` | `dashboard/src/lib/cad/schema.ts` → `ensureCadSchema(db)` |
 | Model access | `dashboard/src/lib/hardware/model-client.ts`, `agent-browser/run-manager.ts` | ChatMock (OpenAI-compatible) tool loop; provider is never hardcoded — the caller passes the selected model |
-| Loopback sidecars | `gbrain-adapter`, `ui-tars-adapter`, `voicebox` + `desktop/src/main/service-definitions.ts` | `cad-service/` is a supervised loopback Python sidecar with a per-launch secret |
+| Loopback sidecars | `gbrain-adapter`, `ui-tars-adapter`, `voicebox` + `desktop/src/main/service-definitions.ts` | `services/cad-service/` is a supervised loopback Python sidecar with a per-launch secret |
 | Dev launchers | `scripts/start-*.mjs`, `scripts/dev-all.mjs` | `scripts/start-cad.mjs`, `scripts/setup-cad.mjs` |
 | Safety framing | `dashboard/src/lib/hardware/safety.ts` | `dashboard/src/lib/cad/safety.ts`, same three-level decision shape |
 | Tests | `dashboard/tests/*.test.mjs` run by `node --test --experimental-strip-types` | `dashboard/tests/parametric-cad-*.test.mjs`; Python tests via `unittest` |
@@ -46,7 +46,7 @@ the machine.
 ## 2. Component map
 
 ```
-cad-service/                       Python 3.12 loopback sidecar (CadQuery + OCP)
+services/cad-service/                       Python 3.12 loopback sidecar (CadQuery + OCP)
   breadboard_cad/
     server.py                      ThreadingHTTPServer on 127.0.0.1, bearer auth
     executor.py                    per-execution temp dir, timeout, tree kill, caps

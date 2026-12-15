@@ -1,12 +1,13 @@
 // Prepare the isolated interpreter used by Breadboard's headless iFixAi loop.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const sourceRoot = path.join(repoRoot, "iFixAi");
+const sourceRoot = componentPath(repoRoot, "iFixAi");
 const runtimeRoot = path.join(repoRoot, ".runtime", "ifixai-venv");
 const expectedCommit = "4ac9cc1c8765427300d98dc30855c18349610cf1";
 const python = path.join(

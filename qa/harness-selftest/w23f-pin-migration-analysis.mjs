@@ -71,7 +71,7 @@ const GENERATORS = {
       pathToFileURL(path.join(repoRoot, "scripts/build-bullshit-detector-skill.mjs")).href
     );
     const clone = fs.readFileSync(
-      path.join(repoRoot, "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md"),
+      path.join(repoRoot, "vendor", "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md"),
       "utf8",
     );
     return { name: "scripts/build-bullshit-detector-skill.mjs :: buildSkill", output: utf8(buildSkill(clone)) };

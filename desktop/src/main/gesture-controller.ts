@@ -1,3 +1,4 @@
+import { componentPath } from "./component-path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile, unlink } from "node:fs/promises";
@@ -29,7 +30,7 @@ export class GestureController {
   private lastError: string | undefined;
 
   constructor(private readonly options: Options) {
-    this.root = path.join(options.appRoot, "aircursor");
+    this.root = componentPath(options.appRoot, "aircursor");
     this.executable = path.join(this.root, ".venv", "Scripts", "pythonw.exe");
     this.launcher = path.join(this.root, "start_external.pyw");
     this.descriptorFile = path.join(this.root, ".install-tmp", "breadboard-controller.json");

@@ -19,7 +19,7 @@ const { renderQuartzDocument } = await import("../src/lib/generated/quartz-reade
 
 const root = path.resolve(import.meta.dirname, "..");
 const original = '---\ntitle: Fields\nknowledge_type: learning-page\n---\n\n# Fields\n\nOld introduction.\n\n## Mathematics\n\n$E = F/q$\n\n[[other|Related page]]\n';
-const replacement = original.replace("Old introduction.", "The word **electromagnetic** combines electric and magnetic fields.");
+const replacement = original.replace('knowledge_type: learning-page\n', 'knowledge_type: learning-page\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai 131"\n').replace("Old introduction.", "The word **electromagnetic** combines electric and magnetic fields.");
 
 test("Apply saves and updates the real reader before publication, including reload and retry", { timeout: 60000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quartz-live-revision-"));
@@ -202,7 +202,7 @@ test("Apply saves and updates the real reader before publication, including relo
     await reader.getByText('A worked example.', { exact: true }).waitFor();
     await card(5).getByRole('button', { name: 'Apply revision', exact: true }).click();
     await reader.getByText('The field is force per unit charge.', { exact: true }).waitFor();
-    const combined = replacement.replace('## Mathematics', '## Mathematics\n\nA worked example.').replace('$E = F/q$', '$E = F/q$\n\nThe field is force per unit charge.');
+    const combined = replacement.replace('ai 131', 'ai 187').replace('## Mathematics', '## Mathematics\n\nA worked example.').replace('$E = F/q$', '$E = F/q$\n\nThe field is force per unit charge.');
     assert.equal(fs.readFileSync(file, 'utf8'), combined);
     assert.equal(await page.getByRole('alert').count(), 0);
     assert.deepEqual(proposals.slice(1, 3).map(item => item.status), ['applied', 'applied']);

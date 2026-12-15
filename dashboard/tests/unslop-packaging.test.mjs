@@ -14,18 +14,18 @@ function source(relativePath) {
 test("the desktop build stages the unslop skill beside chatmock", () => {
   const packager = source("../desktop/scripts/prepare-app-resources.mjs");
   assert.match(packager, /staging unslop skill/);
-  assert.match(packager, /path\.join\(repoRoot, "unslop"\)/);
+  assert.match(packager, /componentPath\(repoRoot, "unslop"\)/);
   assert.match(packager, /path\.join\(stagingRoot, "unslop"\)/);
   // A missing clone must break the build rather than ship a silent no-op.
   assert.match(packager, /unslop\/SKILL\.md is missing/);
 });
 
 test("the skill the packager stages is the one ChatMock loads", () => {
-  const loader = source("../chatmock/chatmock/council/unslop.py");
+  const loader = source("../services/chatmock/chatmock/council/unslop.py");
   assert.match(loader, /base \/ "SKILL\.md"/);
   assert.match(loader, /parent \/ "unslop"/);
   assert.ok(
-    fs.existsSync(new URL("../../unslop/SKILL.md", import.meta.url)),
+    fs.existsSync(new URL("../../vendor/unslop/SKILL.md", import.meta.url)),
     "the unslop clone is missing from the repo",
   );
 });

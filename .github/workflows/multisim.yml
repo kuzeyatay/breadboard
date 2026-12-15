@@ -1,9 +1,9 @@
 name: Multisim engineering regressions
 on:
   push:
-    paths: ['multisim-service/**', 'skills/multisim-agent/**', 'hermes-skills/prebuilt/multisim-agent/**', 'hermes-agent/plugins/breadboard/**', 'dashboard/src/lib/hermes/**', 'dashboard/**/multisim*', 'dashboard/**/multisim/**', '.github/workflows/multisim.yml']
+    paths: ['services/multisim-service/**', 'skills/multisim-agent/**', 'hermes-skills/prebuilt/multisim-agent/**', 'hermes-agent/plugins/breadboard/**', 'dashboard/src/lib/hermes/**', 'dashboard/**/multisim*', 'dashboard/**/multisim/**', '.github/workflows/multisim.yml']
   pull_request:
-    paths: ['multisim-service/**', 'skills/multisim-agent/**', 'hermes-skills/prebuilt/multisim-agent/**', 'hermes-agent/plugins/breadboard/**', 'dashboard/src/lib/hermes/**', 'dashboard/**/multisim*', 'dashboard/**/multisim/**', '.github/workflows/multisim.yml']
+    paths: ['services/multisim-service/**', 'skills/multisim-agent/**', 'hermes-skills/prebuilt/multisim-agent/**', 'hermes-agent/plugins/breadboard/**', 'dashboard/src/lib/hermes/**', 'dashboard/**/multisim*', 'dashboard/**/multisim/**', '.github/workflows/multisim.yml']
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --filter=blob:none --no-checkout --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
-          git sparse-checkout set multisim-service skills/multisim-agent hermes-skills/prebuilt/multisim-agent hermes-agent/plugins/breadboard hermes-agent/tools dashboard/src dashboard/tests
+          git sparse-checkout set services/multisim-service skills/multisim-agent hermes-skills/prebuilt/multisim-agent hermes-agent/plugins/breadboard hermes-agent/tools dashboard/src dashboard/tests dashboard/scripts scripts
           git fetch --no-tags origin "$GITHUB_SHA"
           git checkout --detach "$GITHUB_SHA"
       - uses: actions/setup-python@v5
@@ -32,13 +32,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ngspice
-          python -m pip install './multisim-service[test]'
+          python -m pip install './services/multisim-service[test]'
       - name: Lint and verify simulation evidence
         env:
           BREADBOARD_REQUIRE_NGSPICE: '1'
         run: |
-          python -m ruff check multisim-service/src multisim-service/tests
-          python -m pytest multisim-service/tests -q
+          python -m ruff check services/multisim-service/src services/multisim-service/tests
+          python -m pytest services/multisim-service/tests -q
       - name: Exercise native broker and workspace boundaries
         run: |
           npm install --prefix "$RUNNER_TEMP/multisim-node-deps" --no-package-lock --ignore-scripts js-yaml@4

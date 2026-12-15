@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { renderSystemPrompt } from "../system-prompts/service.ts";
 import { systemPromptTextOrDefault } from "../system-prompts/service.ts";
 import { agencyAgentProductDescription } from "./agency-agent-product-copy.ts";
@@ -198,8 +199,8 @@ function configuredRoot(options: LoadAgencyAgentCatalogOptions): {
   // development and packaged builds. This is the normal product path; users
   // should never need to configure a source checkout themselves.
   if (process.env.BREADBOARD_REPO_ROOT?.trim()) {
-    const managedRoot = path.resolve(
-      process.env.BREADBOARD_REPO_ROOT.trim(),
+    const managedRoot = componentPath(
+      path.resolve(process.env.BREADBOARD_REPO_ROOT.trim()),
       "agency-agents",
     );
     if (externalRuntimePathExists(path.join(managedRoot, "divisions.json"))) {
@@ -210,8 +211,8 @@ function configuredRoot(options: LoadAgencyAgentCatalogOptions): {
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? "development";
   if (nodeEnv !== "production") {
     const candidates = [
-      path.resolve(process.cwd(), "agency-agents"),
-      path.resolve(process.cwd(), "..", "agency-agents"),
+      componentPath(process.cwd(), "agency-agents"),
+      componentPath(path.resolve(process.cwd(), ".."), "agency-agents"),
     ];
     const developmentRoot = candidates.find((candidate) =>
       externalRuntimePathExists(path.join(candidate, "divisions.json")),

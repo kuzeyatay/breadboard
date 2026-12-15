@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright';
 
 test('a completed plan renders as Markdown and offers an explicit switch to implementation', async t => {
-  const { outputFiles } = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: {
       resolveDir: fileURLToPath(new URL('../', import.meta.url)),
       loader: 'tsx',
@@ -30,7 +30,7 @@ test('a completed plan renders as Markdown and offers an explicit switch to impl
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent('<main></main>');
-  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.addScriptTag({ content: fixtureScript });
   const plan = 'I checked the existing flow.\n\n<proposed_plan>\n# Update the composer\n\n- Keep keyboard access.';
   const action = page.getByRole('button', { name: 'Implement this plan' });
   await page.evaluate(text => window.show(text, true), plan);

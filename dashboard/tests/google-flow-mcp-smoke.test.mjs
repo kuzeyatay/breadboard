@@ -15,8 +15,8 @@ test("Breadboard's exact launch command discovers real Flow tools with an isolat
   const client = new Client({ name: "breadboard-veo-test", version: "1.0.0" });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", pathToFileURL(path.join(root, "scripts", "launch-google-flow.mjs")).href, path.join(root, "google-flow-mcp", "dist", "index.js"), data],
-    cwd: path.join(root, "google-flow-mcp"), stderr: "pipe",
+    args: ["--import", pathToFileURL(path.join(root, "scripts", "launch-google-flow.mjs")).href, path.join(root, "vendor", "google-flow-mcp", "dist", "index.js"), data],
+    cwd: path.join(root, "vendor", "google-flow-mcp"), stderr: "pipe",
   });
   try {
     await client.connect(transport);

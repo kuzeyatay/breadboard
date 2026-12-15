@@ -85,7 +85,7 @@ test("the method is the guide's, not improvised", () => {
   }
   assert.ok(
     fs.existsSync(
-      new URL("../../prompt-engineering-guide/pages/techniques", import.meta.url),
+      new URL("../../vendor/prompt-engineering-guide/pages/techniques", import.meta.url),
     ),
     "the catalog cites a clone that is not present",
   );

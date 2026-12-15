@@ -26,6 +26,7 @@ test("registered repair has one worker and an explicit build-sized budget", () =
 });
 
 test("release selector leaves an unconfigured source installation on its base build", async () => {
+  fs.mkdirSync(path.resolve(".tmp/source-repair-tests"), { recursive: true });
   const root = fs.mkdtempSync(path.resolve(".tmp/source-repair-tests/selector-"));
   const env = { BREADBOARD_DATA_DIR: root };
   assert.equal(await sourceRepairRelease(env), null); assert.equal(env.BREADBOARD_SOURCE_REPAIR_READY, "1");

@@ -10,7 +10,7 @@ import sys
 import time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-sys.path.insert(0, os.path.join(REPO, "chatmock"))
+sys.path.insert(0, os.path.join(REPO, "services", "chatmock"))
 os.environ.setdefault("CHATMOCK_MODEL_DISCOVERY", "0")
 os.environ.setdefault("CHATMOCK_PROVIDERS_FILE", os.path.join(os.environ.get("TEMP", "."), "chatgpt-web-probe", "providers.json"))
 

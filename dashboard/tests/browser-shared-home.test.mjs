@@ -19,7 +19,7 @@ test('shared browser home preserves drafts and playback leases while following n
     define:{'process.env.NODE_ENV':'"production"','process.env':'{}'},
     plugins:[{name:'fixture-heavy-panels',setup(build){
       build.onResolve({filter:/(?:dashboard-agent-terminal|settings-dialog|use-chat-greeting)$/},args=>({path:args.path,namespace:'fixture'}));
-      build.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.endsWith('use-chat-greeting') ? 'export const useChatGreeting=()=>({greeting:"Hello"});' : 'export default function Panel(){return null}',loader:'js'}));
+      build.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.endsWith('use-chat-greeting') ? 'export const useChatGreeting=()=>({greeting:"Hello",suggestions:[],suggestionScopeKey:"test"});' : 'export default function Panel(){return null}',loader:'js'}));
     }}],
   });
   const calls = [];
@@ -66,6 +66,10 @@ test('shared browser home preserves drafts and playback leases while following n
   await first.getByRole('button',{name:'Add shortcut',exact:true}).click();
   assert.equal(await first.getByPlaceholder('Figma',{exact:true}).inputValue(),'Unfinished shortcut');
   assert.equal(await first.getByPlaceholder('figma.com',{exact:true}).inputValue(),'example.org/draft');
+  await first.getByRole('button',{name:'Close shortcut editor'}).click();
+  await first.getByRole('button',{name:'Add shortcut',exact:true}).click();
+  assert.equal(await first.getByPlaceholder('Figma',{exact:true}).inputValue(),'','explicitly closing discards the draft');
+  assert.equal(await first.getByPlaceholder('figma.com',{exact:true}).inputValue(),'');
   await first.getByRole('button',{name:'Close shortcut editor'}).click();
   await page.evaluate(()=>window.select(2,true));
   assert.equal(await first.isVisible(),false,'cold handoffs hide the outgoing home with its native page');

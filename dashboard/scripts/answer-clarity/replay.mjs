@@ -12,6 +12,7 @@
 //             defaults + the tie-in teaching wording + inline guidance
 // The per-turn context Breadboard appends in production (memory, recall, Garden
 // evidence) is not stored anywhere, so it is absent here in every arm alike.
+import { componentPath } from "../runtime-v2-paths.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -69,11 +70,11 @@ const payload = JSON.parse(fs.readFileSync(payloadFile, 'utf8'));
 // ChatMock attaches its writing directive to any Breadboard system prompt by
 // itself. The identity line is reworded so only the directive built here is in
 // play, which lets an arm change the reply defaults.
-const venv = path.join(repo, 'chatmock', '.venv', 'Scripts', 'python.exe');
-const python = fs.existsSync(venv) ? venv : path.join(repo, 'chatmock', '.venv', 'bin', 'python');
+const venv = componentPath(repo, 'chatmock', '.venv', 'Scripts', 'python.exe');
+const python = fs.existsSync(venv) ? venv : componentPath(repo, 'chatmock', '.venv', 'bin', 'python');
 const raw = execFileSync(python, [path.join(here, '..', 'request-size', 'unslop_directives.py'), path.join(here, '..', 'request-size', 'tone-profile-fixture.md')], {
-  cwd: path.join(repo, 'chatmock'), encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
-  stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONPATH: path.join(repo, 'chatmock') },
+  cwd: componentPath(repo, 'chatmock'), encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+  stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONPATH: componentPath(repo, 'chatmock') },
 });
 const compactDirective = JSON.parse(raw.slice(raw.indexOf('{'))).compact;
 

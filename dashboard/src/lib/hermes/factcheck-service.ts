@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -178,7 +179,7 @@ export function resolveFactcheckRuntime(
   env: NodeJS.ProcessEnv = process.env,
 ): FactcheckRuntime | null {
   const cloneRoot = configuredValue(env.BREADBOARD_BULLSHIT_DETECTOR_ROOT) ??
-    path.join(repositoryRoot(), "bullshit-detector");
+    componentPath(repositoryRoot(), "bullshit-detector");
   if (!fs.existsSync(path.join(cloneRoot, COMMANDS.fetch.script))) return null;
   const configuredUv = configuredValue(env.BREADBOARD_FACTCHECK_UV);
   const uv = configuredUv && fs.existsSync(configuredUv)

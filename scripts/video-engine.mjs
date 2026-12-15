@@ -10,6 +10,7 @@
 // Video.tsx, further sources such as scenes/*.tsx, and renders/. The same
 // validation and renderer the chat tool uses run here.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,7 +49,7 @@ if (command === "analyze" && target) {
 } else if ((command === "render" || command === "preview") && target) {
   const { validateVideoRequest } = await import(lib("request.ts"));
   const { renderVideo } = await import(lib("service.ts"));
-  const directory = path.join(repo, "remotion-runtime", "projects", target);
+  const directory = path.join(process.env.REMOTION_RUNTIME_ROOT?.trim() || componentPath(repo, "remotion-runtime"), "projects", target);
   const plan = JSON.parse(fs.readFileSync(path.join(directory, "project.json"), "utf8"));
   const { "Video.tsx": code, "index.tsx": _entry, ...files } = sources(directory);
   const result = await renderVideo(

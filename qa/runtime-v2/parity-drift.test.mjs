@@ -146,12 +146,12 @@ test("temporary-chat correction overlays, but never rewrites, the authenticated 
   }
 
   const authorityLinePatterns = new Map([
-    ["dashboard/src/app/api/hermes/sessions/route.ts:138", /temporary:\s*body\.temporary === true/u],
-    ["dashboard/src/app/components/hermes/dashboard-agent-terminal.tsx:1029", /const \[temporaryChat, setTemporaryChat\]/u],
-    ["dashboard/src/app/components/hermes/use-agent-session.ts:1262", /temporary chat, which is deliberately not somewhere you can come back/iu],
-    ["dashboard/src/lib/conversations/memory.ts:187", /temporary chat keeps its own thread of context/iu],
-    ["dashboard/src/lib/conversations/store.ts:272", /temporary = 0/u],
-    ["dashboard/tests/temporary-chat.test.mjs:122", /temporary chat keeps its own thread of context/iu],
+    ["dashboard/src/app/api/hermes/sessions/route.ts:185", /temporary:\s*body\.sideChat === true \|\| body\.temporary === true/u],
+    ["dashboard/src/app/components/hermes/dashboard-agent-terminal.tsx:1541", /const \[temporaryChat, setTemporaryChat\]/u],
+    ["dashboard/src/app/components/hermes/use-agent-session.ts:1783", /temporary chat, which is deliberately not somewhere you can come back/iu],
+    ["dashboard/src/lib/conversations/memory.ts:288", /temporary chat keeps its own thread of context/iu],
+    ["dashboard/src/lib/conversations/store.ts:405", /temporary = 0/u],
+    ["dashboard/tests/temporary-chat.test.mjs:142", /temporary chat keeps its own thread of context/iu],
   ]);
   assert.deepEqual(
     [...row.contractCorrection.authoritativeSourceRefs].sort(),
@@ -266,10 +266,10 @@ test("typed runtime outputs are corrected separately without erasing frozen arti
       capabilityId: "workflow:watch-video",
       frozenArtifactTypes: ["image", "video", "markdown"],
       frozenHash: "485e7793a7589fa5f350c8ba38f9b1662bf610345a4ad06d823313ee9c0d1051",
-      correctionHash: "7f7cd2e42eb07035ff40c3da5c988a6882167bf26238e4d65346cd8aad86a3f5",
+      correctionHash: "f9c62877c7cfef2e9f7e50f0f8a7b30782e9116ddb6a4e43989c2ac659b60e83",
       authority: [
-        ["dashboard/src/lib/hermes/watch-service.ts:61", /interface WatchRunResult/u],
-        ["dashboard/src/app/api/hermes/tools/watch/route.ts:105", /ok: true, data: result/u],
+        ["dashboard/src/lib/hermes/watch-service.ts:66", /interface WatchRunResult/u],
+        ["dashboard/src/app/api/hermes/tools/watch/route.ts:121", /ok: true, data: result/u],
       ],
     },
   ];

@@ -138,7 +138,7 @@ test("every setting maps to an environment variable the clone reads at boot", ()
 
   // Each name has to exist in the clone's own schema, or the setting is inert.
   const schema = fs.readFileSync(
-    path.join(repoRoot, "Vibe-Trading", "agent", "src", "config", "env_schema.py"),
+    path.join(repoRoot, "vendor", "Vibe-Trading", "agent", "src", "config", "env_schema.py"),
     "utf8",
   );
   for (const name of Object.keys(environment)) {
@@ -198,7 +198,7 @@ test("the credential fingerprint tracks which keys are set, never their values",
   assert.equal(status.finnhub.set, false);
   // Every credential names a variable the clone actually reads.
   const schema = fs.readFileSync(
-    path.join(repoRoot, "Vibe-Trading", "agent", ".env.example"),
+    path.join(repoRoot, "vendor", "Vibe-Trading", "agent", ".env.example"),
     "utf8",
   );
   for (const credential of VENDOR_CREDENTIALS) {
@@ -214,7 +214,7 @@ test("the clone is recognised by the two files Breadboard actually runs", () => 
   assert.ok(fs.existsSync(path.join(runtime.root, "agent", "api_server.py")));
   // A pyproject.toml alone would match half the Python trees on disk.
   assert.equal(isClone(repoRoot), false);
-  assert.equal(isClone(path.join(repoRoot, "tradingagents")), false);
+  assert.equal(isClone(path.join(repoRoot, "vendor", "tradingagents")), false);
 });
 
 test("the Runtime profile pins ChatMock, authentication, and shell safety", () => {
@@ -244,7 +244,7 @@ test("the Runtime profile pins ChatMock, authentication, and shell safety", () =
 });
 
 test("one empty ChatMock turn is retried before Vibe becomes unavailable", () => {
-  const loop = source("../Vibe-Trading/agent/src/agent/loop.py");
+  const loop = source("../vendor/Vibe-Trading/agent/src/agent/loop.py");
   assert.match(loop, /empty_model_response_retries < 1/);
   assert.match(loop, /reason": "empty_model_response_retry"/);
   assert.match(loop, /if iteration >= self\.max_iterations:\s*iteration -= 1/);

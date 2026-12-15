@@ -1,3 +1,4 @@
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,7 @@ const npmCli = process.platform === "win32"
 if (npmCli && !existsSync(npmCli)) throw new Error("npm is required beside the active Node runtime.");
 for (const args of [["ci", "--no-audit", "--no-fund"], ["run", "check"]]) {
   const result = spawnSync(npmCli ? process.execPath : "npm", [...(npmCli ? [npmCli] : []), ...args], {
-    cwd: path.join(root, "google-flow-mcp"), stdio: "inherit", windowsHide: true,
+    cwd: componentPath(root, "google-flow-mcp"), stdio: "inherit", windowsHide: true,
     env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" },
   });
   if (result.error || result.status !== 0) throw result.error ?? new Error(`Flow setup failed: npm ${args.join(" ")}`);

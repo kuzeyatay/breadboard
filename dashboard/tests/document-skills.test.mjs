@@ -351,7 +351,7 @@ test("the Skills page can list and delete a distilled document", () => {
 test("the generated skill keeps the shape the clone's own validator checks", async () => {
   const validate = await import("../src/lib/document-skills/validate.ts");
   assert.ok(
-    fs.existsSync(path.join(repositoryRoot, "book-to-skill", "tools", "validate_skill.py")),
+    fs.existsSync(path.join(repositoryRoot, "vendor", "book-to-skill", "tools", "validate_skill.py")),
     "the clone's validator is what the build is checked against",
   );
   // A missing interpreter must degrade to "unvalidated", never to a lost build.

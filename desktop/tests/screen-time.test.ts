@@ -7,8 +7,23 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
-import { ScreenTimeTracker } from "../src/main/screen-time";
+import { ScreenTimeTracker, screenTimeHelperPath } from "../src/main/screen-time";
 import { observedScreenTime, screenTimeActivity, screenTimeExcluded, screenTimePreferences, screenTimeUrl } from "../src/main/screen-time-policy";
+
+test("the Screen Time helper uses a physical path in source and packaged layouts", () => {
+  const root = path.join(os.tmpdir(), "Breadboard test");
+  for (const [bundle, physical] of [
+    ["desktop", "desktop"],
+    ["app.asar", "app.asar.unpacked"],
+    ["app.asar.unpacked", "app.asar.unpacked"],
+    ["app.asar-copy", "app.asar-copy"],
+  ] as const) {
+    assert.equal(
+      screenTimeHelperPath(path.join(root, bundle, "dist", "main")),
+      path.join(root, physical, "dist", "native", "windows-screen-time.exe"),
+    );
+  }
+});
 
 const preferences = { enabled: true, excluded: [] };
 const sample = { pid: 42, process: "electron", title: "Breadboard", idleSeconds: 0 };

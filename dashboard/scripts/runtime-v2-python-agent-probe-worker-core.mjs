@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { managedVenvRoot } from "./runtime-v2-bulk-paths.mjs";
 import fs from "node:fs";
@@ -167,7 +168,7 @@ function applicationLayout(adapterId, launch) {
     dataRoot,
     "The private Python agent probe workspace is indirect.",
   );
-  const expectedRoot = path.join(appRoot, adapter.rootDirectory);
+  const expectedRoot = componentPath(appRoot, adapter.rootDirectory);
   if (!samePath(process.env[adapter.rootEnvironment], expectedRoot)) {
     fail("The Python agent source root is outside the sealed application closure.");
   }

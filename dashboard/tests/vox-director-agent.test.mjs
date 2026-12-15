@@ -774,7 +774,7 @@ test("the creative knowledge is read from the clone, not restated here", () => {
 test("the clone is present and still has the pieces the run executes", () => {
   // Not a health assertion — a structural one. If upstream renames these, the
   // integration is broken and this is where that is noticed.
-  const clone = path.join(repoRoot, "vox-director");
+  const clone = path.join(repoRoot, "vendor", "vox-director");
   if (!fs.existsSync(clone)) {
     // A checkout without the clone is legitimate; the run reports it as
     // unavailable rather than failing halfway through.

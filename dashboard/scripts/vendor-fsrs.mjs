@@ -16,6 +16,7 @@
  *   node dashboard/scripts/vendor-fsrs.mjs [--clone <path>]
  */
 
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +31,7 @@ const clone =
     ? path.resolve(process.argv[cloneArg + 1])
     : process.env.TS_FSRS_DIR
       ? path.resolve(process.env.TS_FSRS_DIR)
-      : path.join(repoRoot, "ts-fsrs");
+      : componentPath(repoRoot, "ts-fsrs");
 
 const sourceDir = path.join(clone, "packages", "fsrs", "src");
 if (!fs.existsSync(sourceDir)) {

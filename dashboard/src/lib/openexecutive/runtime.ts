@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
@@ -40,7 +41,7 @@ export function resolveOpenExecutiveRoot(
       ? [{ root: path.resolve(configured), source: "configured" as const }]
       : []),
     {
-      root: path.join(repositoryRoot(), "OpenExecutive"),
+      root: componentPath(repositoryRoot(), "OpenExecutive"),
       source: "repository" as const,
     },
   ];

@@ -8,6 +8,7 @@
 //   npm run setup:colpali   once, to provision the Python environment
 //   npm run dev:colpali     to run it
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +38,7 @@ if (!fs.existsSync(python)) {
   process.exit(1);
 }
 
-const serviceRoot = path.join(repoRoot, "colpali-service");
+const serviceRoot = componentPath(repoRoot, "colpali-service");
 const port = String(colpaliPort(process.env));
 const secret = colpaliServiceSecret(process.env);
 if (!secret) {

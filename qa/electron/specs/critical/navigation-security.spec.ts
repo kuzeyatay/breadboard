@@ -46,16 +46,18 @@ test("an arbitrary local file cannot replace the Electron dashboard", async () =
     }, { href: untrustedFile, label: "Open local QA fixture" });
     const navigation = app.application.evaluate(
       async ({ webContents }, { targetUrl, startupUrl }) => {
-        const startup = webContents.getAllWebContents().find(
+        // The shell owns the BrowserWindow. The startup page has its own
+        // WebContentsView, which receives the actual navigation event.
+        const sources = webContents.getAllWebContents().filter(
           (candidate: { getURL(): string }) => candidate.getURL() === startupUrl,
         );
-        if (!startup) throw new Error("Could not find the startup view");
+        if (sources.length !== 1) throw new Error("Expected one startup renderer");
         return new Promise<{ url: string; prevented: boolean }>((resolve, reject) => {
           const timer = setTimeout(
             () => reject(new Error(`No renderer navigation event for ${targetUrl}`)),
             10_000,
           );
-          startup.on(
+          sources[0]!.on(
             "will-navigate",
             (event: { defaultPrevented: boolean }, url: string) => {
               if (url !== targetUrl) return;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium, expect } from '@playwright/test';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -39,7 +39,7 @@ for (const {surface,pdfChat} of [
     visit(tree);
     assert.equal(declarations.size, 9);
     assert.ok(renderAnswer);
-    const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    const fixtureScript = await bundleBrowserScript({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
       import React,{useRef,useState,useMemo,useCallback} from 'react';import {createRoot} from 'react-dom/client';
       import {chatTextSelectionsOverlap} from '@/lib/chat-text-selection';
@@ -98,8 +98,13 @@ for (const {surface,pdfChat} of [
           </div>{openInlineAnswers.map(${renderAnswer})}</>;
       }createRoot(document.getElementById('root')).render(<App/>);`}});
     const executablePath = [chromium.executablePath(), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
+    t.signal.throwIfAborted();
     const browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {}),
       ...(pdfChat ? {args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']} : {})});
+    if (t.signal.aborted) {
+      await browser.close();
+      t.signal.throwIfAborted();
+    }
     t.after(() => browser.close());
     const page = await browser.newPage({viewport:{width:1200,height:900}});
     const errors=[];page.on('pageerror',error=>{errors.push(error.message);t.diagnostic(error.message);});
@@ -112,7 +117,7 @@ for (const {surface,pdfChat} of [
     });
     await page.goto('http://localhost:53166/');
     await page.addStyleTag({content:css});
-    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.addScriptTag({content:fixtureScript});
     if(pdfChat){
       // Keep the main composer's renderer mounted but withhold the first GPU frame from each new Ask button.
       await page.locator('.bb-composer-overlay .metal-fx-root').waitFor({state:'attached',timeout:5000});

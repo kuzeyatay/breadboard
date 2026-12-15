@@ -28,8 +28,8 @@ test('PDF send, failed response and retry remain stable with a measured chat his
         return <><div ref={container} style={{width:600,height:600,overflow:'hidden'}}>
           <div className="page" data-page-number="43" data-loaded="true" style={{width:600,height:600}}>
             <div className="canvasWrapper"><canvas ref={canvas} width={600} height={600}/></div></div></div>
-          <PdfAssistant documentKey="pdf:send-test" title="Lecture 7" fileName="lecture7.pdf" pageNumber={43} pageCount={80}
-            loading={false} selectionEnabled={false} containerRef={container} pdfDocumentRef={pdf} getBytes={async()=>pdfBytes}/>
+          <div id="pdf-tools-panel" className="flex min-h-0"><PdfAssistant documentKey="pdf:send-test" title="Lecture 7" fileName="lecture7.pdf" pageNumber={43} pageCount={80}
+            loading={false} selectionEnabled={false} containerRef={container} pdfDocumentRef={pdf} getBytes={async()=>pdfBytes}/></div>
         </>;
       }createRoot(document.getElementById('root')).render(<App/>);
     `},plugins:[{name:'next-boundaries',setup(b){
@@ -49,7 +49,7 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   let sends=0;
   await page.route('https://pdf-send.test/**',async route=>{
     const url=new URL(route.request().url()),p=url.pathname;
-    if(p==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root" style="height:100vh"></div>'});
+    if(p==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root" style="height:100vh;display:flex;min-height:0"></div>'});
     if(p==='/api/hermes/sessions')return route.fulfill({json:{sessions:[{id:'conv_pdfsend',pageSlug:'pdf:send-test',title:'Lecture 7'}]}});
     if(p==='/api/hermes/sessions/conv_pdfsend')return route.fulfill({json:{session:{id:'conv_pdfsend',messages,runState:'idle'}}});
     if(p==='/api/hermes/sessions/conv_pdfsend/direct'){
@@ -61,6 +61,7 @@ test('PDF send, failed response and retry remain stable with a measured chat his
     if(p==='/api/chat-attachments/documents')return route.fulfill({json:{blobId:'doc_'+'a'.repeat(32),format:'pdf',text:'Circular loop',sizeBytes:4}});
     // This case inspects branch writes while individual answer tokens are visible.
     if(p==='/api/assistant-preferences')return route.fulfill({json:{model:'gpt-5.6-sol',reasoningEffort:'medium',agentMode:false,superAgent:false,switches:{intermediateResponses:false}}});
+    if(p==='/api/generative-ui/interactive')return route.fulfill({json:{status:'none'}});
     if(p==='/api/hermes/commands')return route.fulfill({json:commandCatalog()});
     return route.fulfill({json:{messages:[],sessions:[],artifacts:[],highlights:[],models:[],unread:[],entries:[]}});
   });
@@ -105,9 +106,12 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   await input.fill('Formulate a circular loop problem and calculate H');await input.press('Enter');
   await page.getByText('Test service interrupted',{exact:false}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.sentBubbles),['Formulate a circular loop problem and calculate H']);
-  await page.getByRole('button',{name:'Regenerate response',exact:true}).last().click();
+  // History can mount before the failed turn's controls become available.
+  const retryResponse = text => page.locator('[data-notification-message]').filter({hasText:text})
+    .getByRole('button',{name:'Regenerate response',exact:true});
+  await retryResponse('Test service interrupted').click();
   await page.getByText('The loop field was calculated successfully. Attempt 2',{exact:false}).waitFor();
-  await page.getByRole('button',{name:'Regenerate response',exact:true}).last().click();
+  await retryResponse('The loop field was calculated successfully. Attempt 2').click();
   await page.getByText('Retry is streaming',{exact:false}).waitFor();
   const writes=await page.evaluate(()=>window.branchWrites.length);
   for(let i=0;i<4;i++){
@@ -132,6 +136,28 @@ test('PDF send, failed response and retry remain stable with a measured chat his
   await page.setViewportSize({width:900,height:850});
   const scroller=page.locator('.bb-chat-scroller');
   const sent=page.getByText('Formulate a circular loop problem and calculate H 0',{exact:true});
+  await page.waitForFunction(()=>{
+    const el=document.querySelector('.bb-chat-scroller');
+    return el && el.clientHeight>0 && el.clientHeight<innerHeight && el.scrollTop>0 &&
+      el.scrollHeight-el.scrollTop-el.clientHeight<5;
+  });
+  // The virtualizer holds the bottom while replacing estimated row heights
+  // with measurements after the panel changes size. Let that finish before
+  // testing the reader gesture, and keep the original detach assertion.
+  await page.waitForFunction(()=>!document.querySelector('[data-response-state="active"]'));
+  await scroller.evaluate(el=>new Promise(resolve=>{
+    let lastHeight=el.scrollHeight, lastTop=el.scrollTop, since=performance.now();
+    function check(now){
+      if(el.scrollHeight!==lastHeight || el.scrollTop!==lastTop){
+        lastHeight=el.scrollHeight;
+        lastTop=el.scrollTop;
+        since=now;
+      }
+      if(now-since>=200)resolve();
+      else requestAnimationFrame(check);
+    }
+    requestAnimationFrame(check);
+  }));
   await scroller.hover();
   await page.mouse.wheel(0,-100000);
   await sent.waitFor({state:'detached'});

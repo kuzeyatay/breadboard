@@ -45,7 +45,7 @@ A checkout beside the Breadboard repository is found automatically:
 ```
 projects/
   breadboard/
-  SolidworksMCP-python/
+  vendor/SolidworksMCP-python/
 ```
 
 Anywhere else, set the path explicitly in the root `.env`:

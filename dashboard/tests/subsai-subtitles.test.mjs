@@ -196,7 +196,7 @@ test("only the backend that is actually used gets installed", () => {
   // loaded, so one backend is a working checkout. Installing the clone's full
   // requirements would pull whisperX and stable-ts from git for capabilities
   // nothing here asks for.
-  const configs = read("subsai/src/subsai/configs.py", repositoryRoot);
+  const configs = read("vendor/subsai/src/subsai/configs.py", repositoryRoot);
   assert.match(configs, /except ImportError/);
   const executor = read("scripts/runtime-v2-managed-setup-executor.mjs");
   const setup = executor.slice(
@@ -213,14 +213,14 @@ test("only the backend that is actually used gets installed", () => {
 
 test("the clone is present and still exposes what this drives", () => {
   for (const relative of [
-    "subsai/src/subsai/cli.py",
-    "subsai/src/subsai/configs.py",
-    "subsai/src/subsai/models/faster_whisper_model.py",
+    "vendor/subsai/src/subsai/cli.py",
+    "vendor/subsai/src/subsai/configs.py",
+    "vendor/subsai/src/subsai/models/faster_whisper_model.py",
   ]) {
     assert.ok(fs.existsSync(path.join(repositoryRoot, relative)), `${relative} is missing`);
   }
   // The word-level path this depends on: one subtitle event per word.
-  const faster = read("subsai/src/subsai/models/faster_whisper_model.py", repositoryRoot);
+  const faster = read("vendor/subsai/src/subsai/models/faster_whisper_model.py", repositoryRoot);
   assert.match(faster, /word_timestamps/);
   assert.match(faster, /for word in segment\.words/);
 });

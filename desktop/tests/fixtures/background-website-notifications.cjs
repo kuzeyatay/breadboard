@@ -23,6 +23,9 @@ const until = async (probe, label) => {
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port)));
 
 app.whenReady().then(async () => {
+  // The host's last real input can be hours ago on an unattended runner.
+  // Provide recent input inside this Electron process only.
+  require('electron').powerMonitor.getSystemIdleTime = () => 0;
   const streams = new Set();
   const website = http.createServer((req, res) => {
     if (req.url === '/worker.js') {
@@ -82,6 +85,8 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({show:false,width:1000,height:750,
     webPreferences:{preload:path.resolve(__dirname,'../../dist/preload/preload.js'),contextIsolation:true,sandbox:true}});
   manager.attach(window, process.env.BB_NOTIFICATION_TEST_SHELL==='persistent');
+  // Model an attended host without moving OS focus away from the user.
+  window.isFocused = () => true;
   window.showInactive();
   const host = manager.hosts.get(window.id);
   const base = manager.baseContents(window);
@@ -108,6 +113,7 @@ app.whenReady().then(async () => {
   const deliver = async message => {
     for (const stream of streams) stream.write('data: ' + message + '\n\n');
     await until(()=>overlay.executeJavaScript(`notices.some(n=>n.message===${JSON.stringify(message)})`),'server event reaches global overlay: ' + message);
+    await until(() => host.notificationOverlay.view.getBounds().y >= 0, 'notice size reaches the native overlay');
     assert.equal(host.notificationOverlay.view.getBounds().y + host.notificationOverlay.view.getBounds().height, window.getContentSize()[1]);
     assert.equal(manager.viewChildren(window).at(-1),host.notificationOverlay.view,'notification above the selected page');
     return overlay.executeJavaScript(`notices.find(n=>n.message===${JSON.stringify(message)}).website.id`);

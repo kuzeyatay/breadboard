@@ -6,7 +6,7 @@ Semantic Scholar, the sections, and three review-and-revise rounds, compiled to
 a PDF. The PDF and the LaTeX source are attached to the chat as artifacts.
 
 The runtime is [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra),
-vendored at `paper-orchestra/` (pin in `VENDORED_REPOSITORIES.md`). Breadboard
+vendored at `vendor/paper-orchestra/` (pin in `VENDORED_REPOSITORIES.md`). Breadboard
 runs its pipeline unchanged; it does not port it.
 
 ```text

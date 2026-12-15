@@ -4,6 +4,7 @@
 // all resolve the same paths from the same environment, and so nothing has to
 // import a child-process module to find out where the interpreter is.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { repositoryRoot } from "../runtime-paths.ts";
 
@@ -62,7 +63,7 @@ function envTextureResolution(): TextureResolution {
 
 export function readSf3dConfig(): Sf3dConfig {
   const root = repositoryRoot();
-  const cloneRoot = envString("SF3D_ROOT") ?? path.join(root, "stable-fast-3d");
+  const cloneRoot = envString("SF3D_ROOT") ?? componentPath(root, "stable-fast-3d");
   const venv = envString("SF3D_VENV") ?? path.join(root, ".runtime", "sf3d-venv");
   const device = envString("SF3D_DEVICE");
   const remesh = envString("SF3D_REMESH");

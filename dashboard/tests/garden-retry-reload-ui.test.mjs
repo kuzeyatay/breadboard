@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -33,7 +33,7 @@ for (const node of tree.statements) {
 }
 
 test("Garden Retry, completion and file reviews update the real virtual transcript without a reload", { timeout: 90_000 }, async () => {
-  const bundle = await build({ stdin: { resolveDir: path.dirname(file), loader: "tsx", contents: `
+  const fixtureScript = await bundleBrowserScript({ stdin: { resolveDir: path.dirname(file), loader: "tsx", contents: `
     ${imports.join('\n')}
     import React from 'react';import{createRoot}from'react-dom/client';
     import {createConversationBranch} from '@/app/components/hermes/conversation-branches';
@@ -77,7 +77,7 @@ test("Garden Retry, completion and file reviews update the real virtual transcri
       return route.fulfill({ json: params.get("edit") === "41" ? { patch: "@@ -1 +1 @@\n-old()\n+fixed()" }
         : { files: [{ id: 41, clientMessageId: "wrote", path: "src/parser.ts", status: "modified", additions: 1, deletions: 1 }] } });
     });
-    await page.goto("http://localhost:53147/"); await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.goto("http://localhost:53147/"); await page.addScriptTag({ content: fixtureScript });
     await page.waitForFunction(() => window.errors?.length || document.querySelector('[data-chat-virtual-list]'));
     assert.deepEqual(await page.evaluate(() => window.errors), []);
     await page.evaluate(() => window.retryAt(17));
@@ -148,7 +148,7 @@ test("large Garden branches refresh without browser-storage writes and retain le
     (ts.isFunctionDeclaration(node) && names.has(node.name?.text)) ||
     (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => names.has(d.name.getText(tree)))));
   assert.equal(branchSource.length, 3, "exercise the production branch-storage hook");
-  const bundle = await build({ stdin: { resolveDir: path.dirname(file), loader: "tsx", contents: `
+  const fixtureScript = await bundleBrowserScript({ stdin: { resolveDir: path.dirname(file), loader: "tsx", contents: `
     import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';
     ${branchSource.map(node => node.getText(tree)).join('\n')}
     const group=(id,content)=>({id,activeIndex:0,variants:[[{role:'assistant',content}],[{role:'assistant',content:'Alternative'}]]});
@@ -175,7 +175,7 @@ test("large Garden branches refresh without browser-storage writes and retain le
     const page = await browser.newPage(); const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("http://localhost:53147/**", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
-    await page.goto("http://localhost:53147/"); await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.goto("http://localhost:53147/"); await page.addScriptTag({ content: fixtureScript });
     await page.waitForFunction(() => window.branchState?.keys.join(',') === 'legacy,shared');
     await page.evaluate(() => window.supplyBranches());
     await page.waitForFunction(() => window.branchState?.largeLength === 8 * 1024 * 1024);

@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import "server-only";
 
 import { spawn } from "node:child_process";
@@ -25,7 +26,7 @@ export function ensureLocalCrumbsServices(servers: { indexer: string; orgStore: 
   lastAttempt = Date.now();
   starting = (async () => {
     if (await healthy(servers.indexer) && await healthy(servers.orgStore)) return;
-    const home = path.join(repositoryRoot(), "crumbs");
+    const home = componentPath(repositoryRoot(), "crumbs");
     const script = path.join(home, "dev.mjs");
     if (!fs.existsSync(script)) return;
     const data = path.join(dashboardDataDir(), "crumbs");

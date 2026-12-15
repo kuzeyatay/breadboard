@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
 import { chromium } from "playwright";
-import { agentManagerEntry } from "../src/lib/agent-manager/catalog.ts";
+import { AGENT_MANAGER_CATALOG, agentManagerEntry } from "../src/lib/agent-manager/catalog.ts";
 
 test("Agent Manager renders every specialist and controls durable setup through reload, confirmation and cancellation", { timeout: 90000 }, async (t) => {
   const root = path.resolve(import.meta.dirname, "..");
@@ -78,7 +78,9 @@ test("Agent Manager renders every specialist and controls durable setup through 
   const errors = []; page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.getByRole("button", { name: "Refresh status", exact: true }).waitFor();
-  assert.equal(await page.locator("article").count(), 41);
+  const renderedNames = await page.locator("article h3").evaluateAll(headings =>
+    headings.map(heading => heading.firstChild.textContent.trim()));
+  assert.deepEqual(renderedNames, AGENT_MANAGER_CATALOG.map(entry => entry.name));
   assert.match(await page.getByRole("region", { name: "Agent Manager" }).innerText(), /Managed storage: D:\\BreadboardData/);
   assert.equal(await page.getByLabel("Filter by Master Agent").locator("option").count(), 9);
   assert.ok(maxHealthRunning <= 3, `Opening the manager launched ${maxHealthRunning} simultaneous health probes`);

@@ -112,6 +112,18 @@ export class ElectronQaHarness {
   }
 
   get page(): Page {
+    if (this.currentPage?.isClosed() && this.currentApp) {
+      // Changing local owners closes the sign-in renderer. Only reattach to
+      // the same isolated server and only when its new home is unambiguous.
+      const prior = new URL(this.currentPage.url());
+      if (prior.pathname === "/auth/login" && prior.origin === this.readEndpoints().urls.dashboard) {
+        const pages = this.currentApp.application.windows().filter((candidate) => {
+          if (candidate.isClosed() || !candidate.url().startsWith(prior.origin + "/")) return false;
+          return new URL(candidate.url()).pathname === "/dashboard";
+        });
+        if (pages.length === 1) this.currentPage = pages[0]!;
+      }
+    }
     if (!this.currentPage || this.currentPage.isClosed()) {
       throw new Error("The dashboard page is not active; dismiss the welcome gate first");
     }
@@ -587,6 +599,7 @@ export class ElectronQaHarness {
     if (!this.currentApp) return null;
     if (!this.currentApp.startupPage.isClosed()) return this.currentApp.startupPage;
     return (
+      (!this.currentApp.startupPage.isClosed() ? this.currentApp.startupPage : undefined) ??
       this.currentApp.application
         .windows()
         .find((page) => !page.isClosed() && page.url().startsWith("http") &&

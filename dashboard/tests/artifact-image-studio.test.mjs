@@ -48,7 +48,7 @@ test("Design opens chat images in Doory inside Spaces, with Bread in the corner,
   assert.match(registry, /DOORY_CONNECTION/);
   assert.doesNotMatch(launcher, /href="\/design"/);
   // The framed editor wears Breadboard's theme and font, without Doory's name, bunny or account menu.
-  const bridge = source("../../doory/breadboard/bridge.js");
+  const bridge = source("../../vendor/doory/breadboard/bridge.js");
   assert.match(client, /source: "breadboard-theme"/);
   assert.match(bridge, /'--color-bg': t\.bg/);
   assert.match(bridge, /Source Sans 3/);

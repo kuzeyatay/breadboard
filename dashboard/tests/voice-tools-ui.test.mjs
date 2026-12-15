@@ -82,7 +82,7 @@ test('spoken turns use agent tools with typed Agent mode off, retain results, an
     assert.ok(request.url.endsWith('/messages'),query);
     assert.equal(request.body.voice,true,query);
     assert.equal(request.body.model,'gpt-6-sol');
-    assert.equal(request.body.reasoningEffort,query==='?standalone'?'high':undefined, 'voice does not override the requested reasoning effort');
+    assert.equal(request.body.reasoningEffort,query==='?standalone'?'high':'low', 'standalone voice preserves the requested effort and profile voice uses its default');
     assert.equal(request.body.superAgent,false);
     assert.equal(request.body.yoloMode,false);
     if(query!=='?standalone')assert.deepEqual(request.body.browserAccess,{port:43210,token:'a'.repeat(64)});

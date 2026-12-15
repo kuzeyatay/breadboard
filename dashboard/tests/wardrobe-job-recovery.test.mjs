@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { wardrobeImportApi } from "../../wardrobe/scripts/import-job-api.mjs";
+import { wardrobeImportApi } from "../../vendor/wardrobe/scripts/import-job-api.mjs";
 
 const onePixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=", "base64");
 

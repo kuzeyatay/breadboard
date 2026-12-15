@@ -6,6 +6,7 @@
 // requires UI_TARS_ADAPTER_SECRET. Mutable data (screenshots, isolated browser
 // profiles, session registry) lives under UI_TARS_DATA_DIR, never in the checkout.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -29,7 +30,7 @@ if (mode === "disabled") {
 }
 
 const node = process.execPath;
-const adapterEntry = path.join(repoRoot, "ui-tars-adapter", "src", "server.ts");
+const adapterEntry = componentPath(repoRoot, "ui-tars-adapter", "src", "server.ts");
 
 const secret = process.env.UI_TARS_ADAPTER_SECRET?.trim() || crypto.randomBytes(24).toString("hex");
 const dataDir =
@@ -54,7 +55,7 @@ await exitIfAlreadyRunning("ui-tars", {
 });
 
 const child = spawn(node, ["--experimental-strip-types", adapterEntry], {
-  cwd: path.join(repoRoot, "ui-tars-adapter"),
+  cwd: componentPath(repoRoot, "ui-tars-adapter"),
   env,
   stdio: "inherit",
 });

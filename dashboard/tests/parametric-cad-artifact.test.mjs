@@ -643,7 +643,8 @@ test("the CAD canvas stays contained through resizing, details and viewer-only f
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     const viewport = page.getByRole("region", { name: "CAD viewer", exact: true });
-    const canvas = viewport.locator("canvas");
+    // The loading indicator also owns a small, decorative canvas.
+    const canvas = viewport.locator('canvas[data-engine^="three.js"]');
     await page.getByText(/^\d+(\.\d+)? mm grid$/).waitFor();
     await page.getByText("Loading the 3D model.", { exact: true }).waitFor({ state: "hidden" });
     await canvas.evaluate(element => { window.originalCadCanvas = element; });
@@ -708,6 +709,12 @@ test("the CAD canvas stays contained through resizing, details and viewer-only f
     assert.equal(await page.getByRole("combobox", { name: "Standard view" }).inputValue(), "top");
     await page.getByRole("button", { name: "Exit expanded viewer" }).click();
     await page.waitForFunction(() => document.fullscreenElement === null);
+    // fullscreenchange can arrive before React restores the embedded layout.
+    await page.getByRole("button", { name: "Expand CAD viewer" }).waitFor();
+    await page.waitForFunction(height =>
+      document.querySelector('[aria-label="CAD viewer"]')?.getBoundingClientRect().height === height,
+      initial.height,
+    );
     assert.equal((await viewport.boundingBox()).height, initial.height);
     assert.equal(await page.getByRole("button", { name: "Expand CAD viewer" }).evaluate(element => element === document.activeElement), true);
     assert.equal(modelRequests, 1, "resizing and fullscreen must preserve the loaded model");

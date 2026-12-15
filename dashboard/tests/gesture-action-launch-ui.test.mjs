@@ -67,24 +67,31 @@ test('the voice gesture opens the compact native voice window without a terminal
   } finally { await h.close(); }
 });
 
-test('snap opens the player, waits for readiness and submits the saved track only once', {timeout:30000}, async () => {
+test('snap starts the background player, waits for readiness and submits the saved track only once', {timeout:30000}, async () => {
   const h = await clapBrowser();h.fixture.playerReady=false;
   try {
     const source=await h.context.newPage();await source.goto(h.url+'/profile?profile&snaps&no-dock&collapsed');
     await source.waitForFunction(()=>window.clapSnapshot?.().loaded);
     await source.locator('#snap-controls').getByRole('switch',{name:/^(Clap|Finger-snap) controls$/}).click();
     await source.waitForFunction(()=>window.clapSnapshot().status==='listening');
-    const popup=source.waitForEvent('popup');await source.evaluate(()=>window.emitClaps('snap'));
-    const destination=await popup;await destination.waitForFunction(()=>window.clapSnapshot?.().loaded);
+    const origin=source.url(),popups=[];
+    source.on('popup',tab=>popups.push(tab.url()));
+    const lease=source.waitForResponse(r=>r.url().endsWith('/spotify/engine')&&r.request().method()==='GET');
+    await source.evaluate(()=>window.emitClaps('snap'));
+    assert.equal((await (await lease).json()).ready,false);
+    assert.equal(h.fixture.playerLeases.filter(request=>request.method==='POST').length,1);
     assert.equal(h.fixture.executions,0,'no command before Breadboard has a playback device');
+    const sent=source.waitForResponse(r=>r.url().includes('/clap-action/execute'));
     h.fixture.playerReady=true;
-    await new Promise(resolve=>setTimeout(resolve,800));
+    assert.equal((await sent).ok(),true);
     assert.equal(h.fixture.executions,1);
     assert.equal(h.fixture.executionBodies[0].expectedAction.trackUri,'spotify:track:4EsRpVBBKiqOZ67DJj0QHF');
-    assert.match(destination.url(),/\/new-tab\?panel=spotify$/);
-    await destination.reload();await destination.waitForFunction(()=>window.clapSnapshot?.().loaded);
+    assert.equal(h.fixture.executionBodies[0].control,'snap');
+    assert.deepEqual(popups,[],'background playback must leave the current tab in place');
+    assert.equal(source.url(),origin);
+    await source.reload();await source.waitForFunction(()=>window.clapSnapshot?.().loaded);
     assert.equal(h.fixture.executions,1);
-    assert.equal(await destination.locator('[data-clap-indicator],.clap-notice').count(),0);
+    assert.equal(await source.locator('[data-clap-indicator],.clap-notice').count(),0);
   } finally { await h.close(); }
 });
 

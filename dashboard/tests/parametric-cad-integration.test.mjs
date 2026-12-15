@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const dashboardRoot = path.resolve(fileURLToPath(import.meta.url), "..", "..");
 const repoRoot = path.resolve(dashboardRoot, "..");
-const cadServiceRoot = path.join(repoRoot, "cad-service");
+const cadServiceRoot = path.join(repoRoot, "services", "cad-service");
 const cadPython = path.join(
   repoRoot,
   ".runtime",

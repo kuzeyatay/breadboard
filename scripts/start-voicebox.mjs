@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,7 +14,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 loadRootEnv(repoRoot);
 loadDashboardEnv(repoRoot);
 
-const voiceboxRoot = path.join(repoRoot, "voicebox");
+const voiceboxRoot = componentPath(repoRoot, "voicebox");
 if (!fs.existsSync(path.join(voiceboxRoot, "backend", "main.py"))) {
   process.stderr.write("[voicebox] Expected the cloned Voicebox checkout at ./voicebox.\n");
   process.exit(1);

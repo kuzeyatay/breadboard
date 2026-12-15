@@ -7,7 +7,7 @@ import test from "node:test";
 
 const repository = path.resolve(import.meta.dirname, "../..");
 const python = path.join(repository, "desktop/build-resources/runtimes/python/python.exe");
-const source = path.join(repository, "LoopX");
+const source = path.join(repository, "vendor", "loopx");
 
 test("LoopX completes a real tick with Rust Windows paths and bundled isolated Python", {
   skip: process.platform !== "win32" || !fs.existsSync(python) || !fs.existsSync(path.join(source, "loopx/entrypoint.py")),

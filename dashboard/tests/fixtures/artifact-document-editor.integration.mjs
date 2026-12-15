@@ -165,7 +165,7 @@ test("DOCX blocks round-trip through the native editor and retain an HTML previe
   const input = fixture();
   fs.mkdirSync(input.workspace, { recursive: true });
   fs.copyFileSync(
-    path.resolve(process.cwd(), "../OfficeCLI/examples/word/document-formatting.docx"),
+    path.resolve(process.cwd(), "../vendor/OfficeCLI/examples/word/document-formatting.docx"),
     path.join(input.workspace, "report.docx"),
   );
   try {
@@ -203,7 +203,7 @@ test("DOCX blocks round-trip through the native editor and retain an HTML previe
 test("GenOffice saves the complete DOCX package as a conflict-checked artifact version", async () => {
   const input = fixture();
   fs.mkdirSync(input.workspace, { recursive: true });
-  const sourcePath = path.resolve(process.cwd(), "../OfficeCLI/examples/word/document-formatting.docx");
+  const sourcePath = path.resolve(process.cwd(), "../vendor/OfficeCLI/examples/word/document-formatting.docx");
   fs.copyFileSync(sourcePath, path.join(input.workspace, "genoffice.docx"));
   try {
     const artifact = await createImportedArtifact(shared(input, {
@@ -237,7 +237,7 @@ test("GenOffice saves the complete DOCX package as a conflict-checked artifact v
 test("GenOffice still versions editor bytes when Windows path spelling is rejected", async () => {
   const input = fixture();
   fs.mkdirSync(input.workspace, { recursive: true });
-  const sourcePath = path.resolve(process.cwd(), "../OfficeCLI/examples/word/document-formatting.docx");
+  const sourcePath = path.resolve(process.cwd(), "../vendor/OfficeCLI/examples/word/document-formatting.docx");
   fs.copyFileSync(sourcePath, path.join(input.workspace, "genoffice-path-recovery.docx"));
   try {
     const artifact = await createImportedArtifact(shared(input, {
@@ -274,7 +274,7 @@ test("PPTX slide text round-trips through anchored native blocks", async () => {
   const input = fixture();
   fs.mkdirSync(input.workspace, { recursive: true });
   fs.copyFileSync(
-    path.resolve(process.cwd(), "../OfficeCLI/examples/Alien_Guide.pptx"),
+    path.resolve(process.cwd(), "../vendor/OfficeCLI/examples/Alien_Guide.pptx"),
     path.join(input.workspace, "slides.pptx"),
   );
   try {
@@ -335,7 +335,7 @@ test("XLSX cells round-trip by stable sheet/cell anchors", async () => {
   const input = fixture();
   fs.mkdirSync(input.workspace, { recursive: true });
   fs.copyFileSync(
-    path.resolve(process.cwd(), "../OfficeCLI/examples/excel/cell-formatting.xlsx"),
+    path.resolve(process.cwd(), "../vendor/OfficeCLI/examples/excel/cell-formatting.xlsx"),
     path.join(input.workspace, "workbook.xlsx"),
   );
   try {
@@ -434,7 +434,8 @@ test("artifact UI exposes editors and contains no Revise control", () => {
   assert.doesNotMatch(aiPanel, /breadboard:genoffice-ai-request/);
   assert.match(aiPanel, /AiComposer/);
   assert.match(aiPanel, /executeTool/);
-  assert.match(aiPanel, /The conversation and document stay in this editor/);
+  assert.match(aiPanel, /This conversation is also available in Terminal history\./);
+  assert.match(aiPanel, /useDocumentAssistantHistory\(\{ artifactId: artifactIdFromLocation\(\), kind: 'word'/);
   assert.match(aiPanel, /Bread is working in this document/);
   assert.match(aiPanel, /markRecoveredSave/);
   assert.match(aiPanel, /DIRECT_FILE_SAVE_ERROR/);

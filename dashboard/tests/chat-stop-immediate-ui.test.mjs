@@ -3,12 +3,12 @@ import test from "node:test";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 
 test("Stop releases the chat immediately and isolates cancelled turns from the next message", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -73,8 +73,8 @@ test("Stop releases the chat immediately and isolates cancelled turns from the n
     } }],
   });
   const server = createServer((request, response) => {
-    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript" : "text/html");
-    response.end(request.url === "/bundle.js" ? bundle.outputFiles[0].text : '<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
+    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+    response.end(request.url === "/bundle.js" ? fixtureScript : '<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let browser;
@@ -158,7 +158,7 @@ test("Stop releases the chat immediately and isolates cancelled turns from the n
 
 test("the real composer swaps Stop for the draft arrow in one button position", { timeout: 30_000 }, async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -176,7 +176,7 @@ test("the real composer swaps Stop for the draft arrow in one button position", 
       createRoot(document.getElementById('root')).render(<App/>);
     ` },
     bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
     outfile: "composer-fixture.js",
     plugins: [{ name: "composer-leaves", setup(builder) {
       builder.onResolve({ filter: /^(next\/dynamic|next\/navigation)$|\/(settings-dialog|voice-conversation-overlay|speech-dictation-button)$/ }, args => ({ path: args.path, namespace: "fixture" }));
@@ -188,8 +188,8 @@ test("the real composer swaps Stop for the draft arrow in one button position", 
     } }],
   });
   const server = createServer((request, response) => {
-    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript" : "text/html");
-    response.end(request.url === "/bundle.js" ? bundle.outputFiles.find(file=>file.path.endsWith('.js'))?.text ?? bundle.outputFiles[0].text : '<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
+    response.setHeader("content-type", request.url === "/bundle.js" ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+    response.end(request.url === "/bundle.js" ? fixtureScript : '<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let browser;
@@ -200,6 +200,8 @@ test("the real composer swaps Stop for the draft arrow in one button position", 
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
+    assert.deepEqual(errors, []);
+    await page.waitForFunction(() => typeof window.updateComposer === "function", null, {timeout: 5000});
     let clicks = 0;
     for (const props of [
       {runState:'submitting', value:'', isSending:true, loading:true, disabled:true},
@@ -255,7 +257,7 @@ test("the real composer swaps Stop for the draft arrow in one button position", 
 
 test("stopping a pending delegated launch frees the panel and cannot cancel a later launch", { timeout: 30_000 }, async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -282,7 +284,7 @@ test("stopping a pending delegated launch frees the panel and cannot cancel a la
     outfile: "panel-fixture.js", bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic",
     define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
     plugins: [{ name: "panel-leaves", setup(builder) {
-      builder.onResolve({ filter: /\/assistant-composer$|\/virtualized-message-list$|^\.\/(inline-[^/.]+|generative-ui-renderer)$/ }, args => ({path:args.path,namespace:"fixture"}));
+      builder.onResolve({ filter: /\/assistant-composer$|\/virtualized-message-list$|^\.\/(inline-[^/.]+|generative-ui-renderer)$/ }, args => args.path === "./inline-progress-notes" ? undefined : ({path:args.path,namespace:"fixture"}));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({path}) => ({loader:"tsx",resolveDir:root,contents:
         path.endsWith('assistant-composer')
           ? "import React from 'react';export default function Composer(props){window.panelComposer=props;return <button onClick={props.onStop}>Stop panel</button>;}"
@@ -296,7 +298,7 @@ test("stopping a pending delegated launch frees the panel and cannot cancel a la
   });
   const server = createServer((request,response)=>{
     response.setHeader('content-type',request.url==='/bundle.js'?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
-    response.end(request.url==='/bundle.js'?bundle.outputFiles.find(file=>file.path.endsWith('.js')).text:'<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
+    response.end(request.url==='/bundle.js'?fixtureScript:'<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   let browser;

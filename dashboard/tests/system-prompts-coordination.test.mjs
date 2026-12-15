@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './helpers/dashboard-node-imports.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,7 +16,12 @@ const {default:db}=await load('dashboard/src/lib/db.ts');
 const {listSystemPrompts,updateSystemPrompt}=await load('dashboard/src/lib/system-prompts/service.ts');
 const {swarmWorkerPrompt,swarmCoordinatorPrompt,swarmToolGuidance}=await load('dashboard/src/lib/system-prompts/coordination.ts');
 for(const id of [911,912])db.prepare("INSERT INTO users(id,username,email,password_hash) VALUES(?,?,?,'test')").run(id,`coord-${id}`,`coord-${id}@example.test`);
-test.after(()=>{db.close();fs.rmSync(temporary,{recursive:true,force:true});});
+// The store runs conversation hooks asynchronously after completion. This
+// test file owns its process and keeps the fixture open until the hooks drain.
+process.once('exit',()=>{
+  db.close();
+  fs.rmSync(temporary,{recursive:true,force:true,maxRetries:5});
+});
 const edit=(id,content,userId=911)=>{const current=listSystemPrompts(userId).find(row=>row.id===id);assert.ok(current,id);return updateSystemPrompt(userId,{id,content,revision:current.revision});};
 const ids=['swarm-worker-results','swarm-workflow-instructions','swarm-coordinator-update','swarm-catalog-guidance','swarm-execution-guidance','task-recovery-instructions'];
 

@@ -321,7 +321,7 @@ test("withholding the shell withholds the tool, not just the permission", () => 
 test("Breadboard's own files stay outside the clone", () => {
   // A file of ours inside harvey-labs/ is a conflict on the clone's next pull.
   assert.ok(fs.existsSync(path.join(repositoryRoot, "scripts", "legal-bridge.py")));
-  assert.ok(!fs.existsSync(path.join(repositoryRoot, "harvey-labs", "legal-bridge.py")));
+  assert.ok(!fs.existsSync(path.join(repositoryRoot, "vendor", "harvey-labs", "legal-bridge.py")));
 });
 
 test("host mode and the runtime probe name the same shell", async () => {

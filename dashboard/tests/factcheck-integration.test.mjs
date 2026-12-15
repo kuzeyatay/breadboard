@@ -33,7 +33,7 @@ const canonicalText = (value) =>
   canonicalizeReviewedText(Buffer.from(value, "utf8")).toString("utf8");
 
 const repositoryRoot = new URL("../../", import.meta.url);
-const cloneRoot = new URL("bullshit-detector/", repositoryRoot);
+const cloneRoot = new URL("vendor/bullshit-detector/", repositoryRoot);
 const skillPath = new URL(".agents/skills/bullshit-detector/SKILL.md", repositoryRoot);
 
 function temporaryWorkspace() {

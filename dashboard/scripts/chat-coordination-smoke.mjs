@@ -12,7 +12,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const scratch = fs.mkdtempSync(path.join(root, ".tmp-chat-coordination-"));
+const smokeRoot = path.join(root, ".tmp", "smoke");
+fs.mkdirSync(smokeRoot, { recursive: true });
+const scratch = fs.mkdtempSync(path.join(smokeRoot, "chat-coordination-"));
 const token = crypto.randomUUID();
 const toolSecret = crypto.randomUUID();
 const nonce = `answer-${crypto.randomUUID()}`;

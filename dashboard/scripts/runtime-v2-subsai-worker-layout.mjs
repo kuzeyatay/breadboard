@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { managedVenvRoot, runtimeBulkDataRoot } from "./runtime-v2-bulk-paths.mjs";
 export { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
@@ -189,7 +190,7 @@ export function prepareRuntimeV2SubsAiLayout(entrypoint, launch, options = {}) {
     dataRoot,
     "The private subsai workspace is indirect.",
   );
-  const expectedRoot = path.join(appRoot, "subsai");
+  const expectedRoot = componentPath(appRoot, "subsai");
   if (process.env.SUBSAI_ROOT && !samePath(process.env.SUBSAI_ROOT, expectedRoot)) {
     failSubsAiWorker("The subsai source root is outside the sealed application closure.");
   }

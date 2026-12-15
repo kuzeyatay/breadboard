@@ -11,6 +11,7 @@
 // and treats as the database. Relocating it would only mean the gallery and the
 // agent disagreed about where the wardrobe lives.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import {
   externalRuntimePathExists,
@@ -29,9 +30,9 @@ function configured(value: string | undefined): string | null {
 export function resolveWardrobeRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
     configured(env.WARDROBE_ROOT),
-    path.join(repositoryRoot(), "wardrobe"),
-    path.resolve(process.cwd(), "wardrobe"),
-    path.resolve(process.cwd(), "..", "wardrobe"),
+    componentPath(repositoryRoot(), "wardrobe"),
+    componentPath(process.cwd(), "wardrobe"),
+    componentPath(path.resolve(process.cwd(), ".."), "wardrobe"),
   ];
   return (
     candidates.find(

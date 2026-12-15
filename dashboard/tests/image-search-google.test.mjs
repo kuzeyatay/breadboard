@@ -18,6 +18,10 @@ const response = (items, summary = {}) => ({ content: [{ type: 'text', text: JSO
 test('the Google search worker adopts a verified bulk install and falls back while a new copy is incomplete', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-image-search-worker-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // This case starts without a bundled server. The developer's checkout
+  // may already contain the compiled server and pnpm dependency links.
+  const app = path.join(root, 'app');
+  fs.mkdirSync(app);
   const data = path.join(root, 'data'), bulk = path.join(root, 'bulk');
   const relative = 'runtime-v2/toolchains/google-images';
   const env = { BREADBOARD_DATA_DIR: data, BREADBOARD_BULK_DATA_DIR: bulk };
@@ -26,11 +30,11 @@ test('the Google search worker adopts a verified bulk install and falls back whi
     fs.mkdirSync(source, { recursive: true });
     fs.writeFileSync(path.join(source, 'index.js'), 'export {};');
   }
-  assert.equal(googleEntry(env).cwd, path.join(data, relative));
+  assert.equal(googleEntry(env, app).cwd, path.join(data, relative));
   markManagedPayloadReady(data, relative, env);
-  assert.equal(googleEntry(env).cwd, path.join(bulk, relative));
+  assert.equal(googleEntry(env, app).cwd, path.join(bulk, relative));
   fs.unlinkSync(path.join(bulk, relative, 'src', 'index.js'));
-  assert.equal(googleEntry(env).cwd, path.join(data, relative));
+  assert.equal(googleEntry(env, app).cwd, path.join(data, relative));
 });
 
 test('a fresh desktop profile can use the packaged Google server before any setup', async t => {
@@ -54,6 +58,15 @@ test('a fresh desktop profile can use the packaged Google server before any setu
     assert.ok(result.ok);
   }
   assert.deepEqual(fs.readdirSync(data), []);
+  // The packaged server must reject redirected dependencies, even if a
+  // valid manifest happens to exist at the destination.
+  const zod = path.join(bundled, 'node_modules/zod');
+  const moved = path.join(app, 'other-zod');
+  fs.renameSync(zod, moved);
+  fs.symlinkSync(moved, zod, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => googleEntry(env, app), { code: 'setup_path_indirect' });
+  fs.unlinkSync(zod);
+  fs.renameSync(moved, zod);
   fs.unlinkSync(path.join(bundled, 'node_modules/zod/package.json'));
   assert.throws(() => googleEntry(env, app));
 });

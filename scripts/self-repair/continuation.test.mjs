@@ -16,14 +16,34 @@ const ts=require('typescript');
 // Execute the actual caller blocks, using the real intent selectors. Loading
 // the entire turn service would also initialize unrelated product services.
 const turnSource=fs.readFileSync(path.join(stage,'dashboard/src/lib/conversations/turn-service.ts'),'utf8');
+const turnFile = ts.createSourceFile('turn-service.ts', turnSource, ts.ScriptTarget.Latest, true);
+function productionDeclaration(name) {
+  const matches = [];
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) matches.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(turnFile);
+  assert.equal(matches.length, 1, 'Expected one production declaration of ' + name);
+  return 'const ' + matches[0].getText(turnFile) + ';';
+}
 function routed(name,selector,input){
-  const variable={visualizer:'visualizer',textToCad:'textToCad',patentDisclosure:'patentDisclosure'}[name];
-  const start=turnSource.indexOf(`const ${variable}Selection = ${name}CommandText({`);
-  const end=turnSource.indexOf('\n  });',start)+6;
-  assert.ok(start>=0&&end>start,'Production routing block must exist');
-  const execute=new Function('input','currentConversationMessages','factcheckSelection','patentDisclosureSelection','watchSelection',`${name}CommandText`,'{'+turnSource.slice(start,end)+`;return ${variable}Selection;}`);
+  const selection = name + 'Selection';
+  const code = ts.transpileModule(
+    productionDeclaration('routedByWording') + '\n' + productionDeclaration(selection),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+  ).outputText;
+  const execute = new Function('input', 'currentConversationMessages', 'factcheckSelection',
+    'patentDisclosureSelection', 'watchSelection', name + 'CommandText',
+    '{' + code + 'return ' + selection + ';}');
   return execute({surface:'dashboard_terminal',...input},[],{text:input.text},{text:input.text},{text:input.text},selector);
 }
+test('background task wording cannot select a tool during recovery', () => {
+  const text = 'Create an interactive visualizer of a sine wave with a slider.';
+  const result = routed('visualizer', visualizerCommandText, { text, backgroundTask: true });
+  assert.equal(result.automatic, false);
+  assert.equal(result.text, text);
+});
 const taskContinuation={sourceRunId:'saved-authorized-run'};
 test('a saved visualizer request keeps its skill and cannot fall through to Spotify',()=>{
   const text='Create an interactive visualizer of a sine wave with an amplitude slider and pause/play and reset controls.';

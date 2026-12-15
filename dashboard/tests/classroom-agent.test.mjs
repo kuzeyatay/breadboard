@@ -50,7 +50,7 @@ import { RUNTIME_AGENT_PROFILES } from "../src/lib/hermes/capability-combination
 
 const dashboardRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = (relative) => fs.readFileSync(path.join(dashboardRoot, relative), "utf8");
-const cloneRoot = path.join(dashboardRoot, "..", "openmaic");
+const cloneRoot = path.join(dashboardRoot, "..", "vendor", "openmaic");
 const cloneSource = (relative) => fs.readFileSync(path.join(cloneRoot, relative), "utf8");
 const cloneAvailable = fs.existsSync(path.join(cloneRoot, "package.json"));
 

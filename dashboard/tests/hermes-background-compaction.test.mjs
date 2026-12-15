@@ -79,20 +79,23 @@ test("a dropped maintenance completion is recovered without leaking resources", 
   assert.deepEqual(released, ["previous", "runtime"]);
 });
 
-test("stopping a send during maintenance prevents it from starting later", async () => {
-  const adapter = new HermesRuntimeAdapter({ baseUrl: "http://127.0.0.1:9119", sessionToken: "test", requestTimeoutMs: 5_000 });
-  adapter.sessions.set("stored", { liveSessionId: "live", leaseHolders: 0 });
-  const requests = [];
-  adapter.ensureSessionLease = async () => null;
-  adapter.client = { async request(method) { requests.push(method); return {}; } };
-  const event = (running) => ({ type: "session.maintenance", session_id: "live",
-    payload: { running, turn_id: "previous" } });
-  adapter.trackMaintenance(event(true));
-  const input = { externalSessionId: "stored", text: "cancel this", messageId: "next" };
-  const pending = adapter.startRun(input);
-  const stopped = assert.rejects(pending, { name: "AbortError" });
-  await adapter.stopRun(input);
-  adapter.trackMaintenance(event(false));
-  await stopped;
-  assert.deepEqual(requests, ["session.interrupt"]);
-});
+for (const phase of ["workspace preparation", "maintenance"]) {
+  test("stopping a send during " + phase + " prevents it from starting later", async () => {
+    const adapter = new HermesRuntimeAdapter({ baseUrl: "http://127.0.0.1:9119", sessionToken: "test", requestTimeoutMs: 5_000 });
+    adapter.sessions.set("stored", { liveSessionId: "live", leaseHolders: 0, runtimeDirectory: process.cwd() });
+    const requests = [];
+    adapter.ensureSessionLease = async () => null;
+    adapter.client = { async request(method) { requests.push(method); return {}; } };
+    const event = (running) => ({ type: "session.maintenance", session_id: "live",
+      payload: { running, turn_id: "previous" } });
+    adapter.trackMaintenance(event(true));
+    const input = { externalSessionId: "stored", text: "cancel this", messageId: "next" };
+    const pending = adapter.startRun(input);
+    const stopped = assert.rejects(pending, { name: "AbortError" });
+    if (phase === "maintenance") await new Promise(resolve => setImmediate(resolve));
+    await adapter.stopRun(input);
+    adapter.trackMaintenance(event(false));
+    await stopped;
+    assert.deepEqual(requests, ["session.interrupt"]);
+  });
+}

@@ -9,7 +9,7 @@ import type {
   Request,
   Response,
 } from "playwright";
-import { DiagnosticsCollector } from "../../diagnostics";
+import { DiagnosticsCollector, snapshotServiceLogs } from "../../diagnostics";
 import { classifyProbeFailure } from "../../classification";
 
 /**
@@ -148,6 +148,45 @@ function eventsNamed(
 ): ReadonlyArray<{ level: string; message: string; actionable?: boolean }> {
   return collector.entries.filter((entry) => entry.event === event);
 }
+
+test(
+  "a stalled response body preserves the HTTP error and allows a failure snapshot",
+  withCollector(async ({ collector, page, outputDir }) => {
+    test.setTimeout(25_000);
+    const response = stubResponse({ status: 500 });
+    response.text = () => new Promise<string>(() => {});
+    page.emit("response", response);
+    await collector.snapshotFailure();
+    const errors = eventsNamed(collector, "http-error-response");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ actionable: true, level: "error" });
+    expect(errors[0]?.message).toContain("500");
+    expect(fs.readFileSync(path.join(outputDir, "failure-diagnostics.json"), "utf8"))
+      .toContain("Diagnostic response body timed out");
+  }),
+);
+
+test(
+  "supervisor receipts distinguish clean exits, exit errors and actual fatal events",
+  withCollector(async ({ collector, outputDir }) => {
+    const logsDir = path.join(outputDir, "input");
+    fs.mkdirSync(logsDir);
+    const lines = [
+      { v8FatalOomObserved: false, targetExitCode: 0 },
+      { v8FatalOomObserved: false, targetExitCode: 1 },
+      { v8FatalOomObserved: false, supervisorExitCode: -1 },
+      { v8FatalOomObserved: true, targetExitCode: 1 },
+      { v8FatalOomObserved: false, message: "fatal startup" },
+      { v8FatalOomObserved: false, message: "panic" },
+    ];
+    fs.writeFileSync(path.join(logsDir, "service.log"),
+      lines.map((row) => "[stream=lifecycle] " + JSON.stringify(row)).join("\n"));
+    await snapshotServiceLogs({ logsDir, collector });
+    expect(eventsNamed(collector, "service-log").map(({ level }) => level))
+      .toEqual(["info", "error", "error", "fatal", "fatal", "fatal"]);
+    expect(() => collector.assertNoFatal()).toThrow(/3 fatal event/);
+  }),
+);
 
 test.describe("fault category B: renderer uncaught exception", () => {
   test(

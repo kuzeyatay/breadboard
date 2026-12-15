@@ -14,6 +14,7 @@
 // It is deliberately narrower than the clone (no CJK/Thai/Korean chapter
 // styles), and callers can tell the two apart through `fromClone`.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,7 +27,7 @@ const EXTRACT_TIMEOUT_MS = 600_000;
 
 export function cloneRoot(): string {
   const configured = process.env.BOOK_TO_SKILL_ROOT?.trim();
-  return configured ? path.resolve(configured) : path.join(repositoryRoot(), "book-to-skill");
+  return configured ? path.resolve(configured) : componentPath(repositoryRoot(), "book-to-skill");
 }
 
 export function cloneAvailable(): boolean {

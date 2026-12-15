@@ -25,7 +25,7 @@ test("research tasks isolate each question and resolve real runtime roles withou
       { label: "Wrong check", expression: "90 - 25", reported: 70, unit: "units", basis: "Illustrative inputs" },
       { label: "Not arithmetic", expression: "__import__('os').getcwd()", reported: 1, unit: "units", basis: "Rejected" },
     ] }));
-    const python = path.resolve(process.cwd(), process.cwd().endsWith("dashboard") ? "../PRAXIST/.venv/Scripts/python.exe" : "PRAXIST/.venv/Scripts/python.exe");
+    const python = path.resolve(process.cwd(), process.cwd().endsWith("dashboard") ? "../vendor/PRAXIST/.venv/Scripts/python.exe" : "vendor/PRAXIST/.venv/Scripts/python.exe");
     const execution = spawnSync(fs.existsSync(python) ? python : "python", [path.join(root, "evaluations/arithmetic/run.py"), "--candidate", candidate, "--output", output], { encoding: "utf8", windowsHide: true });
     assert.equal(execution.status, 0, execution.stderr);
     const receipt = JSON.parse(fs.readFileSync(output, "utf8"));

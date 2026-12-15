@@ -208,8 +208,8 @@ Deep Tutor → settings) fill in only what a message leaves unsaid.
 | `scripts/deeptutor-bridge.py` | One turn → NDJSON. Breadboard's file, outside the clone. |
 | `scripts/deeptutor-files-mcp.mjs` | Read-only, root-contained MCP file server. |
 | `scripts/deeptutor-index.py` | Builds one knowledge base → NDJSON progress. |
-| `chatmock/chatmock/embeddings.py` | Local + provider embedding backends. |
-| `chatmock/chatmock/routes_embeddings.py` | `/v1/embeddings` and its model list. |
+| `services/chatmock/chatmock/embeddings.py` | Local + provider embedding backends. |
+| `services/chatmock/chatmock/routes_embeddings.py` | `/v1/embeddings` and its model list. |
 | `src/lib/deep-tutor/knowledge-base.ts` | Index freshness, and the background build. |
 | `src/lib/deep-tutor/embeddings.ts` | Whether ChatMock can produce vectors. |
 | `src/lib/deep-tutor/identity.ts` | Command, capabilities, flag parsing. |

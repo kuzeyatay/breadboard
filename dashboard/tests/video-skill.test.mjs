@@ -410,7 +410,7 @@ test("preview findings name black, blown-out and motionless stretches", () => {
 });
 
 test("the kept launch project is a valid engine project", () => {
-  const directory = new URL("../../remotion-runtime/projects/breadboard-launch/", import.meta.url);
+  const directory = new URL("../../tools/remotion-runtime/projects/breadboard-launch/", import.meta.url);
   const plan = JSON.parse(fs.readFileSync(new URL("project.json", directory), "utf8"));
   const read = (name) => fs.readFileSync(new URL(name, directory), "utf8");
   const files = Object.fromEntries(

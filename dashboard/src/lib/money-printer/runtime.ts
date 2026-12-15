@@ -13,6 +13,7 @@
 // clone's own .gitignore already covers and which `Remove environment` deletes
 // again.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { managedModelCacheEnvironment } from "../../../scripts/runtime-v2-bulk-paths.mjs";
@@ -95,12 +96,12 @@ export function resolveMoneyPrinterRoot(
     source: "configured",
   });
   candidates.push({
-    root: path.join(repositoryRoot(), "MoneyPrinterTurbo"),
+    root: componentPath(repositoryRoot(), "MoneyPrinterTurbo"),
     source: "repository",
   });
-  candidates.push({ root: path.resolve(process.cwd(), "MoneyPrinterTurbo"), source: "cwd" });
+  candidates.push({ root: componentPath(process.cwd(), "MoneyPrinterTurbo"), source: "cwd" });
   candidates.push({
-    root: path.resolve(process.cwd(), "..", "MoneyPrinterTurbo"),
+    root: componentPath(path.resolve(process.cwd(), ".."), "MoneyPrinterTurbo"),
     source: "cwd",
   });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
@@ -197,7 +198,7 @@ export function resolveFfmpeg(env: NodeJS.ProcessEnv = process.env): string | nu
   const candidates = [
     path.join(root, "desktop", "node_modules", "ffmpeg-static", executableName("ffmpeg")),
     path.join(root, "desktop", "resources", "bin", executableName("ffmpeg")),
-    path.join(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
+    componentPath(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;

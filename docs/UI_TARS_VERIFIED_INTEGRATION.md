@@ -156,7 +156,7 @@ with a general tool-calling model. This is documented, not silently assumed.
 
 ## RuntimeClient boundary (keeps upstream churn out of Breadboard)
 
-`ui-tars-adapter/src/runtime-client.ts` defines a stable interface with two impls,
+`services/ui-tars-adapter/src/runtime-client.ts` defines a stable interface with two impls,
 selected by `UI_TARS_RUNTIME=fake|agent-tars`:
 - `FakeRuntimeClient` — deterministic, dependency-free; for unit + CI tests.
 - `AgentTarsRuntimeClient` — wraps `@agent-tars/core` per the above; used for

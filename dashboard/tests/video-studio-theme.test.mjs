@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { retheme } from "../../timeline-studio/breadboard/serve.mjs";
+import { retheme } from "../../vendor/timeline-studio/breadboard/serve.mjs";
 
 test("the video editor's neon cyan is served in Breadboard's botanical green, alpha kept", () => {
   const out = retheme("a{color:#35ead9;border-color:#35ead952;background:rgba(53, 234, 217,.3)} b{color:#fff}");

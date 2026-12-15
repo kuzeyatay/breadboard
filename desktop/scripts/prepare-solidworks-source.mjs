@@ -1,3 +1,4 @@
+import { componentPath } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -169,7 +170,7 @@ function receipt() {
   };
 }
 
-const sourceRoot = path.join(repoRoot, service.serviceDirectory);
+const sourceRoot = componentPath(repoRoot, service.serviceDirectory);
 const sourceModule = path.join(sourceRoot, ...service.moduleDirectory.split("/"));
 const runtimeRoot = path.join(
   desktopRoot,

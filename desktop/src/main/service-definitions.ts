@@ -1,3 +1,4 @@
+import { componentPath } from "./component-path";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -132,7 +133,7 @@ export function resolveAgencyAgentsPath(paths: ResolvedPaths): string {
     const resolved = path.resolve(override);
     if (fs.existsSync(path.join(resolved, "divisions.json"))) return resolved;
   }
-  return path.join(paths.appRoot, "agency-agents");
+  return componentPath(paths.appRoot, "agency-agents");
 }
 
 export interface VoiceboxRuntime {
@@ -167,7 +168,7 @@ export function resolveVoiceboxRuntime(
     return binary ? { command: binary, argsPrefix: [], cwd: paths.runtimeDir } : null;
   }
 
-  const root = path.join(paths.appRoot, "voicebox");
+  const root = componentPath(paths.appRoot, "voicebox");
   const launcher = path.join(paths.appRoot, "scripts", "start-voicebox.mjs");
   if (binaries && fs.existsSync(launcher) && fs.existsSync(path.join(root, "backend", "main.py"))) {
     return {
@@ -252,7 +253,7 @@ export function resolveColpaliPython(paths: ResolvedPaths): string | null {
   const python = candidates.find((candidate) => fs.existsSync(candidate));
   if (!python) return null;
   return fs.existsSync(
-    path.join(paths.appRoot, "colpali-service", "breadboard_colpali", "__main__.py"),
+    componentPath(paths.appRoot, "colpali-service", "breadboard_colpali", "__main__.py"),
   )
     ? python
     : null;
@@ -286,7 +287,7 @@ export function resolveHumanizerPython(paths: ResolvedPaths): string | null {
   const python = candidates.find((candidate) => fs.existsSync(candidate));
   if (!python) return null;
   return fs.existsSync(
-    path.join(paths.appRoot, "humanizer-service", "breadboard_humanizer", "__main__.py"),
+    componentPath(paths.appRoot, "humanizer-service", "breadboard_humanizer", "__main__.py"),
   )
     ? python
     : null;
@@ -322,7 +323,7 @@ export function resolveCadPython(paths: ResolvedPaths): string | null {
   ].filter((candidate): candidate is string => Boolean(candidate));
   const python = candidates.find((candidate) => fs.existsSync(candidate));
   if (!python) return null;
-  return fs.existsSync(path.join(paths.appRoot, "cad-service", "breadboard_cad", "__main__.py"))
+  return fs.existsSync(componentPath(paths.appRoot, "cad-service", "breadboard_cad", "__main__.py"))
     ? python
     : null;
 }
@@ -336,7 +337,7 @@ export function resolveCodexBinary(paths: ResolvedPaths): string {
   const override = process.env["CODEX_BIN"]?.trim();
   if (override && fs.existsSync(override)) return override;
   for (const profile of ["release", "debug"]) {
-    const candidate = path.join(
+    const candidate = componentPath(
       paths.appRoot,
       "codex",
       "codex-rs",
@@ -621,7 +622,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
       // ChatGPT login and introduces no separate search-provider API key.
       "--enable-web-search",
     ],
-    cwd: path.join(paths.appRoot, "chatmock"),
+    cwd: componentPath(paths.appRoot, "chatmock"),
     env: {
       ...shared,
       PYTHONUNBUFFERED: "1",
@@ -657,12 +658,12 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
     restartOnChange:
       paths.mode === "dev"
         ? [
-            path.join(paths.appRoot, "chatmock", "chatmock", "providers", "catalog.py"),
-            path.join(paths.appRoot, "chatmock", "chatmock", "providers", "dispatch.py"),
-            path.join(paths.appRoot, "chatmock", "chatmock", "providers", "registry.py"),
-            path.join(paths.appRoot, "chatmock", "chatmock", "providers", "store.py"),
-            path.join(paths.appRoot, "chatmock", "chatmock", "subscription_voice.py"),
-            path.join(paths.appRoot, "chatmock", "chatmock", "app.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "providers", "catalog.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "providers", "dispatch.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "providers", "registry.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "providers", "store.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "subscription_voice.py"),
+            componentPath(paths.appRoot, "chatmock", "chatmock", "app.py"),
           ]
         : undefined,
   };
@@ -977,7 +978,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
       // the dashboard per turn; it is not a separate network service.
       ARIS_ROOT: process.env["ARIS_ROOT"]?.trim()
         ? path.resolve(process.env["ARIS_ROOT"].trim())
-        : path.join(paths.appRoot, "auto-claude-code-research-in-sleep"),
+        : componentPath(paths.appRoot, "auto-claude-code-research-in-sleep"),
       HERMES_BASE_URL: hermesUrl,
       HERMES_DASHBOARD_SESSION_TOKEN: persistent.hermesSessionToken,
       BREADBOARD_HERMES_TOOL_SECRET: persistent.hermesToolSecret,
@@ -1037,10 +1038,10 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
       // Without these the packaged app finds no interpreter beside the staged
       // source and every conversation silently loses its loop state.
       BREADBOARD_LOOPX_PYTHON: binaries.python,
-      BREADBOARD_LOOPX_ROOT: path.join(paths.appRoot, "loopx"),
+      BREADBOARD_LOOPX_ROOT: componentPath(paths.appRoot, "loopx"),
       // Goal Mode reads the cloned Goal continuation contract. State itself is
       // conversation-scoped under BREADBOARD_DATA_DIR, never in app resources.
-      BREADBOARD_GOAL_ROOT: path.join(paths.appRoot, "goal"),
+      BREADBOARD_GOAL_ROOT: componentPath(paths.appRoot, "goal"),
       // Product-owned persona catalog. A valid source override is supported
       // for development, while installed builds use the staged copy.
       AGENCY_AGENTS_PATH: resolveAgencyAgentsPath(paths),
@@ -1176,9 +1177,9 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
     command: binaries.node,
     args: [
       "--experimental-strip-types",
-      path.join(paths.appRoot, "ui-tars-adapter", "src", "server.ts"),
+      componentPath(paths.appRoot, "ui-tars-adapter", "src", "server.ts"),
     ],
-    cwd: path.join(paths.appRoot, "ui-tars-adapter"),
+    cwd: componentPath(paths.appRoot, "ui-tars-adapter"),
     env: {
       ...shared,
       UI_TARS_ADAPTER_HOST: "127.0.0.1",
@@ -1230,7 +1231,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           "--port",
           String(config.ports.cad ?? 7731),
         ],
-        cwd: path.join(paths.appRoot, "cad-service"),
+        cwd: componentPath(paths.appRoot, "cad-service"),
         env: {
           ...shared,
           PYTHONUNBUFFERED: "1",
@@ -1274,7 +1275,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           "--port",
           String(config.ports.colpali ?? 7733),
         ],
-        cwd: path.join(paths.appRoot, "colpali-service"),
+        cwd: componentPath(paths.appRoot, "colpali-service"),
         env: {
           ...shared,
           PYTHONUNBUFFERED: "1",
@@ -1317,7 +1318,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
           String(config.ports.humanizer ?? 7735),
           "--preload",
         ],
-        cwd: path.join(paths.appRoot, "humanizer-service"),
+        cwd: componentPath(paths.appRoot, "humanizer-service"),
         env: {
           ...shared,
           PYTHONUNBUFFERED: "1",

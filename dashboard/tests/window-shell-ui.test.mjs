@@ -63,11 +63,11 @@ test("built shell preserves tab alignment, browser chrome and the top green prog
   assert.ok(await page.evaluate(() => window.commands.some(c => c.type === "close" && c.id === 3)), "progress cannot intercept the close button");
   await page.evaluate(() => window.publish({ activeId: 4, selfId: 4, presentedId: 4, presentationStatus: "presented" }));
   await page.getByRole("toolbar", { name: "Browser navigation" }).waitFor();
-  assert.equal(await page.locator(".browser-bookmarks-bar").evaluate(n => n.getBoundingClientRect().bottom), 135, "toolbar stays aligned with the native website inset");
+  assert.equal(await page.locator(".browser-bookmarks-bar").evaluate(n => n.getBoundingClientRect().bottom), geometry.strip + 52 + 34, "toolbar stays aligned with the native website inset");
   await page.waitForFunction(() => document.querySelector('.bb-nav-progress[aria-hidden="true"]'));
   await page.evaluate(() => window.publish({ tabs: window.state.tabs.map(t => t.id === 4 ? { ...t, pageLoading: true } : t) }));
   await page.waitForFunction(() => document.querySelector('.bb-nav-progress[aria-busy="true"]'));
-  const screenshot = path.resolve(import.meta.dirname, "../../docs/qa/tab-controls-2026-09-25/shell.png");
+  const screenshot = path.resolve(import.meta.dirname, "../.tmp-window-shell/shell.png");
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.bb-nav-progress')).opacity === "1");
   fs.mkdirSync(path.dirname(screenshot), { recursive: true });
   await page.screenshot({ path: screenshot, clip: { x: 0, y: 0, width: 1100, height: 136 } });

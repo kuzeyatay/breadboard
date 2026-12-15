@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -568,7 +569,7 @@ function readSourceMarker(sourceRoot) {
 
 function stageSource(context, layout) {
   const appSource = directPath(
-    path.join(context.appRoot, "agent-reach"),
+    componentPath(context.appRoot, "agent-reach"),
     "isDirectory",
     "The staged Agent Reach repository",
     context.platform,
@@ -1015,7 +1016,7 @@ async function importCookies(request, context, layout) {
 }
 
 async function doctorStatus(context, layout) {
-  const appSource = path.join(context.appRoot, "agent-reach", "agent_reach", "cli.py");
+  const appSource = componentPath(context.appRoot, "agent-reach", "agent_reach", "cli.py");
   const managedSource = path.join(layout.sourceRoot, "agent_reach", "cli.py");
   const isDirectFile = (candidate) => {
     try {

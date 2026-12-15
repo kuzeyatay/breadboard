@@ -7,13 +7,14 @@ import { pathToFileURL } from "node:url";
 import { initializeSourceRepair, signSourceRepairRelease, writeRepairJournal, repairFileHash } from "../../desktop/src/shared/source-repair.ts";
 
 test("real launchers select matching dashboard/worker releases and fall back on invalid proof", () => {
+  fs.mkdirSync(path.resolve(".tmp/source-repair-tests"), { recursive: true });
   const fixture = fs.mkdtempSync(path.resolve(".tmp/source-repair-tests/launch-"));
   const root = path.join(fixture, "repo"), data = path.join(fixture, "data");
   const write = (relative, content) => { const file = path.join(root, relative); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); };
   fs.mkdirSync(path.join(root, ".git"), { recursive: true });
   write("desktop/package.json", '{"private":true}\n');
   write("dashboard/package.json", '{"private":true}\n');
-  for (const file of ["runtime-v2-dashboard.mjs", "learn-worker-import-hook.mjs"]) {
+  for (const file of ["runtime-v2-dashboard.mjs", "runtime-v2-dashboard-watchdog.mjs", "runtime-v2-dashboard-diagnostics.mjs", "learn-worker-import-hook.mjs"]) {
     // Until the coordinated shutdown these exact reviewed files are staged.
     const staged = path.resolve(".tmp/self-repair-staging/dashboard/scripts", file);
     write(`dashboard/scripts/${file}`, fs.readFileSync(fs.existsSync(staged) ? staged : `dashboard/scripts/${file}`));
@@ -35,7 +36,7 @@ test("real launchers select matching dashboard/worker releases and fall back on 
   write(`.qa-worktrees/${id}/${source}`, "export const value = 'repaired';\n");
   const release = signSourceRepairRelease(data, { id, root: candidate, baseRoot: root, createdAt: Date.now(), sourceFingerprint: "fixture", changedSources: [source],
     files: [server, source].map(file => ({ path: file, sha256: repairFileHash(path.join(candidate, file)) })) });
-  const env = { ...process.env, BREADBOARD_DATA_DIR: data, BREADBOARD_REPO_ROOT: root, BREADBOARD_LEARN_SOURCE_ROOT: path.join(root, "dashboard/src") };
+  const env = { ...process.env, PORT: "49291", BREADBOARD_DATA_DIR: data, BREADBOARD_REPO_ROOT: root, BREADBOARD_LEARN_SOURCE_ROOT: path.join(root, "dashboard/src") };
   const run = file => JSON.parse(execFileSync(process.execPath, [path.join(root, file)], { cwd: path.join(root, "dashboard"), env, encoding: "utf8", windowsHide: true }).trim());
   assert.deepEqual(run("dashboard/scripts/runtime-v2-dashboard.mjs"), { release: null, ready: "1" });
   writeRepairJournal(data, { version: 1, phase: "probation", active: release, previous: null, repairId: id, updatedAt: Date.now() });

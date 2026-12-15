@@ -928,8 +928,34 @@ impl RuntimePaths {
         resolve_inside(&self.data_root, relative)
     }
 
+    // Service manifests describe installed app-services. Only source checkouts
+    // have this marker. Compile in the reviewed mapping so untrusted runtime
+    // contents cannot add new roots or redirect an application path.
+    fn checkout_relative(&self, relative: &str) -> Option<String> {
+        static LAYOUT: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+            std::sync::OnceLock::new();
+        let layout = LAYOUT.get_or_init(|| {
+            serde_json::from_str(include_str!("../../../scripts/checkout-layout.json"))
+                .expect("valid checkout component mapping")
+        });
+        let name = relative.split(['/', '\\']).next()?;
+        let source = if name == "LoopX" { "loopx" } else { name };
+        let group = layout.get(source)?;
+        if !self.app_root().join("scripts/checkout-layout.json").is_file() {
+            return None;
+        }
+        Some(format!("{group}/{source}{}", &relative[name.len()..]))
+    }
+
+    pub(crate) fn app_component(&self, name: &str) -> PathBuf {
+        let mapped = self.checkout_relative(name);
+        self.app_root().join(mapped.as_deref().unwrap_or(name))
+    }
+
     pub fn resolve_app(&self, relative: &str) -> Result<ResolvedTrustedPath, PathError> {
-        resolve_inside(&self.app_root, relative)
+        validate_relative_path("path", relative)?;
+        let mapped = self.checkout_relative(relative);
+        resolve_inside(&self.app_root, mapped.as_deref().unwrap_or(relative))
     }
 
     pub fn resolve_runtime(&self, relative: &str) -> Result<ResolvedTrustedPath, PathError> {
@@ -2904,6 +2930,28 @@ mod tests {
 
     fn unscoped_worker() -> WorkerExecutionScope {
         WorkerExecutionScope::unscoped()
+    }
+
+    #[test]
+    fn checkout_mapping_is_app_only_and_keeps_manifest_names_flat_when_packaged() {
+        let (_directory, paths) = roots("breadboard-checkout-layout");
+        let probe = "chatmock/breadboard_runtime.py";
+        let flat = paths.app_root().join(probe);
+        assert_eq!(paths.resolve_app(probe).unwrap().absolute(), flat);
+        let scripts = paths.app_root().join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(scripts.join("checkout-layout.json"), b"{}").unwrap();
+        assert_eq!(
+            paths.resolve_app(probe).unwrap().absolute(),
+            paths.app_root().join("services").join(probe)
+        );
+        assert_eq!(
+            paths.app_component("LoopX"),
+            paths.app_root().join("vendor/loopx")
+        );
+        assert_eq!(paths.resolve_data(probe).unwrap().relative(), Path::new(probe));
+        assert_eq!(paths.resolve_runtime(probe).unwrap().relative(), Path::new(probe));
+        assert!(paths.resolve_app("chatmock/../credentials").is_err());
     }
 
     #[test]

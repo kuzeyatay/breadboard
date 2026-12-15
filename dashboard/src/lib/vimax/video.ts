@@ -12,6 +12,7 @@
 // rather than burned-in text: no font handling, no escaping, and the words stay
 // selectable.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import os from "node:os";
@@ -59,7 +60,7 @@ export function resolveFfmpeg(env: NodeJS.ProcessEnv = process.env): string | nu
   const candidates = [
     path.join(root, "desktop", "node_modules", "ffmpeg-static", executableName("ffmpeg")),
     path.join(root, "desktop", "resources", "bin", executableName("ffmpeg")),
-    path.join(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
+    componentPath(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;

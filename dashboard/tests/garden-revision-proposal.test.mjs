@@ -174,7 +174,7 @@ test(`the Garden writer saves promptly despite a stalled or failed publication (
     await reviseGardenDocument({ ...edit, originalText: 'Old introduction', patchOrReplacement: 'Atoms and charge\nWith an example' });
     await reviseGardenDocument({ ...edit, patchOrReplacement: '@@ -5 +5,2 @@\n-Old ending\n+Revised ending\n+An exercise' });
     await reviseGardenDocument({ ...edit, patchOrReplacement: '@@\n-## Rest\n+## Explanation' });
-    const combined = '# Fields\nAtoms and charge\nWith an example\n\n## Explanation\nRevised ending\nAn exercise\n';
+    const combined = '---\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai 85"\n---\n\n# Fields\nAtoms and charge\nWith an example\n\n## Explanation\nRevised ending\nAn exercise\n';
     assert.equal(fs.readFileSync(file, 'utf8'), combined, 'All three reviews from the same base apply without discarding earlier edits');
     const independentWrites = fixture.refreshes;
     await assert.rejects(reviseGardenDocument({ ...edit, originalText: 'Old introduction', patchOrReplacement: 'Conflicting edit' }), error => error.code === 'revision_conflict');
@@ -186,14 +186,14 @@ test(`the Garden writer saves promptly despite a stalled or failed publication (
     fixture.publishes = [];
     const input = { userId: 1, clusterSlug: "physics", pageSlug: "unit/fields", patchOrReplacement: "@@\n-Old introduction\n+Atoms and charge" };
     const document = await Promise.race([reviseGardenDocument(input), new Promise((_,reject)=>setTimeout(()=>reject(Error('Apply waited for publication')),500))]);
-    assert.equal(fs.readFileSync(file, "utf8"), "# Fields\nAtoms and charge\n");
+    assert.equal(fs.readFileSync(file, "utf8"), '---\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai 26"\n---\n\n# Fields\nAtoms and charge\n');
     assert.equal(document.slug, "unit/fields");
     assert.equal(fixture.publishes.length, 1);
     assert.deepEqual(fixture.publishes[0][1], { userId: 1, gardenSlug: "physics" });
     fixture.fail = true;
     const saved = await reviseGardenDocument({ ...input, originalText: "Atoms and charge", patchOrReplacement: "Saved despite failed publication" });
     assert.equal(fs.readFileSync(file, "utf8"), saved.content);
-    assert.equal(saved.content, "# Fields\nSaved despite failed publication\n");
+    assert.equal(saved.content, '---\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai 42"\n---\n\n# Fields\nSaved despite failed publication\n');
     const writes = fixture.refreshes;
     for (const invalid of [{ patchOrReplacement: 'Replace the introduction with: New' }, { originalText: 'Atoms and charge', patchOrReplacement: 'Stale edit' }]) {
       await assert.rejects(reviseGardenDocument({ ...input, ...invalid }));

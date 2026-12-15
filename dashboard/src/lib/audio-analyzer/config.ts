@@ -10,6 +10,7 @@
 // resolve the same paths from the same environment without importing a
 // child-process module to find out where the binary is.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
 
@@ -74,7 +75,7 @@ const EXE = process.platform === "win32" ? ".exe" : "";
 
 export function readAudioAnalyzerConfig(): AudioAnalyzerConfig {
   const root = repositoryRoot();
-  const cloneRoot = envString("AUDIO_ANALYZER_ROOT") ?? path.join(root, "audio-analyzer-rs");
+  const cloneRoot = envString("AUDIO_ANALYZER_ROOT") ?? componentPath(root, "audio-analyzer-rs");
   const runtimeManaged = process.env.BREADBOARD_RUNTIME_V2_ACTIVE === "true" &&
     envString("BREADBOARD_DATA_DIR") !== null;
   const binDirectory = runtimeManaged

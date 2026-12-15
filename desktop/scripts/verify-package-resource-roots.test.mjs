@@ -137,3 +137,11 @@ test("verification applies canonical sizes and preserves only documented env exa
   assert.match(preparer, /onnxruntime\\\/datasets/u);
   assert.match(preparer, /\\\.venv\(\?:\\\/\|\$\)/u);
 });
+
+test("the Windows Screen Time helper is unpacked and rebuild leftovers stay out of the application", () => {
+  const unpack = electronBuilder.split("asarUnpack:")[1].split("\ncompression:")[0];
+  assert.match(unpack, /^  - dist\/native\/windows-screen-time\.exe$/m);
+  for (const stage of ["previous", "new"]) {
+    assert.ok(electronBuilder.includes('"!dist/native/windows-screen-time.exe.*.' + stage + '.exe"'));
+  }
+});

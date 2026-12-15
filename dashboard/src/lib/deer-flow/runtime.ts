@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
 import {
@@ -62,7 +63,7 @@ export function resolveDeerFlowRoot(
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "deer-flow"), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), "deer-flow"), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

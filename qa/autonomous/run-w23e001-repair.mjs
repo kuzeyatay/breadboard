@@ -351,7 +351,7 @@ function reviewedTreeMatchesPins(
             "file://" + path.join(repoRoot, "scripts/build-bullshit-detector-skill.mjs").replace(/\\/g, "/"),
           );
           const clone = fs.readFileSync(
-            path.join(repoRoot, "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md"),
+            path.join(repoRoot, "vendor", "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md"),
             "utf8",
           );
           const built = utf8(buildSkill(clone));

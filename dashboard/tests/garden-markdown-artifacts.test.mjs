@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
+import { compileInlineScript } from "../../quartz/quartz/cli/handlers.js";
 import { chromium } from "playwright";
 import { artifactReferenceMarkdown, parseArtifactReference } from "../../quartz/quartz/util/artifactReference.ts";
 import { installCanonicalQuartzReader } from "../scripts/quartz-canonical-reader-bridge.mjs";
@@ -22,8 +23,10 @@ test("artifact references round-trip without allowing titles to escape the fence
   }
 });
 
+// Build the reader before timing the browser interactions, as in the refresh test.
+await import("../scripts/build-quartz-reader.mjs");
+
 test("notes attach, persist and reopen garden artifacts; video and whiteboard insertion remain available", { timeout: 60_000 }, async () => {
-  await import("../scripts/build-quartz-reader.mjs");
   const { renderQuartzDocument } = await import("../src/lib/generated/quartz-reader.mjs");
   const component = await build({ stdin: { resolveDir: quartz, loader: "tsx", contents: `
     import {h} from 'preact'; import render from 'preact-render-to-string';
@@ -31,7 +34,13 @@ test("notes attach, persist and reopen garden artifacts; video and whiteboard in
     const Component = factory();
     export const html=render(h(Component,{fileData:{slug:'demo/lesson'}}));
     export const script=Component.afterDOMLoaded; export const css=Component.css;
-  ` }, bundle: true, write: false, platform: "node", format: "esm", jsx: "automatic", jsxImportSource: "preact" });
+  ` }, bundle: true, write: false, platform: "node", format: "esm", jsx: "automatic", jsxImportSource: "preact",
+    plugins: [{ name: "quartz-inline-scripts", setup(builder) {
+      builder.onLoad({ filter: /\.inline\.(ts|js)$/ }, async args => ({
+        contents: await compileInlineScript(args.path), loader: "text",
+      }));
+    } }],
+  });
   const editor = await import(`data:text/javascript;base64,${Buffer.from(component.outputFiles[0].text).toString("base64")}`);
   const cards = await build({ entryPoints: [path.join(quartz, "quartz/components/scripts/breadboardArtifact.inline.ts")], bundle: true, write: false, format: "iife", platform: "browser" });
   const { compileString } = createRequire(path.join(quartz, "package.json"))("sass");
@@ -72,7 +81,12 @@ test("notes attach, persist and reopen garden artifacts; video and whiteboard in
           const fragments = await Promise.all(route.request().postDataJSON().fragments.map(async item => ({id:item.id, html:(await renderQuartzDocument({content:item.source,relativePath:"demo/lesson.md",contentRoot:quartz,allFiles:["demo/lesson.md"]})).html})));
           return route.fulfill({json:{success:true,fragments}});
         }
-        return route.fulfill({ json: { success:true, body:markdown, title:"Lesson", tags:[], accountId:"1", canEdit:true, revision:String(revision) } });
+
+        const reader = url.searchParams.get("render") === "1" ? {
+          slug: "demo/lesson", title: "Lesson", toc: [],
+          html: (await renderQuartzDocument({ content: markdown, relativePath: "demo/lesson.md", contentRoot: quartz, allFiles: ["demo/lesson.md"] })).html,
+        } : undefined;
+        return route.fulfill({ json: { success:true, reader, body:markdown, title:"Lesson", tags:[], accountId:"1", canEdit:true, revision:String(revision) } });
       }
       if (url.pathname === "/api/markdown-videos") return route.fulfill({json:{success:true,markdown:"![Clip](/demo/assets/clip.mp4)"}});
       if (url.pathname === "/api/hermes/artifacts") {
@@ -139,7 +153,18 @@ test("notes attach, persist and reopen garden artifacts; video and whiteboard in
     await frame.getByRole("switch", { name: "Edit page", exact: true }).click();
     await frame.locator(".ProseMirror").waitFor({ state: "visible" });
     await frame.locator(".ProseMirror p").first().click();
-    await page.keyboard.press("End");
+    await frame.locator(".ProseMirror").press("Control+Home");
+    await frame.locator(".ProseMirror").press("End");
+    await frame.locator(".ProseMirror p").first().evaluate(async paragraph => {
+      // Wait until ProseMirror has applied the caret movement before the picker takes focus.
+      for (let frame = 0; frame < 60; frame++) {
+        const selection = window.getSelection();
+        if (selection?.isCollapsed && paragraph.contains(selection.focusNode) &&
+            selection.focusOffset === paragraph.textContent.length) return;
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      throw new Error("The insertion point did not reach the end of the first paragraph");
+    });
     await attach();
     await frame.getByRole("button", { name: "Attach Lecture recording" }).waitFor({ timeout: 5000 }).catch(async error => {
       await page.screenshot({ path: path.join(root, ".tmp-artifact-attachments.png") });

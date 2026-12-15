@@ -29,7 +29,7 @@ test("real content emitter splits metadata while preserving full text and graph 
     assert.deepEqual(Object.keys(metadata),Object.keys(full));
     const {content:body,richContent:html,...details} = full["demo/note-0"];
     assert.match(body,/searchable-body/);
-    assert.deepEqual(metadata["demo/note-0"],{...details,content:""});
+    assert.deepEqual(metadata["demo/note-0"],{...details,content:"",wordCount:2000,readingTimeMs:600000});
     assert.ok(fs.statSync(path.join(output,"static/contentMetadata.json")).size < fs.statSync(path.join(output,"static/contentIndex.json")).size / 50);
   } finally {
     assert.equal(path.dirname(path.resolve(output)),path.resolve(os.tmpdir()));

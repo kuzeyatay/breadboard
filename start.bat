@@ -1,5 +1,5 @@
 @echo off
-start "ChatMock" cmd /k "cd /d ""%~dp0chatmock"" && python chatmock.py serve --port 8765 --reasoning-effort low --reasoning-summary detailed --reasoning-compat legacy"
+start "ChatMock" cmd /k "cd /d ""%~dp0services\chatmock"" && python chatmock.py serve --port 8765 --reasoning-effort low --reasoning-summary detailed --reasoning-compat legacy"
 start "Scriberr" powershell.exe -NoExit -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-scriberr.ps1"
 start "Quartz" powershell.exe -NoExit -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-quartz.ps1"
 rem Parametric CAD. Optional: if the Python environment has not been provisioned

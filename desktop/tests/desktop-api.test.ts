@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   createDesktopApi,
+  startupApi,
   PRELOAD_IPC_CHANNELS,
   type IpcRendererLike,
   type StartupStateView,
@@ -42,6 +43,31 @@ class FakeIpcRenderer implements IpcRendererLike {
     this.listeners.set(channel, listener);
   }
 }
+
+test("the welcome screen exposes only startup controls and receives startup state", async () => {
+  const ipc = new FakeIpcRenderer();
+  const dashboard = createDesktopApi(ipc);
+  const api = startupApi(dashboard);
+  assert.deepEqual(Object.keys(api).sort(), [
+    "awaitDashboardReady", "claimStartupSound", "continueToDashboard", "copyDiagnostics",
+    "getStartupSound", "getStartupState", "getVersions", "onStartupState",
+    "openLogsFolder", "quit", "retryService",
+  ]);
+  assert.equal(typeof dashboard.browserHistoryCommand, "function");
+  assert.equal(typeof dashboard.getBrowserTerminalAccess, "function");
+  assert.equal((await api.getStartupState()).phase, "preparing");
+  const phases: string[] = [];
+  const unsubscribe = api.onStartupState((state) => phases.push(state.phase));
+  ipc.listeners.get(IPC_CHANNELS.startupState)?.(null, { phase: "ready" });
+  unsubscribe();
+  ipc.listeners.get(IPC_CHANNELS.startupState)?.(null, { phase: "failed" });
+  assert.deepEqual(phases, ["ready"]);
+  await api.claimStartupSound();
+  await api.continueToDashboard();
+  assert.deepEqual(ipc.calls.map(({ channel }) => channel), [
+    IPC_CHANNELS.getStartupState, IPC_CHANNELS.claimStartupSound, IPC_CHANNELS.startupContinue,
+  ]);
+});
 
 test("preload API invokes only the declared IPC contract", async () => {
   assert.deepEqual(PRELOAD_IPC_CHANNELS, IPC_CHANNELS);

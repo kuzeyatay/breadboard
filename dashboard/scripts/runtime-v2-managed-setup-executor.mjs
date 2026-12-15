@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { runtimePathWithin as pathWithin, sameRuntimePath, runtimeProcessPath } from "./runtime-v2-paths.mjs";
 import { BULK_READY_MARKER, clearManagedPayloadReady, managedPayloadReady, managedPayloadRoot, managedPayloadTarget, markManagedPayloadReady, markStagedManagedPayloadReady, packagedGoogleImagesRoot, runtimeBulkDataRoot } from "./runtime-v2-bulk-paths.mjs";
 import { spawn } from "node:child_process";
@@ -307,7 +308,7 @@ function candidateRoot(appRoot, env, envName, directory, markers) {
   const configured = typeof env[envName] === "string" && env[envName].trim()
     ? path.resolve(env[envName].trim())
     : null;
-  const candidates = configured ? [configured] : [path.join(appRoot, directory)];
+  const candidates = configured ? [configured] : [componentPath(appRoot, directory)];
   for (const candidate of candidates) {
     try {
       const root = directPath(candidate, "isDirectory", `${directory} setup root`);
@@ -2327,7 +2328,7 @@ function audioPlan(context) {
   const configuredRoot = context.env.AUDIO_ANALYZER_ROOT?.trim();
   const cloneRoot = configuredRoot
     ? path.resolve(configuredRoot)
-    : path.join(context.appRoot, "audio-analyzer-rs");
+    : componentPath(context.appRoot, "audio-analyzer-rs");
   return {
     binDirectory,
     cloneRoot,
@@ -2619,7 +2620,7 @@ async function audioSetup(action, context) {
 
 function googleImagesSourceRoot(context) {
   const configured = context.env.BREADBOARD_GOOGLE_IMAGES_ROOT?.trim();
-  const root = configured ? path.resolve(configured) : path.join(context.appRoot, "mcp-google-images-search");
+  const root = configured ? path.resolve(configured) : componentPath(context.appRoot, "mcp-google-images-search");
   const direct = directPath(root, "isDirectory", "The Google image-search clone");
   directPath(path.join(direct, "package.json"), "isFile", "The Google image-search manifest");
   directPath(path.join(direct, "package-lock.json"), "isFile", "The Google image-search lockfile");
@@ -2814,7 +2815,7 @@ function comfyUiSourceRoot(context) {
   // installed data-root copy, while setup authority is the fixed, reviewed
   // source staged with Breadboard.
   const root = directPath(
-    path.join(context.appRoot, "comfyui"),
+    componentPath(context.appRoot, "comfyui"),
     "isDirectory",
     "The staged ComfyUI source",
   );
@@ -3897,7 +3898,7 @@ async function optionalPythonServiceSetup(operation, action, context) {
   const spec = OPTIONAL_PYTHON_SERVICES[operation];
   if (!spec) fail("The optional component is unavailable.");
   if (action === "remove") return removeManagedEnvironments(context, operation);
-  const root = directPath(path.join(context.appRoot, spec.directory), "isDirectory", `${spec.displayName} source`);
+  const root = directPath(componentPath(context.appRoot, spec.directory), "isDirectory", `${spec.displayName} source`);
   const lock = directPath(path.join(root, "pylock.packaged.toml"), "isFile", `${spec.displayName} lock`);
   const venv = serviceEnvironment(runtimeBulkDataRoot(context.dataRoot, context.env), operation);
   const marker = optionalComponentReadyMarker(venv, operation);

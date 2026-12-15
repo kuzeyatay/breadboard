@@ -30,7 +30,7 @@ import { resolveMatraixArtifactPath } from
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dashboard = path.resolve(here, "..");
 const repositoryRoot = path.resolve(dashboard, "..");
-const clone = path.join(repositoryRoot, "MatrAIx-Persona-8B");
+const clone = path.join(repositoryRoot, "vendor", "MatrAIx-Persona-8B");
 const bridgeSource = fs.readFileSync(
   path.join(repositoryRoot, "scripts", "matraix-bridge.py"),
   "utf8",

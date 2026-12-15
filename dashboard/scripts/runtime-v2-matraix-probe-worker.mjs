@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { managedVenvRoot } from "./runtime-v2-bulk-paths.mjs";
 import { spawn } from "node:child_process";
@@ -117,7 +118,7 @@ function applicationLayout(launch) {
     launch.dataRoot,
     "The MatrAIx Runtime data root is indirect.",
   );
-  const expectedRoot = path.join(appRoot, "MatrAIx-Persona-8B");
+  const expectedRoot = componentPath(appRoot, "MatrAIx-Persona-8B");
   if (!samePath(process.env.MATRAIX_ROOT, expectedRoot)) {
     fail("The MatrAIx source root is outside the sealed application closure.");
   }

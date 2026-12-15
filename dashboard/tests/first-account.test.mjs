@@ -35,7 +35,7 @@ test("skipping the password is desktop only and on by default", () => {
   assert.match(helper, /process\.env\.BREADBOARD_LOCAL_ACCOUNT !== '1'\) return true;/);
   assert.match(helper, /askPasswordAtStartup !== false/);
   assert.match(desktopEnv, /BREADBOARD_LOCAL_ACCOUNT: "1"/);
-  assert.doesNotMatch(read("../DEPLOYMENT-UBUNTU.md"), /BREADBOARD_LOCAL_ACCOUNT/, "hosted guides never set it");
+  assert.doesNotMatch(read("../docs/DEPLOYMENT-UBUNTU.md"), /BREADBOARD_LOCAL_ACCOUNT/, "hosted guides never set it");
 });
 
 test("a second account cannot be made, even by two setups racing", () => {

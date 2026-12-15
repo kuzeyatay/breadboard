@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium, expect } from '@playwright/test';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -11,7 +11,7 @@ import tailwindcss from '@tailwindcss/postcss';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('Ask here suggestions wrap, accept, dismiss and ignore stale selection/model responses without overwriting drafts', { timeout: 90_000 }, async t => {
-  const bundle = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+  const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     alias: { '@': path.join(root, 'src') }, stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
       import {InlineSelectionAnswerPopover} from '@/app/components/chat-text-selection-ui';
@@ -51,7 +51,7 @@ test('Ask here suggestions wrap, accept, dismiss and ignore stale selection/mode
   });
   await page.goto('http://inline.test/');
   await page.addStyleTag({ content: css });
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.addScriptTag({ content: fixtureScript });
   const card = page.getByRole('dialog', { name: 'Answer about highlighted text' });
   const editor = card.getByRole('textbox');
   const ghost = card.locator('[data-prompt-suggestion]');

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { checkoutLayout, componentPath } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,6 +43,11 @@ const aiModels = await dashboardModule("src/lib/ai-models.ts");
 // intentional: the Runtime V2 parity snapshot must fail if that active registry
 // changes after the pre-migration baseline has been frozen.
 const RUN_ROUTES = {
+  "gods-eye": ["gods-eye", "runs"],
+  "classroom": ["classroom", "runs"],
+  "paper-orchestra": ["paper-orchestra", "runs"],
+  "claude-code": ["claude-code", "runs"],
+  "music-producer": ["music-producer", "runs"],
   codex: ["codex", "runs"],
   opencode: ["opencode", "runs"],
   ruflo: ["ruflo", "runs"],
@@ -83,6 +89,11 @@ const RUN_ROUTES = {
 };
 
 const RUN_KIND_BY_AGENT_ID = {
+  "gods-eye": "gods_eye",
+  "classroom": "classroom",
+  "paper-orchestra": "paper_orchestra",
+  "claude-code": "claude_code",
+  "music-producer": "music_producer",
   codex: "codex",
   opencode: "opencode",
   ruflo: "ruflo",
@@ -143,10 +154,28 @@ function relativeToRepo(absolutePath) {
   return posix(path.relative(repoRoot, absolutePath));
 }
 
+// Source references in the frozen inventory use the original component
+// names. Only unwrap a component at its registered checkout location.
+// Hash the same sorted logical names and every byte of the actual files.
+function logicalSourceName(file) {
+  const relative = relativeToRepo(file);
+  const [group, name, ...rest] = relative.split("/");
+  return name && checkoutLayout(repoRoot)?.[name] === group
+    ? [name, ...rest].join("/")
+    : relative;
+}
+
 function sha256Files(files) {
   const digest = crypto.createHash("sha256");
-  for (const file of [...files].sort()) {
-    digest.update(relativeToRepo(file));
+  const ordered = [...files].map((file) => [logicalSourceName(file), file]);
+  // Use native separator ordering as the original absolute path sort did.
+  ordered.sort(([a], [b]) => {
+    const left = path.normalize(a);
+    const right = path.normalize(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  for (const [name, file] of ordered) {
+    digest.update(name);
     digest.update("\0");
     digest.update(fs.readFileSync(file));
     digest.update("\0");
@@ -319,7 +348,7 @@ function sha256Text(value) {
 }
 
 function readSource(relativePath) {
-  return fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
+  return fs.readFileSync(componentPath(repoRoot, relativePath), "utf8");
 }
 
 function sourceAnchor(relativePath, matcher) {
@@ -336,7 +365,7 @@ function sourcePathFromRef(reference) {
 
 function existingSourceFiles(references) {
   return [...new Set(references.map(sourcePathFromRef))]
-    .map((relativePath) => path.join(repoRoot, relativePath))
+    .map((relativePath) => componentPath(repoRoot, relativePath))
     .filter((absolutePath) => fs.existsSync(absolutePath));
 }
 
@@ -359,7 +388,7 @@ function filesUnder(root, predicate = () => true) {
 function mockFallbackDeclarations(files) {
   const declarations = [];
   for (const file of files) {
-    const relativePath = relativeToRepo(file);
+    const relativePath = logicalSourceName(file);
     const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
     lines.forEach((line, index) => {
       if (!/\b(mock|canned|fallback|degraded)\b/i.test(line)) return;
@@ -934,7 +963,7 @@ add({
   sourceRefs: agentEditsSources,
 });
 
-const agencyRoot = path.join(repoRoot, "agency-agents");
+const agencyRoot = componentPath(repoRoot, "agency-agents");
 const agencyCatalog = loadAgencyAgentsCatalog({ rootPath: agencyRoot, cacheTtlMs: 0 });
 const aris = loadArisAgentDefinition();
 const spotifyPersona = loadSpotifyAgentDefinition();
@@ -1063,8 +1092,8 @@ const firstPartySkills = fs
   .map((entry) => entry.name)
   .sort();
 
-if (firstPartySkills.length !== 27) {
-  fail(`expected 27 first-party SKILL.md entries, found ${firstPartySkills.length}`);
+if (firstPartySkills.length !== 61) {
+  fail(`expected 61 first-party SKILL.md entries, found ${firstPartySkills.length}`);
 }
 
 const installedRegistryPath = path.join(repoRoot, ".agents", "skills", "registry.json");
@@ -1072,8 +1101,8 @@ const installedSkillRegistry = JSON.parse(fs.readFileSync(installedRegistryPath,
 const installedSkills = Object.values(installedSkillRegistry.skills ?? {}).sort((left, right) =>
   left.slug.localeCompare(right.slug),
 );
-if (installedSkills.length !== 3) {
-  fail(`expected 3 reviewed installed skills, found ${installedSkills.length}`);
+if (installedSkills.length !== 18) {
+  fail(`expected 18 reviewed installed skills, found ${installedSkills.length}`);
 }
 
 function addSkillRow(kind, slug, displayName, skillPath, metadata = {}) {
@@ -1152,6 +1181,10 @@ for (const prompt of defaultPrompts) {
 function parseProviderSpecs() {
   const relativePath = "chatmock/chatmock/providers/catalog.py";
   const lines = readSource(relativePath).split(/\r?\n/);
+  const providerIds = new Map(lines.flatMap((line) => {
+    const constant = line.match(/^([A-Z_]+_PROVIDER_ID)\s*=\s*"([^"]+)"/);
+    return constant ? [[constant[1], constant[2]]] : [];
+  }));
   const specs = [];
   let block = null;
   for (let index = 0; index < lines.length; index += 1) {
@@ -1161,7 +1194,11 @@ function parseProviderSpecs() {
     block.lines.push(line);
     if (!/^\s{4}\),$/.test(line)) continue;
     const text = block.lines.join("\n");
-    const idValue = text.match(/\bid=(?:CHATGPT_PROVIDER_ID|"([^"]+)")/)?.[1] ?? "chatgpt";
+    const id = text.match(/\bid=(?:"([^"]+)"|([A-Z_]+_PROVIDER_ID))\s*,/);
+    const idValue = id?.[1] ?? providerIds.get(id?.[2]);
+    if (!idValue || specs.some((spec) => spec.id === idValue)) {
+      fail("Missing, unresolved or duplicate provider ID at " + relativePath + ":" + block.start);
+    }
     const label = text.match(/\blabel="([^"]+)"/)?.[1];
     if (idValue && label) {
       specs.push({
@@ -1178,7 +1215,7 @@ function parseProviderSpecs() {
 }
 
 const providerSpecs = parseProviderSpecs();
-if (providerSpecs.length !== 12) fail(`expected 12 ChatMock providers, found ${providerSpecs.length}`);
+if (providerSpecs.length !== 15) fail(`expected 15 ChatMock providers, found ${providerSpecs.length}`);
 for (const provider of providerSpecs) {
   add({
     capabilityId: `provider:${provider.id}`,
@@ -1343,7 +1380,29 @@ for (const surface of surfaceSpecs) {
 const TOOL_FAMILY_EXPORTS = [
   ["garden", "Garden tools", "GARDEN_TOOLS"],
   ["quartz", "Quartz tools", "QUARTZ_TOOLS"],
-  ["gbrain", "GBrain retrieval", "GBRAIN_TOOLS"],
+  ["garden-structure", "Garden structure", "GARDEN_STRUCTURE_TOOLS"],
+  ["workflow-authoring", "Workflow authoring", "WORKFLOW_AUTHORING_TOOLS"],
+  ["bot-memory", "Bot memory", "BOT_MEMORY_TOOLS"],
+  ["patent-disclosure", "Patent disclosure", "PATENT_DISCLOSURE_TOOLS"],
+  ["music-recognition", "Music recognition", "MUSIC_RECOGNITION_TOOLS"],
+  ["to-markdown", "Markdown conversion", "TO_MARKDOWN_TOOLS"],
+  ["video-render", "Video rendering and speech synthesis", "VIDEO_RENDER_TOOLS"],
+  ["multisim", "Circuit simulation", "MULTISIM_TOOLS"],
+  ["followup", "Follow-ups", "FOLLOWUP_TOOLS"],
+  ["coding-session", "Coding sessions", "CODING_SESSION_TOOLS"],
+  ["feynman", "Feynman research", "FEYNMAN_TOOLS"],
+  ["product-search", "Product search", "PRODUCT_SEARCH_TOOLS"],
+  ["chat-search", "Chat search", "CHAT_SEARCH_TOOLS"],
+  ["chat-coordination", "Chat coordination", "CHAT_COORDINATION_TOOLS"],
+  ["bambu", "Bambu print preparation", "BAMBU_TOOLS"],
+  ["notification", "Notifications", "NOTIFICATION_TOOLS"],
+  ["process-status", "Process status", "PROCESS_STATUS_TOOLS"],
+  ["repository", "Repository creation", "REPOSITORY_TOOLS"],
+  ["meeting", "Meetings", "MEETING_TOOLS"],
+  ["usage", "Usage", "USAGE_TOOLS"],
+  ["automation", "Automation", "AUTOMATION_TOOLS"],
+  ["computer-use", "Computer use", "COMPUTER_USE_TOOLS"],
+  ["breadboard-use", "Breadboard controls", "BREADBOARD_USE_TOOLS"],
   ["artifacts", "Artifact tools", "ARTIFACT_TOOLS"],
   ["gadgets", "Gadget tools", "GADGET_TOOLS"],
   ["memory", "Memory tools", "MEMORY_TOOLS"],
@@ -1376,7 +1435,6 @@ const TOOL_FAMILY_EXPORTS = [
 ];
 
 const TOOL_SERVICE_REQUIREMENTS = {
-  gbrain: ["GBrain"],
   watch: ["Watch runtime", "ffmpeg"],
   "image-to-3d": ["Stable Fast 3D"],
   "audio-analysis": ["audio-analyzer"],
@@ -2325,7 +2383,7 @@ const workflowSpecs = [
     approval: "Read-only and garden ownership/capability-token scoped.",
     restart: "FTS/vector indexes and source records persist/rebuild incrementally.",
     recovery: "Embedding failure falls back to lexical retrieval explicitly; source/citation identity is preserved.",
-    runtimePath: "Garden retrieval helpers -> bounded Dashboard query -> leased mandatory GBrain and optional Runtime V2 Mem0/ChatMock dependencies -> ranked grounded result; installed model-memory evidence NOT RUN",
+    runtimePath: "Garden retrieval helpers -> bounded Dashboard query -> optional ChatMock embeddings -> ranked grounded result; installed model-memory evidence NOT RUN",
     sources: [
       ["dashboard/src/lib/semantic-retrieval.ts", /export async function retrieveGraphRag/],
       ["dashboard/src/lib/hermes/garden-tools.ts", /garden_search/],
@@ -2449,7 +2507,7 @@ const workflowSpecs = [
     approval: "save_memory only on authenticated conversational surfaces; secrets/opt-out/temporary chats are excluded.",
     restart: "Durable rows/profile/tree persist; derived indexes are rebuildable.",
     recovery: "State/policy is rechecked after hybrid retrieval; changed keys supersede rather than duplicate.",
-    runtimePath: "Conversation memory APIs -> durable Dashboard stores plus leased Runtime V2 Mem0 semantic engine and mandatory GBrain/ChatMock dependencies as selected -> bounded context; installed model memory evidence NOT RUN",
+    runtimePath: "Conversation memory APIs -> durable Dashboard stores plus leased Runtime V2 Mem0 semantic engine and ChatMock embeddings as selected -> bounded context; installed model memory evidence NOT RUN",
     sources: [
       ["dashboard/src/lib/conversations/memory.ts", /export type DurableMemoryState/],
       ["dashboard/src/lib/conversations/memory-profile.ts", /export type MemoryProfileStatus/],
@@ -2803,7 +2861,7 @@ const registrySpecs = [
   {
     id: "surface-tool-scopes",
     name: "Surface tool-scope registry",
-    contract: "Exact Garden/Quartz/Terminal tool family composition, capability-token defense and authenticated optional GBrain/Recall gates.",
+    contract: "Exact Garden/Quartz/Terminal tool family composition, capability-token defense and authenticated optional Recall gates.",
     sources: [["dashboard/src/lib/hermes/tool-scopes.ts", /export function allowedToolsForSurface/]],
   },
   {

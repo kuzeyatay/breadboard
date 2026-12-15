@@ -96,7 +96,10 @@ test('the detached native visual remains interactive without actions that mutate
     }}]});
     const executablePath=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(file=>fs.existsSync(file));
     browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
-    const page=await browser.newPage();await page.setContent(html);
+    const page=await browser.newPage();
+    // Use a document origin for the parent of the sandboxed srcdoc frame.
+    await page.route('https://garden.test/',route=>route.fulfill({contentType:'text/html',body:html}));
+    await page.goto('https://garden.test/');
     await page.evaluate(()=>{window.addCleanup=()=>{};});await page.addScriptTag({content:bundle.outputFiles[0].text});
     await page.evaluate(()=>document.dispatchEvent(new Event('nav')));
     assert.equal(await page.getByRole('button',{name:'Regenerate',exact:true}).count(),0);

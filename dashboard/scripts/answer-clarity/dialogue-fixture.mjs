@@ -1,4 +1,5 @@
 // Recreate the Terminal prompt without pointing the test at a user's profile.
+import { componentPath } from "../runtime-v2-paths.mjs";
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,7 +30,7 @@ export async function dialogueFixture() {
     const system = systemPromptText('runtime-base', null) + '\n\n' + composeHermesSystemPrompt({
       userId: 1, surface, decision, userText: request, stableAdditional: directive + '\n\n' + spacesPageContext(1),
     });
-    const cwd = path.join(repo, 'chatmock');
+    const cwd = componentPath(repo, 'chatmock');
     const win = path.join(cwd, '.venv', 'Scripts', 'python.exe');
     const python = existsSync(win) ? win : path.join(cwd, '.venv', 'bin', 'python');
     const scripts = path.join(repo, 'dashboard', 'scripts', 'request-size');

@@ -1,3 +1,4 @@
+import { buildBrowserTransport } from "./helpers/browser-transport";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runElectronFixture } from "./helpers/run-electron-fixture";
@@ -27,13 +28,7 @@ test("browser Terminal reads and captures its own live tab through the preload a
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   try {
-    const dashboard = path.join(desktop, "..", "dashboard");
-    const esbuild = require(require.resolve("esbuild", { paths: [dashboard] }));
-    await esbuild.build({
-      entryPoints: [path.join(dashboard, "src/lib/hermes/browser-terminal-context.ts")],
-      bundle: true, platform: "node", format: "cjs", outfile: path.join(dir, "transport.cjs"),
-    });
-    await esbuild.stop();
+    await buildBrowserTransport(desktop, dir, env);
     const result = await runElectronFixture(require("electron") as string,
       [path.join(desktop, "tests/fixtures/browser-terminal.cjs"), dir], desktop, env, 60_000);
     assert.equal(result.error, undefined, `${result.error?.message}\n${result.output}`);

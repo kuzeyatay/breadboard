@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import {build} from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium} from 'playwright';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -14,9 +14,13 @@ const source=fs.readFileSync(path.join(root,'src/app/gardens/[clusterSlug]/works
 const tree=ts.createSourceFile('workspace.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const handlers=new Map();
 function visit(node){if(ts.isFunctionDeclaration(node)&&['submitComposer','sendInlineQuestion','stopInlineQuestion'].includes(node.name?.text))handlers.set(node.name.text,node.getText(tree));ts.forEachChild(node,visit)}visit(tree);
-const bundle=await build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},logLevel:'silent',stdin:{resolveDir:root,loader:'tsx',contents:`
+const fixtureScript=await bundleBrowserScript({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},logLevel:'silent',stdin:{resolveDir:root,loader:'tsx',contents:`
 import React,{useState,useRef} from 'react';import {createRoot} from 'react-dom/client';
 import {runGardenInlineQuestion} from '@/lib/conversations/garden-inline-question';
+import {isDirectModeEnabled} from '@/app/components/use-direct-mode';
+import {isSuperAgentEnabled} from '@/app/components/use-agent-mode';
+import {isYoloModeEnabled} from '@/app/components/use-yolo-mode';
+import {isPersonalizeEnabled} from '@/app/components/use-personalize';
 import {abortGardenTurnCheckpoint} from '@/lib/conversations/garden-turn-client';
 import {useAssistantIntelligence,applySavedAssistantIntelligence} from '@/app/components/use-assistant-intelligence';
 import {InlineSelectionAnswerPopover,SelectableAssistantMarkdown} from '@/app/components/chat-text-selection-ui';
@@ -64,7 +68,7 @@ function App(){
  annotations={[{...selection,kind:'answer'},{...second,kind:'answer'}]} onSelection={()=>{}} onOpenAnnotation={(id,anchor)=>setOpenInlineAnswers([{id,anchor}])}/></div><div style={{height:1800}}/></div>
  <select aria-label='Chat model' value={model} onChange={e=>setModel(e.target.value)}><option>cliproxy/kimi-k2</option><option>gpt-5.6-sol</option><option>cliproxy/claude-opus-5</option></select>
  <select aria-label='Chat reasoning' value={reasoningEffort} onChange={e=>setReasoningEffort(e.target.value)}><option>high</option><option>max</option></select>
- <textarea aria-label='Question' value={input} onChange={e=>setInput(e.target.value)}/><button onClick={submitComposer}>Send</button><output>Main answer is still running</output>
+ <textarea aria-label='Question' value={input} onChange={e=>setInput(e.target.value)}/><button onClick={()=>submitComposer()}>Send</button><output>Main answer is still running</output>
  {openInlineAnswers.map(open=>{const answer=messages.findLast(m=>m.role==='assistant'&&m.textSelection?.id===open.id),question=messages.findLast(m=>m.role==='user'&&m.textSelection?.id===open.id);return <InlineSelectionAnswerPopover key={open.id} anchor={open.anchor} selection={open.id===selection.id?selection:second} question={question?.content} answer={answer?.content} pending={answer?.pending||false}
  onClose={()=>setOpenInlineAnswers([])} onDelete={()=>{}} onStop={()=>stopInlineQuestion(open.id)} onAskAgain={q=>sendInlineQuestion(q,open.id===selection.id?selection:second,[])}/>})}</>;
 }createRoot(document.getElementById('root')).render(<App/>);
@@ -78,7 +82,7 @@ test('Ask here starts while the main answer runs, stays at its mark through scro
  try{
   const page=await browser.newPage({viewport:{width:1229,height:840}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('http://localhost:53142/**',route=>route.fulfill({contentType:'text/html',body:'<html data-theme="light"><body><div id="root"></div></body></html>'}));
-  const mount=async()=>{await page.goto('http://localhost:53142/');await page.addStyleTag({content:css});await page.addScriptTag({content:bundle.outputFiles[0].text});};
+  const mount=async()=>{await page.goto('http://localhost:53142/');await page.addStyleTag({content:css});await page.addScriptTag({content:fixtureScript});};
   await mount();
   const modelPicker=page.getByRole('combobox',{name:'Chat model',exact:true});
   await page.waitForFunction(()=>localStorage.getItem('breadboard:assistant-model')==='gpt-5.6-sol');

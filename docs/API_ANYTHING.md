@@ -2,7 +2,7 @@
 
 Breadboard includes [API Anything](https://github.com/goodnight000/api-anything)
 0.4.0 at revision `985ae8f65f4c4918f24080bd7dbaf51fe92e6bf6`. The source snapshot
-is in `api-anything/`, with its MIT license. The embedded catalog currently
+is in `vendor/api-anything/`, with its MIT license. The embedded catalog currently
 contains 114 sites and 323 operations; users need no separate service, account,
 API key or install to use its public operations.
 
@@ -63,7 +63,7 @@ the same user-specific `API_ANYTHING_HOME`. See upstream `docs/HOST.md` and
 
 ## Build and installation
 
-The committed `api-anything/breadboard/host.mjs` bundles the host and its HTTP
+The committed `vendor/api-anything/breadboard/host.mjs` bundles the host and its HTTP
 dependencies. `runtime.json` records upstream revision and source/bundle hashes;
 `THIRD_PARTY_NOTICES.txt` retains the bundled dependency licenses. Normal dev and
 desktop packaging validate the cached bundle without installing upstream

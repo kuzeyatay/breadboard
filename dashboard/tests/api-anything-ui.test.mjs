@@ -22,7 +22,14 @@ test("built-in website API settings use the authenticated real runtime and recov
       if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
     }
     delete globalThis.__apiAnythingSignedIn;
-    fs.rmSync(dataRoot, { recursive: true, force: true });
+    // Importing the route also initializes the dashboard SQLite singleton.
+    // Close only this fixture's handle before Windows removes its directory.
+    const fixtureDb = globalThis.db;
+    if (fixtureDb?.name && path.resolve(fixtureDb.name) === path.join(dataRoot, "database", "brain.db")) {
+      if (fixtureDb.open) fixtureDb.close();
+      delete globalThis.db;
+    }
+    fs.rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5 });
   });
   const stubs = {
     "next/server": "export const NextResponse = Response;",

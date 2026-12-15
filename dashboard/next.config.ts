@@ -5,6 +5,14 @@ import { fileURLToPath } from "node:url";
 import { livekitRuntimeTraceIncludes } from "./scripts/livekit-runtime-packages.mjs";
 
 const desktopBuild = process.env.BREADBOARD_DESKTOP_BUILD === "1";
+// The Node heap setting does not bound Turbopack's native allocations.
+// Leave ordinary builds unchanged. On constrained build hosts the compiler
+// can evict work earlier to aim for the specified target in bytes.
+const turboMemoryMb = desktopBuild ? process.env.BREADBOARD_TURBOPACK_MEMORY_MB?.trim() : undefined;
+if (turboMemoryMb && (!/^\d+$/.test(turboMemoryMb) || Number(turboMemoryMb) < 1024 ||
+    !Number.isSafeInteger(Number(turboMemoryMb) * 1024 * 1024))) {
+  throw new Error("BREADBOARD_TURBOPACK_MEMORY_MB must be a whole number of MiB, at least 1024");
+}
 // Next may evaluate this config after its CLI has moved process.cwd() to the
 // surrounding workspace. Derive the project boundary from the config itself;
 // otherwise Turbopack and PostCSS resolve dashboard packages from the repo
@@ -188,6 +196,7 @@ const nextConfig: NextConfig = {
     pagesBufferLength: 1,
   },
   experimental: {
+    ...(turboMemoryMb ? { turbopackMemoryLimit: Number(turboMemoryMb) * 1024 * 1024 } : {}),
     // Each page-data worker loads the dashboard server modules into its own heap.
     ...(desktopBuild && process.platform === "win32"
       ? { cpus: Math.min(2, availableParallelism()) }

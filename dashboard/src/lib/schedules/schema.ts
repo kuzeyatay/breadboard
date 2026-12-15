@@ -7,7 +7,7 @@
 
 import type DatabaseType from "better-sqlite3";
 
-import { DEFAULT_MODEL } from "../ai-models.ts";
+import { DEFAULT_MODEL } from "../default-model.ts";
 import { DEFAULT_ASSISTANT_REASONING_EFFORT } from "../assistant-reasoning.ts";
 import { inferScheduledChatConversationPolicy } from "./conversation-policy.ts";
 import { scheduledBotId } from "./bot.ts";

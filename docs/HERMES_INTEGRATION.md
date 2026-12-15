@@ -117,7 +117,7 @@ not runtime credentials or browser assets.
 ## Agent loop engineering
 
 The cloned [Agent Loop Engineering Kit](https://github.com/AlekseiUL/agent-loop-engineering-kit)
-lives at `agent-loop-engineering-kit/` (pinned at `d8c814e`) and is reachable
+lives at `vendor/agent-loop-engineering-kit/` (pinned at `d8c814e`) and is reachable
 through the reviewed `agent-loop-engineering` skill and the `agent_loop_run`
 tool on Terminal and Garden Chat. The kit turns a repeated agent task into a
 bounded loop contract — risk class, trigger, inputs, state, allowed tools,
@@ -137,13 +137,13 @@ Breadboard schedules nothing from this capability. The validated spec and its
 activation conditions are handed to the user, who sets up any recurrence
 deliberately through Breadboard's own scheduler.
 
-Runtime: `agent-loop-engineering-kit/.venv` (Python 3.11+, PyYAML, jsonschema),
+Runtime: `vendor/agent-loop-engineering-kit/.venv` (Python 3.11+, PyYAML, jsonschema),
 overridable with `BREADBOARD_AGENT_LOOP_ROOT` and `BREADBOARD_AGENT_LOOP_PYTHON`.
 
 ## Patent disclosure guidance
 
 The cloned [Patent Disclosure Skill](https://github.com/handsomestWei/patent-disclosure-skill)
-lives at `patent-disclosure-skill/`, pinned to commit `ecd62fd`. Terminal and
+lives at `vendor/patent-disclosure-skill/`, pinned to commit `ecd62fd`. Terminal and
 Garden Chat can select the reviewed `patent-disclosure-skill` wrapper and open
 its text guidance through the read-only `patent_disclosure_guide` tool. Strong
 patent drafting, patent-reading, figure-planning and office-action-response

@@ -6,10 +6,12 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import { fixtureFonts } from './helpers/bundle-browser-script.mjs';
 import ts from 'typescript';
 import postcss from 'postcss';
 import Database from 'better-sqlite3';
 import { chromium } from 'playwright';
+import { ensureChatPayloadSchema } from '../src/lib/storage/chat-payloads.ts';
 import { ensureNangoSchema } from '../src/lib/nango/schema.ts';
 import { createHermesEventNormalizationState, normalizeHermesEvent } from '../src/lib/agent-runtime/hermes-events.ts';
 import { FakePrinterAdapter, slicedFixture, sources } from './helpers/bambu-fake.mjs';
@@ -28,17 +30,18 @@ test('Electron task → real tool/API handlers → durable service → protected
   const db=new Database(dbFile);db.pragma('foreign_keys=ON');db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES(1),(2);
     CREATE TABLE conversations(id INTEGER PRIMARY KEY,public_id TEXT,user_id INTEGER,title TEXT,surface TEXT,legacy_chat_session_id INTEGER);
     INSERT INTO conversations VALUES(1,'conv_bambu_qa',1,'Print a prepared file','dashboard_terminal',7);
-    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,role TEXT,metadata TEXT,created_at TEXT);`);ensureNangoSchema(db);
-  const scope={id:8,user_id:1,conversation_id:1,surface:'dashboard_terminal',hermes_session_id:'runtime_qa',allowed_garden_ids:'[]'};
-  globalThis.__bambuQa={db,root:qa,scope,conv:db.prepare('SELECT * FROM conversations').get(),userId:1};
+    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,role TEXT,metadata TEXT,created_at TEXT,sources TEXT);`);ensureChatPayloadSchema(db);ensureNangoSchema(db);
+  const scope={id:8,user_id:1,conversation_id:1,workspace_key:'workspaces/bambu-fixture',surface:'dashboard_terminal',hermes_session_id:'runtime_qa',allowed_garden_ids:'[]'};
+  globalThis.__bambuQa={db,root:qa,repoRoot:path.dirname(root),scope,conv:db.prepare('SELECT * FROM conversations').get(),userId:1};
   delete globalThis.bambuService;
-  const envNames=['NEXTAUTH_SECRET','BREADBOARD_BAMBU_SERVICE_TOKEN','BREADBOARD_BAMBU_SERVICE_URL','BREADBOARD_BAMBU_DASHBOARD_ORIGIN','HERMES_TOOL_SECRET'];
+  const envNames=['HERMES_ROOT','NEXTAUTH_SECRET','BREADBOARD_BAMBU_SERVICE_TOKEN','BREADBOARD_BAMBU_SERVICE_URL','BREADBOARD_BAMBU_DASHBOARD_ORIGIN','HERMES_TOOL_SECRET'];
   const oldEnv=Object.fromEntries(envNames.map(name=>[name,process.env[name]]));
+  process.env.HERMES_ROOT=path.join(qa,'runtime','hermes');
   process.env.NEXTAUTH_SECRET='bambu-qa-local-secret-isolated-from-user-state';process.env.HERMES_TOOL_SECRET='bambu-qa-tool-secret';process.env.BREADBOARD_BAMBU_SERVICE_TOKEN='bambu-qa-private-runtime-secret-0000000000000';
   const stubs={
     'server-only':'export {};',
     'db.ts':'export default globalThis.__bambuQa.db;',
-    'runtime-paths.ts':'export const dashboardDataDir=()=>globalThis.__bambuQa.root;',
+    'runtime-paths.ts':'export const dashboardDataDir=()=>globalThis.__bambuQa.root;export const repositoryRoot=()=>globalThis.__bambuQa.repoRoot;',
     'server-auth.ts':'export class RouteError extends Error { constructor(status,message){super(message);this.status=status;} } export async function requireUserId(){const id=globalThis.__bambuQa.userId;if(!id)throw new RouteError(401,"Unauthorized");return id;}',
     'conversations/store.ts':'export function getConversationById(id){return id===1?globalThis.__bambuQa.conv:null;} export function getConversationForUser(id,user){const c=globalThis.__bambuQa.conv;if(id!==c.public_id||user!==c.user_id)throw Object.assign(new Error("Conversation not found"),{status:404});return c;}',
     'hermes/runtime-store.ts':'export const getRuntimeSessionById=id=>id===8?globalThis.__bambuQa.scope:null; export const getRuntimeSessionByExternalId=(_runtime,id)=>id==="runtime_qa"?globalThis.__bambuQa.scope:null; export const getRuntimeSessionByHermesId=id=>id==="runtime_qa"?globalThis.__bambuQa.scope:null; export const runtimeExternalSessionId=()=>"runtime_qa"; export const getActiveCapabilityDecision=()=>({allowedTools:["bambu_print_prepare"]});',
@@ -53,18 +56,18 @@ test('Electron task → real tool/API handlers → durable service → protected
   const routes={};
   for(const [name,file]of Object.entries(routeFiles)){const outfile=path.join(qa,`route-${name}.cjs`);await build({entryPoints:[path.join(root,file)],outfile,bundle:true,platform:'node',format:'cjs',packages:'external',plugins});routes[name]=require(outfile);}
   const terminal=taskRenderer('src/app/components/hermes/agent-runtime-panel.tsx'),garden=taskRenderer('src/app/gardens/[clusterSlug]/workspace-client.tsx');
-  await build({stdin:{resolveDir:root,loader:'tsx',contents:`import React,{useState}from'react';import{createRoot}from'react-dom/client';import GenerativeUiRenderer from './src/app/components/hermes/generative-ui-renderer';
-    const sessionId='conv_bambu_qa',chatSessionId=7,handleGenerativeUiAction=()=>{},onGenerativeUiAction=()=>{},activeProductComparison=null;
-    function Task(){const[message,setMessage]=useState(window.fixtureMessage);const[visible,setVisible]=useState(true);window.showWidget=setVisible;window.refreshMessage=setMessage;const msg=message;return <main><header><h1>Print a prepared file</h1><p>Breadboard · task output</p></header><p>{message.content}</p><section id="task-column" style={{width:"100%",maxWidth:440}}>{visible&&(new URLSearchParams(location.search).has('garden')?(${garden}):(${terminal}))}</section></main>;}createRoot(document.getElementById('root')).render(<Task/>);`},outfile:path.join(qa,'app.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"'}});
+  await build({loader:fixtureFonts,stdin:{resolveDir:root,loader:'tsx',contents:`import React,{useState}from'react';import{createRoot}from'react-dom/client';import GenerativeUiRenderer from './src/app/components/hermes/generative-ui-renderer';
+    const sessionId='conv_bambu_qa',chatSessionId=7,handleGenerativeUiAction=()=>{},onGenerativeUiAction=()=>{},handleGenerativeUiFollowUp=()=>{},onGenerativeUiFollowUp=()=>{},activeProductComparison=null;
+    function Task(){const[message,setMessage]=useState(window.fixtureMessage);const[visible,setVisible]=useState(true);window.showWidget=setVisible;window.refreshMessage=setMessage;const msg=message,thread=message,i=0,editingAssistantIndex=null;return <main><header><h1>Print a prepared file</h1><p>Breadboard · task output</p></header><p>{message.content}</p><section id="task-column" style={{width:"100%",maxWidth:440}}>{visible&&(new URLSearchParams(location.search).has('garden')?(${garden}):(${terminal}))}</section></main>;}createRoot(document.getElementById('root')).render(<Task/>);`},outfile:path.join(qa,'app.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"'}});
   const sheet=postcss.parse(fs.readFileSync(path.join(root,'src/app/globals.css'),'utf8'));let tokens='';sheet.walkRules(rule=>{if([':root',':root[data-theme="dark"]','html[data-theme="dark"]'].includes(rule.selector))tokens+=rule.toString();});
   const css=tokens+'\n'+fs.readFileSync(path.join(qa,'app.css'),'utf8')+'\n*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:system-ui}main{padding:32px}@media(max-width:500px){#task-column{max-width:320px}}h1{font-size:18px}header p,main>p{font-size:12px;color:var(--ink-muted)}button{font-family:inherit}';
   let fixtureMessage, apiRequests=0;
   const server=http.createServer(async(req,res)=>{
     try{
       const requestUrl=new URL(req.url,`http://127.0.0.1:${server.address().port}`);
-      if(req.url==='/app.js'){res.setHeader('content-type','text/javascript');res.end(fs.readFileSync(path.join(qa,'app.js')));return;}
-      if(req.url==='/app.css'){res.setHeader('content-type','text/css');res.end(css);return;}
-      if(!req.url.startsWith('/api/')){res.setHeader('content-type','text/html');res.end(`<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script>document.documentElement.dataset.theme=localStorage.getItem("qa-theme")||"light";window.fixtureMessage=${JSON.stringify(fixtureMessage).replaceAll('<','\\u003c')}</script><script src="/app.js"></script></body></html>`);return;}
+      if(req.url==='/app.js'){res.setHeader('content-type','text/javascript; charset=utf-8');res.end(fs.readFileSync(path.join(qa,'app.js')));return;}
+      if(req.url==='/app.css'){res.setHeader('content-type','text/css; charset=utf-8');res.end(css);return;}
+      if(!req.url.startsWith('/api/')){res.setHeader('content-type','text/html; charset=utf-8');res.end(`<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script>document.documentElement.dataset.theme=localStorage.getItem("qa-theme")||"light";window.fixtureMessage=${JSON.stringify(fixtureMessage).replaceAll('<','\\u003c')}</script><script src="/app.js"></script></body></html>`);return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const bytes=Buffer.concat(chunks);apiRequests++;
       const request=new Request(requestUrl,{method:req.method,headers:req.headers,...(bytes.length?{body:bytes,duplex:'half'}:{})});
       const p=requestUrl.pathname;let key,params={};
@@ -76,7 +79,7 @@ test('Electron task → real tool/API handlers → durable service → protected
   const portProbe=http.createServer();await new Promise(resolve=>portProbe.listen(0,'127.0.0.1',resolve));const port=portProbe.address().port;await new Promise(resolve=>portProbe.close(resolve));process.env.BREADBOARD_BAMBU_SERVICE_URL=`http://127.0.0.1:${port}`;
   const fake=new FakePrinterAdapter();fake.clock=Date.now();const daemon=await startBambuService({adapter:fake,argv:['--port',String(port)]});
   let app, electronChild;
-  const screenshot=async name=>{const done=path.join(qa,'capture-done.json');if(fs.existsSync(done))fs.unlinkSync(done);fs.writeFileSync(path.join(qa,'capture-request.json'),JSON.stringify({name}));for(let i=0;i<200;i++){if(fs.existsSync(done)){const receipt=JSON.parse(fs.readFileSync(done,'utf8'));assert.equal(receipt.name,name,JSON.stringify(receipt));return;}await new Promise(r=>setTimeout(r,50));}throw Error('Native screenshot timed out');};
+  const screenshot=async name=>{const done=path.join(qa,'capture-done.json');if(fs.existsSync(done))fs.unlinkSync(done);const request=path.join(qa,'capture-request.json');fs.writeFileSync(request+'.pending',JSON.stringify({name}));fs.renameSync(request+'.pending',request);for(let i=0;i<200;i++){if(fs.existsSync(done)){const receipt=JSON.parse(fs.readFileSync(done,'utf8'));assert.equal(receipt.name,name,JSON.stringify(receipt));return;}await new Promise(r=>setTimeout(r,50));}throw Error('Native screenshot timed out');};
   const post=async(url,body,headers={})=>{const response=await fetch(origin+url,{method:'POST',headers:{origin,'content-type':'application/json',...headers},body:JSON.stringify(body)});const value=await response.json();assert.equal(response.status,200,JSON.stringify(value));return value;};
   try{
     const saved=await post('/api/hermes/connections/bambu',{action:'save',name:'Studio printer',model:'P1S',nozzle:0.4,buildPlate:'textured_plate',developerModeConfirmed:true,sources:sources(),host:'192.168.1.42',serial:'01P000000001',accessCode:'TESTONLY'});
@@ -92,7 +95,7 @@ test('Electron task → real tool/API handlers → durable service → protected
     assert.equal((await fetch(process.env.BREADBOARD_BAMBU_SERVICE_URL+'/v1/observe',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);
     const forbidden=await fetch(origin+'/api/hermes/tools/bambu',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer bambu-qa-tool-secret','x-hermes-session-id':'runtime_qa'},body:JSON.stringify({tool:'bambu_print_prepare',args:{approved:true,host:'192.168.1.3'}})});assert.equal(forbidden.status,400);assert.equal(fake.writes.length,0);
     const retained=slicedFixture();globalThis.__bambuQa.uploadBytes=retained;
-    db.prepare("INSERT INTO conversation_messages VALUES(1,1,'user',?,datetime('now'))").run(JSON.stringify({attachments:[{type:'model',format:'3mf',blobId:'mdl_11111111111111111111111111111111',name:'retained.gcode.3mf',sizeBytes:retained.length}]}));
+    db.prepare("INSERT INTO conversation_messages(id,conversation_id,role,metadata,created_at) VALUES(1,1,'user',?,datetime('now'))").run(JSON.stringify({attachments:[{type:'model',format:'3mf',blobId:'mdl_11111111111111111111111111111111',name:'retained.gcode.3mf',sizeBytes:retained.length}]}));
     const attachmentJob=globalThis.bambuService.create({...globalThis.bambuService.store.get(tool.jobId).scope,runId:'attachment_qa'});
     const attached=await post(`/api/hermes/connections/bambu/jobs/${attachmentJob.id}?conversation=conv_bambu_qa`,{action:'attach',revision:1,uploadId:'1-0'});assert.equal(attached.job.file.name,'retained.gcode.3mf');assert.equal(fake.writes.length,0);
     const events=normalizeHermesEvent({type:'tool.complete',session_id:'runtime_qa',payload:{name:'bambu_print_prepare',tool_id:'tool-qa',result:JSON.stringify(tool)}},'runtime_qa','conv_bambu_qa',createHermesEventNormalizationState());

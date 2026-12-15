@@ -10,7 +10,7 @@ const { buildSkill } = await import(
 );
 
 const shippedPath = path.join(repoRoot, ".agents/skills/bullshit-detector/SKILL.md");
-const clonePath = path.join(repoRoot, "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md");
+const clonePath = path.join(repoRoot, "vendor", "bullshit-detector/skills/analysis/bullshit-detector/SKILL.md");
 const shipped = fs.readFileSync(shippedPath, "utf8");
 const clone = fs.readFileSync(clonePath, "utf8");
 const built = buildSkill(clone);

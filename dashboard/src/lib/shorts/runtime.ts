@@ -16,6 +16,7 @@
 // The bridge script lives in the repository's scripts/ directory, not in the
 // clone, so the checkout stays pristine and a `git pull` never conflicts.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,7 +97,7 @@ export function resolveShortsRoot(env: NodeJS.ProcessEnv = process.env): ShortsR
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
   const name = "AI-Youtube-Shorts-Generator";
-  candidates.push({ root: path.join(repositoryRoot(), name), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), name), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

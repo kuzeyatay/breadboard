@@ -1,5 +1,6 @@
 // Explicit, opt-in live acceptance test. Uses the selected ChatGPT account,
 // never an API key or the microphone. Tests production browser + bridge code.
+import { componentPath } from "./runtime-v2-paths.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ const assistantTranscripts = [];
 const sessionModes = new Map();
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-voice-test-"));
 const secret = randomBytes(32).toString("hex");
-const python = process.env.BREADBOARD_TEST_PYTHON || path.join(root, "chatmock/.venv/Scripts/python.exe");
+const python = process.env.BREADBOARD_TEST_PYTHON || componentPath(root, "chatmock/.venv/Scripts/python.exe");
 const code = `
 import os
 from flask import Flask
@@ -43,7 +44,7 @@ server = make_server('127.0.0.1', 0, app, threaded=True)
 print(server.server_port, flush=True)
 server.serve_forever()
 `;
-const backend = spawn(python, ["-c", code], { cwd: path.join(root, "chatmock"), windowsHide: true,
+const backend = spawn(python, ["-c", code], { cwd: componentPath(root, "chatmock"), windowsHide: true,
   env: { ...process.env, OPENAI_API_KEY: "", CODEX_API_KEY: "", BREADBOARD_TEST_HOME: temporary, BREADBOARD_TEST_SECRET: secret }, stdio: ["pipe", "pipe", "pipe"] });
 let browser, server;
 const hardStop = setTimeout(() => {

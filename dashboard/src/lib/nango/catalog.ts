@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { load } from "js-yaml";
 import { repositoryRoot } from "../runtime-paths.ts";
 import {
@@ -146,22 +147,21 @@ let providerCache: Record<string, ProviderDefinition> | null = null;
 
 function providersPath(): string | null {
   const candidates = [
-    path.join(
+    componentPath(
       repositoryRoot(),
       "nango",
       "packages",
       "providers",
       "providers.yaml",
     ),
-    path.resolve(
-      process.cwd(),
-      "..",
+    componentPath(
+      path.resolve(process.cwd(), ".."),
       "nango",
       "packages",
       "providers",
       "providers.yaml",
     ),
-    path.resolve(
+    componentPath(
       process.cwd(),
       "nango",
       "packages",
@@ -175,7 +175,7 @@ function providersPath(): string | null {
 export function nangoLogoPath(provider: string): string | null {
   if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(provider)) return null;
   const candidates = [
-    path.join(
+    componentPath(
       repositoryRoot(),
       "nango",
       "packages",
@@ -185,9 +185,8 @@ export function nangoLogoPath(provider: string): string | null {
       "template-logos",
       `${provider}.svg`,
     ),
-    path.resolve(
-      process.cwd(),
-      "..",
+    componentPath(
+      path.resolve(process.cwd(), ".."),
       "nango",
       "packages",
       "webapp",

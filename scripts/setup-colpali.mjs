@@ -15,6 +15,7 @@
 //
 // Run once:  npm run setup:colpali
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +24,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const venvDir =
   process.env.COLPALI_VENV?.trim() || path.join(repoRoot, ".runtime", "colpali-venv");
-const requirements = path.join(repoRoot, "colpali-service", "requirements.txt");
+const requirements = componentPath(repoRoot, "colpali-service", "requirements.txt");
 
 /** Matches DEFAULT_MODEL_ID in breadboard_colpali/__init__.py. */
 const MODEL_ID = process.env.BREADBOARD_COLPALI_MODEL?.trim() || "vidore/colSmol-500M";

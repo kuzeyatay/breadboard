@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
+import { componentPath } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,7 +122,7 @@ for (const row of baseline.capabilities ?? []) {
   } else {
     for (const reference of row.sourceRefs) {
       const relativePath = reference.replace(/:\d+$/, "");
-      if (!fs.existsSync(path.join(repoRoot, relativePath))) {
+      if (!fs.existsSync(componentPath(repoRoot, relativePath))) {
         fail(`${row.capabilityId} references missing source ${relativePath}`, structuralFailures);
       }
     }

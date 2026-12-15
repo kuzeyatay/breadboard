@@ -143,7 +143,7 @@ test("hallmark ships as a prebuilt skill enabled by default on every mode", () =
 
 test("the prebuilt hallmark copy matches the vendored clone byte for byte", () => {
   const prebuilt = path.join(dashboardRoot, "..", "hermes-skills", "prebuilt", "hallmark");
-  const clone = path.join(dashboardRoot, "..", "hallmark", "skills", "hallmark");
+  const clone = path.join(dashboardRoot, "..", "vendor", "hallmark", "skills", "hallmark");
   if (!fs.existsSync(prebuilt) || !fs.existsSync(clone)) return;
   const digest = (root) => {
     const files = {};
@@ -164,7 +164,7 @@ test("the prebuilt hallmark copy matches the vendored clone byte for byte", () =
 });
 
 test("the vendored hallmark clone is discovered without configuration", () => {
-  const clone = path.join(dashboardRoot, "..", "hallmark", "skills");
+  const clone = path.join(dashboardRoot, "..", "vendor", "hallmark", "skills");
   // The clone is optional: checkouts without it fall back to the catalog only.
   if (!fs.existsSync(clone)) return;
   const previousRoot = process.env.HALLMARK_SKILLS_ROOT;

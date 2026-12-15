@@ -15,7 +15,7 @@ export function readBotMentionContext(database: Database.Database, userId: numbe
     FROM conversations target JOIN bot_chat_mentions ref ON ref.target_id = target.id
     JOIN conversation_message_reads m ON m.id = ref.message_id
     JOIN conversations source ON source.id = m.conversation_id AND source.user_id = target.user_id
-    LEFT JOIN conversation_message_reads answer ON answer.conversation_id = source.id AND answer.role = 'assistant'
+    LEFT JOIN conversation_messages answer ON answer.conversation_id = source.id AND answer.role = 'assistant'
       AND answer.client_message_id = m.client_message_id AND answer.status = 'complete'
     WHERE target.public_id = ? AND target.user_id = ? AND source.temporary = 0 AND source.buzz_room_id IS NULL
     ORDER BY ${score ? score + " DESC, " : ""}ref.message_id DESC LIMIT 6`).all(chatId, userId, ...terms.flatMap(term => [term, term])) as (Omit<BotMentionContext, "preceding"> & { sourceRow: number; position: number })[];

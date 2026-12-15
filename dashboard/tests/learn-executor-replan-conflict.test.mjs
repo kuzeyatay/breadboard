@@ -31,6 +31,8 @@ async function loadExecutor() {
             [/^@\/lib\/db$/, "db"],
             [/^@\/lib\/knowledge$/, "knowledge"],
             [/^@\/lib\/learn$/, "learn"],
+            [/^@\/lib\/supervisor-control$/, "supervisor"],
+            [/^@\/lib\/learn-build-workspace$/, "workspace"],
           ]) {
             build.onResolve({ filter }, () => ({
               path: stubPath,
@@ -44,6 +46,12 @@ async function loadExecutor() {
             },
             (args) => {
               if (args.path === "server-only") return { contents: "export {};" };
+              if (args.path === "supervisor") {
+                return { contents: "export async function withCapabilityLease(capability, operation, run) { if (capability !== 'learn-worker' || operation !== 'learn-generate') throw Error('Unexpected lease'); return run(); }" };
+              }
+              if (args.path === "workspace") {
+                return { contents: "export function startLearnWorkspaceHygiene() {}" };
+              }
               if (args.path === "db") {
                 return {
                   contents: `
@@ -85,6 +93,8 @@ async function loadExecutor() {
                     return { name };
                   };
                   export const LEARN_MODEL_CLIENT_OPTIONS = { timeout: 1, maxRetries: 0 };
+                  // This fixture represents a fresh generation, with no additive update.
+                  export const confirmedLearningMapPlannedAsUpdate = () => false;
                   export const confirmLearningMap = () => unexpected("confirm");
                   export const rebuildEntireGarden = () => unexpected("rebuild");
                   export const runLearnPipeline = () => unexpected("plan");

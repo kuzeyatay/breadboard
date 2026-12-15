@@ -68,7 +68,7 @@ test("Vibe Trading has one exact sealed zero-input Runtime contract", () => {
 });
 
 test("the hashed Vibe Trading lock cannot acquire unpinned future extras", () => {
-  const lock = source("../Vibe-Trading/requirements-lock.txt");
+  const lock = source("../vendor/Vibe-Trading/requirements-lock.txt");
   assert.doesNotMatch(
     lock,
     /^[A-Za-z0-9_.-]+\[[^\]]+\]==/mu,

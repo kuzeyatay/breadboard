@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
 import {
@@ -64,9 +65,9 @@ export function resolveVibeTradingRoot(
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "Vibe-Trading"), source: "repository" });
-  candidates.push({ root: path.resolve(process.cwd(), "Vibe-Trading"), source: "cwd" });
-  candidates.push({ root: path.resolve(process.cwd(), "..", "Vibe-Trading"), source: "cwd" });
+  candidates.push({ root: componentPath(repositoryRoot(), "Vibe-Trading"), source: "repository" });
+  candidates.push({ root: componentPath(process.cwd(), "Vibe-Trading"), source: "cwd" });
+  candidates.push({ root: componentPath(path.resolve(process.cwd(), ".."), "Vibe-Trading"), source: "cwd" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

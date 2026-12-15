@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
 import {
@@ -66,7 +67,7 @@ export function resolveStockAnalystRoot(
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
   candidates.push({
-    root: path.join(repositoryRoot(), "daily_stock_analysis"),
+    root: componentPath(repositoryRoot(), "daily_stock_analysis"),
     source: "repository",
   });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;

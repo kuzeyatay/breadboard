@@ -9,6 +9,7 @@
 //   npm run setup:cad   once, to provision the Python environment
 //   npm run dev:cad     to run it
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +38,7 @@ if (!fs.existsSync(python)) {
   process.exit(1);
 }
 
-const serviceRoot = path.join(repoRoot, "cad-service");
+const serviceRoot = componentPath(repoRoot, "cad-service");
 const port = String(cadPort(process.env));
 const secret = cadServiceSecret(process.env);
 if (!secret) {

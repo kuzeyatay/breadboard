@@ -19,7 +19,7 @@ FFPROBE = BIN / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
 @unittest.skipUnless(FFMPEG.is_file() and FFPROBE.is_file() and importlib.util.find_spec("cv2"), "Requires bundled FFmpeg and the prepared OpenCV runtime")
 class BrowserVideoTests(unittest.TestCase):
     def test_vertical_clip_exports_h264_with_audio_and_releases_intermediates(self):
-        file = SOURCE / "AI-Youtube-Shorts-Generator/shorts_generator/local/clipper.py"
+        file = SOURCE / "vendor/AI-Youtube-Shorts-Generator/shorts_generator/local/clipper.py"
         module = types.ModuleType("owned_real_clipper")
         code = file.read_text(encoding="utf-8")
         self.assertEqual(code.count("from ..config import LOCAL_OUTPUT_DIR"), 1)

@@ -17,6 +17,9 @@ const store=await import(pathToFileURL(path.join(dashboard,'src/lib/conversation
 const turns=await import(pathToFileURL(path.join(dashboard,'src/lib/conversations/external-agent-turns.ts')));
 // The second connection uses the real transactions without starting profile jobs.
 const db=new Database(globalDb.name),views=new Map(),callbacks=new Map(),reads=[],observations=[];
+// The read view uses SQLite functions registered per connection.
+const {ensureChatPayloadSchema}=await import(pathToFileURL(path.join(dashboard,'src/lib/storage/chat-payloads.ts')));
+ensureChatPayloadSchema(db);
 globalThis.vibeCompletionFixture={db,finish:input=>turns.finishExternalAgentTurn(input,db),
   async read(...args){reads.push(args);const view=views.get(args[2]);if(view instanceof Error)throw view;if(!view)throw Error('run_not_found');return view;},
   observe(kind,userId,runId,callback){observations.push({kind,userId,runId});callbacks.set(runId,callback);}};

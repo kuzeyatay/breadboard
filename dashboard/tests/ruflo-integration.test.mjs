@@ -451,8 +451,9 @@ test("desktop packaging freezes the complete Ruflo runtime closure", () => {
   assert.match(verify, /const rufloReceipt = path\.join\(rufloRoot, "runtime-artifact\.json"\)/u);
   assert.match(verify, /PINNED_RUFLO_RUNTIME/u);
   assert.match(verify, /pinned Claude Code executor/u);
-  assert.match(environment, /"RUFLO_ROOT", paths\.app_root\(\)\.join\("ruflo"\)/u);
-  assert.match(environment, /paths\.runtime_root\(\)\.join\("bin"\)\.join\("claude\.exe"\)/u);
+  assert.match(environment, /"RUFLO_ROOT", paths\.app_component\("ruflo"\)/u);
+  assert.match(environment, /"RUFLO_CLAUDE_BIN",\s*first_use_binary_path\(mode, paths, "claude\.exe", "runtime-v2\/toolchains\/claude-code"\)/u);
+  assert.match(environment, /fn first_use_binary_path\([^{}]+\{\s*if mode == RuntimeMode::Packaged \{\s*paths\.managed_payload_path\(payload\)\.join\(executable\)\s*\} else \{\s*paths\.runtime_root\(\)\.join\("bin"\)\.join\(executable\)/u);
 });
 
 test("Ruflo plans with its own CLI and executes through Claude Code", () => {

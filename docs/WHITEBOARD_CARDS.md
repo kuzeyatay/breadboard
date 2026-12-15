@@ -84,7 +84,7 @@ After editing anything under `src/client/app/`, run `npm run build:client` in
 
 ## Not included
 
-The whiteboard is not part of the packaged desktop build: `penecho/` is not
+The whiteboard is not part of the packaged desktop build: `vendor/penecho/` is not
 staged into `desktop/build-resources/app-services`, so an installed Breadboard
 reports that the whiteboard server is not installed. Running from the repo is
 unaffected.

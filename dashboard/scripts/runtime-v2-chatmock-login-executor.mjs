@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath } from "./runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -129,7 +130,7 @@ export async function executeChatmockLogin(request, options) {
   }
 
   const appRoot = fs.realpathSync.native(path.resolve(options.appRoot));
-  const directory = path.join(appRoot, "chatmock");
+  const directory = componentPath(appRoot, "chatmock");
   const directoryMetadata = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (
     !directoryMetadata?.isDirectory() ||

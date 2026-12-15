@@ -1,3 +1,4 @@
+import { checkoutLayout } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 // Close staged Runtime worker/service scripts over the files they import.
 //
 // app-services mirrors the checkout (app-services/dashboard <-> dashboard,
@@ -160,7 +161,11 @@ export function closeStagedImports({
   // UI modules import packages Next bundled into the server build instead.
   checkBare = true,
 }) {
-  const mapped = mirrors
+  // Staged imports still resolve against the installed, flat service layout.
+  const components = Object.entries(checkoutLayout(repoRoot) ?? {}).map(
+    ([name, group]) => [name === "loopx" ? "LoopX" : name, path.join(group, name)],
+  );
+  const mapped = [...mirrors, ...components]
     .map(([staged, source]) => [path.join(stagingRoot, staged), path.join(repoRoot, source)])
     .sort((a, b) => b[0].length - a[0].length);
   const checkoutPathFor = (stagedPath) => {

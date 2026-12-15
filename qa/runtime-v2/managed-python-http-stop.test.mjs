@@ -13,24 +13,28 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 // The prepared, embedded interpreters ignore PYTHONPATH. Select this checkout's
 // service module while retaining the interpreter's actual installed libraries.
 const runCandidate = [
-  "import os, runpy, socketserver, stat, subprocess, sys",
-  "sys.path.insert(0, sys.argv.pop(1))",
+  "import importlib.util, os, runpy, socketserver, stat, subprocess, sys",
+  "candidate = os.path.realpath(sys.argv.pop(1))",
+  "sys.path.insert(0, candidate)",
+  "origin = os.path.realpath(importlib.util.find_spec(sys.argv[1]).origin)",
+  "assert os.path.commonpath([origin, candidate]) == candidate, origin",
   "serve = socketserver.BaseServer.serve_forever",
   "def verify_stdin_then_serve(server, *args, **kwargs):",
   "    assert not stat.S_ISFIFO(os.fstat(0).st_mode), 'service children would inherit the Runtime control pipe'",
-  "    subprocess.run([sys.executable, '-c', 'import os; assert os.read(0, 1) == bytes()'], check=True, timeout=10)",
+  "    subprocess.run([sys.executable, '-B', '-c', 'import os; assert os.read(0, 1) == bytes()'], check=True, timeout=10)",
   "    return serve(server, *args, **kwargs)",
   "socketserver.BaseServer.serve_forever = verify_stdin_then_serve",
   "runpy.run_module(sys.argv.pop(1), run_name='__main__', alter_sys=True)",
 ].join("\n");
 
 for (const id of ["cad", "colpali", "humanizer"]) {
-  const python = path.join(root, "desktop/build-resources/runtimes", id + "-python", "python.exe");
+  const runtimeRoot = process.env.BREADBOARD_TEST_RUNTIME_ROOT || path.join(root, "desktop/build-resources/runtimes");
+  const python = path.join(runtimeRoot, id + "-python", "python.exe");
   test(`${id} stays ready until the complete Runtime stop record arrives`, {
-    skip: !fs.existsSync(python) && "requires the prepared Windows service interpreter",
+    skip: !process.env.BREADBOARD_TEST_RUNTIME_ROOT && !fs.existsSync(python) && "requires the prepared Windows service interpreter",
   }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-managed-http-"));
-    const app = path.join(root, id + "-service");
+    const app = path.join(root, "services", id + "-service");
     const prefix = "BREADBOARD_" + id.toUpperCase();
     const child = spawn(python, ["-B", "-c", runCandidate, app, "breadboard_" + id, "serve", "--port", "0"], {
       cwd: app, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],

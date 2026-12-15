@@ -547,9 +547,9 @@ test("the tutor's embedding service points at ChatMock's own endpoint", (t) => {
 });
 
 test("ChatMock embeds without a key and never offers a vector model as a chat model", () => {
-  const engine = repoSource("chatmock/chatmock/embeddings.py");
-  const routes = repoSource("chatmock/chatmock/routes_embeddings.py");
-  const app = repoSource("chatmock/chatmock/app.py");
+  const engine = repoSource("services/chatmock/chatmock/embeddings.py");
+  const routes = repoSource("services/chatmock/chatmock/routes_embeddings.py");
+  const app = repoSource("services/chatmock/chatmock/app.py");
   // The local backend is what makes this work with no provider configured.
   assert.match(engine, /def embed_local/);
   assert.match(engine, /def embed_remote/);
@@ -559,7 +559,7 @@ test("ChatMock embeds without a key and never offers a vector model as a chat mo
   assert.match(routes, /\/v1\/embeddings/);
   assert.match(app, /register_blueprint\(embeddings_bp\)/);
   // Embedding models must stay out of /v1/models, which feeds the chat pickers.
-  assert.ok(!/embedding/i.test(repoSource("chatmock/chatmock/routes_openai.py")));
+  assert.ok(!/embedding/i.test(repoSource("services/chatmock/chatmock/routes_openai.py")));
 });
 
 test("a tutoring turn puts the learner's question before any preamble", () => {

@@ -10,6 +10,7 @@
 // scripts/ directory rather than in the clone, so the checkout stays pristine
 // and a `git pull` in the clone never conflicts with Breadboard's own file.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
@@ -75,7 +76,7 @@ export function resolveTradingAgentsRoot(
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "tradingagents"), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), "tradingagents"), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

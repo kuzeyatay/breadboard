@@ -646,7 +646,7 @@ test('every word of a real garden note is reachable by stepping', () => {
   const markdown = fs.readFileSync(
     fileURLToPath(
       new URL(
-        '../../quartz/content/test-2/learning/3. Describing Firing Threshold Formally/3.1 Threshold Crossing, Spike Emission, and Reset.md',
+        './fixtures/threshold-crossing.md',
         import.meta.url,
       ),
     ),

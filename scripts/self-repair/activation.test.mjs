@@ -13,6 +13,7 @@ const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.Mo
 const { SourceRepairActivator } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
 
 function setup(overrides = {}) {
+  fs.mkdirSync(path.resolve(".tmp/source-repair-tests"), { recursive: true });
   const directory = fs.mkdtempSync(path.resolve(".tmp/source-repair-tests/activation-"));
   const base = path.join(directory, "repo"), data = path.join(directory, "data");
   fs.mkdirSync(base);

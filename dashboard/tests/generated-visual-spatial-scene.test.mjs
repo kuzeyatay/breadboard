@@ -1210,8 +1210,12 @@ test("spatial runtime mounts accessibly at browser viewports and captures every 
       timeoutMs: 25_000,
       browserRunner: async (invocation) => {
         const observed = await runObservedGeneratedVisualBrowserProcess(invocation);
-        if (invocation.slug === "375x667-light")
+        if (invocation.slug === "375x667-light") {
           domBySlug.set(invocation.slug, observed.stdout ?? "");
+          const inputUrl = new URL(invocation.args.at(-1));
+          assert.equal(inputUrl.protocol, "file:");
+          fs.copyFileSync(inputUrl, path.join(outputDir, "mobile-reachability.html"));
+        }
         return observed;
       },
     });
@@ -1302,23 +1306,39 @@ test("spatial runtime mounts accessibly at browser viewports and captures every 
     assert.ok(fs.statSync(path.join(outputDir, "preview.png")).size > 0);
     const mobileDom = domBySlug.get("375x667-light") ?? "";
     assert.ok(mobileDom, "the exercised 375x667 runtime DOM must be observed");
-    assert.ok(
-      mobileDom.indexOf('class="gv-controls"') <
-        mobileDom.indexOf('class="gv-scenes"'),
-      "trusted runtime controls must precede the first observable scene host",
-    );
+    const scenesAt = mobileDom.indexOf('class="gv-scenes"');
+    const controlsAt = mobileDom.indexOf('class="gv-controls"');
+    assert.ok(scenesAt >= 0 && controlsAt > scenesAt,
+      "the first observable scene precedes its controls in the trusted runtime");
     for (const control of definition.controls) {
       const escapedId = control.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const controlTag = mobileDom.match(
         new RegExp(`<[^>]+data-control-id="${escapedId}"[^>]*>`),
       )?.[0];
       assert.ok(controlTag, `missing rendered control ${control.id}`);
-      assert.match(controlTag, /data-control-precedes-scenes="true"/);
+      assert.match(controlTag, /data-control-follows-scenes="true"/);
       assert.match(controlTag, /data-control-rendered="true"/);
-      assert.match(
-        controlTag,
-        /data-control-mobile-initial-viewport-visible="true"/,
-      );
+    }
+    // Exercise the generated page itself. Below-fold controls must be reachable
+    // without horizontal scrolling and focusable in the real mobile viewport.
+    const { chromium } = await import("playwright");
+    const browser = await chromium.launch({ executablePath: browserPath(), headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 375, height: 667 } });
+      await page.goto(pathToFileURL(path.join(outputDir, "mobile-reachability.html")).href);
+      for (const control of definition.controls) {
+        const input = page.locator('[data-control-id="' + control.id + '"]');
+        await input.waitFor({ state: "visible" });
+        await input.focus();
+        assert.equal(await input.evaluate(el => document.activeElement === el), true);
+        const box = await input.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0 && box.x >= 0 &&
+          box.x + box.width <= 375 && box.y >= 0 && box.y + box.height <= 667,
+          control.id + " " + JSON.stringify(box));
+        assert.equal(await page.evaluate(() => window.scrollX), 0);
+      }
+    } finally {
+      await browser.close();
     }
   } finally {
     fs.rmSync(outputDir, { recursive: true, force: true });
@@ -2789,7 +2809,7 @@ test("preview capture never blindly retries unavailable, terminal, semantic, or 
       browserExecutable: "fake-edge",
       browserMountRetryBackoff: () => {},
       previewCaptureRetryBackoff: (delayMs) => missingFrameRetryDelays.push(delayMs),
-      browserRunner: ({ args }) => {
+      browserRunner: ({ args, slug }) => {
         const screenshotArg = args.find((arg) => arg.startsWith("--screenshot="));
         if (!screenshotArg) {
           return observedBrowserSuccess(
@@ -2797,7 +2817,7 @@ test("preview capture never blindly retries unavailable, terminal, semantic, or 
             '<body data-breadboard-runtime-tests="passed"></body>',
           );
         }
-        if (screenshotArg.includes("mobile-375x667-light")) {
+        if (slug.startsWith("screenshot-mobile-375x667-light-")) {
           return observedBrowserSuccess("observed_capture", "<body></body>");
         }
         fs.writeFileSync(screenshotArg.slice("--screenshot=".length), "desktop png");
@@ -2810,6 +2830,7 @@ test("preview capture never blindly retries unavailable, terminal, semantic, or 
     const missingFrameCell = missingFrame.browser?.previewMatrixReceipt?.cells.find(
       (cell) => cell.id.startsWith("mobile-375x667-light--"),
     );
+    assert.equal(missingFrameCell?.captured, false);
     assert.deepEqual(missingFrameRetryDelays, []);
     assert.equal(missingFrameCell?.attempts.length, 1);
     assert.equal(missingFrameCell?.attempts[0].retryDelayMs, undefined);

@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
 import {
@@ -35,7 +36,7 @@ export function resolveResource2SkillRoot(env: NodeJS.ProcessEnv = process.env):
   }
   const candidates = [
     explicit,
-    path.join(repositoryRoot(), "Resource2Skill"),
+    componentPath(repositoryRoot(), "Resource2Skill"),
   ];
   return candidates.find((candidate) =>
     Boolean(candidate) && externalRuntimePathExists(path.join(candidate as string, "core", "agent_executor.py")),

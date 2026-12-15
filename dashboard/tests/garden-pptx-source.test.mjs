@@ -11,7 +11,7 @@ const { createKnowledgeWriteTransaction, writeDocumentKnowledge, scanClusterKnow
 const { renderPresentationPdf } = await import("../src/lib/office/presentation-pdf.ts");
 
 const filename = "Lecture 03 – Signals.PPTX";
-const bytes = fs.readFileSync(path.resolve("../genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx"));
+const bytes = fs.readFileSync(path.resolve("../vendor/genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx"));
 
 test("PPTX sources retain the filename, describe their content, and expose the PDF viewer", () => {
   const legacy = {

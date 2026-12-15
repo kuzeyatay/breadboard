@@ -7,6 +7,7 @@
 // browser never sees a credential. Its LLM is ChatMock (CHATMOCK_BASE_URL) — the
 // same local gateway the chat surfaces use — so no provider key is needed.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ if (mode === "disabled") {
   process.exit(0);
 }
 
-const engineDir = path.join(repoRoot, "deep-research");
+const engineDir = componentPath(repoRoot, "deep-research");
 const entry = path.join(engineDir, "src", "api.ts");
 const tsx = path.join(engineDir, "node_modules", "tsx", "dist", "cli.mjs");
 

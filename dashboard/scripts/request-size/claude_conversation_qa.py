@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / "chatmock"))
+sys.path.insert(0, str(REPO / "services" / "chatmock"))
 
 from chatmock.providers import claude_code as cc  # noqa: E402
 

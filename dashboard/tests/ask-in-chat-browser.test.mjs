@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium, expect } from '@playwright/test';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +23,7 @@ for (const surface of ['components/hermes/agent-runtime-panel.tsx', 'gardens/[cl
     }
     visit(tree);
     assert.equal(declarations.size, 4);
-    const bundle = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState,useMemo,useCallback,useRef} from 'react';import {createRoot} from 'react-dom/client';
       import {chatQuestionSelections,chatTextSelectionsOverlap} from './src/lib/chat-text-selection';
@@ -59,12 +59,17 @@ for (const surface of ['components/hermes/agent-runtime-panel.tsx', 'gardens/[cl
             scrollRef={scroll.ref} bridge={bridge} gap={0} resetKey={sessionId}/></div></>;
       }createRoot(document.getElementById('root')).render(<App/>);` },
     });
+    t.signal.throwIfAborted();
     const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    if (t.signal.aborted) {
+      await browser.close();
+      t.signal.throwIfAborted();
+    }
     t.after(() => browser.close());
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.route('https://ask-chat.test/**', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
-    const mount = async () => { await page.goto('https://ask-chat.test/'); await page.addScriptTag({content:bundle.outputFiles[0].text}); };
+    const mount = async () => { await page.goto('https://ask-chat.test/'); await page.addScriptTag({content:fixtureScript}); };
     await mount();
     await page.locator('[data-chat-selectable-message]').evaluate(element => {
       const text = document.createTreeWalker(element.querySelector('p'),NodeFilter.SHOW_TEXT).nextNode();
@@ -92,8 +97,14 @@ for (const surface of ['components/hermes/agent-runtime-panel.tsx', 'gardens/[cl
 }
 
 test('Quartz page marks persist their chat destination and support keyboard navigation', { timeout:60_000 }, async t => {
-  const bundle = await build({ entryPoints:[path.join(root,'../quartz/quartz/components/scripts/highlighter.inline.ts')], bundle:true, write:false, platform:'browser', format:'iife' });
-  const browser = await chromium.launch({headless:true,...(executablePath?{executablePath}:{})}); t.after(()=>browser.close());
+  const fixtureScript = await bundleBrowserScript({ entryPoints:[path.join(root,'../quartz/quartz/components/scripts/highlighter.inline.ts')], bundle:true, write:false, platform:'browser', format:'iife' });
+  t.signal.throwIfAborted();
+  const browser = await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
+  if (t.signal.aborted) {
+    await browser.close();
+    t.signal.throwIfAborted();
+  }
+  t.after(() => browser.close());
   const page = await browser.newPage(); const errors=[]; page.on('pageerror',error=>errors.push(error.message));
   const stored = new Map();
   await page.route('https://reader.test/**', async route => {
@@ -111,7 +122,7 @@ test('Quartz page marks persist their chat destination and support keyboard navi
   const mount=async()=>{
     await page.goto('https://reader.test/lesson');
     await page.evaluate(()=>{window.addCleanup=()=>{};window.addEventListener('breadboard:assistant-open-chat',event=>window.opened=event.detail.chatLink);});
-    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.addScriptTag({content:fixtureScript});
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('nav')));
   };
   await mount();

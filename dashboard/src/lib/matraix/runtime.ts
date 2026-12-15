@@ -6,6 +6,7 @@
 // README tells you to create. Someone who followed the upstream install is
 // therefore already set up, and someone who has not gets a setup button.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
@@ -55,7 +56,7 @@ export function resolveMatraixRoot(env: NodeJS.ProcessEnv = process.env): string
   if (env.BREADBOARD_QA_MODE === "1") return isCheckout(explicit) ? explicit : null;
   const candidates = [
     explicit,
-    path.join(repositoryRoot(), "MatrAIx-Persona-8B"),
+    componentPath(repositoryRoot(), "MatrAIx-Persona-8B"),
   ];
   return candidates.find(isCheckout) ?? null;
 }

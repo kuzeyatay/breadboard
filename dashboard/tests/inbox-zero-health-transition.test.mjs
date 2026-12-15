@@ -12,6 +12,9 @@ function fixture() {
     "@/lib/server-auth": {RouteError, requireUserId:async()=>{if(state.authError)throw state.authError;return 7;}},
     "@/lib/inbox-zero/runtime-service.ts": {readInboxZeroStatus:async scope=>{assert.equal(scope.userId,7);state.probes++;if(state.statusError)throw state.statusError;return actual;}},
     "@/lib/supervisor-control.ts": {
+      SupervisorControlError: class SupervisorControlError extends Error {
+        constructor(status, body, message) { super(message); this.status=status; this.code=body.code; }
+      },
       isRuntimeV2ServiceControlConfigured:()=>state.configured,
       readSupervisedServiceSnapshot:async id=>{assert.equal(id,"inbox-zero-stack");const snapshot=state.snapshots[Math.min(state.reads++,state.snapshots.length-1)];if(snapshot instanceof Error)throw snapshot;return snapshot?{id,state:snapshot}:null;},
     },
@@ -19,7 +22,7 @@ function fixture() {
   const source=fs.readFileSync(new URL("../src/app/api/inbox-zero/health/route.ts",import.meta.url),"utf8");
   const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const route={};new Function("require","exports",code)(id=>{assert.ok(id in modules,id);return modules[id];},route);
-  return {state,route,actual,RouteError};
+  return {state,route,actual,RouteError,SupervisorControlError:modules['@/lib/supervisor-control.ts'].SupervisorControlError};
 }
 
 test("normal idle shutdown reports a bounded transition without a lease or invented setup state",async()=>{
@@ -46,6 +49,14 @@ test("other service failures remain failures and authentication runs before life
   }
   const {state,route,RouteError}=fixture();state.authError=new RouteError(401,"Unauthorized");
   assert.equal((await route.GET()).status,401);assert.equal(state.reads,0);assert.equal(state.probes,0);
+});
+
+test("confirmed controller errors retain their status and safe service code",async()=>{
+  const {state,route,SupervisorControlError}=fixture();
+  state.statusError=new SupervisorControlError(503,{code:'unavailable'},'Controller unavailable');
+  const response=await route.GET();
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{ok:false,error:'Controller unavailable',code:'unavailable'});
 });
 
 test("running and standalone controllers retain their actual account prerequisite response",async()=>{

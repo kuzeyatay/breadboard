@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { API_ANYTHING_TOOLS, apiAnythingFallback } from "./api-anything-contract.mjs";
@@ -14,8 +15,8 @@ export function apiAnythingPaths({ repoRoot, dataRoot, userId } = {}) {
   const root = repoRoot || process.env.BREADBOARD_REPO_ROOT ||
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const data = dataRoot || process.env.BREADBOARD_DATA_DIR || path.join(root, "dashboard");
-  return { bundle: path.join(root, "api-anything", "breadboard", "host.mjs"),
-    sites: path.join(root, "api-anything", "sites"),
+  return { bundle: componentPath(root, "api-anything", "breadboard", "host.mjs"),
+    sites: componentPath(root, "api-anything", "sites"),
     worker: path.join(root, "dashboard", "scripts", "api-anything-worker.mjs"),
     home: path.join(data, "runtime-v2", "api-anything", `user-${userId}`) };
 }

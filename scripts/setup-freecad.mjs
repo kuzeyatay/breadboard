@@ -1,4 +1,5 @@
 // Explicit setup only; CAD runs never install dependencies.
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { freecadHome, freecadExecutable } from "../dashboard/src/lib/cad/freecad
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const home = freecadHome();
-const project = path.join(root, "freecad-service", "vendor", "freecad-mcp");
+const project = componentPath(root, "freecad-service", "vendor", "freecad-mcp");
 const venv = path.join(home, "venv");
 const python = path.join(venv, ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
 function run(command, args, env = process.env) {

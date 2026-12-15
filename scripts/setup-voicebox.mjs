@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createStatusWriter } from "./voicebox-status.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const voiceboxRoot = path.join(repoRoot, "voicebox");
+const voiceboxRoot = componentPath(repoRoot, "voicebox");
 const backendRoot = path.join(voiceboxRoot, "backend");
 const environment =
   process.env.VOICEBOX_ENV_DIR?.trim() || path.join(repoRoot, ".runtime", "voicebox-venv");

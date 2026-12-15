@@ -303,10 +303,10 @@ test("the standard has one author, shared with the out-of-process service", () =
   assert.ok(researchAnswerContract(classifyResearch({ question: "compare these" }))
     .startsWith(canonical));
   assert.equal(
-    source("../deep-research/src/research-answer-contract.md").trim(),
+    source("../vendor/deep-research/src/research-answer-contract.md").trim(),
     canonical,
   );
-  const prompt = source("../deep-research/src/prompt.ts");
+  const prompt = source("../vendor/deep-research/src/prompt.ts");
   assert.match(prompt, /research-answer-contract\.md/);
   assert.match(prompt, /options\.writing \? researchAnswerContractPrompt\(\) : ''/);
 });

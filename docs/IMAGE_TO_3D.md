@@ -5,7 +5,7 @@ mesh, reconstructed locally, attached to the response as an artifact that opens
 in the chat's 3D viewer.
 
 The reconstruction runs on [Stable Fast 3D](https://github.com/Stability-AI/stable-fast-3d),
-vendored at `stable-fast-3d/`. Nothing about the picture leaves the machine.
+vendored at `vendor/stable-fast-3d/`. Nothing about the picture leaves the machine.
 
 ## What makes it innate
 
@@ -38,7 +38,7 @@ person gets an ordinary answer instead of an error.
 
 | Path | What it is |
 | --- | --- |
-| `stable-fast-3d/` | The Stability checkout. Never modified. |
+| `vendor/stable-fast-3d/` | The Stability checkout. Never modified. |
 | `dashboard/scripts/sf3d-bridge.py` | One image in, one GLB out, one JSON object on stdout. Also `--probe`. |
 | `scripts/setup-sf3d.mjs` | `npm run setup:sf3d` — provisions the pinned Python 3.12 environment. |
 | `dashboard/src/lib/sf3d/config.ts` | Paths and bounded run options. |

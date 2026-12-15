@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import Database from 'better-sqlite3';
 import { createCrumbs, passageLink } from '../src/lib/crumbs/core.ts';
-import { openDatabase } from '../../crumbs/lib/db.mjs';
-import { serve } from '../../crumbs/lib/http.mjs';
-import { createIndexer, settings as indexerSettings } from '../../crumbs/indexer.mjs';
-import { createOrgStore, settings as orgSettings } from '../../crumbs/org-store.mjs';
-import { did, startFakeNetwork } from '../../crumbs/test/fake-network.mjs';
+import { openDatabase } from '../../services/crumbs/lib/db.mjs';
+import { serve } from '../../services/crumbs/lib/http.mjs';
+import { createIndexer, settings as indexerSettings } from '../../services/crumbs/indexer.mjs';
+import { createOrgStore, settings as orgSettings } from '../../services/crumbs/org-store.mjs';
+import { did, startFakeNetwork } from '../../services/crumbs/test/fake-network.mjs';
 
 process.env.NEXTAUTH_SECRET = 'crumbs-test-secret-0123456789';
 const page = 'https://example.com/article';
@@ -40,7 +40,7 @@ before(async () => {
   process.env.CRUMBS_SIGNUP_SERVER = net.origin;
   indexerDb = await openDatabase({ file: ':memory:' });
   const indexer = await createIndexer({ db: indexerDb, config: { ...indexerSettings({}), reportThreshold: 1, handleDomain: 'crumbs.test' },
-    gate: async text => gateBlock && text.includes(gateBlock) ? { status: gateBlock === 'holdme' ? 'pending' : 'rejected', reason: 'test rule' } : (await import('../../crumbs/lib/moderation.mjs')).localVerdict(text) });
+    gate: async text => gateBlock && text.includes(gateBlock) ? { status: gateBlock === 'holdme' ? 'pending' : 'rejected', reason: 'test rule' } : (await import('../../services/crumbs/lib/moderation.mjs')).localVerdict(text) });
   orgDb = await openDatabase({ file: ':memory:' });
   const orgs = await createOrgStore({ db: orgDb, config: orgSettings({}) });
   for (const [name, handler] of [['CRUMBS_INDEXER_URL', indexer.api], ['CRUMBS_ORG_STORE_URL', orgs.api]]) {

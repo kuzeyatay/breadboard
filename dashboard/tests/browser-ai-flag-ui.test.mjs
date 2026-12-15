@@ -14,10 +14,10 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import Database from 'better-sqlite3';
 import { CrumbsError, createCrumbs } from '../src/lib/crumbs/core.ts';
-import { openDatabase } from '../../crumbs/lib/db.mjs';
-import { serve } from '../../crumbs/lib/http.mjs';
-import { createIndexer, settings as indexerSettings } from '../../crumbs/indexer.mjs';
-import { did, startFakeNetwork } from '../../crumbs/test/fake-network.mjs';
+import { openDatabase } from '../../services/crumbs/lib/db.mjs';
+import { serve } from '../../services/crumbs/lib/http.mjs';
+import { createIndexer, settings as indexerSettings } from '../../services/crumbs/indexer.mjs';
+import { did, startFakeNetwork } from '../../services/crumbs/test/fake-network.mjs';
 
 process.env.NEXTAUTH_SECRET = 'aiflag-ui-test-secret-0123456789';
 const shots = process.env.BREADBOARD_AIFLAG_SCREENSHOTS;

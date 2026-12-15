@@ -45,7 +45,10 @@ def _clone_root() -> Path:
     override = os.environ.get("BOOK_TO_SKILL_ROOT", "").strip()
     if override:
         return Path(override)
-    return Path(__file__).resolve().parents[2] / "book-to-skill"
+    root = Path(__file__).resolve().parents[2]
+    if (root / "scripts/checkout-layout.json").is_file():
+        root = root / "vendor"
+    return root / "book-to-skill"
 
 
 def _load_clone():

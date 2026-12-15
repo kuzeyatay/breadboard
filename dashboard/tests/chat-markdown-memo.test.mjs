@@ -53,7 +53,7 @@ before(async () => {
     platform: "node",
     target: "node20",
     jsx: "automatic",
-    loader: { ".ts": "ts", ".tsx": "tsx" },
+    loader: { ".ts": "ts", ".tsx": "tsx", ".woff2": "dataurl", ".woff": "dataurl", ".ttf": "dataurl" },
     alias: { "@": path.join(dashboardRoot, "src") },
     external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
     logLevel: "silent",

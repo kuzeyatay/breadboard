@@ -13,6 +13,7 @@
 // executor CLI (`omh coding fanout dispatch`), or writes outside the session is
 // absent from the allowlist rather than flag-guarded.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -62,7 +63,7 @@ export function resolveOmhRuntime(
   env: NodeJS.ProcessEnv = process.env,
 ): OmhRuntime | null {
   const clone = configuredValue(env.BREADBOARD_OMH_ROOT) ??
-    path.join(repositoryRoot(), "oh-my-hermes");
+    componentPath(repositoryRoot(), "oh-my-hermes");
   const packageRoot = path.join(clone, "src");
   if (!fs.existsSync(path.join(packageRoot, "omh", "cli"))) return null;
   const candidates = [

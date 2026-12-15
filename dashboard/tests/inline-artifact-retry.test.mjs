@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 
 function source(relativePath) {
@@ -38,7 +38,7 @@ test("a second visualizer version stays in its reply and opens the matching vers
     "./artifact-image-studio": "export default () => null;",
     "./artifact-video-studio": "export default () => null;",
   };
-  const bundle = await build({
+  const script = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -74,7 +74,7 @@ test("a second visualizer version stays in its reply and opens the matching vers
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/bundle.js") {
-      res.setHeader("content-type", "text/javascript"); res.end(bundle.outputFiles[0].text);
+      res.setHeader("content-type", "text/javascript; charset=utf-8"); res.end(script);
     } else if (url.pathname === "/api/hermes/artifacts") {
       queries.push(url.searchParams.get("presentation"));
       res.setHeader("content-type", "application/json");
@@ -149,7 +149,7 @@ test("artifacts wait for thinking while earlier frames survive retries, branches
     "./artifact-image-studio": "export default () => null;",
     "./artifact-video-studio": "export default () => null;",
   };
-  const bundle = await build({
+  const script = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -194,7 +194,7 @@ test("artifacts wait for thinking while earlier frames survive retries, branches
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/bundle.js") {
-      res.setHeader("content-type", "text/javascript"); res.end(bundle.outputFiles[0].text);
+      res.setHeader("content-type", "text/javascript; charset=utf-8"); res.end(script);
     } else if (url.pathname === "/api/hermes/artifacts") {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ artifacts: url.searchParams.get("conversationId") === "first" ? artifacts : [] }));

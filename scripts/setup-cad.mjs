@@ -9,6 +9,7 @@
 //
 // Run once:  npm run setup:cad
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const venvDir = process.env.CAD_VENV?.trim() || path.join(repoRoot, ".runtime", "cad-venv");
-const requirements = path.join(repoRoot, "cad-service", "requirements.txt");
+const requirements = componentPath(repoRoot, "cad-service", "requirements.txt");
 
 export function cadPythonPath(root = repoRoot) {
   const dir = process.env.CAD_VENV?.trim() || path.join(root, ".runtime", "cad-venv");

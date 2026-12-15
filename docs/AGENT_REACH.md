@@ -1,6 +1,6 @@
 # Agent Reach integration
 
-Agent Reach (`agent-reach/`, [Panniantong/agent-reach](https://github.com/Panniantong/agent-reach))
+Agent Reach (`vendor/agent-reach/`, [Panniantong/agent-reach](https://github.com/Panniantong/agent-reach))
 gives an agent read access to ~15 internet platforms — Twitter/X, Reddit,
 YouTube, GitHub, Bilibili, XiaoHongShu, LinkedIn, V2EX, Xueqiu, Xiaoyuzhou, RSS,
 Facebook, Instagram, Exa web search, and any web page.
@@ -118,9 +118,9 @@ The gear beside Agent Reach in the Agents tab opens the channel setup panel
 offers three things:
 
 - **Install tools** — one button per tool, running fixed recipes: `venv_pip` into
-  `agent-reach/.venv`, `npm install -g`, `mcporter config add`, `config_line`
+  `vendor/agent-reach/.venv`, `npm install -g`, `mcporter config add`, `config_line`
   (append a setting to a tool's own config), or `portable_archive` (download a
-  release archive and lift the executables into `agent-reach/.tools/bin`).
+  release archive and lift the executables into `vendor/agent-reach/.tools/bin`).
   Both `.venv/bin` and `.tools/bin` are first on `PATH` for every Agent Reach
   spawn, so installing there needs neither a global install nor admin rights.
 
@@ -155,11 +155,11 @@ the user or reads browser cookies unprompted, and Breadboard keeps that.
 The clone needs a Python environment. One time:
 
 ```bash
-python -m venv agent-reach/.venv
+python -m venv vendor/agent-reach/.venv
 agent-reach/.venv/bin/pip install -e agent-reach     # Scripts/ on Windows
 ```
 
-`runtime.ts` finds `agent-reach/.venv` automatically and puts its `bin`/`Scripts`
+`runtime.ts` finds `vendor/agent-reach/.venv` automatically and puts its `bin`/`Scripts`
 directory first on `PATH` for every spawn — that is what makes `yt-dlp` (a declared
 dependency of the package) work without a second global installation.
 

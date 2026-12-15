@@ -33,11 +33,12 @@ async function fixture() {
   process.env.QUARTZ_CONTENT_PATH = path.toNamespacedPath(content);
   const database = new Database(':memory:');
   database.exec("CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE clusters(id INTEGER PRIMARY KEY,slug TEXT,user_id INTEGER); CREATE TABLE pdf_document_edits(cluster_id INTEGER,document_slug TEXT,source_pdf_path TEXT,pdf_data BLOB,byte_length INTEGER,updated_by_user_id INTEGER,updated_at TEXT,UNIQUE(cluster_id,document_slug)); INSERT INTO users VALUES(7); INSERT INTO clusters VALUES(1,'physics',7)");
-  const state = { allowed: true, busy: false, leased: false, publishes: 0, refreshes: 0, database, dataRoot: dir };
+  const state = { allowed: true, busy: false, leased: false, publishes: 0, refreshes: 0, database, dataRoot: dir, repoRoot: path.dirname(root) };
   globalThis.__folderFixture = state;
   const normalization = fs.readFileSync(path.join(root, "src/lib/garden-documents.ts"), "utf8")
     .match(/export function normalizeGardenFolder\(value: unknown\): string \{[\s\S]*?\n\}/)[0];
   const stubs = {
+    "server-only": "",
     "next/server": "export const NextResponse = Response;",
     "@/lib/server-auth": `export async function requireOwnedClusterFromSlug(slug) {
       if (!globalThis.__folderFixture.allowed || slug !== 'physics') throw Error('Forbidden');
@@ -46,8 +47,8 @@ async function fixture() {
     export const routeErrorResponse=e=>Response.json({error:e.message},{status:403});`,
     "./db.ts": "export default globalThis.__folderFixture.database;",
     "../db.ts": "export default globalThis.__folderFixture.database;",
-    "./runtime-paths.ts": "export const dashboardDataDir=()=>globalThis.__folderFixture.dataRoot;",
-    "../runtime-paths.ts": "export const dashboardDataDir=()=>globalThis.__folderFixture.dataRoot;",
+    "./runtime-paths.ts": "export const dashboardDataDir=()=>globalThis.__folderFixture.dataRoot;export const repositoryRoot=()=>globalThis.__folderFixture.repoRoot;",
+    "../runtime-paths.ts": "export const dashboardDataDir=()=>globalThis.__folderFixture.dataRoot;export const repositoryRoot=()=>globalThis.__folderFixture.repoRoot;",
     "./knowledge.ts": `import fs from 'node:fs';import path from 'node:path';
       export const slugify=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
       export const refreshClusterIndex=()=>{globalThis.__folderFixture.refreshes++};
@@ -64,7 +65,8 @@ async function fixture() {
       if(state.leased) throw Error('Publication holds mutation lease');
       state.publishes++; return new Promise(()=>{});
     }`,
-    "./garden-mutation-recovery.ts": `export function acquireGardenMutationLeaseWithIngestionRecovery(){
+    "./garden-mutation-recovery.ts": `export const recoverGardenIngestionConflict=()=>false;
+    export function acquireGardenMutationLeaseWithIngestionRecovery(){
       const state=globalThis.__folderFixture;
       if(state.busy) throw Object.assign(Error('Garden busy'),{code:'garden_busy',status:409});
       state.leased=true;return {lock:{buildId:'fixture-exclusive'},release(){state.leased=false}};

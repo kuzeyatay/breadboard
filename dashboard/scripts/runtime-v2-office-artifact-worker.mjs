@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -470,7 +471,7 @@ function configureWorkerEnvironment(launch, layout) {
   // mutable Garden content root from the supervisor-sealed data root instead
   // of accepting a path through the request or inherited process state.
   process.env.QUARTZ_CONTENT_PATH = path.join(launch.dataRoot, "quartz", "content");
-  process.env.BOOK_TO_SKILL_ROOT = path.join(layout.appRoot, "book-to-skill");
+  process.env.BOOK_TO_SKILL_ROOT = componentPath(layout.appRoot, "book-to-skill");
   process.env.NODE_ENV = layout.development ? "development" : "production";
   process.env.OFFICECLI_NO_AUTO_RESIDENT = "1";
   process.env.OFFICECLI_RESIDENT_FLUSH = "each";

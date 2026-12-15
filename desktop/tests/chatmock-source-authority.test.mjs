@@ -16,7 +16,7 @@ const chatmock = manifest.services.find(({ id }) => id === "chatmock");
 
 function sourceFixture(directory, identity) {
   fs.mkdirSync(path.join(directory, "chatmock"), { recursive: true });
-  fs.copyFileSync(path.resolve(desktopRoot, "../chatmock/breadboard_runtime.py"),
+  fs.copyFileSync(path.resolve(desktopRoot, "../services/chatmock/breadboard_runtime.py"),
     path.join(directory, "breadboard_runtime.py"));
   fs.writeFileSync(path.join(directory, "chatmock/__init__.py"), "");
   fs.writeFileSync(path.join(directory, "chatmock/cli.py"), [

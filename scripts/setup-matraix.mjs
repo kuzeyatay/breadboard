@@ -2,6 +2,7 @@
 // Provision MatrAIx's Python 3.12 environment, the same one the setup dialog
 // builds. `--check` reports whether the bridge can already run.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cloneRoot = path.resolve(
-  process.env.MATRAIX_ROOT?.trim() || path.join(repoRoot, "MatrAIx-Persona-8B"),
+  process.env.MATRAIX_ROOT?.trim() || componentPath(repoRoot, "MatrAIx-Persona-8B"),
 );
 const venvRoot = path.resolve(
   process.env.MATRAIX_VENV?.trim() || path.join(repoRoot, ".runtime", "matraix-venv"),

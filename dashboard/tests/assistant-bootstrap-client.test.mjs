@@ -7,6 +7,16 @@ import {
   resetAssistantPreferencesForTest,
 } from "../src/lib/assistant-bootstrap-client.ts";
 
+// Emulate the web client without the optional Electron bridge.
+test.beforeEach(t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "window", descriptor);
+    else delete globalThis.window;
+  });
+});
+
 test("saving a model returns the account copy and replaces the cached default", async (t) => {
   resetAssistantPreferencesForTest();
   const originalFetch = globalThis.fetch;

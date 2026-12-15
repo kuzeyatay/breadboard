@@ -1,3 +1,4 @@
+import { responseDisclosure } from "./helpers/response-disclosure.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -123,7 +124,7 @@ test("the original stays visible until the rewrite is saved, with separate statu
   assert.match(completedMetrics, /^Thought.*5s/);
   await page.clock.fastForward(5000);
   assert.equal(await meta.innerText(), completedMetrics, "rewriting must not extend the response timer");
-  await page.getByRole("button", { name: /^Thought/ }).click();
+  await responseDisclosure(page, "Thought").click();
   const thinking = page.getByRole("list", { name: "Thinking updates" });
   assert.equal(await thinking.innerText(), "I’m explaining charge and fields.");
   await render(false, [...messages]);

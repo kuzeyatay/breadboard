@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Explicitly provision Resource2Skill's isolated Python 3.11 environment.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cloneRoot = path.resolve(process.env.RESOURCE2SKILL_ROOT?.trim() || path.join(repoRoot, "Resource2Skill"));
+const cloneRoot = path.resolve(process.env.RESOURCE2SKILL_ROOT?.trim() || componentPath(repoRoot, "Resource2Skill"));
 const venvRoot = path.resolve(
   process.env.RESOURCE2SKILL_VENV?.trim() || path.join(repoRoot, ".runtime", "resource2skill-venv"),
 );

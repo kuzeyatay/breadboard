@@ -131,7 +131,7 @@ test("the catalog page lists the design pack under its own filter", () => {
 });
 
 test("the vendored design clone is discovered without configuration", () => {
-  const clone = path.join(dashboardRoot, "..", "emilkowalski-skills", "skills");
+  const clone = path.join(dashboardRoot, "..", "vendor", "emilkowalski-skills", "skills");
   // The clone is optional: checkouts without it fall back to the catalog only.
   if (!fs.existsSync(clone)) return;
   const previousRoot = process.env.DESIGN_SKILLS_ROOT;

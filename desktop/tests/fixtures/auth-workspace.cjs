@@ -12,6 +12,10 @@ app.setPath("userData", path.join(dir, "profile"));
 app.on("window-all-closed", () => {});
 
 app.whenReady().then(async () => {
+  const { ipcMain } = require("electron");
+  ipcMain.handle("breadboard:get-browser-downloads", () => ({ items: [], error: null }));
+  ipcMain.handle("breadboard:get-browser-bookmarks", () => []);
+  ipcMain.handle("breadboard:get-browser-recent-searches", () => []);
   const hits = new Map();
   const until = async (probe, label) => {
     const deadline = Date.now() + 5000;
@@ -68,6 +72,10 @@ app.whenReady().then(async () => {
   if (signedInStartup) await session.defaultSession.cookies.set({ url: origin, name: "next-auth.session-token", value: "1" });
   await manager.showDashboard(origin + "/dashboard", origin + "/new-tab");
   const main = manager.window;
+  // Session changes retain the visible main window. The fixture skips
+  // welcome, so explicitly present the primary host before restored popups.
+  main.showInactive();
+  assert.ok(main.isVisible() && main.getOpacity() > 0);
   const state = () => manager.tabs.stateFor(manager.page(main));
   const authenticate = async value => {
     if (value) await session.defaultSession.cookies.set({ url: origin, name: "next-auth.session-token", value });

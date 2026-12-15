@@ -18,6 +18,7 @@
 // disguise, and the reason the conversion below is a parser rather than a
 // second transcription.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import {
@@ -224,7 +225,7 @@ function passiveRoot(): string | null {
   }
   const candidates = [
     explicit,
-    path.join(repositoryRoot(), "subsai"),
+    componentPath(repositoryRoot(), "subsai"),
   ];
   return candidates.find((candidate): candidate is string => Boolean(candidate && isClone(candidate))) ?? null;
 }

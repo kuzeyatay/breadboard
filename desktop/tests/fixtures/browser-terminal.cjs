@@ -93,7 +93,7 @@ app.whenReady().then(async () => {
   await page.loadURL(origin + '/page-two');
   assert.match((await readBrowserTerminal(access)).text, /page-two live content/);
   // Other pages never become the connection's target, even after activation.
-  page.backgroundThrottling = true;
+  page.setBackgroundThrottling(true);
   await manager.handleCommand(chrome, { type: 'browser', url: origin + '/page-other' });
   await until(() => {
     const host = manager.hosts.get(window.id);

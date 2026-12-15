@@ -18,6 +18,7 @@
 //    the environment or from a Breadboard-owned credentials file, and its
 //    absence is reported as a setup step rather than swallowed as a failure.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
 
@@ -84,7 +85,7 @@ export function resolveInboxZeroConfig(
     // OAuth redirect URIs and session cookies against it, so it has to be the
     // exact origin the user's browser reaches too.
     baseUrl: (env.INBOX_ZERO_URL?.trim() || `http://localhost:${ports.web}`).replace(/\/$/, ""),
-    cloneRoot: env.INBOX_ZERO_ROOT?.trim() || path.join(repositoryRoot(), "inbox-zero"),
+    cloneRoot: env.INBOX_ZERO_ROOT?.trim() || componentPath(repositoryRoot(), "inbox-zero"),
     stateDir,
     overrideFile: path.join(stateDir, "docker-compose.breadboard.yaml"),
     credentialsFile: path.join(stateDir, "credentials.json"),

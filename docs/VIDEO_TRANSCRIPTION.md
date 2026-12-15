@@ -61,7 +61,7 @@ Scriberr's prebuilt binaries in the checkout are macOS/arm64; on Windows run it
 with Docker Desktop:
 
 ```bash
-npm run dev:scriberr     # wraps: docker compose -f scriberr/docker-compose.yml up
+npm run dev:scriberr     # wraps: docker compose -f vendor/scriberr/docker-compose.yml up
 ```
 
 The launcher (`scripts/start-scriberr.mjs`):
@@ -70,7 +70,7 @@ The launcher (`scripts/start-scriberr.mjs`):
 - remaps the container port to `SCRIBERR_PORT` (default **8091**, because the
   local Jina Reader occupies Scriberr's default 8080) through a generated
   compose override in `.runtime/` (requires Docker Compose ≥ 2.24 for the
-  `!override` tag; older versions: edit `scriberr/docker-compose.yml` port
+  `!override` tag; older versions: edit `vendor/scriberr/docker-compose.yml` port
   mapping manually);
 - prints guidance instead of crashing when Docker is unavailable.
 
@@ -80,7 +80,7 @@ alongside the rest of the stack unless `SCRIBERR_AUTOSTART=false`.
 First run: Scriberr downloads several GB of transcription models into its
 Docker volume and can take many minutes before `/health` responds. CPU
 transcription works everywhere; CUDA images exist for NVIDIA GPUs
-(`scriberr/docker-compose.cuda.yml`).
+(`vendor/scriberr/docker-compose.cuda.yml`).
 
 ### Scriberr credentials
 

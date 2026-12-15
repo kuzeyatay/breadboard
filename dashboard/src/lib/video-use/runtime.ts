@@ -4,6 +4,7 @@
 // asks for (numpy/Pillow visual QC) is a finite speech/media Runtime job, never
 // a dashboard-owned Python process.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 
 import {
@@ -98,7 +99,7 @@ export function resolveVideoUseRoot(
   const explicit = configured(env.VIDEO_USE_ROOT);
   if (explicit) candidates.push({ root: explicit, source: "configured" });
   const name = "video-use";
-  candidates.push({ root: path.join(repositoryRoot(), name), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), name), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 
@@ -132,7 +133,7 @@ export function resolveFfmpeg(env: NodeJS.ProcessEnv = process.env): string | nu
     configured(env.HYPERFRAMES_FFMPEG_PATH),
     path.join(root, "desktop", "node_modules", "ffmpeg-static", executableName("ffmpeg")),
     path.join(root, "desktop", "resources", "bin", executableName("ffmpeg")),
-    path.join(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
+    componentPath(root, "agent-reach", ".tools", "bin", executableName("ffmpeg")),
   ]) ?? executableOnPath(["ffmpeg"], env);
 }
 
@@ -143,7 +144,7 @@ export function resolveFfprobe(env: NodeJS.ProcessEnv = process.env): string | n
     configured(env.VIDEO_USE_FFPROBE_PATH),
     configured(env.HYPERFRAMES_FFPROBE_PATH),
     path.join(root, "desktop", "resources", "bin", executableName("ffprobe")),
-    path.join(root, "agent-reach", ".tools", "bin", executableName("ffprobe")),
+    componentPath(root, "agent-reach", ".tools", "bin", executableName("ffprobe")),
   ]) ?? executableOnPath(["ffprobe"], env);
 }
 

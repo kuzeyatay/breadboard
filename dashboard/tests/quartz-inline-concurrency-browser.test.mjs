@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import postcss from 'postcss';
+import tailwindcss from '@tailwindcss/postcss';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -26,7 +28,9 @@ assert.equal(handlers.size, names.length);
 // Execute Quartz's actual dispatch/stop/state-update functions and the shared
 // selection UI. Only HTTP and unrelated agent tools are replaced; no live chat
 // or model is used by this fixture.
-const bundle = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+const stylesheet = path.join(root, 'src/app/globals.css');
+const css = (await postcss([tailwindcss({ base: root })]).process(fs.readFileSync(stylesheet, 'utf8'), { from: stylesheet })).css;
+const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
   alias: { '@': path.join(root, 'src') }, logLevel: 'silent', stdin: { resolveDir: root, loader: 'tsx', contents: `
 import React,{useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
 import {useTextSelectionController} from '@/app/components/use-text-selection-controller';
@@ -34,6 +38,8 @@ import {SelectableAssistantMarkdown} from '@/app/components/chat-text-selection-
 import {runGardenInlineQuestion,preserveInlineQuestionMessages,reconcileInlineQuestionMessages,retireCompletedInlineQuestionViewers} from '@/lib/conversations/garden-inline-question';
 import {fetchGardenChat,reserveGardenTurnCheckpoint,abortGardenTurnCheckpoint} from '@/lib/conversations/garden-turn-client';
 import {chatMessageAttachments} from '@/lib/chat-attachments';
+import {markMessageSent} from '@/lib/sent-message-entrance';
+import {withGardenPdfView,resolveGardenPdfAttachments} from '@/lib/garden-pdf-view';
 import {applyGardenStableTextEvent} from '@/lib/hermes/garden-stable-stream';
 import {readGardenResponseData} from '@/lib/hermes/garden-response-stream';
 import {normalizeChatTokenUsage} from '@/lib/chat-token-usage';
@@ -78,6 +84,8 @@ function App(){
   const [selectedTextContext,setSelectedTextContext]=useState(null),[isStreaming,setIsStreaming]=useState(false),[attachmentStatus,setAttachmentStatus]=useState('');
   const activeChat=chatSessions.find(s=>s.id===activeChatId),chatIsStreaming=isStreaming;
   const activeClusterSlug='quartz-fixture',model='test-model',reasoningEffort='high',viewingConversationId='conv_1';
+  const knowledge=null,hasActiveCluster=Boolean(activeClusterSlug),pdfView=null;
+  const map={begin:()=>({evidence:Promise.resolve({}),update(){},finish(){}})};
   const activeMarkdown=null,activeMarkdownContext={cluster:activeClusterSlug,slug:'lesson',title:'Fields',content:'Page context about magnetic fields.'};
   const activeChatIdRef=useRef(activeChatId);activeChatIdRef.current=activeChatId;
   const clusterSlugRef=useRef(activeClusterSlug),inlineQuestionRunsRef=useRef(new Map()),turnSessionCreationRef=useRef(null);
@@ -121,9 +129,10 @@ async function fixture(t) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
-  await page.route('http://localhost:53148/**', route => route.fulfill({ contentType: 'text/html', body: '<style>.bb-inline-answer{position:fixed;overflow-y:auto;z-index:25}.bb-chat-selection-menu{position:fixed;z-index:50}</style><div id="root"></div>' }));
+  await page.route('http://localhost:53148/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }));
   await page.goto('http://localhost:53148/');
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.addStyleTag({ content: css });
+  await page.addScriptTag({ content: fixtureScript });
   await page.waitForFunction(() => window.control);
   return page;
 }
@@ -157,7 +166,7 @@ test('Ctrl+V attaches an image to Ask here, waits for upload, and keeps it on re
   await editor.press('Enter');
   assert.equal((await requests(page)).length, 0);
   await page.evaluate(() => { window.holdImage = false; window.releaseImage(); });
-  await dialog.getByRole('img', { name: /^Attached image:/ }).waitFor();
+  await dialog.getByRole('button', { name: /^Zoom .+/ }).locator('img[src^="data:image/png;base64,"]').waitFor();
   await editor.press('Enter');
   await page.waitForFunction(() => Object.keys(window.streams).length === 1);
   const sent = (await requests(page))[0];
@@ -174,7 +183,7 @@ test('Ctrl+V attaches an image to Ask here, waits for upload, and keeps it on re
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await page.evaluate(id => window.control.open(id), sent.textSelection.id);
-  await dialog.getByRole('img', { name: /^Attached image:/ }).waitFor();
+  await dialog.getByRole('button', { name: /^Zoom .+/ }).locator('img[src^="data:image/png;base64,"]').waitFor();
   await dialog.getByRole('button', { name: 'Ask this question again', exact: true }).click();
   await page.waitForFunction(() => Object.keys(window.streams).length === 2);
   const retry = (await requests(page))[1];
@@ -195,7 +204,7 @@ test('Ask here supports image-only questions and ignores image reads completed a
   const dialog = page.getByRole('dialog', { name: 'Answer about highlighted text' });
   const editor = dialog.getByRole('textbox', { name: 'Edit question about highlighted text' });
   await pasteImage(page, editor);
-  await dialog.getByRole('img', { name: /^Attached image:/ }).waitFor();
+  await dialog.getByRole('button', { name: /^Zoom .+/ }).locator('img[src^="data:image/png;base64,"]').waitFor();
   await dialog.getByRole('button', { name: 'Ask', exact: true }).click();
   await page.waitForFunction(() => Object.keys(window.streams).length === 1);
   const sent = (await requests(page))[0];
@@ -212,11 +221,11 @@ test('Ask here supports image-only questions and ignores image reads completed a
   await page.evaluate(() => { window.holdImage = false; window.releaseImage(); });
   // Await extraction's response processing before checking the cancelled edit.
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
-  assert.equal(await dialog.getByRole('img', { name: /^Attached image:/ }).count(), 1);
+  assert.equal(await dialog.getByRole('button', { name: /^Zoom .+/ }).locator('img[src^="data:image/png;base64,"]').count(), 1);
   await page.evaluate(() => { window.failImage = true; });
   await pasteImage(page, editor);
   await dialog.getByRole('status').getByText(/Image could not be read/).waitFor();
-  assert.equal(await dialog.getByRole('img', { name: /^Attached image:/ }).count(), 1);
+  assert.equal(await dialog.getByRole('button', { name: /^Zoom .+/ }).locator('img[src^="data:image/png;base64,"]').count(), 1);
 });
 
 test('a failed question save remains visible at its highlight and can be retried', { timeout: 30000 }, async t => {

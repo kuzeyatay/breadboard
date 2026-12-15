@@ -24,6 +24,10 @@ test("desktop notifications use one native overlay above every tab surface", () 
     "website, Learn, organization, chat and dismiss actions use the same button treatment",
   );
   assert.match(toast, /<h2 className=/);
+  for (const title of ["Open website", "Open Learn panel", "Open", "Open chat", "Dismiss"]) {
+    const button = toast.match(/<button\b[\s\S]*?<\/button>/g)?.find((item) => item.includes(`title="${title}"`));
+    assert.ok(button?.includes("className={TOAST_ACTION_BUTTON_CLASS}"), title);
+  }
   assert.match(styles, /\.bb-toast-card \{/);
   assert.match(styles, /backdrop-filter: blur\(28px\) saturate\(160%\)/);
 

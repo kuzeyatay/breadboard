@@ -4,7 +4,8 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { build } from 'esbuild';
+import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright-core';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -23,14 +24,14 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
     '@/app/components/settings-dialog': 'export default function Settings(){return null}',
     '@/app/components/hermes/command-hub': 'export const CommandHub=()=>null;',
   };
-  const bundle = await build({ bundle: true, write: false, outfile: 'bundle.js', platform: 'browser', format: 'iife', jsx: 'automatic',
+  const script = await bundleBrowserScript({ bundle: true, write: false, outfile: 'bundle.js', platform: 'browser', format: 'iife', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useRef,useState} from 'react'; import {createRoot} from 'react-dom/client';
       import PdfAssistant from './src/app/components/pdf-assistant';
       function App(){
         const [page,setPage]=useState(2);window.setPdfPage=setPage;
-        const container=useRef(null),pdf=useRef({numPages:20,getPage:async()=>({getTextContent:async()=>({items:[{str:'Circuit notes'}]})})});
+        const container=useRef(null),pdf=useRef({numPages:20,getDownloadInfo:async()=>({length:4}),getPage:async()=>({getTextContent:async()=>({items:[{str:'Circuit notes'}]})})});
         return <><div ref={container} style={{width:600,height:400}}><div className="page" data-page-number={page}>
           <div className="canvasWrapper"><canvas width={600} height={400}/></div>
         </div></div><PdfAssistant documentKey="pdf:attachment-test" title="Circuit notes" fileName="circuit.pdf"
@@ -50,7 +51,7 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
   let heldExtraction;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
-    if (url.pathname === '/bundle.js') { response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(bundle.outputFiles.find(f=>f.path.endsWith('.js')).text); return; }
+    if (url.pathname === '/bundle.js') { response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(script); return; }
     if (url.pathname === '/style.css') { response.setHeader('content-type', 'text/css; charset=utf-8'); response.end(css); return; }
     if (!url.pathname.startsWith('/api/')) {
       response.setHeader('content-type', 'text/html; charset=utf-8');
@@ -66,6 +67,11 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
     if (url.pathname === '/api/chat-attachments/documents') {
       const name=decodeURIComponent(request.headers['x-document-filename']); uploads.push(name);
       response.end(JSON.stringify({blobId:`doc_${(name==='extra.pdf'?'b':'a').repeat(32)}`,format:'pdf',text:`Reading of ${name}`,sizeBytes:4})); return;
+    }
+    if (url.pathname === '/api/hermes/commands') { response.end(JSON.stringify(commandCatalog())); return; }
+    if (url.pathname === '/api/assistant-preferences') {
+      response.end(JSON.stringify({model:'gpt-5.6-sol',reasoningEffort:'medium',agentMode:false,superAgent:false}));
+      return;
     }
     if (url.pathname === '/api/pdf-assistant/view-decision') { response.end('{"captureView":false}'); return; }
     if (url.pathname === '/api/hermes/sessions' && request.method === 'POST') {

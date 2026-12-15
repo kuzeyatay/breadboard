@@ -46,7 +46,7 @@ test("the notice sits above the greeting and opens the composer's Settings popov
 });
 
 test("ChatMock's no-credentials error names the in-app fix, not a CLI command", () => {
-  for (const file of ["chatmock/chatmock/upstream.py", "chatmock/chatmock/websocket_routes.py"]) {
+  for (const file of ["services/chatmock/chatmock/upstream.py", "services/chatmock/chatmock/websocket_routes.py"]) {
     const source = fs.readFileSync(path.join(root, "..", file), "utf8");
     assert.doesNotMatch(source, /chatmock\.py login/, file);
     assert.match(source, /Open Settings → Account in Breadboard/, file);

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 test('PenEcho flush waits for stored ink, saves edits during a write, and rejects foreign messages', async () => {
-  const source=fs.readFileSync(new URL('../../penecho/src/client/app/breadboard-board.js',import.meta.url),'utf8');
+  const source=fs.readFileSync(new URL('../../vendor/penecho/src/client/app/breadboard-board.js',import.meta.url),'utf8');
   const messages=[],handlers=new Map(),writes=[];
   const parent={postMessage:(data,origin)=>messages.push({data,origin})};
   const context=vm.createContext({URL,Date,Promise,Math,String,location:{href:'http://board/?board=1720000000000-abcdefgh',ancestorOrigins:['http://quartz']},

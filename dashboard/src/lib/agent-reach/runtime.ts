@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { sameRuntimePath as sameResolvedPath } from "../runtime-v2/path-policy.ts";
 // Locating and health-checking the cloned Agent Reach installation.
 //
@@ -187,7 +188,7 @@ export function runtimeAvailability(
 ): RuntimeAvailability {
   const root = resolveAgentReachRoot(env);
   if (!root) {
-    const appSource = path.join(repositoryRoot(), "agent-reach", "agent_reach", "cli.py");
+    const appSource = componentPath(repositoryRoot(), "agent-reach", "agent_reach", "cli.py");
     return {
       available: false,
       cloned: externalRuntimePathExists(appSource),

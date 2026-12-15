@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from 'playwright';
 import { PDFDocument } from '@cantoo/pdf-lib';
 
@@ -11,7 +11,7 @@ test('Garden citations open encoded reader URLs while unusable links stay plain 
   const root = path.resolve(import.meta.dirname, '..');
   const lesson = 'Concepts/24. electronic-circuits-2-course-introduction-and-integrated-circuit-research-context/prerequisite-review-of-networks-and-mosfet-circuits';
   const content = `[Opening-session sequence](garden:ec-2/${lesson.replaceAll(' ', '%20')}.md) · [Course topic list](garden:ec-2/sources/lecture1-1-introduction.md) · [Unavailable](sandbox:/mnt/data/book.pdf)`;
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React from 'react';
       import {createRoot} from 'react-dom/client';
@@ -23,7 +23,7 @@ test('Garden citations open encoded reader URLs while unusable links stay plain 
   });
   const requests = [];
   const server = http.createServer((req, res) => {
-    if (req.url === '/app.js') { res.setHeader('content-type', 'text/javascript'); res.end(bundle.outputFiles[0].text); return; }
+    if (req.url === '/app.js') { res.setHeader('content-type', 'text/javascript'); res.end(fixtureScript); return; }
     const url = new URL(req.url, 'http://localhost');
     res.setHeader('content-type', 'text/html');
     // The destination fixture records what the real Garden reader receives.
@@ -61,7 +61,7 @@ test('Garden citations open encoded reader URLs while unusable links stay plain 
 
 test('chat citations open the real PDF reader at page 607 and retain the chat', { timeout: 60000 }, async t => {
   const root = path.resolve(import.meta.dirname, '..');
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React from 'react';
       import {createRoot} from 'react-dom/client';
@@ -88,10 +88,21 @@ test('chat citations open the real PDF reader at page 607 and retain the chat', 
   const doc = await PDFDocument.create();
   for (let i=0;i<610;i++) doc.addPage([400,500]);
   const bytes = await doc.save();
+  const saved = [];
   const pdfAssets = { 'pdf.mjs':'build/pdf.mjs', 'pdf.worker.mjs':'build/pdf.worker.mjs',
     'pdf_viewer.mjs':'web/pdf_viewer.mjs', 'pdf_viewer.css':'web/pdf_viewer.css' };
   const server = http.createServer((req,res) => {
-    if (req.url === '/app.js') {res.setHeader('content-type','text/javascript');res.end(bundle.outputFiles[0].text);return;}
+    if (req.url === '/app.js') {res.setHeader('content-type','text/javascript');res.end(fixtureScript);return;}
+    if (req.url === '/api/pdf-reading-position' && req.method === 'PUT') {
+      const chunks = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        saved.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        res.setHeader('content-type','application/json');
+        res.end('{"ok":true}');
+      });
+      return;
+    }
     if (req.url === '/fixture.pdf') {res.setHeader('content-type','application/pdf');res.end(bytes);return;}
     const asset = pdfAssets[req.url?.replace('/api/pdfjs/','')];
     if (asset) {res.setHeader('content-type',asset.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(path.join(root,'node_modules/pdfjs-dist',asset)));return;}
@@ -120,7 +131,13 @@ test('chat citations open the real PDF reader at page 607 and retain the chat', 
   assert.equal(await page.getByRole('textbox',{name:'Draft'}).inputValue(),'Keep my chat');
   await reader.getByRole('textbox',{name:'Page number'}).fill('608');
   await reader.getByRole('textbox',{name:'Page number'}).press('Enter');
-  await reader.waitForFunction(()=>localStorage.getItem('sb:pdf-last-page:math-2:calculus')==='608');
+  await reader.waitForFunction(()=>localStorage.getItem('sb:pdf-page:/fixture.pdf')==='608');
+  const deadline = Date.now() + 5000;
+  while (!saved.some(position => position.page === 608) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(saved.some(position => position.source === '/fixture.pdf' && position.page === 608));
+  assert.equal(await reader.evaluate(()=>localStorage.getItem('sb:pdf-last-page:math-2:calculus')), '42');
   await reader.close();
   assert.equal(await page.getByRole('textbox',{name:'Draft'}).inputValue(),'Keep my chat');
   assert.deepEqual(errors,[]);

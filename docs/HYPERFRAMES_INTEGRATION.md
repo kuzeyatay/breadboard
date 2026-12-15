@@ -20,12 +20,12 @@ Terminal / Garden chat
 
 ## Why it is built this way
 
-The cloned `hyperframes/` is **a rendering framework, not an agent**. It ships a
+The cloned `vendor/hyperframes/` is **a rendering framework, not an agent**. It ships a
 CLI (`init`, `lint`, `check`, `render`) and 19 markdown skills that teach a
 coding agent how to author a composition. There is no process to wrap, so
 Breadboard supplies the missing half — a Codex process pinned to ChatMock — and
 leaves the video knowledge where upstream put it: the run prompt points at
-`hyperframes/skills/hyperframes/SKILL.md` by absolute path and the agent reads
+`vendor/hyperframes/skills/hyperframes/SKILL.md` by absolute path and the agent reads
 it. Pulling the clone upgrades the agent.
 
 ## Using it
@@ -76,9 +76,9 @@ palette entry reports the tools and can prepare the CLI ahead of time.
 | Piece | Resolution order | Blocking |
 | --- | --- | --- |
 | HyperFrames CLI | `HYPERFRAMES_BIN` → built clone (`packages/cli/dist`) → Breadboard's npm prefix (`<data>/hyperframes-cli`) → `hyperframes` on PATH | prepared automatically on first use; requires network once |
-| ffmpeg / ffprobe | `HYPERFRAMES_FFMPEG_PATH` / `HYPERFRAMES_FFPROBE_PATH` → shared `FFMPEG_PATH` / `FFPROBE_PATH` → `desktop/resources/bin` → `agent-reach/.tools/bin` → PATH | both required; the desktop Runtime supplies its bundled media tools |
+| ffmpeg / ffprobe | `HYPERFRAMES_FFMPEG_PATH` / `HYPERFRAMES_FFPROBE_PATH` → shared `FFMPEG_PATH` / `FFPROBE_PATH` → `desktop/resources/bin` → `vendor/agent-reach/.tools/bin` → PATH | both required; the desktop Runtime supplies its bundled media tools |
 | Chromium | explicit `HYPERFRAMES_BROWSER_PATH` → the CLI's compatible headless Chromium cache/download | no manual setup; system Edge is no longer forced as the renderer |
-| Coding runtime | `CODEX_BIN` → built `codex/` clone → `codex` on PATH | yes |
+| Coding runtime | `CODEX_BIN` → built `vendor/codex/` clone → `codex` on PATH | yes |
 
 The CLI lives under Breadboard's writable data directory, while the cloned source
 and skills remain untouched. A missing or invalid version pin blocks installation;
@@ -138,7 +138,7 @@ Every spawn also carries `HYPERFRAMES_SKIP_SKILLS=1`,
 
 ## Verified
 
-On Windows 11 with the clone at `hyperframes/` (CLI 0.7.94), Agent Reach's
+On Windows 11 with the clone at `vendor/hyperframes/` (CLI 0.7.94), Agent Reach's
 ffmpeg and system Edge.
 
 **Toolchain:** CLI install into Breadboard's prefix, project scaffold, `lint`,

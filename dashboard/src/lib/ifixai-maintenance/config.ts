@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -121,7 +122,7 @@ function resolvePython(root: string, env: NodeJS.ProcessEnv): string {
   const candidates = [
     env.BREADBOARD_IFIXAI_PYTHON?.trim(),
     path.join(root, ".runtime", "ifixai-venv", process.platform === "win32" ? "Scripts" : "bin", executable),
-    path.join(root, "iFixAi", ".venv", process.platform === "win32" ? "Scripts" : "bin", executable),
+    componentPath(root, "iFixAi", ".venv", process.platform === "win32" ? "Scripts" : "bin", executable),
   ].filter((candidate): candidate is string => Boolean(candidate));
   return candidates.find((candidate) => fs.existsSync(candidate)) ??
     (process.platform === "win32" ? "python.exe" : "python3");

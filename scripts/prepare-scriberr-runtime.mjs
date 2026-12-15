@@ -4,6 +4,7 @@
 // staged in desktop/resources/bin so Electron can ship and supervise them
 // without Docker or a machine-wide FFmpeg installation.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -19,7 +20,7 @@ const requireFromDesktop = createRequire(path.join(desktopRoot, "package.json"))
 
 const SCRIBERR_BUILD = Object.freeze({
   version: "1.2.0-breadboard-lazy",
-  sourceDir: path.join(repoRoot, "scriberr"),
+  sourceDir: componentPath(repoRoot, "scriberr"),
 });
 
 const GO_RELEASE = Object.freeze({

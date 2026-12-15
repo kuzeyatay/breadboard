@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { repositoryRoot } from "../runtime-paths.ts";
@@ -26,7 +27,7 @@ export class WatermarkError extends Error {
 /** Root of the vendored clone; `WATERMARKS_REMOVER_ROOT` overrides it. */
 export function cloneRoot(): string {
   const configured = process.env.WATERMARKS_REMOVER_ROOT?.trim();
-  return configured ? path.resolve(configured) : path.join(repositoryRoot(), "watermarks-remover");
+  return configured ? path.resolve(configured) : componentPath(repositoryRoot(), "watermarks-remover");
 }
 
 /**

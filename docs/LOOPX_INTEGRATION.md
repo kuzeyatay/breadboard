@@ -3,7 +3,7 @@
 A Hermes conversation that turns into long-running work now carries durable
 control state: an objective, owner gates, todos, a delivery record, and a quota
 that decides what the next turn owes. That state is held by
-[LoopX](https://github.com/huangruiteng/loopx), cloned at [`loopx/`](../loopx),
+[LoopX](https://github.com/huangruiteng/loopx), cloned at [`vendor/loopx/`](../vendor/loopx),
 running as its real Python CLI rather than a reimplementation, because LoopX owns
 the state transitions.
 
@@ -113,10 +113,10 @@ bounded, since it comes from a user message.
 | --- | --- | --- |
 | `ENABLE_LOOPX` | on | `0`, `false`, `off`, or `no` removes the tick and the section |
 | `BREADBOARD_LOOPX_HOME` | `dashboard/loopx-goals` | Where the contained state lives |
-| `BREADBOARD_LOOPX_ROOT` | sibling `loopx/` clone | The checkout to run |
-| `BREADBOARD_LOOPX_PYTHON` | `hermes-agent/.venv`, then `chatmock/.venv` | Any Python 3.11+; LoopX has no third-party dependencies |
+| `BREADBOARD_LOOPX_ROOT` | sibling `vendor/loopx/` clone | The checkout to run |
+| `BREADBOARD_LOOPX_PYTHON` | `hermes-agent/.venv`, then `services/chatmock/.venv` | Any Python 3.11+; LoopX has no third-party dependencies |
 
-The desktop build stages `loopx/loopx` beside `hermes-agent` and points
+The desktop build stages `vendor/loopx/loopx` beside `hermes-agent` and points
 `BREADBOARD_LOOPX_PYTHON` at the bundled CPython runtime.
 
 ## Tests

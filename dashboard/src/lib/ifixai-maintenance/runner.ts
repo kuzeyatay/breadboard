@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 
@@ -93,7 +94,7 @@ export async function runIfixAiBridge(input: {
         PYTHONDONTWRITEBYTECODE: "1",
         // Development may run the source checkout directly. Packaged Python
         // has iFixAi installed and simply ignores this absent source path.
-        PYTHONPATH: [path.join(root, "iFixAi"), process.env.PYTHONPATH]
+        PYTHONPATH: [componentPath(root, "iFixAi"), process.env.PYTHONPATH]
           .filter(Boolean)
           .join(path.delimiter),
       },

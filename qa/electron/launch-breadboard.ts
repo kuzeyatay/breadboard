@@ -1,3 +1,5 @@
+import { locate, SELECTORS } from "./selectors";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { _electron as electron } from "playwright";
@@ -135,14 +137,7 @@ export async function launchBreadboard(
       await application.firstWindow({ timeout: 60_000 });
       await installHooks();
     }
-    // The persistent window's own target can still be about:blank. The
-    // startup preload now belongs to a separate view in the same window.
-    const first = await application.firstWindow({ timeout: 60_000 });
-    const deadline = Date.now() + 5000;
-    while (!application.windows().some(isStartupPage) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    startupPage = application.windows().find(isStartupPage) ?? first;
+    startupPage = await waitForStartupWindow(application);
     attach(startupPage);
   } catch (error) {
     options.diagnostics?.markExpectedShutdown();
@@ -162,12 +157,8 @@ export async function launchBreadboard(
     run,
     startupPage,
     dismissWelcome: async () => {
-      // The persistent shell, loading overlay and startup view all have
-      // file URLs. Only the startup view owns the continue control.
-      const welcome = application.windows().find(isStartupPage) ?? startupPage;
-      const button = welcome.getByRole("button", {
-        name: /^(?:Continue to Breadboard|Welcome to Breadboard\. Click to continue\.)$/,
-      });
+      const welcome = await waitForStartupWindow(application);
+      const button = locate(welcome, SELECTORS.startup.continue);
       const failure = welcome.locator("#failure:not([hidden])");
       await Promise.race([
         button.waitFor({ state: "visible", timeout: 6 * 60_000 }),
@@ -188,9 +179,9 @@ export async function launchBreadboard(
         if (Date.now() >= deadline) throw new Error("Startup view did not retire after Continue");
         await new Promise(resolve => setTimeout(resolve, 50));
       }
-      return waitForDashboardWindow(application);
+      return waitForDashboardWindow(application, 90_000, dashboardOrigin(run));
     },
-    dashboardPage: () => waitForDashboardWindow(application),
+    dashboardPage: () => waitForDashboardWindow(application, 90_000, dashboardOrigin(run)),
     setDialogPlan: (plan) => installNativeDialogPlan(application, plan),
     externalOpenAttempts: () => readExternalOpenAttempts(application),
     securitySnapshot: () =>
@@ -249,19 +240,47 @@ async function readExternalOpenAttempts(
   });
 }
 
+// The persistent shell can create a blank tab and its own file: window
+// before Electron attaches the startup renderer. Only the startup page
+// owns the welcome gate and its preload contract.
+async function waitForStartupWindow(application: ElectronApplication): Promise<Page> {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const startup = application.windows().find(
+      (page) => !page.isClosed() && /^file:\/\/\/.*\/startup\/index\.html(?:[?#]|$)/.test(page.url()),
+    );
+    if (startup) return startup;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Timed out waiting for the local Electron startup page");
+}
+
+function dashboardOrigin(run: QaRunEnvironment): string {
+  const receipt = path.join(run.paths.dataDir, "runtime", "endpoints.json");
+  const endpoints = JSON.parse(readFileSync(receipt, "utf8")) as { urls: { dashboard: string } };
+  const url = new URL(endpoints.urls.dashboard);
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) {
+    throw new Error("Expected an isolated loopback dashboard endpoint");
+  }
+  return url.origin;
+}
+
 export async function waitForDashboardWindow(
   application: ElectronApplication,
   timeoutMs = 90_000,
+  origin?: string,
 ): Promise<Page> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const candidate = application
       .windows()
-      .find(
-        (page) =>
-          !page.isClosed() && /^http:\/\/127\.0\.0\.1:\d+\//.test(page.url()) &&
-          !/^\/(?:voice|dictation|notification-overlay)(?:\/|$)/.test(new URL(page.url()).pathname),
-      );
+      .find((page) => {
+        // Dictation and voice use this same server and can attach first.
+        if (page.isClosed() || !/^http:\/\/127\.0\.0\.1:\d+\//.test(page.url())) return false;
+        const url = new URL(page.url());
+        if (origin && url.origin !== origin) return false;
+        return /^\/(?:auth\/login|dashboard|new-tab)(?:\/|$)/.test(url.pathname);
+      });
     if (candidate) {
       await candidate.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => {});
       return candidate;

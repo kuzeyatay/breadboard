@@ -22,6 +22,7 @@
 // that works everywhere, which is why setup.ts prepares a runnable copy of the
 // server's source instead of installing the package.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
@@ -74,9 +75,9 @@ function configured(value: string | undefined): string | null {
 export function resolveOpenworkRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
     configured(env.OPENWORK_ROOT),
-    path.join(repositoryRoot(), "openwork"),
-    path.resolve(process.cwd(), "openwork"),
-    path.resolve(process.cwd(), "..", "openwork"),
+    componentPath(repositoryRoot(), "openwork"),
+    componentPath(process.cwd(), "openwork"),
+    componentPath(path.resolve(process.cwd(), ".."), "openwork"),
   ];
   return (
     candidates.find(
@@ -193,7 +194,7 @@ export function resolvePreparedServer(
 
 /** The version of OpenCode the clone next to Breadboard pins. */
 function clonedOpencodeVersion(): string {
-  const manifest = path.join(
+  const manifest = componentPath(
     repositoryRoot(),
     "opencode",
     "packages",

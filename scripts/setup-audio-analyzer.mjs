@@ -20,6 +20,7 @@
 //   node scripts/setup-audio-analyzer.mjs --check    report, install nothing
 //   node scripts/setup-audio-analyzer.mjs --download forced download, no build
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -30,7 +31,7 @@ import zlib from "node:zlib";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cloneRoot =
-  process.env.AUDIO_ANALYZER_ROOT?.trim() || path.join(repositoryRoot, "audio-analyzer-rs");
+  process.env.AUDIO_ANALYZER_ROOT?.trim() || componentPath(repositoryRoot, "audio-analyzer-rs");
 const binDirectory =
   process.env.AUDIO_ANALYZER_BIN_DIR?.trim() ||
   path.join(repositoryRoot, ".runtime", "audio-analyzer", "bin");

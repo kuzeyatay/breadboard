@@ -14,6 +14,9 @@ const fixtureKey = "__markdownEditRouteFixture";
 const bundle = await build({
   entryPoints: [routeFile], bundle: true, platform: "node", format: "cjs", write: false,
   plugins: [{ name: "markdown-edit-dependencies", setup(builder) {
+    builder.onResolve({ filter: /\/system-prompts\/service\.ts$/ }, () => ({
+      path: "prompt-service", namespace: "fixture",
+    }));
     builder.onResolve({ filter: /^(?:@\/lib\/|next\/server$)/ }, args => ['@/lib/garden-document-path', '@/lib/markdown-math-edit'].includes(args.path)
       ? { path: path.resolve(import.meta.dirname, '../src/lib', `${args.path.split('/').at(-1)}.ts`) }
       : { path: args.path, namespace: "fixture" });
@@ -43,7 +46,11 @@ const bundle = await build({
             usage:{inputTokens:12,outputTokens:6,totalTokens:18},
           };
         }}}});`,
-        council: "export const withCouncil=(params,fields)=>({...params,...fields});",
+        "prompt-service": `export function systemPromptText(id,userId) {
+          if(id!=="markdown-rewrite"||userId!==1)throw Error("Unexpected prompt request");
+          return "Rewrite the requested Markdown note.";
+        }`,
+        "council.ts": "export const withCouncil=(params,fields)=>({...params,...fields});",
         "server-auth": `export const requireOwnedClusterFromSlug=async()=>({userId:1,cluster:{slug:'physics',name:'Physics'}});
           export const routeErrorResponse=error=>Response.json({error:error.message},{status:500});`,
       };
@@ -243,14 +250,14 @@ test("an edit cannot overwrite another save made during model generation", async
 
 test("the Garden edit branch keeps its reserved answer identity and cancels its HTTP request", async () => {
   const source = fs.readFileSync(new URL("../src/app/garden/garden-assistant.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("      if (activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text)");
+  const start = source.indexOf("      if (!knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text)");
   const end = source.indexOf("\n      const signal = viewerSignal;", start);
   assert.ok(start > 0 && end > start);
   const js = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const signal = new AbortController().signal;
   let saved, updated;
   const dependencies = {
-    activeMarkdown: { cluster: "physics", slug: "fields", content: "Old" }, selectedText: "", wantsOpenMarkdownEdit: () => true,
+    knowledge: false, activeMarkdown: { cluster: "physics", slug: "fields", content: "Old" }, selectedText: "", wantsOpenMarkdownEdit: () => true,
     text: "fix Markdown", pendingAttachments: [], nextMessages: [], model: "my-model", reasoningEffort: "ultra", turnSignal: signal,
     fetch: async (_url, init) => {
       assert.equal(init.signal, signal);

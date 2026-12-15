@@ -49,7 +49,7 @@ network/model-provider access on the user's Windows machine.
 ## 2. Selected integration method
 
 **Wrap, don't embed.** Breadboard owns a dedicated loopback adapter
-(`ui-tars-adapter/`, modeled 1:1 on `gbrain-adapter/`). The adapter is the *only*
+(`services/ui-tars-adapter/`, modeled 1:1 on `gbrain-adapter/`). The adapter is the *only*
 component that ever talks to an Agent TARS runtime. Breadboard's dashboard,
 API, DB, UI, auth, and audit trail are the sole control plane. The frontend
 never sees the adapter port, the adapter secret, or any provider key.

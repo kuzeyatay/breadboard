@@ -777,8 +777,16 @@ export class DiagnosticsCollector {
         reason: "content_length_exceeds_limit",
       };
     }
+    // A renderer can disappear after headers arrive. Waiting indefinitely
+    // for the body then blocks the failure snapshot and Electron teardown.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const body = await response.text();
+      const body = await Promise.race([
+        response.text(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Diagnostic response body timed out")), 10_000);
+        }),
+      ]);
       const complete = Buffer.byteLength(body, "utf8") <= this.options.maxBodyBytes;
       return {
         text: truncateUtf8(body, this.options.maxBodyBytes),
@@ -791,6 +799,8 @@ export class DiagnosticsCollector {
         complete: false,
         reason: "body_unavailable",
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1045,7 +1055,12 @@ function mainLineLevel(stream: "stdout" | "stderr", line: string): DiagnosticLev
 }
 
 function serviceLineLevel(line: string): DiagnosticLevel {
-  if (/fatal|panic|uncaught|unhandled/i.test(line)) return "fatal";
+  // Every supervisor receipt includes this field, even on a clean exit.
+  // Ignore only a literal negative observation. Keep real failure text and
+  // report nonzero exit codes as errors independently of the OOM flag.
+  const severityText = line.replace(/"v8FatalOomObserved"\s*:\s*false\b/g, "");
+  if (/fatal|panic|uncaught|unhandled/i.test(severityText)) return "fatal";
+  if (/"(?:target|supervisor)ExitCode"\s*:\s*-?[1-9]\d*\b/.test(line)) return "error";
   if (/\berror\b|\bfailed\b|exception|eaddrinuse|traceback/i.test(line)) return "error";
   if (/\bwarn(?:ing)?\b|degraded|retry/i.test(line)) return "warning";
   return "info";

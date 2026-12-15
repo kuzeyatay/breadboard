@@ -72,11 +72,11 @@ mode would leave the schema unenforced. The engine therefore runs object
 generation in **tool mode** (`generateObject({ mode: 'tool' })`), where the
 schema becomes a forced function call whose arguments are the object.
 
-That required one fix inside `chatmock/`: Chat Completions clients force a
+That required one fix inside `services/chatmock/`: Chat Completions clients force a
 function with `tool_choice: {type:"function", function:{name}}`, but the
 Responses API wants the name at the top level, so upstream rejected every forced
 tool call with `Missing required parameter: 'tool_choice.name'`. See
-`convert_tool_choice_chat_to_responses` in `chatmock/chatmock/utils.py`
+`convert_tool_choice_chat_to_responses` in `services/chatmock/chatmock/utils.py`
 (regression test: `tests/test_routes.py::test_chat_completions_normalizes_forced_tool_choice`).
 This fix benefits any client using forced tool calls, not just this agent.
 

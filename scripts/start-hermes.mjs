@@ -7,6 +7,7 @@
 // session token. The packaged desktop app supervises its own bundled Hermes;
 // this launcher is the equivalent for `npm run dev` against the repo checkout.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -208,7 +209,7 @@ writeFileSync(
 // Without it the tag is stripped and the child runs as a generic worker.
 const agencyAgentsPath = [
   process.env.AGENCY_AGENTS_PATH?.trim(),
-  path.join(repoRoot, "agency-agents"),
+  componentPath(repoRoot, "agency-agents"),
 ]
   .filter(Boolean)
   .map((candidate) => path.resolve(candidate))

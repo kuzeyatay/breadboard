@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 
@@ -47,7 +48,7 @@ export function patentDisclosureSourceRoot(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   return configuredRoot(env) ??
-    path.join(repositoryRoot(), PATENT_DISCLOSURE_SKILL);
+    componentPath(repositoryRoot(), PATENT_DISCLOSURE_SKILL);
 }
 
 function portablePath(value: string): string {

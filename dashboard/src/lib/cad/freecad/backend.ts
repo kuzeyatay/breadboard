@@ -1,3 +1,4 @@
+import { componentPath } from "../../../../scripts/runtime-v2-paths.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,7 +41,7 @@ export async function buildWithFreeCAD(input: FreeCADBuildInput): Promise<CadExe
     source: input.source, entrypoint: input.request.entrypoint,
     parameters: input.request.parameters, directory: workspace,
   }), { mode: 0o600 });
-  const runner = path.join(freecadRoot(env), "freecad-service", "runner.py");
+  const runner = componentPath(freecadRoot(env), "freecad-service", "runner.py");
   // JSON string syntax is also Python string syntax for these path strings.
   const code = `import runpy\nrunpy.run_path(${JSON.stringify(runner)}, init_globals={"REQUEST_PATH": ${JSON.stringify(requestPath)}})\n`;
   input.emit?.("cad.freecad.started", { upstream: "neka-nat/freecad-mcp", commit: FREECAD_MCP_COMMIT });

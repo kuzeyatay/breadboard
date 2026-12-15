@@ -27,6 +27,7 @@
 // The scaffolds for the categories the paper does not cover are first-party,
 // written to the same signature/procedure/verification discipline.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { repositoryRoot } from "../runtime-paths.ts";
@@ -84,7 +85,7 @@ export function metaPromptingEnabled(): boolean {
 export function metaPromptingRoot(): string {
   const configured = process.env.META_PROMPTING_DIR?.trim();
   if (configured) return path.resolve(configured);
-  return path.join(repositoryRoot(), "meta-prompting");
+  return componentPath(repositoryRoot(), "meta-prompting");
 }
 
 const CLONE_FILES = {

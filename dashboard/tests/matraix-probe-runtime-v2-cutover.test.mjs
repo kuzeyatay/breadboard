@@ -102,7 +102,7 @@ function snapshot(overrides = {}) {
 }
 
 function status(overrides = {}) {
-  const root = path.join(repositoryRoot, "MatrAIx-Persona-8B");
+  const root = path.join(repositoryRoot, "vendor", "MatrAIx-Persona-8B");
   const venv = path.resolve("runtime-v2", "services", "matraix", ".venv");
   return {
     ready: true,
@@ -176,7 +176,7 @@ test("the MatrAIx probe accepts only its fixed user-global status contract", () 
   assert.equal(validateRuntimeV2MatraixProbeRequest(request), request);
   assert.equal(validateRuntimeV2MatraixProbeScope(scope), scope);
   assert.doesNotThrow(() => validateRuntimeV2MatraixProbeEnvironment({
-    MATRAIX_ROOT: path.join(repositoryRoot, "MatrAIx-Persona-8B"),
+    MATRAIX_ROOT: path.join(repositoryRoot, "vendor", "MatrAIx-Persona-8B"),
   }));
   for (const forged of [
     { ...request, argv: ["--check"] },
@@ -331,7 +331,7 @@ test("the worker runs only fixed check and catalog probes in a private closed en
   const before = new Map(names.map((name) => [name, process.env[name]]));
   const priorCwd = process.cwd();
   try {
-    process.env.MATRAIX_ROOT = path.join(repositoryRoot, "MatrAIx-Persona-8B");
+    process.env.MATRAIX_ROOT = path.join(repositoryRoot, "vendor", "MatrAIx-Persona-8B");
     process.env.MATRAIX_WORKSPACE_ROOT = path.resolve("outside-runtime");
     process.env.CHATMOCK_API_KEY = "must-not-reach-python";
     process.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN = "must-not-reach-python";
@@ -376,7 +376,7 @@ test("the worker runs only fixed check and catalog probes in a private closed en
         };
       },
     });
-    const root = path.join(repositoryRoot, "MatrAIx-Persona-8B");
+    const root = path.join(repositoryRoot, "vendor", "MatrAIx-Persona-8B");
     const bridge = path.join(repositoryRoot, "scripts", "matraix-bridge.py");
     assert.deepEqual(result, {
       ready: true,

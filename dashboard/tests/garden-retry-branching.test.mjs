@@ -108,10 +108,11 @@ test("a Garden retry carries the exact focused documents, not display names alon
     normalizeFocusedDocumentSlugs(["lecture-2", " lecture-2 ", "textbook"]),
     ["lecture-2", "textbook"],
   );
+  assert.match(workspace, /async function handleRetryAssistant\([\s\S]*?focusedDocumentsOfMessage\(previousUser\)[\s\S]*?focusedDocumentSlugs: retryFocusedDocumentSlugs/);
   assert.match(workspace, /focusedDocumentSlugs\?: string\[\]/);
   assert.match(
     workspace,
-    /previousUser\.focusedDocumentSlugs\?\.length[\s\S]*legacyFocusedNames\.has/,
+    /function focusedDocumentsOfMessage\([\s\S]*?message\.focusedDocumentSlugs\?\.length[\s\S]*?legacyFocusedNames\.has/,
   );
   assert.match(
     workspace,

@@ -2,6 +2,7 @@
 // Product health and execution live in Runtime V2 and never call this module as
 // a subprocess fallback.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 
 import { externalRuntimePathExists } from "../external-runtime-filesystem.ts";
@@ -35,9 +36,9 @@ export function resolveShapeRRoot(env: NodeJS.ProcessEnv = process.env): ShapeRR
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "ShapeR"), source: "repository" });
-  candidates.push({ root: path.resolve(process.cwd(), "ShapeR"), source: "cwd" });
-  candidates.push({ root: path.resolve(process.cwd(), "..", "ShapeR"), source: "cwd" });
+  candidates.push({ root: componentPath(repositoryRoot(), "ShapeR"), source: "repository" });
+  candidates.push({ root: componentPath(process.cwd(), "ShapeR"), source: "cwd" });
+  candidates.push({ root: componentPath(path.resolve(process.cwd(), ".."), "ShapeR"), source: "cwd" });
   return candidates.find((candidate) => isShapeRClone(candidate.root)) ?? null;
 }
 

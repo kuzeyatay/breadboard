@@ -64,7 +64,12 @@ test('an Ask here card grows for a widget, but only to card size', {timeout: 90_
   const stylesheet = path.join(root, 'src/app/globals.css');
   const css = (await postcss([tailwindcss({base: root})]).process(fs.readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
   const executablePath = [chromium.executablePath(), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync);
+  t.signal.throwIfAborted();
   const browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  if (t.signal.aborted) {
+    await browser.close();
+    t.signal.throwIfAborted();
+  }
   t.after(() => browser.close());
 
   // A tall window: at the old sizing the card took 960 px and nearly all of this height.

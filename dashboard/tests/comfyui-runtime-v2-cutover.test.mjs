@@ -32,7 +32,7 @@ function config(overrides = {}) {
     enabled: true,
     baseUrl: comfyOrigin,
     managed: true,
-    cloneRoot: path.join(repositoryRoot, "comfyui"),
+    cloneRoot: path.join(repositoryRoot, "vendor", "comfyui"),
     envDir: path.join(repositoryRoot, ".runtime", "comfyui-venv"),
     statusFile: path.join(repositoryRoot, ".runtime", "qa-no-comfy-status.json"),
     logFile: path.join(repositoryRoot, ".runtime", "qa-no-comfy.log"),

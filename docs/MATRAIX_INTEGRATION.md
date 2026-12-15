@@ -6,7 +6,7 @@ how the population split — with the breakdown by any dimension you name and ev
 respondent's stated reason.
 
 Upstream: [MatrAIx-ai/MatrAIx-Persona-8B](https://github.com/MatrAIx-ai/MatrAIx-Persona-8B),
-cloned at `MatrAIx-Persona-8B/`. Nothing in the clone is modified, and no study
+cloned at `vendor/MatrAIx-Persona-8B/`. Nothing in the clone is modified, and no study
 writes inside it.
 
 ```

@@ -8,6 +8,7 @@ test("PDF stars resolve Garden documents, generated PDFs and uploaded PDFs with 
   t.after(() => db.close());
   db.exec(`CREATE TABLE conversations(id INTEGER, public_id TEXT, user_id INTEGER, default_garden_id INTEGER);
     CREATE TABLE conversation_messages(id INTEGER, conversation_id INTEGER, role TEXT, metadata TEXT);
+    CREATE VIEW conversation_message_reads AS SELECT * FROM conversation_messages;
     CREATE TABLE hermes_artifacts(id TEXT, conversation_id INTEGER, user_id INTEGER, cluster_id INTEGER, kind TEXT);
     INSERT INTO conversations VALUES (1, 'conv_own', 7, 10), (2, 'conv_private', 8, 20), (3, 'conv_reuse', 7, 30);
     INSERT INTO hermes_artifacts VALUES ('art_pdf', 1, 7, 11, 'pdf'), ('art_inherit', 1, 7, NULL, 'pdf'),

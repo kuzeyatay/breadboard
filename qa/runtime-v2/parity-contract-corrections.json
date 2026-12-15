@@ -22,14 +22,14 @@
         "recoveryBehavior": "Not applicable."
       },
       "authoritativeSourceRefs": [
-        "dashboard/src/app/api/hermes/sessions/route.ts:138",
-        "dashboard/src/app/components/hermes/dashboard-agent-terminal.tsx:1029",
-        "dashboard/src/app/components/hermes/use-agent-session.ts:1262",
-        "dashboard/src/lib/conversations/memory.ts:187",
-        "dashboard/src/lib/conversations/store.ts:272",
-        "dashboard/tests/temporary-chat.test.mjs:122"
+        "dashboard/src/app/api/hermes/sessions/route.ts:185",
+        "dashboard/src/app/components/hermes/dashboard-agent-terminal.tsx:1541",
+        "dashboard/src/app/components/hermes/use-agent-session.ts:1783",
+        "dashboard/src/lib/conversations/memory.ts:288",
+        "dashboard/src/lib/conversations/store.ts:405",
+        "dashboard/tests/temporary-chat.test.mjs:142"
       ],
-      "correctionSha256": "302d69cfa4676cc215b90dc23e0d919887d79b9723ed0f4987660c6418c114dc"
+      "correctionSha256": "49467d5d39e935c219937b3ba326857350780b664b51c8665bb6ae822c4700fb"
     },
     {
       "capabilityId": "skill:first-party:diagram-design",
@@ -133,10 +133,10 @@
         "artifactTypes": []
       },
       "authoritativeSourceRefs": [
-        "dashboard/src/lib/hermes/watch-service.ts:61",
-        "dashboard/src/app/api/hermes/tools/watch/route.ts:105"
+        "dashboard/src/lib/hermes/watch-service.ts:66",
+        "dashboard/src/app/api/hermes/tools/watch/route.ts:121"
       ],
-      "correctionSha256": "7f7cd2e42eb07035ff40c3da5c988a6882167bf26238e4d65346cd8aad86a3f5"
+      "correctionSha256": "f9c62877c7cfef2e9f7e50f0f8a7b30782e9116ddb6a4e43989c2ac659b60e83"
     }
   ]
 }

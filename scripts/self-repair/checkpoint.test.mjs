@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { initializeSourceRepair, readSourceRepair, updateSourceRepair } from "../../desktop/src/shared/source-repair.ts";
+fs.mkdirSync(path.resolve(".tmp/source-repair-tests"), { recursive: true });
 const directory = fs.mkdtempSync(path.resolve(".tmp/source-repair-tests/task-"));
 process.env.BREADBOARD_DATA_DIR = directory;
 process.env.BREADBOARD_GOAL_HOME = path.join(directory, "goals");

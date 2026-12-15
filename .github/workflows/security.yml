@@ -24,7 +24,7 @@ jobs:
           /scripts/check-repository-security.mjs
           /scripts/repository-security.test.mjs
           /dashboard/public/vvveb-editor/libs/media/openverse.js
-          /Vvvebjs/libs/media/openverse.js
+          /vendor/Vvvebjs/libs/media/openverse.js
           PATTERNS
           git fetch --no-tags origin "$GITHUB_SHA"
           git checkout --detach "$GITHUB_SHA"

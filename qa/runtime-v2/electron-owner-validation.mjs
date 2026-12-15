@@ -1,3 +1,44 @@
+import ts from "typescript";
+
+// The lifecycle takes a stable reference before awaiting startup or shutdown.
+// Resolve the declaration of each receiver so an unrelated variable named
+// "runtime" in another scope cannot satisfy the ownership contract.
+function runtimeCalls(source) {
+  const name = "app-lifecycle.ts";
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+  const options = { noResolve: true, noLib: true, types: [] };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = candidate => candidate === name ? file : undefined;
+  const program = ts.createProgram([name], options, host);
+  const checker = program.getTypeChecker();
+  const calls = { starts: 0, status: 0, stops: 0 };
+  const direct = node => node && ts.isPropertyAccessExpression(node) &&
+    node.expression.kind === ts.SyntaxKind.ThisKeyword && node.name.text === "runtime";
+  function owned(node) {
+    if (direct(node)) return true;
+    if (!ts.isIdentifier(node)) return false;
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return declaration && ts.isVariableDeclaration(declaration) &&
+      ts.isVariableDeclarationList(declaration.parent) &&
+      (declaration.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      direct(declaration.initializer);
+  }
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        owned(node.expression.expression)) {
+      const method = node.expression.name.text;
+      if (method === "status" || method === "snapshot") calls.status++;
+      if (ts.isAwaitExpression(node.parent)) {
+        if (method === "start") calls.starts++;
+        if (method === "stop") calls.stops++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return calls;
+}
+
 function occurrences(source, pattern) {
   return [...source.matchAll(pattern)].length;
 }
@@ -67,16 +108,17 @@ export function validateElectronRuntimeOwner(input) {
   if (runtimeConstructions === 0 || runtimeConstructions !== ownedConstructions) {
     errors.push("AppLifecycle must construct RuntimeProcess only into its single runtime owner slot.");
   }
-  if (occurrences(lifecycle, /\bawait\s+this\.[A-Za-z0-9_]*runtime[A-Za-z0-9_]*\.start\s*\(/giu) !== 1) {
+  const calls = runtimeCalls(lifecycle);
+  if (calls.starts !== 1) {
     errors.push("AppLifecycle must await exactly one RuntimeProcess start.");
   }
   if (!/showDashboard\s*\(\s*[^)]*dashboardUrl/u.test(lifecycle)) {
     errors.push("AppLifecycle does not open the Runtime V2 dashboard URL.");
   }
-  if (!/\bthis\.[A-Za-z0-9_]*runtime[A-Za-z0-9_]*\.(?:status|snapshot)\s*\(/iu.test(lifecycle)) {
+  if (!calls.status) {
     errors.push("AppLifecycle does not project Runtime V2 service status into the existing UI.");
   }
-  if (!/\bawait\s+this\.[A-Za-z0-9_]*runtime[A-Za-z0-9_]*\.stop\s*\(/iu.test(lifecycle)) {
+  if (!calls.stops) {
     errors.push("AppLifecycle does not await Runtime V2 shutdown.");
   }
   if (!/\bthis\.[A-Za-z0-9_]*runtime[A-Za-z0-9_]*\.terminateNow\s*\(/iu.test(lifecycle)) {
@@ -115,10 +157,7 @@ export function validateElectronRuntimeOwner(input) {
     errors: Object.freeze(errors),
     counts: Object.freeze({
       runtimeConstructions: occurrences(lifecycle, /\bnew\s+RuntimeProcess\s*\(/gu),
-      runtimeStarts: occurrences(
-        lifecycle,
-        /\bawait\s+this\.[A-Za-z0-9_]*runtime[A-Za-z0-9_]*\.start\s*\(/giu,
-      ),
+      runtimeStarts: calls.starts,
       forbiddenLegacyOwners: forbiddenLifecyclePatterns.filter(([, pattern]) =>
         pattern.test(lifecycle),
       ).length,

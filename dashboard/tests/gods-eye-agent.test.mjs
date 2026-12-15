@@ -54,7 +54,7 @@ import { RUNTIME_AGENT_BRIEFS } from "../src/lib/hermes/runtime-agent-briefs.ts"
 
 const dashboardRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = (relative) => fs.readFileSync(path.join(dashboardRoot, relative), "utf8");
-const cloneRoot = path.join(dashboardRoot, "..", "gods-eye-view");
+const cloneRoot = path.join(dashboardRoot, "..", "vendor", "gods-eye-view");
 const cloneSource = (relative) => fs.readFileSync(path.join(cloneRoot, relative), "utf8");
 const cloneAvailable = fs.existsSync(path.join(cloneRoot, "package.json"));
 

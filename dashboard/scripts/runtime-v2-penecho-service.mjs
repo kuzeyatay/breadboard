@@ -1,9 +1,11 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 // Upstream exports its listening server. Keep its reviewed checkout intact and
 // translate the Windows supervisor's stop request into an HTTP drain here.
 if (process.env.HOST !== "127.0.0.1") throw new Error("Managed PenEcho requires a loopback host.");
-const server = createRequire(import.meta.url)("../../penecho/server.js");
+const server = createRequire(import.meta.url)(componentPath(fileURLToPath(new URL("../../", import.meta.url)), "penecho", "server.js"));
 const sockets = new Map();
 let stopping = false;
 server.on("connection", socket => {

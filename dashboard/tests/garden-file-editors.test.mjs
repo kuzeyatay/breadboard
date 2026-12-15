@@ -55,8 +55,8 @@ test('native Word saves retain originals, refuse invalid output, and can save a 
 });
 
 for (const [name, fixturePath, expectedMode] of [
-  ['Workbook.xlsx', '../OfficeCLI/examples/excel/cell-formatting.xlsx', 'cells'],
-  ['Presentation.pptx', '../genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx', 'blocks'],
+  ['Workbook.xlsx', '../vendor/OfficeCLI/examples/excel/cell-formatting.xlsx', 'cells'],
+  ['Presentation.pptx', '../vendor/genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx', 'blocks'],
 ]) test(`${name} uses the real Office worker with garden authority and no conversation`, { timeout: 90000 }, async t => {
   const runtime = createOfficeRuntimeFixture();
   t.after(() => runtime.cleanup());

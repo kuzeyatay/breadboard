@@ -343,10 +343,20 @@ test(
             }),
           );
       });
+      // Exercise published Quartz's built-in model picker when the shared
+      // dashboard frame is unavailable, including its timeout and restore.
+      await page.route("**/garden/assistant-frame?*", route =>
+        route.fulfill({ status: 404, body: "Missing dashboard frame" }));
+      await page.clock.install();
+      const openPublishedPanel = async () => {
+        await page.getByRole("button", { name: "Open Assistant for this page" }).click();
+        const drawer = page.locator(".published-assistant-drawer");
+        await drawer.waitFor({ state: "attached" });
+        await page.clock.fastForward(15_001);
+        await drawer.waitFor({ state: "detached" });
+      };
       await page.goto("http://quartz-model.test/");
-      await page
-        .getByRole("button", { name: "Open Assistant for this page" })
-        .click();
+      await openPublishedPanel();
       await expect(page.getByText("Hello back", { exact: true })).toBeVisible();
       await page
         .getByLabel("Model", { exact: true })
@@ -358,9 +368,7 @@ test(
       await expect.poll(() => writes.length).toBe(1);
       assert.equal(writes[0].afterClientMessageId, "turn-001");
       await page.reload();
-      await page
-        .getByRole("button", { name: "Open Assistant for this page" })
-        .click();
+      await openPublishedPanel();
       await expect(
         page.getByRole("separator", { name: "Switched to GPT 6 Astra" }),
       ).toBeVisible();

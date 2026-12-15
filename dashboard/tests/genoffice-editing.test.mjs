@@ -91,6 +91,7 @@ test("DOCX patching changes one paragraph and preserves every other document.xml
 test("PPTX patching round-trips one anchored text element", async () => {
   const fixture = path.join(
     repoRoot,
+    "vendor",
     "genoffice",
     "packages",
     "pptx-engine",
@@ -129,6 +130,7 @@ test("PPTX patching round-trips one anchored text element", async () => {
 test("pptx-render produces the static HTML fallback preview", async () => {
   const fixture = path.join(
     repoRoot,
+    "vendor",
     "genoffice",
     "packages",
     "pptx-engine",

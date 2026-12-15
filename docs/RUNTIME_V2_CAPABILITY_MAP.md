@@ -78,11 +78,11 @@ Runtime agent IDs deliberately match the execution inventory as
 | Agent briefs/grouping | `dashboard/src/lib/hermes/runtime-agent-briefs.ts` |
 | External-run persistence/cancel mapping | `dashboard/src/lib/conversations/external-agent-runs.ts`, `external-agent-cancel.ts` |
 | Slash commands/collision grammar | `dashboard/src/lib/hermes/commands.ts`, `direct-slash-commands.ts` |
-| Agency personas and diagnostics | `dashboard/src/lib/hermes/agency-agents.ts`, `agency-agents/` |
+| Agency personas and diagnostics | `dashboard/src/lib/hermes/agency-agents.ts`, `vendor/agency-agents/` |
 | Skills | `dashboard/src/lib/hermes/skills.ts`, `hermes-skills/prebuilt/`, `.agents/skills/registry.json` |
 | Default prompts | `dashboard/src/lib/hermes/prompts.ts` |
 | Implicit routing | `dashboard/src/lib/conversations/turn-service.ts`, `dashboard/src/lib/hermes/garden-chat-adapter.ts` |
-| Providers/models | `chatmock/chatmock/providers/catalog.py`, `dashboard/src/lib/ai-models.ts`, `dashboard/src/app/api/models/route.ts` |
+| Providers/models | `services/chatmock/chatmock/providers/catalog.py`, `dashboard/src/lib/ai-models.ts`, `dashboard/src/app/api/models/route.ts` |
 | MCP/Connections | `dashboard/src/lib/hermes/mcp-connections.ts`, `dashboard/src/lib/composio/catalog.ts`, `dashboard/src/lib/nango/catalog.ts` |
 | Attachments | `dashboard/src/lib/chat-attachments*.ts` and the document/audio/video/model attachment registries |
 | Artifacts/renderers/events | `dashboard/src/lib/hermes/artifact-types.ts`, `artifact-renderers.ts`, `artifact-store.ts` |

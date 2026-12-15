@@ -56,6 +56,8 @@ test("Intelligence Settings keeps Memory details clickable at the edges of its s
     switch (new URL(route.request().url()).pathname) {
       case "/": return route.fulfill({ contentType: "text/html", body: '<!doctype html><html data-theme="light"><div id="root"></div>' });
       case "/api/personal-context": return route.fulfill({ json: { lessons } });
+      case "/api/agent-memory/activity":
+        return route.fulfill({ json: { allowed: false, shortTermHours: 24, shortTerm: { timeline: [], digest: [] }, longTerm: [], page: 1, pages: 1, total: 0 } });
       case "/api/agent-memory": return route.fulfill({ json: { durable: [], conversations: [] } });
       default: return route.fulfill({ json: {} });
     }
@@ -71,7 +73,7 @@ test("Intelligence Settings keeps Memory details clickable at the edges of its s
 
     const settings = page.getByRole("dialog", { name: "Settings", exact: true });
     const memory = settings.getByRole("tabpanel", { name: "Memory" });
-    await expect(memory.getByRole("heading")).toHaveText(["Memory", "Chat summaries", "Learned from your work"]);
+    await expect(memory.getByRole("heading")).toHaveText(["Memory", "Screen memory", "Saved notes", "Chat summaries", "Learned from your work"]);
     await expect(settings.getByRole("tab", { name: "MCP", exact: true })).toHaveCount(0);
 
     // A transformed scroll container still clips a viewport-fixed descendant

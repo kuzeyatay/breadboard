@@ -11,8 +11,8 @@ function exists(relativePath) {
 }
 
 test("Breadboard derives its connection catalog from the cloned Nango providers", () => {
-  const nangoPackage = JSON.parse(source("../nango/package.json"));
-  const providers = source("../nango/packages/providers/providers.yaml");
+  const nangoPackage = JSON.parse(source("../vendor/nango/package.json"));
+  const providers = source("../vendor/nango/packages/providers/providers.yaml");
   const catalog = source("src/lib/nango/catalog.ts");
 
   assert.equal(typeof nangoPackage.version, "string");

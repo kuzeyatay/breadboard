@@ -6,11 +6,11 @@ import http from "node:http";
 import esbuild from "esbuild";
 import { chromium } from "playwright-core";
 import { createBuzzFixture } from "./helpers/buzz-release-fixture.mjs";
-import { did, startFakeNetwork } from "../../crumbs/test/fake-network.mjs";
-import { createOrgStore } from "../../crumbs/org-store.mjs";
-import { createIndexer } from "../../crumbs/indexer.mjs";
-import { openDatabase } from "../../crumbs/lib/db.mjs";
-import { serve } from "../../crumbs/lib/http.mjs";
+import { did, startFakeNetwork } from "../../services/crumbs/test/fake-network.mjs";
+import { createOrgStore } from "../../services/crumbs/org-store.mjs";
+import { createIndexer } from "../../services/crumbs/indexer.mjs";
+import { openDatabase } from "../../services/crumbs/lib/db.mjs";
+import { serve } from "../../services/crumbs/lib/http.mjs";
 import { encryptFile, decryptFile } from "../src/lib/drive/drive-client.ts";
 
 process.env.NEXTAUTH_SECRET = "bread-dm-browser-fixture-0123456789";

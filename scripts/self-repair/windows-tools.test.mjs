@@ -23,6 +23,7 @@ test('missing or linked installed tools fail closed and other platforms keep the
   if(process.platform!=='win32')return;
   assert.throws(()=>sourceRepairToolPath({SystemRoot:'relative',ProgramFiles:'relative'}),/roots/);
   assert.throws(()=>sourceRepairToolPath({SystemRoot:process.env.SystemRoot,ProgramFiles:path.resolve('.tmp/no-installed-git')}),/missing or linked/);
+  fs.mkdirSync(path.resolve(".tmp/source-repair-tests"), { recursive: true });
   const directory=fs.mkdtempSync(path.resolve('.tmp/source-repair-tests/tools-'));
   fs.mkdirSync(path.join(directory,'Git'),{recursive:true});
   fs.symlinkSync(path.join(process.env.ProgramFiles,'Git/cmd'),path.join(directory,'Git/cmd'),'junction');

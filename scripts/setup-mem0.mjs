@@ -14,6 +14,7 @@
 //
 // Two non-obvious steps, both explained where they happen below.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ import {
 } from "../desktop/scripts/pinned-source-checkout.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const packageDir = path.join(repoRoot, "mem0", "mem0-ts");
+const packageDir = componentPath(repoRoot, "mem0", "mem0-ts");
 const bundle = path.join(packageDir, "dist", "oss", "index.js");
 const dashboardDir = path.join(repoRoot, "dashboard");
 const onlyIfNeeded = process.argv.includes("--if-needed");
@@ -95,11 +96,11 @@ function canonicalTreeIdentity(root) {
 function assertPinnedSource() {
   assertPinnedCleanCheckout({
     label: "mem0",
-    sourceRoot: path.join(repoRoot, "mem0"),
+    sourceRoot: componentPath(repoRoot, "mem0"),
     expectedCommit: PINNED_MEM0_BUILD.sourceCommit,
     allowVendoredSnapshot: true,
   });
-  const tree = pinnedSourceTree(path.join(repoRoot, "mem0"), "mem0-ts");
+  const tree = pinnedSourceTree(componentPath(repoRoot, "mem0"), "mem0-ts");
   if (tree !== PINNED_MEM0_BUILD.sourceTree) {
     throw new Error("The reviewed mem0-ts Git tree is unavailable.");
   }

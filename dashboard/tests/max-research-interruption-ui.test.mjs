@@ -18,7 +18,7 @@ test("failed research hand-back displays its saved report and recorded usage aft
       import ChatMarkdown from './src/app/components/chat-markdown';
       const saved = [
         {role:'user',content:'Research this'},
-        {role:'assistant',content:'Investigating',usage:{inputTokens:167581,outputTokens:749,totalTokens:168330,cachedInputTokens:0,reasoningTokens:0,scope:'turn'}},
+        {role:'assistant',content:'Investigating',delegatedAgentPreamble:'Investigating',usage:{inputTokens:167581,outputTokens:749,totalTokens:168330,cachedInputTokens:0,reasoningTokens:0,scope:'turn'}},
         {role:'user',content:'Brief',internalAgentContinuation:true},
         {role:'assistant',content:'',delegatedAgentRun:true,externalAgentOutcome:'completed',externalAgentResult:'# Saved research\\n\\nFinding with a [primary source](https://example.test/study).'},
         {role:'user',content:'Hand-back',internalAgentContinuation:true},

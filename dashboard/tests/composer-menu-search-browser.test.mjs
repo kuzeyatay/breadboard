@@ -65,7 +65,7 @@ test('plus searches additions, slash opens capabilities, and typed commands show
       {slug:'notion',name:'Disconnected Notion',connected:false},
     ]}});
     if (url.pathname === '/api/hermes/nango/integrations/logo' && url.searchParams.get('provider') === 'slack') {
-      return route.fulfill({contentType:'image/svg+xml',body:fs.readFileSync(path.join(root,'../nango/packages/webapp/public/images/template-logos/slack.svg'),'utf8')});
+      return route.fulfill({contentType:'image/svg+xml',body:fs.readFileSync(path.join(root,'../vendor/nango/packages/webapp/public/images/template-logos/slack.svg'),'utf8')});
     }
     return route.fulfill({json:{ok:true,skills:[],agents:[],divisions:[],bots:[],sessions:[],groups:[],items:[],goals:[]}});
   });

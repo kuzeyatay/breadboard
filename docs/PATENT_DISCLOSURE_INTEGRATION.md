@@ -12,7 +12,7 @@ patent-reading, utility-model, design-patent, and office-action requests.
 
 - `hermes-skills/prebuilt/patent-disclosure-skill/SKILL.md` is the
   Breadboard-specific router and safety contract.
-- The upstream clone remains at `patent-disclosure-skill/` as the pinned source
+- The upstream clone remains at `vendor/patent-disclosure-skill/` as the pinned source
   snapshot and license/provenance authority.
 - `patent_disclosure_guide` exposes only reviewed UTF-8 text below upstream
   `prompts/`, `references/`, `docs/`, and `examples/`, plus the root skill and

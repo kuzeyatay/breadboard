@@ -16,10 +16,13 @@ test("packaged FreeCAD closure retains runner, MCP lock, setup dependencies and 
     assert.ok(files.some((name) => name.endsWith("package.xml")));
     assert.ok(files.some((name) => name.endsWith("setup-freecad.mjs")));
     assert.ok(!files.some((name) => /__pycache__|\.venv/.test(name)));
+    assert.ok(!fs.existsSync(path.join(staging, "services")), "installed resources must stay flat");
+    assert.ok(!fs.existsSync(path.join(staging, "scripts", "checkout-layout.json")));
     const config = await import(pathToFileURL(path.join(staging, "dashboard/src/lib/cad/freecad/config.ts")).href);
     assert.equal(config.freecadRoot({ BREADBOARD_REPO_ROOT: staging }), staging);
     for (const file of files.filter((name) => fs.statSync(path.join(staging, name)).isFile())) {
-      assert.deepEqual(fs.readFileSync(path.join(staging, file)), fs.readFileSync(path.join(repo, file)), file);
+      const source = file.startsWith("freecad-service" + path.sep) ? path.join("services", file) : file;
+      assert.deepEqual(fs.readFileSync(path.join(staging, file)), fs.readFileSync(path.join(repo, source)), file);
     }
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 });

@@ -230,7 +230,7 @@ sequenceDiagram
 
 - The adapter runs on the bundled Node runtime (`--experimental-strip-types`),
   supervised like the GBrain sidecar; optional mode never blocks startup.
-- Only `ui-tars-adapter/` + its pinned deps are packaged — never the
+- Only `services/ui-tars-adapter/` + its pinned deps are packaged — never the
   UI-TARS-desktop monorepo.
 - **Chromium/Edge** is NOT bundled (`puppeteer-core`); the packaged app relies on a
   system Chrome/Edge located by `browser-finder`. Bundling a Chromium (or setting

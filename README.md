@@ -151,7 +151,7 @@ node scripts/longmemeval-eval.mjs --data longmemeval_s.json --mode qa \
 
 - **Windows only.** macOS and Linux desktop builds are not supported.
   Ubuntu self-hosting of the web dashboard is documented separately in
-  [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
+  [DEPLOYMENT-UBUNTU.md](docs/DEPLOYMENT-UBUNTU.md).
 - **Unsigned installer.** Expect the SmartScreen warning until a signing
   certificate is in place.
 - **No automatic updates.** Install a newer release over the old one; your
@@ -191,6 +191,16 @@ samples use route patterns and omit query strings.
 
 ## Developing Breadboard
 
+The main applications live in `dashboard/`, `desktop/`, `native/` and
+`quartz/`. The Hermes agent stays at `hermes-agent/`. Supporting services
+such as ChatMock and CAD live in `services/`. Look in `tools/` for the
+OpenScience CLI and Remotion runtime, and in `vendor/` for upstream code.
+
+Run npm commands from the repository root. The source path map in
+[checkout-layout.json](scripts/checkout-layout.json) is shared by the
+development launchers and packaging scripts. Installed apps retain their
+existing `app-services/` layout. Keep generated scratch files under `.tmp/`.
+
 The repository is a monorepo: an Electron shell (`desktop/`), a Next.js
 dashboard (`dashboard/`), a Rust runtime supervisor (`native/`), the Hermes
 agent runtime, Quartz, and pinned source snapshots of the upstream projects
@@ -211,7 +221,7 @@ Breadboard integrates. Setup, run modes, tests and installer builds are in
 | Adding an agent | [docs/ADDING_AN_AGENT.md](docs/ADDING_AN_AGENT.md) |
 | API Anything and browser fallback | [docs/API_ANYTHING.md](docs/API_ANYTHING.md) |
 | Integrated source snapshots | [docs/VENDORED_REPOSITORIES.md](docs/VENDORED_REPOSITORIES.md) |
-| Ubuntu deployment | [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md) |
+| Ubuntu deployment | [DEPLOYMENT-UBUNTU.md](docs/DEPLOYMENT-UBUNTU.md) |
 
 Specialized integrations have their own guides in [`docs/`](docs/), including
 Codex, Deep Research, GenOffice, UI-TARS, CAD, audio analysis, video

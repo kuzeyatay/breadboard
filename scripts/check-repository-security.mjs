@@ -7,20 +7,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Reviewed upstream build flags, local-only development defaults, and
 // publishable client keys. New environment files require explicit review.
 const publicEnvFiles = new Set([
-  "openwork/.env.dev",
-  "openwork/apps/app/.env.migration-release",
-  "stirling-pdf/app/.env.proprietary",
-  "stirling-pdf/app/.env.saas",
-  "stirling-pdf/engine/.env",
-  "stirling-pdf/frontend/editor/.env",
-  "stirling-pdf/frontend/editor/.env.desktop",
-  "stirling-pdf/frontend/editor/.env.proprietary",
-  "stirling-pdf/frontend/editor/.env.saas",
+  "vendor/openwork/.env.dev",
+  "vendor/openwork/apps/app/.env.migration-release",
+  "vendor/stirling-pdf/app/.env.proprietary",
+  "vendor/stirling-pdf/app/.env.saas",
+  "vendor/stirling-pdf/engine/.env",
+  "vendor/stirling-pdf/frontend/editor/.env",
+  "vendor/stirling-pdf/frontend/editor/.env.desktop",
+  "vendor/stirling-pdf/frontend/editor/.env.proprietary",
+  "vendor/stirling-pdf/frontend/editor/.env.saas",
 ]);
 
 export function unsafeTrackedPath(file) {
   const p = file.replaceAll("\\", "/");
   if (/^(?:audits|dashboard\/(?:db|database|undefined|postiz|openwork-state|openscience-state|runtime|runtime-v2|\.runtime)|gbrain\/pglite|cliproxy|recall|database|quartz\/(?:content|public))\//.test(p)) return true;
+  if (p.toLowerCase() === "ui-tars/sessions/owned-processes.json") return true;
   if (p === "qa/answer-quality/candidates.json") return true;
   if (/(?:^|\/)(?:node_modules|\.next(?:-[^/]+)?)\//.test(p)) return true;
   if (/(?:^|\/)(?:api-key|management-key|cliproxy\.key|settings\.local\.json)$/.test(p)) return true;

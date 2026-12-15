@@ -182,7 +182,7 @@ test("Agent Reach runtime resolves source, environment, tools, and home under Ru
   assert.match(runtime, /child\.stdout\?\.destroy\(\)/u);
   assert.match(runtime, /Native Runtime remains the final process-tree reaper/u);
   assert.match(manager, /doctor\(\{ signal: run\.abortController\.signal \}\)/u);
-  assert.doesNotMatch(runtime, /path\.join\(repositoryRoot\(\), "agent-reach", "\.venv"/u);
+  assert.doesNotMatch(runtime, /(?:path\.join|componentPath)\(repositoryRoot\(\), "agent-reach", "\.venv"/u);
 });
 
 test("Agent Reach doctor subprocess output and cancellation are bounded", async (t) => {

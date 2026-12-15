@@ -4,7 +4,7 @@
 [bilawalsidhu/gods-eye-view](https://github.com/bilawalsidhu/gods-eye-view)
 globe — a photorealistic 3D Earth with live aircraft, ships, satellites,
 earthquakes, fires and public cameras — at whatever the message asks to see,
-and answers with that view framed in the chat. Clone at `gods-eye-view/`
+and answers with that view framed in the chat. Clone at `vendor/gods-eye-view/`
 beside the dashboard; lib in `dashboard/src/lib/gods-eye/`.
 
 ## Shape
@@ -44,7 +44,7 @@ The `sharelink.js` dialect is asserted against the clone by
 is showing (`theme=light|dark`, resolved from `<html data-theme>` after
 mount); the route forwards it as `?bb=light|dark`; the clone's `index.html`
 reads that into `<html data-breadboard>` before first paint and loads Source
-Sans 3 + IBM Plex Mono, and `gods-eye-view/breadboard-theme.css` re-points the
+Sans 3 + IBM Plex Mono, and `vendor/gods-eye-view/breadboard-theme.css` re-points the
 cockpit's own custom properties (`--accent`, `--glass-bg`, `--text-*`,
 `--font-*`, radii, `--cockpit-accent`) at the dashboard's paper, ink and
 botanical tokens, strips every text glow, and gives the white-on-black glass

@@ -387,7 +387,7 @@ test("the worker runs the fixed doctor in the managed Runtime workspace with a c
   const before = new Map(names.map((name) => [name, process.env[name]]));
   const priorCwd = process.cwd();
   try {
-    process.env.CAREER_OPS_ROOT = path.join(repositoryRoot, "career-ops");
+    process.env.CAREER_OPS_ROOT = path.join(repositoryRoot, "vendor", "career-ops");
     process.env.PLAYWRIGHT_BROWSERS_PATH = browserRoot;
     process.env.CHATMOCK_API_KEY = "must-not-reach-doctor";
     process.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN = "must-not-reach-doctor";

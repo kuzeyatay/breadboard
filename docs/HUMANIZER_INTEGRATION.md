@@ -34,7 +34,7 @@ offered by the Word assistant after it opens the humanize skill
 (`lib/hermes/genoffice-writing-skills.ts`). Both present the report through
 `lib/humanizer/check-presentation.ts`, so the loop behaves the same everywhere.
 
-What comes back, per paragraph (`humanizer-service/breadboard_humanizer/checker.py`):
+What comes back, per paragraph (`services/humanizer-service/breadboard_humanizer/checker.py`):
 
 | Severity | Codes | Force |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ never quotes it unless asked.
 
 ## Service
 
-`humanizer-service/breadboard_humanizer`, loopback only, per-launch bearer.
+`services/humanizer-service/breadboard_humanizer`, loopback only, per-launch bearer.
 
 | Route | |
 | --- | --- |

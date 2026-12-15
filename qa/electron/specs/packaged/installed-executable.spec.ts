@@ -1,3 +1,6 @@
+import { EXPECTED_STARTUP_API_KEYS } from "../../startup-contract";
+import { assertFirstAccountSetup } from "../../user-journeys";
+import { locate, SELECTORS } from "../../selectors";
 import { execFile } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
@@ -22,23 +25,6 @@ const suppliedExecutable = process.env[PACKAGED_EXE_ENV]?.trim() ?? "";
 const BLOCKER =
   `BLOCKED (TEST_ENVIRONMENT): set ${PACKAGED_EXE_ENV} to an explicit packaged Breadboard.exe; ` +
   "this Playwright slice never installs, discovers, or substitutes an executable.";
-const EXPECTED_PRELOAD_API_KEYS = [
-  "allowThemeLocation",
-  "awaitDashboardReady",
-  "continueToDashboard",
-  "copyDiagnostics",
-  "getStartupSound",
-  "getStartupState",
-  "getVersions",
-  "onStartupState",
-  "openLogsFolder",
-  "openMicrophoneSettings",
-  "pickFolder",
-  "quit",
-  "retryService",
-  "setStartupSound",
-  "setTheme",
-] as const;
 test.skip(process.platform !== "win32", "BLOCKED (TEST_ENVIRONMENT): packaged executable QA currently requires Windows.");
 test.skip(suppliedExecutable.length === 0, BLOCKER);
 
@@ -140,17 +126,14 @@ test("explicit installed executable keeps production hardening and exits cleanly
     await startupPage.waitForLoadState("domcontentloaded");
     expect(startupPage.url()).toMatch(/^file:/);
     const preload = await inspectPreload(startupPage);
-    expect(preload.apiKeys).toEqual(EXPECTED_PRELOAD_API_KEYS);
+    expect(preload.apiKeys).toEqual(EXPECTED_STARTUP_API_KEYS);
     expect(preload.processType).toBe("undefined");
     expect(preload.requireType).toBe("undefined");
     expect(preload.versions?.app).toEqual(expect.any(String));
     expect(preload.versions?.electron).toEqual(expect.any(String));
 
     await expect(
-      startupPage.getByRole("button", {
-        name: "Welcome to Breadboard. Press space to continue.",
-        exact: true,
-      }),
+      locate(startupPage, SELECTORS.startup.continue),
     ).toBeVisible({ timeout: 10 * 60_000 });
 
     endpoints = readRuntimeEndpoints(run);
@@ -165,10 +148,7 @@ test("explicit installed executable keeps production hardening and exits cleanly
     );
 
     const page = await app.dismissWelcome();
-    await expect(
-      page.getByRole("heading", { name: "Sign in", exact: true }),
-    ).toBeVisible({ timeout: 90_000 });
-    expect(new URL(page.url()).pathname).toBe("/auth/login");
+    await assertFirstAccountSetup(page, 90_000);
     externalOpenAttempts = await app.externalOpenAttempts();
     expect(externalOpenAttempts).toEqual([]);
     diagnostics.assertNoFatal("packaged startup and welcome");

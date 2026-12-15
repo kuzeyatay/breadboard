@@ -110,7 +110,7 @@ Every failure resolves to lexical-only, silently, because a working memory
 system that finds less is strictly better than a broken turn:
 
 - `BREADBOARD_MEM0=off`, or `BREADBOARD_EMBEDDINGS=off` — layer off.
-- `mem0/mem0-ts` not built — the dynamic import fails, client is `null`.
+- `vendor/mem0/mem0-ts` not built — the dynamic import fails, client is `null`.
 - Embedding backend unreachable — reconcile stops spending budget; search
   returns null.
 - Search exceeds 5 s — the deadline wins and the turn proceeds.
@@ -174,13 +174,13 @@ loader each time rather than caching a "not built" answer until restart.
 npm run setup:mem0
 ```
 
-`mem0/mem0-ts` is built with `npx tsup` and linked into the dashboard as a
+`vendor/mem0/mem0-ts` is built with `npx tsup` and linked into the dashboard as a
 `file:` dependency (`mem0ai`). The dashboard imports `mem0ai/oss` — the
 self-hosted engine — never `mem0ai` itself, which is the hosted platform
 client and needs an API key.
 
 Local embeddings additionally need ChatMock's `embeddings` extra
-(`uv pip install --python chatmock/.venv/Scripts/python.exe "fastembed>=0.7,<1.0"`).
+(`uv pip install --python services/chatmock/.venv/Scripts/python.exe "fastembed>=0.7,<1.0"`).
 Without it `/v1/embeddings` answers 503 and this layer degrades to lexical.
 The import is lazy, so installing it does not require restarting ChatMock.
 

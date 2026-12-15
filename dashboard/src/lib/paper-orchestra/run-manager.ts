@@ -5,6 +5,7 @@
 // into the shared run-card events and files the PDF and LaTeX as artifacts of
 // the chat that started the run.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -67,7 +68,7 @@ function paths() {
   const win = process.platform === "win32";
   return {
     home,
-    root: path.join(repositoryRoot(), "paper-orchestra"),
+    root: componentPath(repositoryRoot(), "paper-orchestra"),
     bridge: path.join(repositoryRoot(), "scripts", "paper-orchestra-bridge.py"),
     python: path.join(home, "venv", win ? "Scripts/python.exe" : "bin/python"),
     tectonic: path.join(home, "tectonic", win ? "tectonic.exe" : "tectonic"),

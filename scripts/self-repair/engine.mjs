@@ -1,3 +1,4 @@
+import { checkoutLayout } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -146,6 +147,16 @@ async function linkInstalledInputs(baseRoot, root, options) {
     const directory = entry.isDirectory() || (entry.isSymbolicLink() && fs.statSync(path.join(baseRoot, entry.name), { throwIfNoEntry: false })?.isDirectory());
     if (!directory || entry.name.startsWith(".") || SOURCE_ROOTS.some(relative => relative.split("/")[0] === entry.name) || ["node_modules", "runtime", "runtime-v2", "audits"].includes(entry.name)) continue;
     if (fs.existsSync(path.join(baseRoot, entry.name, "package.json")) || fs.existsSync(path.join(baseRoot, entry.name, "pyproject.toml"))) { relatives.push(entry.name); externalInputs.add(entry.name); }
+  }
+  // Only link individual package leaves. Never expose a service group or
+  // a mutable data directory to a repair as one external dependency.
+  for (const [name, group] of Object.entries(checkoutLayout(baseRoot) ?? {})) {
+    const relative = path.join(group, name);
+    const source = path.join(baseRoot, relative);
+    if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!["package.json", "pyproject.toml"].some(file => fs.existsSync(path.join(source, file)))) continue;
+    relatives.push(relative);
+    externalInputs.add(relative);
   }
   for (const relative of relatives) {
     const source = path.join(baseRoot, relative), target = path.join(root, relative);

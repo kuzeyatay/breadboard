@@ -6,7 +6,7 @@ teacher with peers, quizzes with grading, HTML simulations, and project-based
 activities, opened as a live lesson in the chat and filed as an artifact of it.
 
 The runtime is [THU-MAIC/OpenMAIC](https://github.com/THU-MAIC/OpenMAIC),
-cloned at `openmaic/`. Breadboard drives it; it does not reimplement it.
+cloned at `vendor/openmaic/`. Breadboard drives it; it does not reimplement it.
 
 ---
 

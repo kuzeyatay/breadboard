@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Install pinned exporter dependencies. NI template provisioning is explicit and local.
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const runtime = path.join(root, "multisim-service/src/breadboard_multisim/export_runtime");
+const runtime = componentPath(root, "multisim-service/src/breadboard_multisim/export_runtime");
 const configPath = path.join(root, ".runtime/multisim-exports.json");
 const config = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf8")) : {};
 function run(command, args, env = process.env) {
@@ -33,9 +34,9 @@ if (args.length) {
   if (running.error || running.status !== 0) throw new Error("Could not check whether Multisim is open.");
   if (!sampleShell && /"multisim\.exe"/i.test(running.stdout)) throw new Error("Save and close Multisim before provisioning its local component pack.");
   const pack = path.join(root, ".runtime", `multisim-component-pack-${Date.now()}`);
-  const tools = path.join(root, "multisim-service/vendor/multisim_tools");
+  const tools = componentPath(root, "multisim-service/vendor/multisim_tools");
   const env = { ...process.env,
-    PYTHONPATH: [path.join(root, "multisim-service/vendor"), tools, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+    PYTHONPATH: [componentPath(root, "multisim-service/vendor"), tools, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
     MULTISIM_MCP_EWD: path.join(runtime, "node_modules/electronics-workbench-decoder/dist/ewd.js"),
     MULTISIM_MCP_EWE: path.join(runtime, "node_modules/electronics-workbench-decoder/dist/ewe.js"),
   };

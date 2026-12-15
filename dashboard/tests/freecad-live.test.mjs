@@ -60,7 +60,7 @@ test("FreeCAD MCP builds, reopens and revises a native sketch/pad document with 
   const python = path.join(root, ".runtime", "cad-venv", ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
   assert.ok(fs.existsSync(python), "run npm run setup:cad");
   const service = spawn(python, ["-m", "breadboard_cad", "serve", "--host", "127.0.0.1", "--port", String(port)], {
-    cwd: path.join(root, "cad-service"), windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    cwd: path.join(root, "services", "cad-service"), windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     env: { ...env, BREADBOARD_CAD_SECRET: secret, BREADBOARD_CAD_WORKSPACE: path.join(scratch, "service"), PYTHONDONTWRITEBYTECODE: "1" },
   });
   let log = "";

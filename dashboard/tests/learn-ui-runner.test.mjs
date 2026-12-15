@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 
 const runnerSource = fs.readFileSync(
-  new URL("../../tmp-learn-ui-inspect.mjs", import.meta.url),
+  new URL("../../qa/learn/inspect-ui.mjs", import.meta.url),
   "utf8",
 );
 

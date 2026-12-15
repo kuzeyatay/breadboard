@@ -11,6 +11,7 @@
 // `smoke` is deliberately unreachable: upstream implements it by shelling out
 // to `bash scripts/smoke.sh` and `pytest` in the current directory.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,7 +55,7 @@ export function resolveAgentLoopRuntime(
 ): AgentLoopRuntime | null {
   const packageRoot =
     configuredValue(env.BREADBOARD_AGENT_LOOP_ROOT) ??
-    path.join(repositoryRoot(), "agent-loop-engineering-kit");
+    componentPath(repositoryRoot(), "agent-loop-engineering-kit");
   if (!fs.existsSync(path.join(packageRoot, "hermes_loop", "cli.py"))) return null;
   const configuredPython = configuredValue(env.BREADBOARD_AGENT_LOOP_PYTHON);
   const venvPython = path.join(

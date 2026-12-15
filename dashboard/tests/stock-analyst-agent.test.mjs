@@ -63,7 +63,7 @@ const { findConfigurableAgent, agentSettingDefaults, normalizeAgentSettings } = 
 
 const { runtimeAgentById } = await import("../src/lib/hermes/capability-combinations.ts");
 
-const cloneRoot = path.join(repoRoot, "daily_stock_analysis");
+const cloneRoot = path.join(repoRoot, "vendor", "daily_stock_analysis");
 const cloneEnvExample = fs.readFileSync(path.join(cloneRoot, ".env.example"), "utf8");
 
 // ---- the command ------------------------------------------------------------
@@ -338,7 +338,7 @@ test("the clone is recognised by the files Breadboard actually runs", () => {
   assert.ok(fs.existsSync(path.join(runtime.root, "api", "v1", "endpoints", "agent.py")));
   // A main.py alone would match most Python trees on disk.
   assert.equal(isClone(repoRoot), false);
-  assert.equal(isClone(path.join(repoRoot, "Vibe-Trading")), false);
+  assert.equal(isClone(path.join(repoRoot, "vendor", "Vibe-Trading")), false);
 });
 
 // ---- the wiring every runtime agent shares ----------------------------------

@@ -25,7 +25,13 @@ test("agent settings save through the real route and Markdown file, support no p
     if (oldData === undefined) delete process.env.BREADBOARD_DATA_DIR; else process.env.BREADBOARD_DATA_DIR = oldData;
     if (oldRepo === undefined) delete process.env.BREADBOARD_REPO_ROOT; else process.env.BREADBOARD_REPO_ROOT = oldRepo;
     delete globalThis.__agentPreferencesAuth;
-    fs.rmSync(temporary, { recursive: true, force: true });
+    // Importing the real route can open this fixture's SQLite database.
+    const fixtureDb = globalThis.db;
+    if (fixtureDb?.name && path.resolve(fixtureDb.name) === path.join(temporary, "database", "brain.db")) {
+      if (fixtureDb.open) fixtureDb.close();
+      delete globalThis.db;
+    }
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
   });
   const stubs = {
     "next/server": "export const NextResponse = Response;",
@@ -64,7 +70,8 @@ test("agent settings save through the real route and Markdown file, support no p
   let dialogJsx;
   function visit(node) {
     if (ts.isJsxElement(node) && node.openingElement.tagName.getText(hubTree) === "button" &&
-        node.openingElement.attributes.properties.some((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(hubTree) === "aria-label" && attribute.initializer?.text === "Agent selection settings")) triggerJsx = node.getText(hubTree);
+        node.children.some((child) => ts.isJsxText(child) && child.text.trim() === "Selection preferences") &&
+        node.openingElement.attributes.properties.some((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(hubTree) === "ref" && attribute.initializer?.getText(hubTree) === "{agentPreferencesTriggerRef}")) triggerJsx = node.getText(hubTree);
     if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(hubTree) === "AgentPreferencesDialog") dialogJsx = node.getText(hubTree);
     ts.forEachChild(node, visit);
   }
@@ -74,7 +81,6 @@ test("agent settings save through the real route and Markdown file, support no p
     absWorkingDir: root, stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import AgentPreferencesDialog from './src/app/components/hermes/agent-preferences-dialog';
-      import {Settings2} from 'lucide-react';
       function App() { const [agentPreferencesOpen,setAgentPreferencesOpen] = React.useState(false); const agentPreferencesTriggerRef = React.useRef(null);
         return <><div style={{position:'relative',margin:24,maxWidth:500,height:44}}>${triggerJsx}</div>
           {agentPreferencesOpen && (${dialogJsx})}</>; }
@@ -110,7 +116,7 @@ test("agent settings save through the real route and Markdown file, support no p
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  const trigger = page.getByRole("button", { name: "Agent selection settings", exact: true });
+  const trigger = page.getByRole("button", { name: "Selection preferences", exact: true });
   await trigger.click();
   await page.getByRole("alert").waitFor();
   const enabled = page.getByRole("switch", { name: "Use task preferences" });
@@ -161,7 +167,7 @@ test("agent settings save through the real route and Markdown file, support no p
   await page.screenshot({ path: path.join(artifacts, "mobile-light.png") });
 
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Agent selection settings");
+  await page.waitForFunction((button) => document.activeElement === button, await trigger.elementHandle());
   await trigger.click();
   await page.getByRole("textbox", { name: "Filter task preferences" }).fill("producing video");
   await video.locator("summary").click();

@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +9,7 @@ export const API_ANYTHING_UPSTREAM_COMMIT = "985ae8f65f4c4918f24080bd7dbaf51fe92
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export async function buildApiAnything(repoRoot = root) {
-  const upstream = path.join(repoRoot, "api-anything");
+  const upstream = componentPath(repoRoot, "api-anything");
   const output = path.join(upstream, "breadboard", "host.mjs");
   const receipt = path.join(upstream, "breadboard", "runtime.json");
   const notices = path.join(upstream, "breadboard", "THIRD_PARTY_NOTICES.txt");
@@ -59,7 +60,7 @@ export async function buildApiAnything(repoRoot = root) {
 
 export async function stageApiAnything(stagingRoot, repoRoot = root) {
   await buildApiAnything(repoRoot);
-  const source = path.join(repoRoot, "api-anything");
+  const source = componentPath(repoRoot, "api-anything");
   const target = path.join(stagingRoot, "api-anything");
   fs.mkdirSync(target, { recursive: true });
   for (const name of ["breadboard", "sites"]) fs.cpSync(path.join(source, name), path.join(target, name), { recursive: true });

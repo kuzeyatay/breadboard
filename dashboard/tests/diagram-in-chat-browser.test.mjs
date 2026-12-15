@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {build} from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium, expect} from '@playwright/test';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -39,11 +39,12 @@ test('a model-authored diagram passes publication and the shared chat surfaces',
       export const ArtifactFileIcon=()=>null;`,
     './artifact-image-studio':'export default () => null;',
     './artifact-video-studio':'export default () => null;',
-    '@/lib/desktop-browser-tabs': `export const desktopTabsBridge=()=>({onBrowserInlineAnswerState:cb=>{queueMicrotask(()=>cb(window.browserState));return ()=>{}}});
+    '@/lib/desktop-browser-tabs': `export * from './src/lib/desktop-browser-tabs';
+      export const desktopTabsBridge=()=>({onBrowserInlineAnswerState:cb=>{queueMicrotask(()=>cb(window.browserState));return ()=>{}}});
       export const sendDesktopTabsCommand=async()=>true;export const openInDesktopTab=async()=>false;
       export const getDesktopTabsSnapshot=()=>null;export const subscribeDesktopTabs=()=>()=>{};`,
   };
-  const app=await build({bundle:true,write:false,outfile:'diagram-test.js',platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},logLevel:'silent',
+  const fixtureScript=await bundleBrowserScript({bundle:true,write:false,outfile:'diagram-test.js',platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},logLevel:'silent',
     stdin:{resolveDir:root,loader:'tsx',contents:`
       import React from 'react';import{createRoot}from'react-dom/client';
       import Cards from './src/app/components/hermes/inline-artifact-cards';
@@ -97,7 +98,7 @@ test('a model-authored diagram passes publication and the shared chat surfaces',
     });
     const mount=async()=>{
       await page.goto(`http://localhost:53168/?surface=${surface}&theme=dark`);
-      await page.addStyleTag({content:css});await page.addScriptTag({content:app.outputFiles[0].text});
+      await page.addStyleTag({content:css});await page.addScriptTag({content:fixtureScript});
       try { await expect(page.locator('iframe')).toHaveCount(1); }
       catch(error) {
         await page.screenshot({path:path.join(out,`${surface}-failed.png`),fullPage:true});
@@ -140,20 +141,40 @@ test('a model-authored diagram passes publication and the shared chat surfaces',
     });
     assert.deepEqual(geometryErrors,[],surface);
     const fitted=await svg.getAttribute('viewBox');
+    const fitDiagram=async()=>{
+      const fit=frame.getByRole('button',{name:'Fit diagram',exact:true});
+      // Focusing the SVG can scroll the outer Ask Here popover. Wait for
+      // the parent frame to stop moving before targeting an inner control.
+      await fit.scrollIntoViewIfNeeded();
+      await iframe.evaluate(el=>new Promise(resolve=>{
+        let previous='', stable=0;
+        function measure(){
+          const rect=el.getBoundingClientRect();
+          const current=[rect.x,rect.y,rect.width,rect.height].join(',');
+          stable=current===previous?stable+1:0;
+          previous=current;
+          if(stable>=3)resolve();
+          else requestAnimationFrame(measure);
+        }
+        requestAnimationFrame(measure);
+      }));
+      await fit.click();
+      await expect(svg).toHaveAttribute('viewBox',fitted);
+    };
     const zoom=frame.getByRole('button',{name:'Zoom in',exact:true});
     assert.ok((await zoom.boundingBox()).height>=28,'zoom controls have usable height');
     await zoom.click();await expect(svg).not.toHaveAttribute('viewBox',fitted);
     const zoomed=await svg.getAttribute('viewBox');
     await svg.focus();await svg.press('ArrowRight');await expect(svg).not.toHaveAttribute('viewBox',zoomed);
-    await frame.getByRole('button',{name:'Fit diagram',exact:true}).click();await expect(svg).toHaveAttribute('viewBox',fitted);
+    await fitDiagram();
     const scene=await svg.boundingBox();
     await page.mouse.move(scene.x+scene.width/2,scene.y+80);await page.mouse.down();
     await page.mouse.move(scene.x+scene.width/2+40,scene.y+100);await page.mouse.up();
     await expect(svg).not.toHaveAttribute('viewBox',fitted);
     assert.equal(await frame.evaluate(()=>getSelection()?.toString()??''),'','panning must not select diagram labels');
-    await frame.getByRole('button',{name:'Fit diagram',exact:true}).click();
+    await fitDiagram();
     await svg.hover();await page.mouse.wheel(0,-160);await expect(svg).not.toHaveAttribute('viewBox',fitted);
-    await frame.getByRole('button',{name:'Fit diagram',exact:true}).click();
+    await fitDiagram();
     await page.waitForFunction(()=>{const f=document.querySelector('iframe');return f.clientHeight>500;});
     assert.equal(await frame.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     await page.screenshot({path:path.join(out,`${surface}-dark.png`),fullPage:true});

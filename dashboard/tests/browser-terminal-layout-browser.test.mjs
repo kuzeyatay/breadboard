@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { build } from 'esbuild';
+import { fixtureFonts } from './helpers/bundle-browser-script.mjs';
 import { chromium, expect } from '@playwright/test';
 import { commandCatalog } from './helpers/command-catalog-fixture.mjs';
 import postcss from 'postcss';
@@ -12,7 +13,7 @@ const root = path.resolve(import.meta.dirname, '..');
 
 test('browser Terminal keeps its composer and Intelligence menu inside the drawer', { timeout: 60_000 }, async t => {
   const bundle = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
-    alias: { '@': path.join(root, 'src') }, outfile: 'terminal-layout.js',
+    alias: { '@': path.join(root, 'src') }, outfile: 'terminal-layout.js', loader: fixtureFonts,
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState} from 'react';
       import {createRoot} from 'react-dom/client';

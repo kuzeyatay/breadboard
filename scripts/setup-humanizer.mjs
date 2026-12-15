@@ -12,6 +12,7 @@
 // which is already gitignored, and the checkpoint lands under Breadboard's data
 // directory — never in the checkout, never in the installer.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const venvDir =
   process.env.HUMANIZER_VENV?.trim() || path.join(repoRoot, ".runtime", "humanizer-venv");
-const requirements = path.join(repoRoot, "humanizer-service", "requirements.txt");
+const requirements = componentPath(repoRoot, "humanizer-service", "requirements.txt");
 
 /** CUDA 12.4 wheels. A machine without an NVIDIA card falls back below. */
 const TORCH_INDEX = "https://download.pytorch.org/whl/cu124";
@@ -88,7 +89,7 @@ function downloadModel(python) {
   fs.mkdirSync(cache, { recursive: true });
   process.stdout.write(`[humanizer] installing the pinned AI-text detector (~1.7 GB) under ${cache}\n`);
   run(python, ["-m", "breadboard_humanizer", "install-detector"], {
-    cwd: path.join(repoRoot, "humanizer-service"),
+    cwd: componentPath(repoRoot, "humanizer-service"),
     env: { ...process.env, BREADBOARD_HUMANIZER_MODELS_DIR: cache, HF_HOME: cache },
   });
 }

@@ -12,7 +12,7 @@ const agency = await import("../src/lib/hermes/agency-agents.ts");
 
 test("ARIS resolves the cloned 82-skill research harness", () => {
   const previous = process.env.ARIS_ROOT;
-  process.env.ARIS_ROOT = path.join(repoRoot, "auto-claude-code-research-in-sleep");
+  process.env.ARIS_ROOT = path.join(repoRoot, "vendor", "auto-claude-code-research-in-sleep");
   try {
     const status = aris.arisAvailability();
     assert.equal(status.available, true);
@@ -34,7 +34,7 @@ test("ARIS resolves the cloned 82-skill research harness", () => {
 
 test("ARIS lazily loads the cloned skill that matches each research turn", () => {
   const previous = process.env.ARIS_ROOT;
-  process.env.ARIS_ROOT = path.join(repoRoot, "auto-claude-code-research-in-sleep");
+  process.env.ARIS_ROOT = path.join(repoRoot, "vendor", "auto-claude-code-research-in-sleep");
   try {
     const literature = aris.renderArisTurnGuidance(
       "Survey the literature on diffusion policies and identify prior work.",
@@ -59,7 +59,7 @@ test("ARIS lazily loads the cloned skill that matches each research turn", () =>
 
 test("ARIS accepts its upstream slash workflows without treating them as capabilities", async () => {
   const previous = process.env.ARIS_ROOT;
-  process.env.ARIS_ROOT = path.join(repoRoot, "auto-claude-code-research-in-sleep");
+  process.env.ARIS_ROOT = path.join(repoRoot, "vendor", "auto-claude-code-research-in-sleep");
   try {
     const { resolveCommandMessage } = await import("../src/lib/hermes/commands.ts");
     const selected = await resolveCommandMessage(
@@ -127,4 +127,14 @@ test("desktop builds bundle ARIS and pass its controlled source path to Bread", 
   assert.match(packager, /staging ARIS/);
   assert.match(packager, /AGENT_GUIDE\.md/);
   assert.match(packager, /BREADBOARD_UPSTREAM_COMMIT/);
+});
+
+test("ARIS discovers the managed checkout without an ARIS_ROOT override", () => {
+  const expected = fs.realpathSync(path.join(repoRoot, "vendor", "auto-claude-code-research-in-sleep"));
+  for (const env of [{ BREADBOARD_REPO_ROOT: repoRoot }, {}]) {
+    const status = aris.arisAvailability(env);
+    assert.equal(status.root, expected);
+    assert.equal(status.available, true);
+    assert.equal(status.skillCount, 82);
+  }
 });

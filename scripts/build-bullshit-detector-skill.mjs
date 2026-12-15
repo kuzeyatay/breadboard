@@ -10,12 +10,13 @@
 // clone have drifted apart.
 //
 //   node scripts/build-bullshit-detector-skill.mjs
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cloneSkill = path.join(
+const cloneSkill = componentPath(
   repositoryRoot,
   "bullshit-detector",
   "skills",

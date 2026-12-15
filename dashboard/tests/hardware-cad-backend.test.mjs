@@ -672,7 +672,7 @@ test("the health endpoint reports each backend, and starts none of them", () => 
   // No hardcoded engine list survives.
   assert.doesNotMatch(route, /\["cadquery"\]/);
   const service = fs.readFileSync(
-    path.join(dashboardRoot, "..", "cad-service", "breadboard_cad", "server.py"),
+    path.join(dashboardRoot, "..", "services", "cad-service", "breadboard_cad", "server.py"),
     "utf8",
   );
   assert.match(service, /engines=\["cadquery"\] if healthy else \[\]/);

@@ -13,7 +13,7 @@ function run(command, args) {
   if (result.error || result.status !== 0) throw result.error ?? new Error(`${command} exited ${result.status}`);
 }
 if (!existsSync(python)) run("uv", ["venv", "--python", "3.12", venv]);
-const references = path.join(root, "multisim-service/src/breadboard_multisim/references");
+const references = path.join(root, "services/multisim-service/src/breadboard_multisim/references");
 mkdirSync(references, { recursive: true });
 for (const folder of ["workflows", "examples"]) {
   const source = path.join(root, "skills/multisim-agent", folder);
@@ -21,7 +21,7 @@ for (const folder of ["workflows", "examples"]) {
     cpSync(path.join(source, name), path.join(references, name));
   }
 }
-run("uv", ["pip", "install", "--python", python, "-e", "./multisim-service[test]"]);
+run("uv", ["pip", "install", "--python", python, "-e", "./services/multisim-service[test]"]);
 run(process.execPath, [path.join(root, "scripts/setup-multisim-exports.mjs")]);
 const probe = spawnSync(python, ["-m", "breadboard_multisim", "doctor"], { cwd: root, encoding: "utf8", windowsHide: true });
 if (probe.status !== 0) throw new Error(probe.stdout || probe.stderr);

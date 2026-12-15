@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import {build} from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium, expect} from '@playwright/test';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -38,7 +38,7 @@ test('floating answers recover their own interactive artifacts and expand within
     './artifact-image-studio': 'export default () => null;',
     './artifact-video-studio': 'export default () => null;',
   };
-  const bundle = await build({bundle:true, write:false, outfile:'inline-answer-visualizer-test.js', platform:'browser', format:'iife', jsx:'automatic',
+  const fixtureScript = await bundleBrowserScript({bundle:true, write:false, outfile:'inline-answer-visualizer-test.js', platform:'browser', format:'iife', jsx:'automatic',
     alias:{'@':path.join(root,'src')}, logLevel:'silent', stdin:{resolveDir:root, loader:'tsx', contents:`
       import React,{useState} from 'react';import{createRoot}from'react-dom/client';
       import{InlineSelectionAnswerPopover}from'./src/app/components/chat-text-selection-ui';
@@ -94,7 +94,7 @@ test('floating answers recover their own interactive artifacts and expand within
     const mount = async () => {
       await page.goto(`http://localhost:53158/${legacy?'?legacy':''}`);
       await page.addStyleTag({content:css});
-      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      await page.addScriptTag({content:fixtureScript});
     };
     await mount();
     const card = page.getByRole('dialog',{name:'Answer about highlighted text'});

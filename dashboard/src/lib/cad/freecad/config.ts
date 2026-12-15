@@ -1,3 +1,4 @@
+import { componentPath } from "../../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimeFilesystem as fs } from "../../external-runtime-filesystem.ts";
 import os from "node:os";
 import { externalRuntimePath as path } from "../../external-runtime-path.ts";
@@ -58,7 +59,7 @@ export function freecadExecutable(env: NodeJS.ProcessEnv = process.env): string 
 export function freecadAvailability(env: NodeJS.ProcessEnv = process.env) {
   const executable = freecadExecutable(env);
   const python = freecadPython(env);
-  const runner = file(path.join(freecadRoot(env), "freecad-service", "runner.py"));
+  const runner = file(componentPath(freecadRoot(env), "freecad-service", "runner.py"));
   const code = !executable ? "freecad_not_installed" : !python ? "freecad_mcp_not_installed"
     : !runner ? "freecad_runner_missing" : "ready";
   return {

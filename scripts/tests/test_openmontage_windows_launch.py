@@ -14,9 +14,9 @@ SOURCE = Path(os.environ.get("BREADBOARD_TEST_CANDIDATE", ROOT))
 @unittest.skipUnless(platform.system() == "Windows", "Real Windows command-shim regression")
 class ManagedNodeCommands(unittest.TestCase):
     def test_npm_and_npx_launch_from_extended_runtime_path(self):
-        source = SOURCE / "openmontage/tools/base_tool.py"
+        source = SOURCE / "vendor/OpenMontage/tools/base_tool.py"
         module = types.ModuleType("owned_openmontage_base")
-        module.__file__ = str(ROOT / "openmontage/tools/base_tool.py")
+        module.__file__ = str(ROOT / "vendor/OpenMontage/tools/base_tool.py")
         sys.modules[module.__name__] = module
         exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), module.__dict__)
         node_dir = ROOT / "desktop/build-resources/runtimes/node"

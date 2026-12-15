@@ -14,7 +14,7 @@ const assistantSource = fs.readFileSync(
   "utf8",
 );
 const runnerSource = fs.readFileSync(
-  new URL("../../tmp-learn-ui-inspect.mjs", import.meta.url),
+  new URL("../../qa/learn/inspect-ui.mjs", import.meta.url),
   "utf8",
 );
 
@@ -45,7 +45,7 @@ test("workspace replans an authoritative stale map binding before review, confir
   const awaitingReview = sourceBetween(
     primary,
     'if (learnState?.job?.status === "awaiting_confirmation")',
-    "// Existing learner content always recovers",
+    "if (hasExistingLearnContent) {",
   );
   const awaitingRepair = awaitingReview.indexOf("handleRepairIssues()");
   const awaitingReplan = awaitingReview.indexOf(
@@ -132,7 +132,7 @@ test("workspace replans an authoritative stale map binding before review, confir
   );
   assert.match(
     autoConfirmation,
-    /hasExistingLearnContent \|\|\s*shouldReplanStaleMapBinding \|\|\s*autoConfirmLearnJobStatus !== "awaiting_confirmation"/,
+    /hasExistingLearnContent &&\s*learnState\?\.job\?\.mode !== "update_sources"\) \|\|\s*shouldReplanStaleMapBinding \|\|\s*autoConfirmLearnJobStatus !== "awaiting_confirmation"/,
   );
   assert.match(
     autoConfirmation,
@@ -140,39 +140,40 @@ test("workspace replans an authoritative stale map binding before review, confir
   );
 });
 
-test("assistant preserves repair precedence and replans stale map-only gardens", () => {
-  const learnState = sourceBetween(
-    assistantSource,
-    "interface AssistantLearnState",
-    "interface SavedPrompt",
+test("the workspace owns Learn decisions and the assistant cannot bypass stale-map recovery", async () => {
+  assert.doesNotMatch(assistantSource, /handleAssistantLearn|\/learn\/(?:confirm|plan|generate|regenerate)\b/);
+  const primary = sourceBetween(
+    workspaceSource,
+    "async function handleLearnPrimary()",
+    "async function handleConfirmAndGenerate()",
   );
-  assert.match(learnState, /sourceSetChanged\?: boolean/);
-
-  const handler = sourceBetween(
-    assistantSource,
-    "async function handleAssistantLearn()",
-    "const chatPanelStyle",
-  );
-  assert.match(
-    handler,
-    /const awaitingCleanLearningMapReview =\s*learnState\.job\?\.status === 'awaiting_confirmation' &&\s*!hasExistingLearnContent &&\s*learnState\.sourceSetChanged !== true/,
-  );
-  assert.match(
-    handler,
-    /if \(awaitingCleanLearningMapReview\)[\s\S]*?ready for confirmation[\s\S]*?return;/,
-  );
-  const repair = handler.indexOf("? 'regenerate'");
-  const stale = handler.indexOf(
-    ": learnState.sourceSetChanged === true",
-  );
-  const generate = handler.indexOf("? 'generate'");
-  assert.ok(repair >= 0, "existing generated content must still use repair");
-  assert.ok(stale > repair, "stale map-only recovery follows repair precedence");
-  assert.ok(generate > stale, "stale binding must be checked before generation");
-  assert.match(
-    handler.slice(stale, generate),
-    /sourceSetChanged === true[\s\S]*?\? 'plan'/,
-  );
+  async function actions({ status, existing = false, changed = false, mode }) {
+    const calls = [];
+    const scope = {
+      learnBusy: false, learnCancelBusy: false, learnOperationActive: false,
+      learnUserInstruction: "", hasExistingLearnContent: existing,
+      learnState: {
+        job: { status, mode }, sourceSetChanged: changed,
+        confirmedLearningMapId: "previous", confirmedLearningMapModel: "model",
+      },
+      shouldReplanStaleMapBinding: !existing && changed,
+      shouldRestartCancelledPlanning: false, shouldRestartFailedPlanning: false,
+      shouldAddNewLearnMaterial: false, addToast() {},
+      handleRepairIssues: () => calls.push("repair"),
+      setLearnPanelOpen: () => calls.push("review"),
+      postLearnAction: action => calls.push(action),
+    };
+    const handler = new Function(...Object.keys(scope), `${primary}\nreturn handleLearnPrimary;`);
+    await handler(...Object.values(scope))();
+    return calls;
+  }
+  const status = "awaiting_confirmation";
+  assert.deepEqual(await actions({ status }), ["review"]);
+  assert.deepEqual(await actions({ status, changed: true }), ["plan"]);
+  assert.deepEqual(await actions({ status, existing: true, changed: true }), ["repair"]);
+  assert.deepEqual(await actions({ status, existing: true, mode: "update_sources" }), ["review"]);
+  assert.deepEqual(await actions({ status: "failed", changed: true }), ["plan"]);
+  assert.deepEqual(await actions({ status: "failed" }), ["generate"]);
 });
 
 test("guarded stale-checkpoint runner permits one direct plan and no generation probe", () => {

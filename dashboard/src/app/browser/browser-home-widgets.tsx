@@ -273,11 +273,20 @@ export function BrowserQuickLinks({
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const suspendedAdd = useRef<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
+    if (suspendedAdd.current !== ownerKey) suspendedAdd.current = null;
     if (!active) dialog?.close();
-    return () => dialog?.close();
+    return () => {
+      // Only a tab handoff can suspend a new shortcut. A user dismissal,
+      // an edit of an existing link or a new owner starts a fresh draft.
+      if (active && dialog?.open && dialog.dataset.mode === "add") {
+        suspendedAdd.current = ownerKey;
+      }
+      dialog?.close();
+    };
   }, [active, ownerKey]);
 
   const saveEdit = (edit: ShortcutEdit) => {
@@ -301,8 +310,11 @@ export function BrowserQuickLinks({
   };
   const openEditor = (link?: typeof links[number]) => {
     setEditing(link?.sourceUrl ?? null);
-    setDraftLabel(link?.label ?? "");
-    setDraftUrl(link?.url ?? "");
+    if (link || suspendedAdd.current !== ownerKey) {
+      setDraftLabel(link?.label ?? "");
+      setDraftUrl(link?.url ?? "");
+    }
+    suspendedAdd.current = null;
     setError("");
     dialogRef.current?.showModal();
     window.requestAnimationFrame(() => labelRef.current?.focus());
@@ -391,7 +403,7 @@ export function BrowserQuickLinks({
         {actionError || "Couldn’t save or load your shortcut changes. Your shortcuts have been kept."}
         {editsStore.error && <button type="button" onClick={editsStore.retry}>Retry</button>}
       </p>}
-      <dialog ref={dialogRef} className="browser-shortcut-dialog" onClose={() => { setError(""); setEditing(null); }}>
+      <dialog ref={dialogRef} data-mode={editing ? "edit" : "add"} className="browser-shortcut-dialog" onClose={() => { setError(""); setEditing(null); }}>
         <form method="dialog" className="browser-shortcut-dialog-head">
           <strong>{editing ? "Edit shortcut" : "Quick access"}</strong>
           <button type="submit" aria-label="Close shortcut editor">×</button>

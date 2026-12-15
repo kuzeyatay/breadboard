@@ -1,3 +1,4 @@
+import { responseDisclosure } from "./helpers/response-disclosure.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -116,7 +117,7 @@ test("delegated research shows real milestones without a mounted worker card, re
     const completedNotes = await notes.allInnerTexts();
     assert.equal(completedNotes.at(-1), "Max Research has finished and returned its findings.");
     await mount();
-    await page.getByRole("button", {name: /^Thought/}).click();
+    await responseDisclosure(page, "Thought").click();
     await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('returned its findings'));
     assert.deepEqual(await notes.allInnerTexts(), completedNotes);
     assert.equal(await page.evaluate(() => window.streams.length), 0, "finished runs restore with one history read and no stream");

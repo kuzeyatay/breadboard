@@ -12,6 +12,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const bundle = await esbuild.build({
   stdin: {
     contents: `
+      import "katex/dist/katex.min.css";
       import React, { useState } from "react";
       import { createRoot } from "react-dom/client";
       import {
@@ -55,7 +56,8 @@ const bundle = await esbuild.build({
     loader: "jsx",
     resolveDir: root,
   },
-  bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic",
+  bundle: true, write: false, outdir: "out", format: "iife", platform: "browser", jsx: "automatic",
+  loader: { ".woff2": "dataurl", ".woff": "dataurl", ".ttf": "dataurl" },
   alias: { "@": path.join(root, "src") }, logLevel: "silent",
 });
 
@@ -87,8 +89,10 @@ async function pageFor(t, fixture) {
   const mount = async () => {
     await page.goto("http://selection.test/");
     await page.addStyleTag({ content: css });
-    await page.addStyleTag({ content: fs.readFileSync(path.join(root, "node_modules/katex/dist/katex.min.css"), "utf8") });
-    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const styles = bundle.outputFiles.filter(file => file.path.endsWith(".css"));
+    assert.ok(styles.length > 0, "the selection fixture includes the KaTeX stylesheet");
+    for (const style of styles) await page.addStyleTag({ content: style.text });
+    await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".js")).text });
     await page.locator("[data-chat-selectable-message]").first().waitFor();
   };
   await mount();

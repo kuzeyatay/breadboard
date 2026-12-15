@@ -7,7 +7,7 @@ mono compatibility, timbre, percussive character, and the section boundaries
 where the music actually changes.
 
 The analysis runs on [audio-analyzer-rs](https://github.com/JuzzyDee/audio-analyzer-rs),
-a pure-Rust MCP server vendored at `audio-analyzer-rs/`. No Python, no ffmpeg, no
+a pure-Rust MCP server vendored at `vendor/audio-analyzer-rs/`. No Python, no ffmpeg, no
 network: Symphonia decodes the file locally and nothing about it leaves the
 machine.
 
@@ -44,7 +44,7 @@ ordinary answer rather than an error.
 
 | Path | What it is |
 | --- | --- |
-| `audio-analyzer-rs/` | The upstream checkout. Never modified. |
+| `vendor/audio-analyzer-rs/` | The upstream checkout. Never modified. |
 | `scripts/setup-audio-analyzer.mjs` | `npm run setup:audio-analyzer` — builds from source when cargo exists, otherwise installs the pinned release, verified by SHA-256. |
 | `dashboard/src/lib/audio-analyzer/config.ts` | Paths, analysis kinds, bounds, timeouts. |
 | `dashboard/src/lib/audio-analyzer/runtime.ts` | `audioAnalyzerStatus()` — a pure read that never installs. |

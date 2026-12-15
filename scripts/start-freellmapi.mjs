@@ -10,6 +10,7 @@
 // Provider keys are the user's own: they are added on FreeLLMAPI's Keys page
 // (http://127.0.0.1:<port>). Providers that need no account are enabled here.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -72,7 +73,7 @@ async function main() {
   const probe = { url: `${origin}/v1/models`, headers: { Authorization: `Bearer ${key}` } };
   await exitIfAlreadyRunning("freellmapi", probe);
 
-  const source = path.join(repoRoot, "freellmapi");
+  const source = componentPath(repoRoot, "freellmapi");
   if (!fs.existsSync(path.join(source, "node_modules"))) {
     log("installing dependencies (first run)");
     npm(["ci", "--no-audit", "--no-fund"], source);

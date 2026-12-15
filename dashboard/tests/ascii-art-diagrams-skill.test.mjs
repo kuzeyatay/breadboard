@@ -15,7 +15,7 @@ import {
 import { visualizerCommandText } from "../src/lib/hermes/interactive-visualizer-intent.ts";
 import { listApprovedSkills, listFirstPartySkills } from "../src/lib/hermes/skills.ts";
 
-const sourceRoot = new URL("../../opencode-skill-ascii-art-diagrams/", import.meta.url);
+const sourceRoot = new URL("../../vendor/opencode-skill-ascii-art-diagrams/", import.meta.url);
 const targetRoot = new URL("../../hermes-skills/prebuilt/ascii-art-diagrams/", import.meta.url);
 
 function selects(text, priorMessages) {

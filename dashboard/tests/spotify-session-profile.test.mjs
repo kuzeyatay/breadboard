@@ -21,9 +21,23 @@ const bundle = await build({
     builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ loader: "js", contents: `
       import {EventEmitter} from "node:events";
       export const launches=[];
+      export const sweeps=[];
       let failure=null;
       export function failNextSpawn(mode){failure=mode;}
       export function spawn(executable,args,options){
+        // The helper enumerates processes and closes immediately. It is
+        // a different child from the long-lived, mock playback browser.
+        const sweep = options.env?.BREADBOARD_SPOTIFY_PROFILE_SWEEP;
+        if (sweep) {
+          sweeps.push(sweep);
+          const helper = new EventEmitter();
+          queueMicrotask(() => {
+            helper.emit('spawn');
+            helper.emit('exit', 0, null);
+            helper.emit('close', 0, null);
+          });
+          return helper;
+        }
         const mode=failure;failure=null;
         if(mode==='sync')throw Error('spawn failed');
         const child=new EventEmitter();child.exitCode=null;child.signalCode=null;
@@ -66,6 +80,7 @@ test("service renewals reuse a session, but relaunches cannot attach to a restor
   await runtime.launchSession(configuration, { ...input, viewId: "second-view" });
   assert.equal(runtime.launches.length, count + 1);
   await runtime.closeSession(first);
+  assert.equal(runtime.sweeps.at(-1), firstDirectory);
   assert.equal(fs.existsSync(firstDirectory), false);
 
   // Model Windows restoring the previous browser after Runtime has lost it.

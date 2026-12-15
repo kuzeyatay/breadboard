@@ -79,14 +79,14 @@ async function fixture(t, { word = false, originals = false, reader = false } = 
   }
   if (originals) {
     for (const kind of ['pdf', 'png', 'affine', 'md', 'html']) await put(`Book.${kind}`, Buffer.from(await blankOfficeFile(kind, 'Sample chapter')));
-    await put('Slides.pptx', fs.readFileSync(path.join(root, '../genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx')));
-    await put('Article.odt', fs.readFileSync(path.join(root, '../anydoc/tests/fixtures/odt/text.odt')));
-    await put('Workbook.xlsx', fs.readFileSync(path.join(root, '../OfficeCLI/examples/excel/cell-formatting.xlsx')));
+    await put('Slides.pptx', fs.readFileSync(path.join(root, '../vendor/genoffice/packages/pptx-engine/tests/fixtures/01_standard_business.pptx')));
+    await put('Article.odt', fs.readFileSync(path.join(root, '../vendor/anydoc/tests/fixtures/odt/text.odt')));
+    await put('Workbook.xlsx', fs.readFileSync(path.join(root, '../vendor/OfficeCLI/examples/excel/cell-formatting.xlsx')));
     const archive = new AdmZip(); archive.addFile('sample.txt', Buffer.from('Hello'));
     await put('Bundle.zip', archive.toBuffer());
     await put('Model.obj', 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
     await put('Config.json', '{"original":true}');
-    await put('Movie.webm', fs.readFileSync(path.join(root, '../Vvvebjs/media/sample.webm')));
+    await put('Movie.webm', fs.readFileSync(path.join(root, '../vendor/Vvvebjs/media/sample.webm')));
     const wav = Buffer.alloc(1644);
     wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
     wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);

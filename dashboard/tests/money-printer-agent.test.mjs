@@ -15,7 +15,7 @@ import test from "node:test";
 
 const dashboardRoot = path.resolve(import.meta.dirname, "..");
 const repositoryRoot = path.resolve(dashboardRoot, "..");
-const cloneRoot = path.join(repositoryRoot, "MoneyPrinterTurbo");
+const cloneRoot = path.join(repositoryRoot, "vendor", "MoneyPrinterTurbo");
 const read = (relative) => fs.readFileSync(path.join(dashboardRoot, relative), "utf8");
 
 // Credentials are file-backed; point them somewhere disposable before anything

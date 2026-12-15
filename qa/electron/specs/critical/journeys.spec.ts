@@ -1,9 +1,12 @@
+import { EXPECTED_STARTUP_API_KEYS } from "../../startup-contract";
+import { locate, SELECTORS } from "../../selectors";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test, expect } from "../../fixtures";
 import { isPathInside } from "../../environment";
 import {
   assertAuthenticatedDashboard,
+  assertFirstAccountSetup,
   assertGardenWorkspace,
   closeTerminal,
   createGarden,
@@ -37,8 +40,6 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         const bridge = await startupPage.evaluate(async () => {
           type DesktopBridge = {
             getVersions(): Promise<{ app: string; electron: string }>;
-            browserHistoryCommand(action: unknown): Promise<boolean>;
-            browserDownloadCommand(action: unknown): Promise<{ ok: boolean }>;
           };
           const scope = globalThis as typeof globalThis & {
             breadboardDesktop?: DesktopBridge & Record<string, unknown>;
@@ -51,27 +52,15 @@ test.describe.serial("critical actual-Electron user journeys", () => {
             processType: typeof scope.process,
             requireType: typeof scope.require,
             versions: desktop ? await desktop.getVersions() : null,
-            // These two typed actions are the only command endpoints. Check
-            // their IPC rejection paths as well as the exposed method names.
-            history: await desktop?.browserHistoryCommand({ type: "qa-unsupported" }),
-            download: await desktop?.browserDownloadCommand({ type: "qa-unsupported" }),
           };
         });
 
-        expect(bridge.apiKeys).toEqual(
-          expect.arrayContaining([
-            "awaitDashboardReady",
-            "continueToDashboard",
-            "getStartupState",
-            "getVersions",
-            "onStartupState",
-          ]),
-        );
-        expect(bridge.apiKeys.filter((key) =>
-          /(?:secret|token|password|credential|filesystem|command)/i.test(key),
-        )).toEqual(["browserDownloadCommand", "browserHistoryCommand"]);
-        expect(bridge.history).toBe(false);
-        expect(bridge.download?.ok).toBe(false);
+        expect(bridge.apiKeys).toEqual(EXPECTED_STARTUP_API_KEYS);
+        expect(
+          bridge.apiKeys.some((key) =>
+            /(?:secret|token|password|credential|filesystem|command)/i.test(key),
+          ),
+        ).toBe(false);
         expect(bridge.processType).toBe("undefined");
         expect(bridge.requireType).toBe("undefined");
         expect(bridge.versions?.app).toEqual(expect.any(String));
@@ -103,10 +92,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         // Hot development starts with an empty compiler cache. Wait for the
         // real startup gate before reading Runtime V2's endpoint publication;
         // the standalone path used to win this race by accident.
-        await startupPage
-          .getByRole("button", {
-            name: /^(?:Continue to Breadboard|Welcome to Breadboard\. Click to continue\.)$/,
-          })
+        await locate(startupPage, SELECTORS.startup.continue)
           .waitFor({ state: "visible", timeout: 6 * 60_000 });
         const startupState = await startupPage.evaluate(async () => {
           const desktop = (
@@ -114,7 +100,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
               breadboardDesktop?: {
                 getStartupState(): Promise<{
                   phase: string;
-                  services: Array<{ id: string; required: boolean }>;
+                  services: Array<{ id: string; required: boolean; state: string }>;
                 }>;
               };
             }
@@ -122,15 +108,18 @@ test.describe.serial("critical actual-Electron user journeys", () => {
           return desktop?.getStartupState() ?? null;
         });
         expect(startupState?.phase).toBe("ready");
-        const manifest = JSON.parse(fs.readFileSync(path.join(
-          qa.run.paths.repoRoot, "desktop", "runtime-v2", "manifests", "services.json",
-        ), "utf8")) as { services: Array<{ id: string; requirement: string }> };
-        const required = manifest.services.filter(service => service.requirement === "required")
-          .map(({ id }) => id).sort();
-        expect(required).toEqual(expect.arrayContaining(["dashboard", "chatmock", "quartz"]));
-        expect(new Set(required).size).toBe(required.length);
-        expect(startupState?.services.map(({ id }) => id).sort()).toEqual(required);
-        expect(startupState?.services.every(({ required }) => required)).toBe(true);
+        const services = startupState?.services ?? [];
+        const manifest = JSON.parse(fs.readFileSync(
+          path.join(qa.run.paths.repoRoot, "desktop/runtime-v2/manifests/services.json"), "utf8",
+        )) as { services: Array<{ id: string }> };
+        const ids = services.map(({ id }) => id);
+        expect(new Set(ids).size).toBe(manifest.services.length);
+        expect(ids).toEqual(expect.arrayContaining(["dashboard", "chatmock", "quartz"]));
+        expect(ids.sort()).toEqual(manifest.services.map(({ id }) => id).sort());
+        expect(services.every(({ required }) => required)).toBe(true);
+        for (const id of ["chatmock", "dashboard"]) {
+          expect(services.find((service) => service.id === id)?.state).toBe("ready");
+        }
 
         const page = await qa.dismissWelcome();
         const endpoints = qa.readEndpoints();
@@ -143,10 +132,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
           expect(url.hostname).toBe("127.0.0.1");
         }
 
-        await expect(
-          page.getByLabel("Password or PIN", { exact: true }),
-        ).toBeVisible({ timeout: 60_000 });
-        expect(new URL(page.url()).pathname).toBe("/auth/login");
+        await assertFirstAccountSetup(page, 60_000);
         qa.diagnostics.assertNoFatal("cold startup");
         return {
           actual: "The welcome gate swapped to an interactable local authentication page.",

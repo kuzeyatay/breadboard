@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="135" viewBox="0 0 300 135" role="img" aria-label="Voltage reaches threshold then drops to zero">
+  <path d="M25 15V115H285" fill="none" stroke="#525961"/>
+  <path d="M25 30H285" stroke="#b85135" stroke-dasharray="4 4"/>
+  <path d="M25 110L90 63L140 34L175 27V115L230 79L285 50" fill="none" stroke="#136990" stroke-width="2.5"/>
+  <text x="202" y="21" font-size="12" fill="#b85135">Threshold</text>
+</svg>

@@ -10,6 +10,7 @@
 // Availability is therefore three facts: the checkout is there, the toolchain
 // copy has its dependencies, and the toolchain copy has been built.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { externalRuntimePathExists } from "../external-runtime-filesystem.ts";
 import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
@@ -59,7 +60,7 @@ function isCheckout(candidate: string | null): boolean {
 export function resolveClassroomSourceRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const explicit = configured(env.OPENMAIC_ROOT);
   if (env.BREADBOARD_QA_MODE === "1") return isCheckout(explicit) ? explicit : null;
-  const candidates = [explicit, path.join(repositoryRoot(), "openmaic")];
+  const candidates = [explicit, componentPath(repositoryRoot(), "openmaic")];
   return candidates.find(isCheckout) ?? null;
 }
 

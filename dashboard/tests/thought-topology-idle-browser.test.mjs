@@ -24,7 +24,12 @@ test("3D topology rests, wakes for interactions, and suspends offscreen without 
       });
     } }],
   });
+  t.signal.throwIfAborted();
   const browser = await chromium.launch({ headless: true, ...(process.platform === "win32" ? { channel: "msedge" } : {}) });
+  if (t.signal.aborted) {
+    await browser.close();
+    t.signal.throwIfAborted();
+  }
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
   const errors = [];

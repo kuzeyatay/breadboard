@@ -12,11 +12,11 @@ import { decryptFile, encryptFile } from '../src/lib/drive/drive-client.ts';
 import { ensureBuzzSchema } from '../src/lib/buzz/schema.ts';
 import { postMessage } from '../src/lib/buzz/store.ts';
 import { browserAnnotationFeed, browserAnnotationMine, writeBrowserAnnotation } from '../src/lib/browser-annotations-store.ts';
-import { openDatabase } from '../../crumbs/lib/db.mjs';
-import { serve } from '../../crumbs/lib/http.mjs';
-import { createIndexer, settings as indexerSettings } from '../../crumbs/indexer.mjs';
-import { createOrgStore, settings as orgSettings } from '../../crumbs/org-store.mjs';
-import { did, startFakeNetwork } from '../../crumbs/test/fake-network.mjs';
+import { openDatabase } from '../../services/crumbs/lib/db.mjs';
+import { serve } from '../../services/crumbs/lib/http.mjs';
+import { createIndexer, settings as indexerSettings } from '../../services/crumbs/indexer.mjs';
+import { createOrgStore, settings as orgSettings } from '../../services/crumbs/org-store.mjs';
+import { did, startFakeNetwork } from '../../services/crumbs/test/fake-network.mjs';
 
 process.env.NEXTAUTH_SECRET = 'crumbs-messaging-secret-0123456789';
 const E = did(41), F = did(42), B = did(43);

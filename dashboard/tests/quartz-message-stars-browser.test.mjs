@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium, expect } from '@playwright/test';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -20,7 +20,7 @@ visit(tree);
 test('Quartz replies quote the full answer and panel, page and nested answers use durable star IDs', {timeout:60_000}, async t => {
   // Use the real transcript row, selection mapping, and page-answer bridge.
   // HTTP and unrelated runtime/artifact widgets are the only substitutes.
-  const bundle = await build({bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',
+  const fixtureScript = await bundleBrowserScript({bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',
     alias:{'@':path.join(root,'src')}, define:{'process.env.NODE_ENV':'"production"'}, logLevel:'silent',
     stdin:{resolveDir:root,loader:'tsx',contents:`
       import React,{memo,useMemo,useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
@@ -92,7 +92,7 @@ test('Quartz replies quote the full answer and panel, page and nested answers us
   });
   await page.goto('http://localhost:53161/');
   await page.addStyleTag({content:'.bb-inline-answer{position:fixed;overflow:auto;background:white;border:1px solid #ccc;padding:20px;box-sizing:border-box}svg{width:16px;height:16px}'});
-  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.addScriptTag({content:fixtureScript});
   const main=page.getByRole('region',{name:'Main answer'});
   await main.getByRole('button',{name:'Reply to message',exact:true}).click();
   const composer = page.getByRole('textbox',{name:'Composer'});

@@ -337,7 +337,7 @@ test("the transcription worker owns the exact Python CLI and a closed private en
     process.env.BREADBOARD_RUNTIME_V2_MEDIA_BIN = mediaBin;
     process.env.OPENAI_API_KEY = "must-not-reach-subsai";
     process.env.BREADBOARD_SUPERVISOR_CONTROL_TOKEN = "must-not-reach-subsai";
-    process.env.SUBSAI_ROOT = path.join(repositoryRoot, "subsai");
+    process.env.SUBSAI_ROOT = path.join(repositoryRoot, "vendor", "subsai");
     const calls = [];
     const checkpoints = [];
     const result = await executeRuntimeV2SubsAiTranscription({
@@ -387,12 +387,12 @@ test("the transcription worker owns the exact Python CLI and a closed private en
       },
     );
     assert.equal(calls[0].args.includes("--output-suffix"), false);
-    assert.equal(calls[0].layout.root, path.join(repositoryRoot, "subsai"));
+    assert.equal(calls[0].layout.root, path.join(repositoryRoot, "vendor", "subsai"));
     assert.equal(calls[0].layout.python, python);
     assert.equal(calls[0].layout.mediaBin, mediaBin);
     assert.equal(calls[0].environment.OPENAI_API_KEY, undefined);
     assert.equal(calls[0].environment.BREADBOARD_SUPERVISOR_CONTROL_TOKEN, undefined);
-    assert.equal(calls[0].environment.SUBSAI_ROOT, path.join(repositoryRoot, "subsai"));
+    assert.equal(calls[0].environment.SUBSAI_ROOT, path.join(repositoryRoot, "vendor", "subsai"));
     assert.equal(calls[0].environment.HOME.startsWith(workspace), true);
     assert.equal(calls[0].environment.HF_HOME.startsWith(dataRoot), true);
     assert.equal(calls[0].environment.PATH.split(path.delimiter).includes(mediaBin), true);
@@ -425,7 +425,7 @@ test("the health worker is observational and returns the exact bounded status", 
     const expected = {
       available: false,
       cloned: true,
-      root: path.join(repositoryRoot, "subsai"),
+      root: path.join(repositoryRoot, "vendor", "subsai"),
       python: null,
       uvAvailable: true,
       models: [],
@@ -442,7 +442,7 @@ test("the health worker is observational and returns the exact bounded status", 
       checkpoint(value) { checkpoints.push(value); },
     }, {
       loadHealth: async (layout) => {
-        assert.equal(layout.root, path.join(repositoryRoot, "subsai"));
+        assert.equal(layout.root, path.join(repositoryRoot, "vendor", "subsai"));
         assert.equal(process.env.OPENAI_API_KEY, undefined);
         assert.equal(process.env.HOME.startsWith(workspace), true);
         return expected;

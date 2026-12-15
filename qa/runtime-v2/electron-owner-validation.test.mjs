@@ -102,3 +102,20 @@ test("rejects an adapter that can launch arbitrary arguments or omits emergency 
   assert.match(result.errors.join("\n"), /argument-free runtime launch/u);
   assert.match(result.errors.join("\n"), /fatal fixed-root termination/u);
 });
+
+test("immutable owner references are scoped and still require an awaited start and stop", () => {
+  const source = validLifecycle
+    .replace("const ready = await this.runtime.start()", "const runtime = this.runtime; const ready = await runtime.start()")
+    .replace("this.runtime.snapshot()", "runtime.status()")
+    .replace("await this.runtime.stop()", "const runtime = this.runtime; await runtime.stop()");
+  const check = appLifecycleSource => validateElectronRuntimeOwner({ appLifecycleSource, runtimeProcessSource: validAdapter });
+  assert.equal(check(source).ok, true);
+  for (const invalid of [
+    source.replace("const runtime = this.runtime", "const runtime = other"),
+    source.replace("const runtime = this.runtime", "let runtime = this.runtime"),
+    source.replace("await runtime.start()", "runtime.start()"),
+    source.replace("await runtime.stop()", "runtime.stop()"),
+    source.replace("runtime.status()", "{ const runtime = other; runtime.status(); }"),
+    source.replace("runtime.status()", "await this.runtime.start(); runtime.status()"),
+  ]) assert.equal(check(invalid).ok, false);
+});

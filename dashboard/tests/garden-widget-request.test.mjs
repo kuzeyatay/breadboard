@@ -1,3 +1,5 @@
+import { toolOperation } from "../src/lib/hermes/task-recovery-policy.ts";
+import { toolResultNotices } from "../src/lib/hermes/tool-notices.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -90,7 +92,7 @@ for (const file of ["../src/lib/hermes/event-stream.ts", "../src/lib/hermes/gard
       } };
       const emitted = [], uiResources = [], toolCalls = [], evidence = [];
       const context = {
-        event, streamRun: { instruction }, runId: "run-1", getRuntimeRun: () => ({ instruction }),
+        event, toolOperation, toolResultNotices, toolNotices: [], streamRun: { instruction }, runId: "run-1", getRuntimeRun: () => ({ instruction }),
         uiResourcesForUserRequest, normalizeGenerativeUiResources, uiResources, toolCalls, evidence,
         associateArtifactToolCall() {}, recordAuditEvent() {},
         session: { row: { id: 1 } }, evidenceKindForTool: () => "garden", evidenceTitleForTool: () => "Garden source",

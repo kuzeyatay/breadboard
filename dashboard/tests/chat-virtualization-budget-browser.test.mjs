@@ -74,6 +74,11 @@ test('long math answers keep a screen of neighbors and remain reachable in both 
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, offset);
   await scroll(start + 4_000);
+  // A programmatic jump can finish measuring the preceding row one frame later.
+  await page.waitForFunction(() => {
+    const rows = document.querySelectorAll('[data-chat-virtual-list] > [data-index]');
+    return rows.length === 1 && rows[0].getAttribute('data-index') === '8';
+  }, null, { timeout: 1_000 });
   assert.deepEqual(await rows(), [8], 'distant answers unmount while reading the middle of a long answer');
   // Stay in the same visible row and keep scrolling active: TanStack's normal
   // visible-index notifications never fire while approaching either edge.

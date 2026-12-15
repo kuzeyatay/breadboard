@@ -8,6 +8,7 @@
 //   npm run setup:humanizer   once, to provision the Python environment
 //   npm run dev:humanizer     to run it
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,7 +46,7 @@ if (!fs.existsSync(python)) {
   process.exit(1);
 }
 
-const serviceRoot = path.join(repoRoot, "humanizer-service");
+const serviceRoot = componentPath(repoRoot, "humanizer-service");
 const port = String(humanizerPort(process.env));
 const secret = humanizerServiceSecret(process.env);
 if (!secret) {

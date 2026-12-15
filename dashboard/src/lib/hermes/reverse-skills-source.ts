@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import crypto from "node:crypto";
 import { load as loadYaml, JSON_SCHEMA } from "js-yaml";
 import {
@@ -65,7 +66,7 @@ export function localReverseSkillsRepository(): string | null {
   const configured = process.env.REVERSE_SKILLS_ROOT?.trim();
   const candidates = configured
     ? [path.resolve(configured), path.resolve(configured, ".."), path.resolve(configured, "..", "..")]
-    : [path.join(repositoryRoot(), "reverse-skill")];
+    : [componentPath(repositoryRoot(), "reverse-skill")];
   for (const candidate of candidates) {
     if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) continue;
     const hasTree = SKILL_TREE_SUBPATHS.some((subpath) => {

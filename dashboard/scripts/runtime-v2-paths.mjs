@@ -36,3 +36,40 @@ export function runtimePathWithin(root, candidate, platform = process.platform) 
   return relative === "" ||
     (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
 }
+
+// A checkout groups components by purpose. Installed app-services, test
+// fixtures and older checkouts keep their flat, manifest-defined names.
+// Read the marker under the supplied application root, never the data root.
+const layouts = new Map();
+
+export function checkoutLayout(root) {
+  const cached = layouts.get(root);
+  if (cached) return cached;
+  // Avoid making mutable application roots Next.js tracing inputs.
+  const builtin = Reflect.get(process, "getBuiltinModule");
+  const filesystem = builtin("node:fs");
+  const paths = builtin("node:path");
+  const file = paths.join(root, "scripts", "checkout-layout.json");
+  if (!filesystem.existsSync(file)) return undefined;
+  const result = JSON.parse(filesystem.readFileSync(file, "utf8"));
+  for (const [name, group] of Object.entries(result)) {
+    if (!/^[\w-]+$/.test(name) || !["services", "tools", "vendor"].includes(group)) {
+      throw new Error("Invalid checkout component mapping");
+    }
+  }
+  layouts.set(root, Object.freeze(result));
+  return result;
+}
+
+export function componentRelative(root, relative) {
+  const layout = checkoutLayout(root);
+  if (!layout) return relative;
+  const [first, ...rest] = relative.split(/[\\/]/);
+  const name = first === "LoopX" ? "loopx" : first;
+  return Object.hasOwn(layout, name) ? [layout[name], name, ...rest].join("/") : relative;
+}
+
+export function componentPath(root, relative, ...segments) {
+  const paths = Reflect.get(process, "getBuiltinModule")("node:path");
+  return paths.join(root, componentRelative(root, relative), ...segments);
+}

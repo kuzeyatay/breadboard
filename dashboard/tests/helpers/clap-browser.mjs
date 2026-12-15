@@ -3,6 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
+import { fixtureFonts } from './bundle-browser-script.mjs';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
 import { chromium } from 'playwright';
@@ -10,7 +11,7 @@ import { DEFAULT_CLAP_PREFERENCES, DEFAULT_SNAP_PREFERENCES } from '../../src/li
 import { DEFAULT_SNAP_ACTION } from '../../src/lib/profile/clap-action.ts';
 export async function clapBrowser() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
-  const bundle = await esbuild.build({ stdin: { resolveDir: root, loader: 'tsx', contents: `
+  const bundle = await esbuild.build({ loader: fixtureFonts, stdin: { resolveDir: root, loader: 'tsx', contents: `
     import React,{useEffect,useState,useRef,StrictMode} from 'react'; import {createRoot} from 'react-dom/client';
     import Provider from './src/app/components/clap-listener-provider';
     import Settings from './src/app/components/settings-clap-controls';
@@ -21,6 +22,8 @@ export async function clapBrowser() {
     import {registerClapTarget,dispatchClapSpeech} from './src/lib/speech/clap/targets';
     import {openGestureAction,takeGestureLaunch} from './src/lib/speech/clap/action-launch';
     import {openVoiceWindow} from './src/lib/speech/voice-window';
+    import {notifySpeechSettingsChanged} from './src/lib/speech/settings-client';
+    window.notifySpeechSettingsChanged=notifySpeechSettingsChanged;
     window.openVoiceWindow=openVoiceWindow;
     window.openGestureAction=openGestureAction;window.takeGestureLaunch=takeGestureLaunch;
     import {clapSnapshot,saveClapPreferences,saveClapAction,updateClapRuntime,setClapTestMode} from './src/lib/speech/clap/client';
@@ -49,9 +52,15 @@ export async function clapBrowser() {
         'next/navigation': `import{useState,useEffect}from'react';const router={push:path=>{window.navigated.push(path);history.pushState({},'',path);window.dispatchEvent(new Event('test-route'));},replace:path=>{window.navigated.push(path);history.replaceState({},'',path);window.dispatchEvent(new Event('test-route'));},prefetch:()=>{}};export const useRouter=()=>router;export function usePathname(){const[p,s]=useState(location.pathname);useEffect(()=>{const f=()=>s(location.pathname);window.addEventListener('test-route',f);return()=>window.removeEventListener('test-route',f);},[]);return p;}`,
         '@/lib/speech/prepare-client': `export const speechErrorMessage=(e,f)=>e?.message||f;export function prepareLocalSpeech(signal){window.prepares++;return new Promise((resolve,reject)=>{window.finishPrepare=resolve;if(signal)signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});});}`,
         '@/lib/speech/request-client': `export const speechRequest=(...args)=>fetch(...args);`,
-        '@/lib/speech/subscription-live': `export{subscriptionSelected}from'${path.join(root,'src/lib/speech/subscription-live.ts').replaceAll('\\','/')}';export async function connectSubscriptionVoice(options){window.voiceConnections++;window.voiceListening=options.listening!==false;if(window.failVoice)throw new Error('Selected OpenAI voice unavailable');return{close:async()=>{},setListening:value=>window.voiceListening=value,resetTranscript:()=>{},stopSpeaking:()=>window.finishGreeting?.(),speak:text=>{window.greetings.push({provider:'chatgpt',text});return new Promise(resolve=>window.finishGreeting=resolve);}};}`,
+        '@/lib/speech/subscription-live': `export{subscriptionSelected}from'${path.join(root,'src/lib/speech/subscription-live.ts').replaceAll('\\','/')}';export async function connectSubscriptionVoice(options){window.voiceConnections++;window.voiceListening=options.listening!==false;if(window.failVoice)throw new Error('Selected OpenAI voice unavailable');return{close:async()=>{},isHealthy:()=>true,setDuplex:value=>window.duplex=value,setListening:value=>window.voiceListening=value,resetTranscript:()=>{},stopSpeaking:()=>window.finishGreeting?.(),speak:text=>{window.greetings.push({provider:'chatgpt',text});return new Promise(resolve=>window.finishGreeting=resolve);}};}`,
       };
-      build.onResolve({filter:/.*/}, a => a.path in stubs ? {path:a.path,namespace:'stub'} : null);
+      // Dictation now shares a provider with system-wide hold-to-talk. Its
+      // relative imports must use the same local-only services as the button.
+      build.onResolve({filter:/.*/}, a => {
+        const name = a.importer.endsWith('dictation-provider.ts') && a.path.startsWith('./')
+          ? '@/lib/speech/' + a.path.slice(2) : a.path;
+        return name in stubs ? {path:name,namespace:'stub'} : null;
+      });
       build.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path],loader:'js',resolveDir:root}));
     }}] });
   const cssInput = fs.readFileSync(path.join(root,'src/app/globals.css'),'utf8').replace('@source "../**/*.{js,mjs,cjs,ts,tsx,jsx,mdx}";', '@source "./components/settings-clap-controls.tsx"; @source "./components/voice-conversation-overlay.tsx"; @source "./components/speech-dictation-button.tsx"; @source "./components/music-recognition-button.tsx"; @source "./profile/clap-action-panel.tsx";');
@@ -63,11 +72,18 @@ export async function clapBrowser() {
   greetingWav.writeUInt32LE(16,16);greetingWav.writeUInt16LE(1,20);greetingWav.writeUInt16LE(1,22);greetingWav.writeUInt32LE(16000,24);
   greetingWav.writeUInt32LE(32000,28);greetingWav.writeUInt16LE(2,32);greetingWav.writeUInt16LE(16,34);greetingWav.write('data',36);greetingWav.writeUInt32LE(3200,40);
   const server = http.createServer(async(req,res)=>{
-    if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].text);return;}
-    if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end([css, ...bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text)].join('\n'));return;}
-    if(req.url==='/audio/clap-controls.js'){res.setHeader('Content-Type','text/javascript');res.end(worklet);return;}
+    if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(bundle.outputFiles[0].text);return;}
+    if(req.url==='/style.css'){res.setHeader('Content-Type','text/css; charset=utf-8');res.end([css, ...bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text)].join('\n'));return;}
+    if(req.url==='/audio/clap-controls.js'){res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(worklet);return;}
     if(req.url.startsWith('/api/')){
-      fixture.requests.push(req.url);let raw='';for await(const c of req)raw+=c;const body=raw?JSON.parse(raw):{};const url=new URL(req.url,'http://fixture.test'),pathname=url.pathname,snap=url.searchParams.get('control')==='snap';res.setHeader('Content-Type','application/json');
+      fixture.requests.push(req.url);
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const type = req.headers['content-type'] ?? '';
+      const response = new Response(Buffer.concat(chunks), { headers: { 'content-type': type } });
+      const body = !chunks.length ? {} : type.startsWith('multipart/form-data')
+        ? Object.fromEntries(await response.formData()) : await response.json();
+      const url=new URL(req.url,'http://fixture.test'),pathname=url.pathname,snap=url.searchParams.get('control')==='snap';res.setHeader('Content-Type','application/json');
       if(pathname==='/api/speech/clap-controls'){
         if(req.method==='PUT'&&fixture.failSave){res.statusCode=500;res.end('{"error":"Could not save preferences"}');return;}
         if(req.method==='PUT'){if(snap)fixture.snapPreferences=body;else fixture.preferences=body;}
@@ -85,19 +101,24 @@ export async function clapBrowser() {
       }
       else if(pathname==='/api/workflows/local')res.end('{"workflows":[{"id":"wf_example","name":"Morning review"}]}');
       else if(pathname==='/api/speech/settings')res.end(JSON.stringify({settings:{speechProvider:fixture.speechProvider,enabled:true}}));
-      else if(pathname==='/api/speech/synthesize'){if(fixture.voiceFailure){res.statusCode=503;res.end('{"error":"Selected Voicebox unavailable"}');}else{res.setHeader('Content-Type','audio/wav');res.end(greetingWav);}}
+      else if(pathname==='/api/speech/synthesize'){
+        if(body.delivery==='conversation'&&body.text==='Mm-hmm.')fixture.listeningCues=(fixture.listeningCues??0)+1;
+        else fixture.localGreetings=(fixture.localGreetings??0)+1;
+        if(fixture.voiceFailure){res.statusCode=503;res.end('{"error":"Selected Voicebox unavailable"}');}else{res.setHeader('Content-Type','audio/wav');res.end(greetingWav);}}
       else res.end('{}');return;
     }
-    res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="en" data-theme="light"><head><link rel="stylesheet" href="/style.css"></head><body style="padding:24px"><main id="root" style="max-width:560px;margin:24px auto"></main><script>window.initialAction='+JSON.stringify(fixture.action)+';window.initialSnapAction='+JSON.stringify(fixture.snapAction)+'</script><script src="/app.js"></script></body></html>');
+    res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="en" data-theme="light"><head><link rel="stylesheet" href="/style.css"></head><body style="padding:24px"><main id="root" style="max-width:560px;margin:24px auto"></main><script>window.holdVoiceMicrophone='+JSON.stringify(!!fixture.holdVoiceMicrophone)+';('+installFixtureAudio.toString()+')();window.initialAction='+JSON.stringify(fixture.action)+';window.initialSnapAction='+JSON.stringify(fixture.snapAction)+'</script><script src="/app.js"></script></body></html>');
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const executablePath=['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe','/usr/bin/chromium'].find(fs.existsSync);
   const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required'],...(executablePath?{executablePath}:{})});
   const context=await browser.newContext({viewport:{width:1000,height:1100}});
-  await context.addInitScript(()=>{
-    window.sent=[];window.navigated=[];window.prepares=0;window.greetings=[];window.captures=[];window.captureRequests=[];window.worklets=[];window.voiceConnections=0;
+  // A new popup can run the app before a context init script in Edge.
+  // Install the fake audio devices in the fixture document before app.js.
+  function installFixtureAudio(){
+    window.sent=[];window.navigated=[];window.prepares=0;window.greetings=[];window.captures=[];window.captureRequests=[];window.worklets=[];window.voiceConnections=0;window.delayPermission=location.pathname==='/voice'&&window.holdVoiceMicrophone;
     const originalFetch=window.fetch;
-    window.fetch=(url,init)=>{if(url==='/api/speech/synthesize')window.greetings.push({provider:'local',text:JSON.parse(init.body).text});return originalFetch(url,init);};
+    window.fetch=(url,init)=>{if(url==='/api/speech/synthesize'&&JSON.parse(init.body).delivery!=='conversation')window.greetings.push({provider:'local',text:JSON.parse(init.body).text});return originalFetch(url,init);};
     const RealAudio=window.Audio;
     window.Audio=function(...args){const audio=new RealAudio(...args);audio.play=async()=>{window.finishGreeting=()=>audio.dispatchEvent(new Event('ended'));};return audio;};
     const RealWorklet=AudioWorkletNode;
@@ -124,6 +145,6 @@ export async function clapBrowser() {
       const source=input.createBufferSource();source.buffer=b;source.connect(active);source.start();
     };
     Object.defineProperty(window,'speechSynthesis',{value:{speak:()=>{throw new Error('System speech must never be used');},cancel:()=>{}}});
-  });
+  }
   return {fixture,browser,context,root,url:`http://127.0.0.1:${server.address().port}`,close:async()=>{await browser.close();await new Promise(r=>server.close(r));}};
 }

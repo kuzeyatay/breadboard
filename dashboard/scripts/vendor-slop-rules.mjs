@@ -9,6 +9,7 @@
  *   node dashboard/scripts/vendor-slop-rules.mjs [--clone <path>]
  */
 
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +24,7 @@ const clone =
     ? path.resolve(process.argv[cloneArg + 1])
     : process.env.SOUNDSHUMAN_DIR
       ? path.resolve(process.env.SOUNDSHUMAN_DIR)
-      : path.join(repoRoot, "soundshuman");
+      : componentPath(repoRoot, "soundshuman");
 
 const rulesPath = path.join(clone, "rules", "slop-rules.json");
 if (!fs.existsSync(rulesPath)) {

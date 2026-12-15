@@ -25,6 +25,7 @@
 //     scriberr/                   <- docker-compose only (optional Docker mode)
 //     shared/                     <- static shared assets
 
+import { componentPath, componentRelative } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { stageFreeCADAssets } from "./freecad-assets.mjs";
@@ -86,7 +87,7 @@ const runtimeV2ManifestTarget = path.join(
 );
 const hermesRoot = path.join(repoRoot, "hermes-agent");
 const HERMES_UPSTREAM_COMMIT = "4f5c688775a4ba850d7d3adc5dfd54efcf39ebd3";
-const scientificSkillsRoot = path.join(repoRoot, "scientific-agent-skills");
+const scientificSkillsRoot = componentPath(repoRoot, "scientific-agent-skills");
 const SCIENTIFIC_SKILLS_UPSTREAM_COMMIT = "757b63b1c09798a45c79eea542c9b55dbe04e502";
 const REVIEWED_LOCAL_SOURCE_COMMITS = Object.freeze({
   penecho: "5d14d54b5a8d06dab4cb6a865f2547556e5ff842",
@@ -735,8 +736,8 @@ function resolveCodexBinary() {
   const executable = process.platform === "win32" ? "codex.exe" : "codex";
   const candidates = [
     process.env.CODEX_BIN,
-    path.join(repoRoot, "codex", "codex-rs", "target", "release", executable),
-    path.join(repoRoot, "codex", "codex-rs", "target", "debug", executable),
+    componentPath(repoRoot, "codex", "codex-rs", "target", "release", executable),
+    componentPath(repoRoot, "codex", "codex-rs", "target", "debug", executable),
   ].filter(Boolean);
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return path.resolve(candidate);
@@ -890,7 +891,7 @@ async function acquirePinnedArchive({ label, suppliedPath, receipt, destination 
 }
 
 async function resolvePackagedServiceSourceRoot(service) {
-  const checkoutRoot = path.join(repoRoot, service.serviceDirectory);
+  const checkoutRoot = componentPath(repoRoot, service.serviceDirectory);
   if (fs.existsSync(checkoutRoot) || !service.sourceArchive) {
     return { sourceRoot: checkoutRoot, archiveSource: false, cleanupRoot: null };
   }
@@ -980,7 +981,7 @@ if (!packageDiet && process.platform !== "win32") fs.chmodSync(codexTarget, 0o75
   try {
     assertPinnedCleanCheckout({
       label: "Voicebox",
-      sourceRoot: path.join(repoRoot, "voicebox"),
+      sourceRoot: componentPath(repoRoot, "voicebox"),
       expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.voicebox,
       allowVendoredSnapshot: true,
     });
@@ -1028,8 +1029,8 @@ if (!packageDiet && process.platform !== "win32") fs.chmodSync(codexTarget, 0o75
           : "x86_64-unknown-linux-gnu";
   const candidates = [
     process.env.VOICEBOX_SERVER_BIN,
-    path.join(repoRoot, "voicebox", "tauri", "src-tauri", "binaries", `voicebox-server-${targetTriple}`),
-    path.join(repoRoot, "voicebox", "backend", "dist", voiceboxExecutable),
+    componentPath(repoRoot, "voicebox", "tauri", "src-tauri", "binaries", `voicebox-server-${targetTriple}`),
+    componentPath(repoRoot, "voicebox", "backend", "dist", voiceboxExecutable),
   ].filter(Boolean);
   const source = candidates.find((candidate) => {
     const metadata = candidate
@@ -1366,7 +1367,7 @@ for (const entry of [
 // environment selects PNG, matching the pre-cutover launcher.
 log("staging PenEcho Runtime service closure");
 {
-  const source = path.join(repoRoot, "penecho");
+  const source = componentPath(repoRoot, "penecho");
   const target = path.join(stagingRoot, "penecho");
   const sourceCommit = assertPinnedCleanCheckout({
     label: "PenEcho",
@@ -1629,7 +1630,7 @@ log("staging finite-worker production dependency closures");
     log(`staged ${packages.length} worker-source package(s) the hand-kept list missed: ${packages.join(", ") || "none"}`);
   }
 
-  const googleImagesSource = path.join(repoRoot, "mcp-google-images-search");
+  const googleImagesSource = componentPath(repoRoot, "mcp-google-images-search");
   const googleImagesTarget = path.join(stagingRoot, "mcp-google-images-search");
   const googleImagesCommit = assertPinnedCleanCheckout({
     label: "Google image-search MCP",
@@ -1671,7 +1672,7 @@ log("staging finite-worker production dependency closures");
   {
     const { verifyGoogleFlowSource } = await import("../../scripts/google-flow-integrity.mjs");
     const pin = verifyGoogleFlowSource(repoRoot);
-    const source = path.join(repoRoot, "google-flow-mcp");
+    const source = componentPath(repoRoot, "google-flow-mcp");
     const target = path.join(stagingRoot, "google-flow-mcp");
     if (!fs.existsSync(path.join(source, "dist", "index.js"))) {
       fail("Google Flow is not built. Run node scripts/setup-veo.mjs before packaging.");
@@ -1723,7 +1724,7 @@ log("staging finite-worker production dependency closures");
     runtimeServiceCopied,
   );
 
-  const mem0Checkout = path.join(repoRoot, "mem0");
+  const mem0Checkout = componentPath(repoRoot, "mem0");
   const mem0Source = path.join(mem0Checkout, "mem0-ts");
   let mem0Commit;
   try {
@@ -1916,7 +1917,7 @@ log("staging pinned Graft code-index toolchain");
 // version; no bootstrap/downloader or first-run compilation is packaged.
 log("staging pinned OpenCode runtime");
 {
-  const sourceRoot = path.join(repoRoot, "opencode");
+  const sourceRoot = componentPath(repoRoot, "opencode");
   const sourceBinary = path.join(
     sourceRoot,
     "packages",
@@ -2013,7 +2014,7 @@ log("staging pinned Ruflo planner and Claude Code executor");
     );
   }
 
-  const sourceRoot = path.join(repoRoot, "ruflo");
+  const sourceRoot = componentPath(repoRoot, "ruflo");
   const actualRevision = requirePinnedVendoredSource("Ruflo", sourceRoot, expectedRuflo.reviewedCheckoutCommit);
   const sourceManifest = JSON.parse(
     fs.readFileSync(path.join(sourceRoot, "v3", "@claude-flow", "cli", "package.json"), "utf8"),
@@ -2171,7 +2172,7 @@ log("staging pinned Ruflo planner and Claude Code executor");
 // optional; the clone's stdlib fallbacks preserve the existing behavior.
 log("staging book-to-skill worker closure");
 {
-  const source = path.join(repoRoot, "book-to-skill");
+  const source = componentPath(repoRoot, "book-to-skill");
   const target = path.join(stagingRoot, "book-to-skill");
   for (const required of [
     path.join(source, "book_to_skill", "utils.py"),
@@ -2197,7 +2198,7 @@ log("staging book-to-skill worker closure");
 // checkout, local-environment, and cache state from the installed closure.
 log("staging TradingAgents immutable worker source");
 {
-  const source = path.join(repoRoot, "tradingagents");
+  const source = componentPath(repoRoot, "tradingagents");
   const target = path.join(stagingRoot, "tradingagents");
   const sourceCommit = assertPinnedCleanCheckout({
     label: "TradingAgents",
@@ -2227,7 +2228,7 @@ log("staging TradingAgents immutable worker source");
 log("staging OpenExecutive immutable worker source");
 await stagePinnedTrackedSourceClosure({
   label: "OpenExecutive",
-  sourceRoot: path.join(repoRoot, "OpenExecutive"),
+  sourceRoot: componentPath(repoRoot, "OpenExecutive"),
   targetRoot: path.join(stagingRoot, "OpenExecutive"),
   expectedCommit: REVIEWED_LOCAL_SOURCE_COMMITS.openExecutive,
   include: (relative) =>
@@ -2252,7 +2253,7 @@ await stagePinnedTrackedSourceClosure({
 // the developer checkout.
 log("staging Career Ops immutable setup source");
 {
-  const source = path.join(repoRoot, "career-ops");
+  const source = componentPath(repoRoot, "career-ops");
   const target = path.join(stagingRoot, "career-ops");
   for (const required of [
     path.join(source, "doctor.mjs"),
@@ -2274,7 +2275,7 @@ log("staging Career Ops immutable setup source");
 // Runtime data root; credentials and browser state are never packaged here.
 log("staging Agent Reach immutable setup source");
 {
-  const source = path.join(repoRoot, "agent-reach");
+  const source = componentPath(repoRoot, "agent-reach");
   const target = path.join(stagingRoot, "agent-reach");
   const sourceCommit = assertPinnedCleanCheckout({
     label: "Agent Reach",
@@ -2556,7 +2557,7 @@ fs.copyFileSync(
 // iFixAi's package is installed into the bundled Python runtime. Preserve its
 // upstream license and exact source revision beside the staged services.
 {
-  const ifixAiRoot = path.join(repoRoot, "iFixAi");
+  const ifixAiRoot = componentPath(repoRoot, "iFixAi");
   const expected = "4ac9cc1c8765427300d98dc30855c18349610cf1";
   const actual = requirePinnedVendoredSource("iFixAi", ifixAiRoot, expected);
   const target = path.join(stagingRoot, "ifixai");
@@ -2654,7 +2655,7 @@ fs.mkdirSync(
   { recursive: true },
 );
 copyTree(
-  path.join(repoRoot, "nango", "packages", "providers", "providers.yaml"),
+  componentPath(repoRoot, "nango", "packages", "providers", "providers.yaml"),
   path.join(providerCatalogTarget, "packages", "providers", "providers.yaml"),
 );
 fs.mkdirSync(
@@ -2668,7 +2669,7 @@ fs.mkdirSync(
   { recursive: true },
 );
 copyTree(
-  path.join(
+  componentPath(
     repoRoot,
     "nango",
     "packages",
@@ -2691,7 +2692,7 @@ copyTree(
 // --- chatmock -------------------------------------------------------------
 log("staging chatmock");
 freshDir(path.join(stagingRoot, "chatmock"));
-copyTree(path.join(repoRoot, "chatmock"), path.join(stagingRoot, "chatmock"), (rel) =>
+copyTree(componentPath(repoRoot, "chatmock"), path.join(stagingRoot, "chatmock"), (rel) =>
   /^(docker\/|Dockerfile|docker-compose|tests\/|chatmock\.egg-info\/|build\.py|gui\.py|__pycache__|\.git)/.test(rel) ||
   rel.includes("__pycache__") ||
   /(^|\/)\.venv(?:\/|$)/u.test(rel) ||
@@ -2706,7 +2707,7 @@ copyTree(path.join(repoRoot, "chatmock"), path.join(stagingRoot, "chatmock"), (r
 // (which has the sibling clone) looks fine.
 log("staging unslop skill");
 {
-  const unslopSource = path.join(repoRoot, "unslop");
+  const unslopSource = componentPath(repoRoot, "unslop");
   if (!fs.existsSync(path.join(unslopSource, "SKILL.md"))) {
     fail("unslop/SKILL.md is missing; the packaged app would ship without the writing skill.");
   }
@@ -2724,7 +2725,7 @@ log("staging unslop skill");
 // 3.10+ stdlib, so the bundled CPython runs it exactly as staged.
 log("staging watermarks-remover scripts");
 {
-  const watermarksSource = path.join(repoRoot, "watermarks-remover");
+  const watermarksSource = componentPath(repoRoot, "watermarks-remover");
   const sourceCommit = assertPinnedCleanCheckout({
     label: "Watermarks Remover",
     sourceRoot: watermarksSource,
@@ -2767,7 +2768,7 @@ log("staging watermarks-remover scripts");
 // service-definitions.ts).
 log("staging loopx control plane");
 {
-  const loopxSource = path.join(repoRoot, "loopx", "loopx");
+  const loopxSource = componentPath(repoRoot, "loopx", "loopx");
   if (!fs.existsSync(path.join(loopxSource, "entrypoint.py"))) {
     fail("loopx/loopx/entrypoint.py is missing; the packaged app would ship without the control plane.");
   }
@@ -2786,7 +2787,7 @@ log("staging loopx control plane");
 // state for multiple Breadboard conversations.
 log("staging Goal Mode contract");
 {
-  const goalSource = path.join(repoRoot, "goal");
+  const goalSource = componentPath(repoRoot, "goal");
   const continuationSource = path.join(goalSource, "src", "templates", "continuation.md");
   const licenseSource = path.join(goalSource, "LICENSE");
   if (!fs.existsSync(continuationSource) || !fs.existsSync(licenseSource)) {
@@ -2816,7 +2817,7 @@ log("staging Goal Mode contract");
 // and repository automation are not runtime dependencies.
 log("staging Agency Agents persona catalog");
 {
-  const agencySource = path.join(repoRoot, "agency-agents");
+  const agencySource = componentPath(repoRoot, "agency-agents");
   const divisionsSource = path.join(agencySource, "divisions.json");
   const licenseSource = path.join(agencySource, "LICENSE");
   if (!fs.existsSync(divisionsSource) || !fs.existsSync(licenseSource)) {
@@ -2852,7 +2853,7 @@ log("staging Agency Agents persona catalog");
 // dev repo (which has the sibling clone) looks fine, exactly as unslop did.
 log("staging meta-prompting prompts");
 {
-  const metaSource = path.join(repoRoot, "meta-prompting");
+  const metaSource = componentPath(repoRoot, "meta-prompting");
   const metaFiles = [
     ["prompts", "cr-agent-assistant-v0.1.md"],
     ["prompts", "mp-icpd-v0.2.md"],
@@ -2898,7 +2899,7 @@ copyTree(
 // outside the installed application.
 await stagePinnedTrackedSourceClosure({
   label: "Patent Disclosure skill",
-  sourceRoot: path.join(repoRoot, "patent-disclosure-skill"),
+  sourceRoot: componentPath(repoRoot, "patent-disclosure-skill"),
   targetRoot: path.join(stagingRoot, "patent-disclosure-skill"),
   expectedCommit: PATENT_DISCLOSURE_UPSTREAM_COMMIT,
   allowVendoredSnapshot: true,
@@ -2922,7 +2923,7 @@ await stagePinnedTrackedSourceClosure({
 // Stage the source closure Bread uses to assemble its per-turn research persona
 // so installed builds behave exactly like the cloned development checkout.
 {
-  const arisRoot = path.join(repoRoot, "auto-claude-code-research-in-sleep");
+  const arisRoot = componentPath(repoRoot, "auto-claude-code-research-in-sleep");
   const arisTarget = path.join(stagingRoot, "auto-claude-code-research-in-sleep");
   const required = ["AGENT_GUIDE.md", "skills", "tools", "templates", "LICENSE"];
   for (const entry of required) {
@@ -3081,7 +3082,7 @@ for (const entry of [
 log("staging scriberr compose file");
 freshDir(path.join(stagingRoot, "scriberr"));
 fs.copyFileSync(
-  path.join(repoRoot, "scriberr", "docker-compose.yml"),
+  componentPath(repoRoot, "scriberr", "docker-compose.yml"),
   path.join(stagingRoot, "scriberr", "docker-compose.yml"),
 );
 
@@ -3090,7 +3091,7 @@ fs.copyFileSync(
 // disposable run reads this fixed source and keeps downloads/model caches out
 // of Program Files.
 {
-  const shortsSource = path.join(repoRoot, "AI-Youtube-Shorts-Generator");
+  const shortsSource = componentPath(repoRoot, "AI-Youtube-Shorts-Generator");
   const shortsTarget = path.join(stagingRoot, "AI-Youtube-Shorts-Generator");
   for (const required of [
     path.join(shortsSource, "main.py"),
@@ -3114,7 +3115,7 @@ fs.copyFileSync(
 // so stage the reviewed package plus its pure/native site-packages closure.
 // Cache files and local interpreter state never enter the application image.
 {
-  const premortemSource = path.join(repoRoot, "premortem");
+  const premortemSource = componentPath(repoRoot, "premortem");
   const premortemTarget = path.join(stagingRoot, "premortem-runtime");
   const expectedCommit = "724247b820e2bab3613e1055d990ee0efc963a83";
   const actualCommit = requirePinnedVendoredSource("Premortem", premortemSource, expectedCommit);
@@ -3148,7 +3149,7 @@ fs.copyFileSync(
 // interpreter base and the reviewed venv site-packages rather than falling
 // back to the application's Python 3.13 runtime or a user-global install.
 {
-  const agentLoopSource = path.join(repoRoot, "agent-loop-engineering-kit");
+  const agentLoopSource = componentPath(repoRoot, "agent-loop-engineering-kit");
   const agentLoopTarget = path.join(stagingRoot, "agent-loop-runtime");
   const expectedCommit = "d8c814e9259824ee57018d2b6fde88b2dc5840d2";
   const expectedPythonVersion = "Python 3.12.13";
@@ -3216,7 +3217,7 @@ fs.copyFileSync(
 // only Git-tracked direct files so local virtualenvs, caches, generated output,
 // and developer-only untracked material can never enter the installed image.
 {
-  const omhSource = path.join(repoRoot, "oh-my-hermes");
+  const omhSource = componentPath(repoRoot, "oh-my-hermes");
   const omhTarget = path.join(stagingRoot, "oh-my-hermes");
   const expectedCommit = "080030ccef0d3c15123a3f7478b671a0d2ddcf22";
   const actualCommit = requirePinnedVendoredSource("Oh My Hermes", omhSource, expectedCommit);
@@ -3276,7 +3277,7 @@ fs.copyFileSync(
 // the reviewed scripts/reference files are staged; no checkout venv, model
 // credential, or mutable workspace state is packaged.
 {
-  const factcheckSource = path.join(repoRoot, "bullshit-detector");
+  const factcheckSource = componentPath(repoRoot, "bullshit-detector");
   const factcheckTarget = path.join(stagingRoot, "bullshit-detector");
   const expectedCommit = "7b8fac1857eba19d25665825793dfbaf0414c6bf";
   const actualCommit = requirePinnedVendoredSource("Factcheck", factcheckSource, expectedCommit);
@@ -3321,7 +3322,7 @@ fs.copyFileSync(
 // directly with the bundled interpreter. Durable goals live only below the
 // Runtime data root; tests, environments, and caches never enter Program Files.
 {
-  const loopxSource = path.join(repoRoot, "loopx");
+  const loopxSource = componentPath(repoRoot, "loopx");
   const loopxTarget = path.join(stagingRoot, "LoopX");
   const expectedCommit = "924213b86ba7788bdb83ebecab9569ec6cd79b41";
   const actualCommit = requirePinnedVendoredSource("LoopX", loopxSource, expectedCommit);
@@ -3355,7 +3356,7 @@ fs.copyFileSync(
 // adapters, tests, documentation, environments, and mutable state stay out of
 // the installed application.
 {
-  const legalSource = path.join(repoRoot, "harvey-labs");
+  const legalSource = componentPath(repoRoot, "harvey-labs");
   const legalTarget = path.join(stagingRoot, "harvey-labs");
   const expectedCommit = "55510f0e609ffa5cf6f5df17d9a813ce4bb33d0c";
   const actualCommit = requirePinnedVendoredSource("Harvey LAB", legalSource, expectedCommit);
@@ -3404,7 +3405,7 @@ fs.copyFileSync(
 // Model weights and caches live under Runtime data; the installed app carries
 // only the immutable reconstruction source needed by the sealed worker.
 {
-  const sf3dSource = path.join(repoRoot, "stable-fast-3d");
+  const sf3dSource = componentPath(repoRoot, "stable-fast-3d");
   const sf3dTarget = path.join(stagingRoot, "stable-fast-3d");
   const expectedCommit = "ff21fc491b4dc5314bf6734c7c0dabd86b5f5bb2";
   const actualCommit = requirePinnedVendoredSource("Stable Fast 3D", sf3dSource, expectedCommit);
@@ -3439,7 +3440,7 @@ fs.copyFileSync(
 // source/catalogue closure. The writable Python environment remains under the
 // Runtime data root and is never copied into the installed application.
 {
-  const sourceRoot = path.join(repoRoot, "MatrAIx-Persona-8B");
+  const sourceRoot = componentPath(repoRoot, "MatrAIx-Persona-8B");
   const targetRoot = path.join(stagingRoot, "MatrAIx-Persona-8B");
   const expectedCommit = "2418b37ffb99f79c0a7d4b3dd4e461ced498aefc";
   const actualCommit = requirePinnedVendoredSource("MatrAIx", sourceRoot, expectedCommit);
@@ -3499,7 +3500,7 @@ fs.copyFileSync(
 // source revision. Require that exact clean checkout and stage only the
 // model/runtime source needed by the finite worker.
 {
-  const sourceRoot = path.join(repoRoot, "ShapeR");
+  const sourceRoot = componentPath(repoRoot, "ShapeR");
   const targetRoot = path.join(stagingRoot, "ShapeR");
   const expectedCommit = "8e9bd5b25a075bdd2fc4d60027d27e515fa11769";
   const actualCommit = requirePinnedVendoredSource("ShapeR", sourceRoot, expectedCommit);
@@ -3557,7 +3558,7 @@ fs.copyFileSync(
 // Enumerating Git-tracked direct files prevents local environments, generated
 // artifacts, and developer caches from entering the installed image.
 {
-  const sourceRoot = path.join(repoRoot, "Resource2Skill");
+  const sourceRoot = componentPath(repoRoot, "Resource2Skill");
   const targetRoot = path.join(stagingRoot, "Resource2Skill");
   const expectedCommit = "7f101b4cfe214cc496d085a34efac528a17cc375";
   const actualCommit = requirePinnedVendoredSource("Resource2Skill", sourceRoot, expectedCommit);
@@ -3627,7 +3628,7 @@ fs.copyFileSync(
 // The Breadboard changes are committed in the pinned source revision; require
 // a clean checkout and continue binding the security-sensitive files by hash.
 {
-  const sourceRoot = path.join(repoRoot, "video-use");
+  const sourceRoot = componentPath(repoRoot, "video-use");
   const targetRoot = path.join(stagingRoot, "video-use");
   const expectedCommit = "8e94eb04d22c5de30bd0febd2cd06fb4103949dd";
   const reviewedFileHashes = new Map([
@@ -3718,7 +3719,7 @@ fs.copyFileSync(
 // The finite worker reads the reviewed skill catalogue from the immutable
 // app image while managed setup owns the executable CLI below the data root.
 {
-  const sourceRoot = path.join(repoRoot, "hyperframes");
+  const sourceRoot = componentPath(repoRoot, "hyperframes");
   const targetRoot = path.join(stagingRoot, "hyperframes");
   const expectedCommit = "29f004cfc04b351bf38a8b28b20916bb5bad9fc4";
   const actualCommit = requirePinnedVendoredSource("HyperFrames", sourceRoot, expectedCommit);
@@ -3774,7 +3775,7 @@ fs.copyFileSync(
 // Python venv below the data root (lib/doory/server.ts), so the app image only
 // carries the reviewed backend source and the built web app.
 {
-  const sourceRoot = path.join(repoRoot, "doory");
+  const sourceRoot = componentPath(repoRoot, "doory");
   const targetRoot = path.join(stagingRoot, "doory");
   requirePinnedVendoredSource("Doory", sourceRoot, "a05f1a86ecf8b7769b6329387f071b3ca988e126");
   const frontend = path.join(sourceRoot, "frontend");
@@ -3804,7 +3805,7 @@ fs.copyFileSync(
 // with its own Node (lib/timeline-studio/server.ts), which serves dist/ and the
 // bridge Bread drives it through. Only the build, the glue and licenses ship.
 {
-  const sourceRoot = path.join(repoRoot, "timeline-studio");
+  const sourceRoot = componentPath(repoRoot, "timeline-studio");
   const targetRoot = path.join(stagingRoot, "timeline-studio");
   requirePinnedVendoredSource("Timeline Studio", sourceRoot, "8891c08072f015fe97634d6eefd8e5aaef1be3df");
   if (!fs.existsSync(path.join(sourceRoot, "dist", "index.html"))) {
@@ -3830,7 +3831,7 @@ fs.copyFileSync(
 // Its gallery/library/model-reference data remains under the writable data
 // root, but package installation is never a first-start operation.
 {
-  const sourceRoot = path.join(repoRoot, "wardrobe");
+  const sourceRoot = componentPath(repoRoot, "wardrobe");
   const sourceTarget = path.join(stagingRoot, "wardrobe");
   const sourceEntries = [
     "LICENSE",
@@ -4018,7 +4019,7 @@ fs.copyFileSync(
 // from one reviewed npm lock; no first-start install or network fallback is
 // permitted on that path.
 {
-  const sourceRoot = path.join(repoRoot, "openwork");
+  const sourceRoot = componentPath(repoRoot, "openwork");
   const targetRoot = path.join(stagingRoot, "openwork");
   await stagePinnedTrackedSourceClosure({
     label: "OpenWork",
@@ -4254,7 +4255,7 @@ fs.copyFileSync(
 // Authenticated setup copies this reviewed source into the writable data root
 // before either the finite status probe or the full media worker can use it.
 {
-  const sourceRoot = path.join(repoRoot, "OpenMontage");
+  const sourceRoot = componentPath(repoRoot, "OpenMontage");
   const targetRoot = path.join(stagingRoot, "OpenMontage");
   const expectedCommit = "4eab34c5cfcccaa4f1970554928feccce73ee930";
   const actualCommit = requirePinnedVendoredSource("OpenMontage", sourceRoot, expectedCommit);
@@ -4314,7 +4315,7 @@ fs.copyFileSync(
 // The outer worker copies this small immutable authoring kit into its private
 // run workspace; managed setup owns all installed dependencies in data root.
 {
-  const sourceRoot = path.join(repoRoot, "bolt-slides");
+  const sourceRoot = componentPath(repoRoot, "bolt-slides");
   const targetRoot = path.join(stagingRoot, "bolt-slides");
   const expectedCommit = "53b55bcf365dc2864fac29e7a5594213611142be";
   const actualCommit = requirePinnedVendoredSource("Bolt Slides", sourceRoot, expectedCommit);
@@ -4374,7 +4375,7 @@ fs.copyFileSync(
 // The fresh transcription/probe workers import only this reviewed source;
 // authenticated managed setup owns the Python environment and model cache.
 {
-  const sourceRoot = path.join(repoRoot, "subsai");
+  const sourceRoot = componentPath(repoRoot, "subsai");
   const targetRoot = path.join(stagingRoot, "subsai");
   const expectedCommit = "5ed78a85d2b868a907c811404f7cd9179db39968";
   const actualCommit = requirePinnedVendoredSource("SubsAI", sourceRoot, expectedCommit);
@@ -4432,7 +4433,7 @@ fs.copyFileSync(
 // Runtime owns the Python tree and gives it a private writable home. The
 // installed app contains only the reviewed agent package and wiki catalogue.
 {
-  const openPlanterSource = path.join(repoRoot, "OpenPlanter");
+  const openPlanterSource = componentPath(repoRoot, "OpenPlanter");
   const openPlanterTarget = path.join(stagingRoot, "OpenPlanter");
   const expectedCommit = "81d75620ff50a69f576bc19a8bb17738e952387a";
   const actualCommit = requirePinnedVendoredSource("OpenPlanter", openPlanterSource, expectedCommit);
@@ -4463,7 +4464,7 @@ fs.copyFileSync(
 // reviewed application and CLI packages from the sealed app layout. Web,
 // test, local venv, cache and mutable data trees are deliberately excluded.
 {
-  const deepTutorSource = path.join(repoRoot, "DeepTutor");
+  const deepTutorSource = componentPath(repoRoot, "DeepTutor");
   const deepTutorTarget = path.join(stagingRoot, "DeepTutor");
   const expectedCommit = "37c3db6df7e886aee4f61c97ec5e618b8ab379e8";
   const actualCommit = requirePinnedVendoredSource("Deep Tutor", deepTutorSource, expectedCommit);
@@ -4494,7 +4495,7 @@ fs.copyFileSync(
 // Runtime mints the clone path, Python, ffmpeg and ffprobe; Atlas/provider
 // modules and the rest of the upstream checkout are deliberately absent.
 {
-  const voxSource = path.join(repoRoot, "vox-director");
+  const voxSource = componentPath(repoRoot, "vox-director");
   const voxTarget = path.join(stagingRoot, "vox-director");
   const expectedCommit = "668ec3946fe0139bc985313b15c1a300fca42f94";
   const actualCommit = requirePinnedVendoredSource("Vox Director", voxSource, expectedCommit);
@@ -4532,7 +4533,7 @@ fs.copyFileSync(
 log("staging pinned on-demand service source closures");
 await stagePinnedTrackedSourceClosure({
   label: "DeerFlow",
-  sourceRoot: path.join(repoRoot, "deer-flow"),
+  sourceRoot: componentPath(repoRoot, "deer-flow"),
   targetRoot: path.join(stagingRoot, "deer-flow"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.deerFlow,
   include: (relative) =>
@@ -4559,7 +4560,7 @@ await stagePinnedTrackedSourceClosure({
 
 await stagePinnedTrackedSourceClosure({
   label: "Vibe Trading",
-  sourceRoot: path.join(repoRoot, "Vibe-Trading"),
+  sourceRoot: componentPath(repoRoot, "Vibe-Trading"),
   targetRoot: path.join(stagingRoot, "Vibe-Trading"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.vibeTrading,
   include: (relative) =>
@@ -4580,7 +4581,7 @@ await stagePinnedTrackedSourceClosure({
 
 await stagePinnedTrackedSourceClosure({
   label: "Stock Analyst",
-  sourceRoot: path.join(repoRoot, "daily_stock_analysis"),
+  sourceRoot: componentPath(repoRoot, "daily_stock_analysis"),
   targetRoot: path.join(stagingRoot, "daily_stock_analysis"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.stockAnalyst,
   include: (relative) =>
@@ -4612,7 +4613,7 @@ await stagePinnedTrackedSourceClosure({
 
 await stagePinnedTrackedSourceClosure({
   label: "Deep Research",
-  sourceRoot: path.join(repoRoot, "deep-research"),
+  sourceRoot: componentPath(repoRoot, "deep-research"),
   targetRoot: path.join(stagingRoot, "deep-research"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.deepResearch,
   include: (relative) =>
@@ -4635,7 +4636,7 @@ installProductionDependencies({
 
 await stagePinnedTrackedSourceClosure({
   label: "MoneyPrinterTurbo",
-  sourceRoot: path.join(repoRoot, "MoneyPrinterTurbo"),
+  sourceRoot: componentPath(repoRoot, "MoneyPrinterTurbo"),
   targetRoot: path.join(stagingRoot, "MoneyPrinterTurbo"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.moneyPrinter,
   include: (relative) =>
@@ -4666,7 +4667,7 @@ await stagePinnedTrackedSourceClosure({
 
 await stagePinnedTrackedSourceClosure({
   label: "OpenScience version authority",
-  sourceRoot: path.join(repoRoot, "openscience"),
+  sourceRoot: componentPath(repoRoot, "openscience"),
   targetRoot: path.join(stagingRoot, "openscience"),
   expectedCommit: PINNED_PACKAGED_SERVICE_COMMITS.openscience,
   include: (relative) =>
@@ -4781,7 +4782,7 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
   ];
   for (const relativePath of checkoutPaths) {
     if (!fs.existsSync(path.join(sourceRoot, ...relativePath.split("/")))) {
-      fail(`${service.id} packaged source closure is missing ${service.serviceDirectory}/${relativePath}.`);
+      fail(`${service.id} packaged source closure is missing ${componentRelative(repoRoot, service.serviceDirectory)}/${relativePath}.`);
     }
   }
   if (!resolvedSource.archiveSource) {
@@ -4794,7 +4795,7 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
           "git",
           [
             "-C", repoRoot, "status", "--porcelain=v1", "--untracked-files=all", "--",
-            ...checkoutPaths.map((relativePath) => `${service.serviceDirectory}/${relativePath}`),
+            ...checkoutPaths.map((relativePath) => `${componentRelative(repoRoot, service.serviceDirectory)}/${relativePath}`),
           ],
           { encoding: "utf8", shell: false },
         );
@@ -4814,7 +4815,7 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
         "rev-parse",
         service.independentCheckout
           ? `HEAD:${service.moduleDirectory}`
-          : `HEAD:${service.serviceDirectory}/${service.moduleDirectory}`,
+          : `HEAD:${componentRelative(repoRoot, service.serviceDirectory)}/${service.moduleDirectory}`,
       ],
       { encoding: "utf8", shell: false },
     );
@@ -4910,7 +4911,7 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
 // closure are built under the data root by the managed-setup worker on first
 // use; models/cache/output remain mutable user data.
 {
-  const comfyUiSource = path.join(repoRoot, "comfyui");
+  const comfyUiSource = componentPath(repoRoot, "comfyui");
   const comfyUiTarget = path.join(stagingRoot, "comfyui");
   log("staging ComfyUI source without models, cache, inputs, outputs, or user data");
   const excludedRoots = new Set([
@@ -4957,11 +4958,11 @@ for (const service of PACKAGED_PYTHON_SERVICES) {
 // This includes Agent TARS' isolated-browser dependencies and the official
 // NutJS Windows desktop operator. Chromium remains external; a system
 // Chrome/Edge is located at runtime for isolated-browser mode.
-if (fs.existsSync(path.join(repoRoot, "ui-tars-adapter"))) {
+if (fs.existsSync(componentPath(repoRoot, "ui-tars-adapter"))) {
   log("staging ui-tars-adapter source and production dependencies");
   const uiTarsTarget = path.join(stagingRoot, "ui-tars-adapter");
   freshDir(uiTarsTarget);
-  copyTree(path.join(repoRoot, "ui-tars-adapter"), uiTarsTarget, (rel) =>
+  copyTree(componentPath(repoRoot, "ui-tars-adapter"), uiTarsTarget, (rel) =>
     /(^|\/)node_modules(\/|$)/.test(rel) || /(^|\/)test(\/|$)/.test(rel),
   );
   installProductionDependencies({
@@ -4978,23 +4979,23 @@ const licensesTarget = path.join(desktopRoot, "build-resources", "licenses");
 fs.mkdirSync(licensesTarget, { recursive: true });
 const licenseSources = [
   ["cadence", path.join(repoRoot, "dashboard", "src", "vendor", "cadence", "LICENSE")],
-  ["agency-agents", path.join(repoRoot, "agency-agents", "LICENSE")],
-  ["book-to-skill", path.join(repoRoot, "book-to-skill", "LICENSE.md")],
-  ["chatmock", path.join(repoRoot, "chatmock", "LICENSE")],
-  ["codex", path.join(repoRoot, "codex", "LICENSE")],
-  ["comfyui", path.join(repoRoot, "comfyui", "LICENSE")],
-  ["goal", path.join(repoRoot, "goal", "LICENSE")],
-  ["freecad-mcp", path.join(repoRoot, "freecad-service", "vendor", "freecad-mcp", "LICENSE")],
+  ["agency-agents", componentPath(repoRoot, "agency-agents", "LICENSE")],
+  ["book-to-skill", componentPath(repoRoot, "book-to-skill", "LICENSE.md")],
+  ["chatmock", componentPath(repoRoot, "chatmock", "LICENSE")],
+  ["codex", componentPath(repoRoot, "codex", "LICENSE")],
+  ["comfyui", componentPath(repoRoot, "comfyui", "LICENSE")],
+  ["goal", componentPath(repoRoot, "goal", "LICENSE")],
+  ["freecad-mcp", componentPath(repoRoot, "freecad-service", "vendor", "freecad-mcp", "LICENSE")],
   ["hermes-agent", path.join(hermesRoot, "LICENSE")],
-  ["humanizer-THIRD-PARTY-NOTICES", path.join(repoRoot, "humanizer-service", "THIRD_PARTY_NOTICES.md")],
-  ["mem0", path.join(repoRoot, "mem0", "LICENSE")],
-  ["openscience", path.join(repoRoot, "openscience", "LICENSE")],
+  ["humanizer-THIRD-PARTY-NOTICES", componentPath(repoRoot, "humanizer-service", "THIRD_PARTY_NOTICES.md")],
+  ["mem0", componentPath(repoRoot, "mem0", "LICENSE")],
+  ["openscience", componentPath(repoRoot, "openscience", "LICENSE")],
   ["scientific-agent-skills", path.join(scientificSkillsRoot, "LICENSE.md")],
   ["quartz", path.join(repoRoot, "quartz", "LICENSE.txt")],
   ["postiz", path.join(desktopRoot, "runtime-v2", "vendor", "postiz", "source", "LICENSE")],
   ["inbox-zero", path.join(desktopRoot, "runtime-v2", "vendor", "inbox-zero", "source", "LICENSE")],
-  ["voicebox", path.join(repoRoot, "voicebox", "LICENSE")],
-  ["wardrobe", path.join(repoRoot, "wardrobe", "LICENSE")],
+  ["voicebox", componentPath(repoRoot, "voicebox", "LICENSE")],
+  ["wardrobe", componentPath(repoRoot, "wardrobe", "LICENSE")],
 ];
 for (const [name, source] of licenseSources) {
   if (fs.existsSync(source)) {

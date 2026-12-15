@@ -101,8 +101,8 @@ test("Codex discovers the official VS Code extension binary outside PATH", () =>
 });
 
 test("ChatMock adapts subscription models to the Responses-only Codex CLI", () => {
-  const routes = source("../chatmock/chatmock/routes_openai.py");
-  const adapter = source("../chatmock/chatmock/external_responses.py");
+  const routes = source("../services/chatmock/chatmock/routes_openai.py");
+  const adapter = source("../services/chatmock/chatmock/external_responses.py");
   assert.match(routes, /external_responses_response\(responses_model, payload/);
   assert.match(adapter, /def responses_to_chat_payload/);
   assert.match(adapter, /"type": "function_call"/);

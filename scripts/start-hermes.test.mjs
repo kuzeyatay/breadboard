@@ -12,6 +12,10 @@ test("the Hermes launcher passes the bundled computer-use driver unless overridd
   for (const file of ["start-hermes.mjs", "load-root-env.mjs", "service-probe.mjs"]) {
     copyFileSync(new URL(file, import.meta.url), path.join(root, "scripts", file));
   }
+  mkdirSync(path.join(root, "dashboard", "scripts"), { recursive: true });
+  for (const relative of ["scripts/checkout-layout.json", "dashboard/scripts/runtime-v2-paths.mjs"]) {
+    copyFileSync(new URL("../" + relative, import.meta.url), path.join(root, relative));
+  }
   // The actual launcher spawns a stand-in runtime that reports its driver
   // selection without starting a service or touching the desktop.
   mkdirSync(path.join(root, "hermes-agent"));

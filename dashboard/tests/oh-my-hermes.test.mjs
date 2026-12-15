@@ -141,7 +141,7 @@ test("the catalog page lists the workflow pack under its own filter", () => {
 });
 
 test("the vendored oh-my-hermes clone is discovered without configuration", () => {
-  const clone = path.join(repoRoot, "oh-my-hermes", "skills");
+  const clone = path.join(repoRoot, "vendor", "oh-my-hermes", "skills");
   // The clone is optional: checkouts without it fall back to the catalog only.
   if (!fs.existsSync(clone)) return;
   const previousRoot = process.env.OMH_SKILLS_ROOT;

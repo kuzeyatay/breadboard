@@ -3,7 +3,7 @@
 Breadboard creates native FreeCAD documents through
 [neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp), pinned at
 `5014bd9d538b8d09e11201e219cfe291ebca7b4e` (0.1.31, MIT). The unmodified MCP
-server and its dependency lock are retained in `freecad-service/vendor/freecad-mcp`.
+server and its dependency lock are retained in `services/freecad-service/vendor/freecad-mcp`.
 
 ## Setup and use
 
@@ -70,7 +70,7 @@ Setup is explicit; a CAD build never downloads packages. Health reads are passiv
 ## Verification
 
 ```powershell
-python -m unittest discover -s freecad-service/tests -v
+python -m unittest discover -s services/freecad-service/tests -v
 cd dashboard
 node --experimental-strip-types --test tests/freecad-backend.test.mjs
 $env:BREADBOARD_TEST_FREECAD='1'

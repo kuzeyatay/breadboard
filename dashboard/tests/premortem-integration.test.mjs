@@ -238,7 +238,7 @@ test("Premortem adapter invokes the cloned CLI with conversation-local state", a
       false,
     );
   } finally {
-    fs.rmSync(workspace, { recursive: true, force: true });
-    fs.rmSync(otherWorkspace, { recursive: true, force: true });
+    await fs.promises.rm(workspace, { recursive: true, force: true, maxRetries: 8 });
+    await fs.promises.rm(otherWorkspace, { recursive: true, force: true, maxRetries: 8 });
   }
 });

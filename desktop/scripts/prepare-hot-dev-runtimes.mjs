@@ -195,7 +195,7 @@ function resolveRuntimeChild(runtimeRoot, relativePath, label) {
 // The packaged .pth points to app-services, which a source checkout need not
 // have. Select the reviewed checkout before that path for hot launches.
 function bindHotPythonService(runtimeRoot, service) {
-  const source = path.resolve(desktopRoot, "..", `${service}-service`);
+  const source = path.resolve(desktopRoot, "..", "services", `${service}-service`);
   inspectDirectPath(path.join(source, `breadboard_${service}`, "__main__.py"), "Hot service module", { file: true });
   const site = path.join(runtimeRoot, "runtimes", `${service}-python`, "Lib", "site-packages");
   const hook = path.join(site, "00-breadboard-checkout.pth");

@@ -1,3 +1,4 @@
+import { assertFirstAccountSetup } from "../../user-journeys";
 import { expect, test } from "@playwright/test";
 import * as path from "node:path";
 import { DiagnosticsCollector } from "../../diagnostics";
@@ -35,8 +36,7 @@ test("actual Electron starts in isolated QA mode and reaches local auth", async 
     await expect(page.getByLabel("Password or PIN", { exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByRole("button", { name: /^(Continue|Sign in)$/ })).toBeVisible();
     if (await page.getByRole("button", { name: "Continue", exact: true }).isVisible()) {
-      await expect(page.getByRole("heading", { name: "Welcome to Breadboard", exact: true })).toBeVisible();
-      await expect(page.getByLabel("Your name", { exact: true })).toBeVisible();
+      await assertFirstAccountSetup(page, 60_000);
     }
     expect(page.url()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/auth\/login/);
     if (process.env["BREADBOARD_QA_IDLE_VOICE"] === "1") {

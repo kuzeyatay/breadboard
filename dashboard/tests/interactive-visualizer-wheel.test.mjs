@@ -77,9 +77,13 @@ test("wheel zoom updates the scene through existing controls in an opaque stored
       ),
       html,
     );
-    await page.setContent(
-      '<iframe sandbox="allow-scripts" style="width:500px;height:400px"></iframe>',
-    );
+    // Give the host a real origin. Edge can terminate on a sandboxed
+    // srcdoc nested in about:blank. The child still has an opaque origin.
+    await page.route("https://visualizer.test/", route => route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><iframe sandbox="allow-scripts" style="width:500px;height:400px"></iframe>',
+    }));
+    await page.goto("https://visualizer.test/");
     await page
       .locator("iframe")
       .evaluate((n, source) => (n.srcdoc = source), html);

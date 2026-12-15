@@ -78,7 +78,12 @@ export function assertPinnedCleanCheckout({
       "--",
       ".",
     ]);
-    const modified = runGit(sourceRoot, ["diff", "--quiet", "--", "."]);
+    // A check of one moved subtree must not refresh unrelated entries in
+    // the outer index. Keep the content comparison and the untracked check.
+    const modified = runGit(sourceRoot, [
+      "--no-optional-locks", "-c", "diff.autoRefreshIndex=false",
+      "diff", "--quiet", "--", ".",
+    ]);
     if (
       trackedReceipt.status !== 0 ||
       untracked.status !== 0 ||

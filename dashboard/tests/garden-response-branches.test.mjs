@@ -19,7 +19,7 @@ function fixture() {
   db.exec("CREATE TABLE chat_sessions(id INTEGER PRIMARY KEY); INSERT INTO chat_sessions VALUES (1),(2);");
   ensureGardenResponseBranches(db);
   const calls = { sent: [], saved: [], messages: original };
-  const scope = { isStreaming: false, activeChat: { id: 1 }, activeChatIdRef: { current: 1 }, savingResponseBranchRef: { current: false },
+  const scope = { turnBusy: false, isStreaming: false, activeChat: { id: 1 }, activeChatIdRef: { current: 1 }, savingResponseBranchRef: { current: false },
     messages: original, branchGroups: {}, documents: [], crypto,
     retryBranchRef: { current: null }, createConversationBranch, cloneMessages, applyBranchVariant, messageBranchId, retryTargetUserMessageIndex, restoreBranchAnchor,
     reusableChatAttachments: value => value ?? [], normalizeFocusedDocumentNames: value => value ?? [], normalizeFocusedDocumentSlugs: value => value ?? [],
@@ -35,7 +35,7 @@ function fixture() {
     },
   };
   const invoke = (name, ...args) => {
-    const code = ts.transpile(functions.get(name), { target: ts.ScriptTarget.ES2022 });
+    const code = ts.transpile([functions.get("focusedDocumentsOfMessage"), functions.get(name)].join("\n"), { target: ts.ScriptTarget.ES2022 });
     return new Function(...Object.keys(scope), `${code};return ${name};`)(...Object.values(scope))(...args);
   };
   return { db, calls, scope, invoke };

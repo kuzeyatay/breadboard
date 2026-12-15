@@ -89,8 +89,8 @@ class ChildEnvironmentTests(unittest.TestCase):
 class NativePageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        original = ROOT / "Resource2Skill/domains/web/mcp_server/server.py"
-        source = SOURCE / "Resource2Skill/domains/web/mcp_server/server.py"
+        original = ROOT / "vendor/Resource2Skill/domains/web/mcp_server/server.py"
+        source = SOURCE / "vendor/Resource2Skill/domains/web/mcp_server/server.py"
         cls.module = types.ModuleType("resource2skill_web_native_test")
         cls.module.__file__ = str(original)
         sys.modules[cls.module.__name__] = cls.module

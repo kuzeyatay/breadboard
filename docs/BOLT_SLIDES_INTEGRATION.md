@@ -6,7 +6,7 @@ that opens a real presentation: click-builds, a thumbnail rail, grid view, pen
 annotation, and a presenter view synced to a second tab.
 
 Upstream: [stackblitz/bolt-slides](https://github.com/stackblitz/bolt-slides),
-cloned at `bolt-slides/`. Nothing in the clone is modified and no run writes
+cloned at `vendor/bolt-slides/`. Nothing in the clone is modified and no run writes
 inside it — the only thing that touches it is the one-off `npm install` behind
 the setup button.
 
@@ -174,7 +174,7 @@ pressed it. A deck run never installs anything.
 ## Files
 
 ```
-bolt-slides/                                  the clone, unmodified
+vendor/bolt-slides/                                  the clone, unmodified
 dashboard/src/lib/bolt-slides/
   identity.ts        command, flags, brief
   runtime.ts         where the clone is, whether it can build

@@ -23,13 +23,14 @@
 // CAD service's is: SF3D pins numpy 1.26 and transformers 4.42, neither of which
 // has wheels for this repository's default interpreter.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cloneRoot = process.env.SF3D_ROOT?.trim() || path.join(repoRoot, "stable-fast-3d");
+const cloneRoot = process.env.SF3D_ROOT?.trim() || componentPath(repoRoot, "stable-fast-3d");
 const venvDir = process.env.SF3D_VENV?.trim() || path.join(repoRoot, ".runtime", "sf3d-venv");
 
 /** The CUDA wheel index torch is taken from when an NVIDIA GPU is present. */

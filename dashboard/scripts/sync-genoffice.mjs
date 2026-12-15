@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { cp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,7 @@ export const GENOFFICE_APPS = Object.freeze(["docs"]);
 
 const dashboardRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(dashboardRoot, "..");
-const upstreamRoot = path.join(repoRoot, "genoffice");
+const upstreamRoot = componentPath(repoRoot, "genoffice");
 const vendorRoot = path.join(dashboardRoot, "src", "vendor", "genoffice");
 const overrideRoot = path.join(dashboardRoot, "src", "vendor-overrides", "genoffice");
 const commitFile = path.join(upstreamRoot, "BREADBOARD_UPSTREAM_COMMIT");

@@ -1064,7 +1064,7 @@ test("a video the model changes itself still has to become an artifact", () => {
 test("the clone is present and still exposes the helpers this drives", () => {
   for (const relative of ["SKILL.md", "helpers/render.py", "helpers/grade.py", "helpers/pack_transcripts.py"]) {
     assert.ok(
-      fs.existsSync(path.join(repositoryRoot, "video-use", relative)),
+      fs.existsSync(path.join(repositoryRoot, "vendor", "video-use", relative)),
       `video-use/${relative} is missing`,
     );
   }

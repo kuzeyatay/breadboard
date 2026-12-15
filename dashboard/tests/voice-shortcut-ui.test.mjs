@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
+import {fixtureFonts} from './helpers/bundle-browser-script.mjs';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import { chromium } from 'playwright';
@@ -12,7 +13,7 @@ import { searchPlaces } from '../src/lib/breadboard-search.ts';
 
 test('Talk context menu opens full voice tabs and compact windows without dismissing before selection', { timeout: 60000 }, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  const bundle = await esbuild.build({
+  const bundle = await esbuild.build({loader:fixtureFonts,
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useRef} from 'react';import{createRoot}from'react-dom/client';
       import Speech from './src/app/components/speech-dictation-button';
@@ -41,6 +42,7 @@ test('Talk context menu opens full voice tabs and compact windows without dismis
     banner: { js: 'var process = globalThis.process || { env: {} };' },
     plugins: [{ name: 'voice-menu-services', setup(build) {
       const stubs = {
+        'navigation': 'export const useRouter=()=>({push:url=>location.assign(url)}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search);',
         'music-recognition-button': 'export default function(){return null}',
         'voice-assistant-runtime': 'export default function(){return null}',
         // Stubs re-export the real module and override only what this test fakes.
@@ -54,7 +56,8 @@ test('Talk context menu opens full voice tabs and compact windows without dismis
         'voice-response': 'export default function(){return null}',
       };
       build.onResolve({ filter: /.*/ }, args => {
-        const key = args.path.split('/').at(-1);
+        const key = args.path === 'next/navigation' ? 'navigation' : args.path.split('/').at(-1);
+        if (key === 'navigation' && args.path !== 'next/navigation') return null;
         return key in stubs ? { path: key, namespace: 'fixture' } : null;
       });
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
@@ -156,7 +159,7 @@ test('Talk context menu opens full voice tabs and compact windows without dismis
 
 test('Voice opens from its optional navbar seat and searchable new-tab entry, with retry on native failure', {timeout:30000}, async () => {
   const root=fileURLToPath(new URL('../',import.meta.url));
-  const bundle=await esbuild.build({stdin:{resolveDir:root,loader:'tsx',contents:`
+  const bundle=await esbuild.build({loader:fixtureFonts,stdin:{resolveDir:root,loader:'tsx',contents:`
     import React,{useState}from'react';import{createRoot}from'react-dom/client';
     import NavBar from './src/app/components/navbar';import NewTab from './src/app/new-tab/new-tab-client';
     import{DEFAULT_NAVBAR_SHORTCUTS}from'./src/lib/profile/navbar-shortcuts';
@@ -170,7 +173,7 @@ test('Voice opens from its optional navbar seat and searchable new-tab entry, wi
   `},bundle:true,write:false,outfile:'voice-shortcut-fixture.js',platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture',setup(build){
     const modules={
       'next/link':`import React from'react';export default function Link({children,...props}){return <a {...props}>{children}</a>}`,
-      'next/navigation':'export const useRouter=()=>({push:href=>window.navigated.push(href)});',
+      'next/navigation':'export const useRouter=()=>({push:href=>window.navigated.push(href)}),usePathname=()=>location.pathname,useSearchParams=()=>new URLSearchParams(location.search);',
       'navbar-flower-wind':'export default function(){return null}',
       'work-timer-shortcut':'export default function(){return null}',
       'browser-shortcut':'export default function(){return null}',
@@ -179,7 +182,7 @@ test('Voice opens from its optional navbar seat and searchable new-tab entry, wi
       'browser-home-widgets':'export function BrowserSketchOutline(){return null}',
       'page-appearance':'export default function(){return null}',
       'use-page-appearance':'export function usePageAppearance(){return {}}',
-      'use-desktop-tabs':'export function useDesktopTabs(){return {enabled:true}}',
+      'use-desktop-tabs':'export function useDesktopTabs(){return {enabled:true,selfId:1,activeId:1,tabs:[]}}',
       'use-new-tab-addressee':'export const useNewTabAddressee=name=>name',
       'new-tab-greeting':`import React from'react';export default function({addressee}){return <h1>Hello, {addressee}.</h1>}`,
       'new-tab-notepad':'export default function(){return null}',

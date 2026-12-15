@@ -981,7 +981,7 @@ test("Formsmith source closure has no dashboard subprocess or fallback path", ()
   const manager = fs.readFileSync(path.join(dashboardRoot, "src", "lib", "shaper", "run-manager.ts"), "utf8");
   const health = fs.readFileSync(path.join(dashboardRoot, "src", "lib", "shaper", "runtime.ts"), "utf8");
   const bridge = fs.readFileSync(path.join(repositoryRoot, "scripts", "shaper-bridge.py"), "utf8");
-  const dino = fs.readFileSync(path.join(repositoryRoot, "ShapeR", "model", "dino_and_ray_feature_extractor.py"), "utf8");
+  const dino = fs.readFileSync(path.join(repositoryRoot, "vendor", "ShapeR", "model", "dino_and_ray_feature_extractor.py"), "utf8");
   assert.match(worker, /runtime-v2-formsmith-executor\.mjs/u);
   assert.match(worker, /runtime-v2-finite-mcp-worker-core\.mjs/u);
   assert.match(client, /submitRuntimeJob/u);

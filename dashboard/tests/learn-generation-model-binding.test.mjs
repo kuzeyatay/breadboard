@@ -387,21 +387,26 @@ test("Learn run overrides reach every worker and survive profile changes through
     [routes[0], {includedSourceIds:['source-a'], syllabusSourceId:null}],
     [routes[1], {mode:'repair'}],
     [routes[2], {mode:'full_rebuild', forceFullRebuild:true}],
-    [routes[3], {learningMapId:'map-proposed', generate:true, expectedModel:'cliproxy/claude-opus-5'}],
-    [generateRoute, {confirmedLearningMapId:'map-confirmed', expectedModel:'cliproxy/claude-opus-5'}],
+    [routes[3], {learningMapId:'map-proposed', generate:true, expectedModel:'gpt-5.6-sol'}],
+    [generateRoute, {confirmedLearningMapId:'map-confirmed', expectedModel:'gpt-5.6-sol'}],
   ];
   for (const [route, body] of cases) {
     const state = freshState('gpt-6-astra');
-    const response = await post({...body, model:'cliproxy/claude-opus-5'}, route);
+    const response = await post({...body, model:'gpt-5.6-sol'}, route);
     assert.equal(response.status, 202, await response.text());
     assert.equal(state.operationCalls.length, 1);
-    assert.equal(state.operationCalls[0].request.model, 'cliproxy/claude-opus-5');
+    assert.equal(state.operationCalls[0].request.model, 'gpt-5.6-sol');
     assert.equal(state.selectedModel, 'gpt-6-astra');
+    const blocked = freshState('gpt-6-astra');
+    const proxy = await post({...body, model:'cliproxy/claude-opus-5'}, route);
+    assert.equal(proxy.status, 400);
+    assert.match((await proxy.json()).error, /cannot be used for Learn/);
+    assert.deepEqual(blocked.operationCalls, []);
     const invalid = freshState('gpt-6-astra');
     assert.equal((await post({...body, model:'chat'}, route)).status, 400);
     assert.deepEqual(invalid.operationCalls, []);
   }
   const mismatch = freshState('gpt-6-astra');
-  assert.equal((await post({model:'gpt-6-astra', expectedModel:'cliproxy/claude-opus-5', confirmedLearningMapId:'map-confirmed'})).status, 409);
+  assert.equal((await post({model:'gpt-6-astra', expectedModel:'gpt-5.6-sol', confirmedLearningMapId:'map-confirmed'})).status, 409);
   assert.deepEqual(mismatch.operationCalls, []);
 });

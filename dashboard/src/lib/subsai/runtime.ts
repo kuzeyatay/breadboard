@@ -16,6 +16,7 @@
 // Nothing here installs anything. A run finds the environment or reports that
 // it is missing; building it is a button in settings, because it is gigabytes.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -107,7 +108,7 @@ export function resolveSubsAiRoot(env: NodeJS.ProcessEnv = process.env): SubsAiR
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
   const name = "subsai";
-  candidates.push({ root: path.join(repositoryRoot(), name), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), name), source: "repository" });
   candidates.push({ root: path.resolve(process.cwd(), name), source: "cwd" });
   candidates.push({ root: path.resolve(process.cwd(), "..", name), source: "cwd" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;

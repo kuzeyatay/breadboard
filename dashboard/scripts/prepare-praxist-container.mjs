@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const context = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-praxist-image-"));
 try {
-  fs.copyFileSync(path.join(repo,"PRAXIST","pyproject.toml"),path.join(context,"pyproject.toml"));
+  fs.copyFileSync(componentPath(repo,"PRAXIST","pyproject.toml"),path.join(context,"pyproject.toml"));
   fs.writeFileSync(path.join(context,"Dockerfile"), `FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git curl procps ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml /tmp/pyproject.toml

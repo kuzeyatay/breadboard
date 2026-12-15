@@ -140,7 +140,7 @@ test("the catalog page lists the engineering pack under its own filter", () => {
 });
 
 test("the vendored agent-skills clone is discovered without configuration", () => {
-  const clone = path.join(dashboardRoot, "..", "agent-skills", "skills");
+  const clone = path.join(dashboardRoot, "..", "vendor", "agent-skills", "skills");
   // The clone is optional: checkouts without it fall back to the catalog only.
   if (!fs.existsSync(clone)) return;
   const previousRoot = process.env.AGENT_SKILLS_ROOT;

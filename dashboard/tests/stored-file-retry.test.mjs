@@ -53,7 +53,14 @@ test('a retried turn reads stored files of every format back from their bytes', 
     database?.close();
     if (previous === undefined) delete process.env.BREADBOARD_DATA_DIR;
     else process.env.BREADBOARD_DATA_DIR = previous;
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    // Importing the route also initializes the dashboard SQLite singleton.
+    // Close only this fixture's handle before Windows removes its directory.
+    const fixtureDb = globalThis.db;
+    if (fixtureDb?.name && path.resolve(fixtureDb.name) === path.join(dataDir, "database", "brain.db")) {
+      if (fixtureDb.open) fixtureDb.close();
+      delete globalThis.db;
+    }
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

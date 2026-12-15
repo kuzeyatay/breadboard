@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import {build} from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium, expect} from '@playwright/test';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +23,7 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     visit(tree);
     assert.equal(handlers.size, 2);
     const handler = [...handlers.values()].join('\n');
-    const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    const fixtureScript = await bundleBrowserScript({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
         import React, {useState} from 'react';
         import {createRoot} from 'react-dom/client';
@@ -84,7 +84,7 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     const mount = async () => {
       await page.goto('http://localhost:53159/');
       await page.addStyleTag({content: '.bb-inline-answer{position:fixed;overflow-y:auto;background:white;border:1px solid #ccc;padding:20px;box-sizing:border-box} mark{background:#ffdf8b}'});
-      await page.addScriptTag({content:bundle.outputFiles[0].text});
+      await page.addScriptTag({content:fixtureScript});
     };
     await mount();
     const cards = page.getByRole('dialog', {name:'Answer about highlighted text'});

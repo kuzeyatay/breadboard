@@ -131,6 +131,25 @@ test("pinned source check accepts an explicitly receipted vendored snapshot", ()
       /independent Git checkout/u,
     );
 
+    const trackedFile = path.join(vendoredRoot, "tracked.txt");
+    const verifySnapshot = () => assertPinnedCleanCheckout({
+      label: "Vendored fixture", sourceRoot: vendoredRoot,
+      expectedCommit: upstreamCommit, allowVendoredSnapshot: true,
+    });
+    const indexPath = path.join(fixtureRoot, ".git", "index");
+    const initialIndex = fs.readFileSync(indexPath);
+    // Moved files have the right content and new metadata. Check them
+    // without auto-refreshing the index, then reject real edits and deletions.
+    fs.utimesSync(trackedFile, new Date(0), new Date(0));
+    assert.equal(verifySnapshot(), upstreamCommit);
+    assert.deepEqual(fs.readFileSync(indexPath), initialIndex);
+    fs.writeFileSync(trackedFile, "modified\n");
+    assert.throws(verifySnapshot, /must be tracked and match the outer Git index/u);
+    fs.unlinkSync(trackedFile);
+    assert.throws(verifySnapshot, /must be tracked and match the outer Git index/u);
+    fs.writeFileSync(trackedFile, "reviewed\n");
+    assert.equal(verifySnapshot(), upstreamCommit);
+
     fs.writeFileSync(path.join(vendoredRoot, "untracked.txt"), "not reviewed\n", "utf8");
     assert.throws(() => assertPinnedCleanCheckout({ label: "Linked vendored fixture", sourceRoot: alias,
       expectedCommit: upstreamCommit, allowVendoredSnapshot: true }), /must be tracked and match the outer Git index/u);
@@ -198,7 +217,7 @@ test("mem0 source pinning accepts the receipted vendored checkout", () => {
   assert.match(setup, /label:\s*["']mem0["'][\s\S]*?allowVendoredSnapshot:\s*true/u);
   assert.match(prepare, /label:\s*["']Mem0["'][\s\S]*?allowVendoredSnapshot:\s*true/u);
   assert.equal(
-    fs.readFileSync(path.join(repoRoot, "mem0", SOURCE_COMMIT_RECEIPT_NAME), "utf8").trim(),
+    fs.readFileSync(path.join(repoRoot, "vendor", "mem0", SOURCE_COMMIT_RECEIPT_NAME), "utf8").trim(),
     "94c3fe9f238f3dbf29c9ce98643bd71eb13077cd",
   );
 });

@@ -1845,9 +1845,7 @@ impl TrustedWorkerEnvironmentSet {
                 ),
                 (
                     OsString::from("BREADBOARD_WATERMARKS_SCRIPTS_ROOT"),
-                    paths
-                        .app_root()
-                        .join("watermarks-remover")
+                    paths.app_component("watermarks-remover")
                         .join("skills")
                         .join("remove-ai-marks")
                         .join("scripts")
@@ -1969,7 +1967,7 @@ impl TrustedWorkerEnvironmentSet {
         let mut outer_opencode_pairs = tool_pairs.clone();
         for (name, value) in [
             ("OPENCODE_BIN", opencode_binary_path(mode, paths)),
-            ("OPENCODE_ROOT", paths.app_root().join("opencode")),
+            ("OPENCODE_ROOT", paths.app_component("opencode")),
             (
                 "BREADBOARD_OPENCODE_CONFIG",
                 paths
@@ -2006,7 +2004,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             ("BREADBOARD_DATA_DIR", paths.data_root().to_path_buf()),
             ("BREADBOARD_REPO_ROOT", paths.app_root().to_path_buf()),
-            ("TRADINGAGENTS_ROOT", paths.app_root().join("tradingagents")),
+            ("TRADINGAGENTS_ROOT", paths.app_component("tradingagents")),
             (
                 "TRADINGAGENTS_CREDENTIALS_FILE",
                 paths
@@ -2042,7 +2040,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             ("BREADBOARD_DATA_DIR", paths.data_root().to_path_buf()),
             ("BREADBOARD_REPO_ROOT", paths.app_root().to_path_buf()),
-            ("CAREER_OPS_ROOT", paths.app_root().join("career-ops")),
+            ("CAREER_OPS_ROOT", paths.app_component("career-ops")),
             (
                 "PLAYWRIGHT_BROWSERS_PATH",
                 paths.managed_payload_path("runtime-v2/toolchains/career-ops-browsers"),
@@ -2073,7 +2071,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             ("BREADBOARD_DATA_DIR", paths.data_root().to_path_buf()),
             ("BREADBOARD_REPO_ROOT", paths.app_root().to_path_buf()),
-            ("OPENEXECUTIVE_ROOT", paths.app_root().join("OpenExecutive")),
+            ("OPENEXECUTIVE_ROOT", paths.app_component("OpenExecutive")),
         ] {
             outer_openexecutive_pairs.push((OsString::from(name), value.into_os_string()));
         }
@@ -2152,7 +2150,7 @@ impl TrustedWorkerEnvironmentSet {
             ),
             (
                 "BREADBOARD_RUNTIME_V2_VOX_ROOT",
-                paths.app_root().join("vox-director"),
+                paths.app_component("vox-director"),
             ),
             (
                 "BREADBOARD_RUNTIME_V2_VOX_PYTHON_PATH",
@@ -2232,7 +2230,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             (
                 "SHORTS_ROOT",
-                paths.app_root().join("AI-Youtube-Shorts-Generator"),
+                paths.app_component("AI-Youtube-Shorts-Generator"),
             ),
             (
                 "SHORTS_PYTHON",
@@ -2459,7 +2457,7 @@ impl TrustedWorkerEnvironmentSet {
         let mut outer_legal_pairs = tool_pairs.clone();
         outer_legal_pairs.push((
             OsString::from("HARVEY_LABS_ROOT"),
-            paths.app_root().join("harvey-labs").into_os_string(),
+            paths.app_component("harvey-labs").into_os_string(),
         ));
         if let Some(bash) = git_bash_path(os_environment) {
             outer_legal_pairs.push((OsString::from("LEGAL_AGENT_BASH"), bash.into_os_string()));
@@ -2500,7 +2498,7 @@ impl TrustedWorkerEnvironmentSet {
             .join("sf3d");
         let mut sf3d_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("SF3D_ROOT", paths.app_root().join("stable-fast-3d")),
+            ("SF3D_ROOT", paths.app_component("stable-fast-3d")),
             (
                 "SF3D_PYTHON",
                 sf3d_state.join(".venv").join(if cfg!(windows) {
@@ -2611,10 +2609,10 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut outer_ruflo_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("RUFLO_ROOT", paths.app_root().join("ruflo")),
+            ("RUFLO_ROOT", paths.app_component("ruflo")),
             (
                 "RUFLO_BIN",
-                paths.app_root().join("ruflo").join("bin").join("cli.js"),
+                paths.app_component("ruflo").join("bin").join("cli.js"),
             ),
             (
                 "RUFLO_CLAUDE_BIN",
@@ -2677,7 +2675,7 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut outer_deep_tutor_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("DEEP_TUTOR_ROOT", paths.app_root().join("DeepTutor")),
+            ("DEEP_TUTOR_ROOT", paths.app_component("DeepTutor")),
             (
                 "DEEP_TUTOR_HOME_ROOT",
                 paths
@@ -2719,7 +2717,7 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut deep_tutor_maintenance_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("DEEP_TUTOR_ROOT", paths.app_root().join("DeepTutor")),
+            ("DEEP_TUTOR_ROOT", paths.app_component("DeepTutor")),
             (
                 "DEEP_TUTOR_PYTHON",
                 paths.managed_payload_path("runtime-v2/services/deep-tutor/.venv")
@@ -2765,7 +2763,7 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut outer_openplanter_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("OPENPLANTER_ROOT", paths.app_root().join("OpenPlanter")),
+            ("OPENPLANTER_ROOT", paths.app_component("OpenPlanter")),
             (
                 "OPENPLANTER_PYTHON",
                 paths
@@ -2957,7 +2955,7 @@ impl TrustedWorkerEnvironmentSet {
             .cloned()
             .collect::<Vec<_>>();
         for (name, value) in [
-            ("BREADBOARD_OMH_ROOT", paths.app_root().join("oh-my-hermes")),
+            ("BREADBOARD_OMH_ROOT", paths.app_component("oh-my-hermes")),
             (
                 "BREADBOARD_OMH_PYTHON",
                 paths
@@ -2995,7 +2993,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             (
                 "BREADBOARD_BULLSHIT_DETECTOR_ROOT",
-                paths.app_root().join("bullshit-detector"),
+                paths.app_component("bullshit-detector"),
             ),
             (
                 "BREADBOARD_FACTCHECK_UV",
@@ -3143,7 +3141,7 @@ impl TrustedWorkerEnvironmentSet {
             .cloned()
             .collect::<Vec<_>>();
         for (name, value) in [
-            ("BREADBOARD_LOOPX_ROOT", paths.app_root().join("LoopX")),
+            ("BREADBOARD_LOOPX_ROOT", paths.app_component("LoopX")),
             (
                 "BREADBOARD_LOOPX_PYTHON",
                 paths
@@ -3173,7 +3171,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             (
                 "RESOURCE2SKILL_ROOT",
-                paths.app_root().join("Resource2Skill"),
+                paths.app_component("Resource2Skill"),
             ),
             (
                 "RESOURCE2SKILL_WORKSPACE_ROOT",
@@ -3220,7 +3218,7 @@ impl TrustedWorkerEnvironmentSet {
         let mut outer_matraix_pairs = tool_pairs.clone();
         outer_matraix_pairs.push((
             OsString::from("MATRAIX_ROOT"),
-            paths.app_root().join("MatrAIx-Persona-8B").into_os_string(),
+            paths.app_component("MatrAIx-Persona-8B").into_os_string(),
         ));
         outer_matraix_pairs.push((OsString::from("CHATMOCK_API_KEY"), OsString::from("local")));
         for name in [
@@ -3253,7 +3251,7 @@ impl TrustedWorkerEnvironmentSet {
         let runtime_python = paths.runtime_root().join("runtimes").join("python");
         let mut formsmith_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("SHAPER_ROOT", paths.app_root().join("ShapeR")),
+            ("SHAPER_ROOT", paths.app_component("ShapeR")),
             (
                 "SHAPER_BRIDGE",
                 paths
@@ -3311,7 +3309,7 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut hyperframes_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("HYPERFRAMES_ROOT", paths.app_root().join("hyperframes")),
+            ("HYPERFRAMES_ROOT", paths.app_component("hyperframes")),
             (
                 "HYPERFRAMES_CLI_ROOT",
                 paths.managed_payload_path("hyperframes-cli"),
@@ -3442,7 +3440,7 @@ impl TrustedWorkerEnvironmentSet {
         let mut outer_bolt_slides_pairs = tool_pairs.clone();
         outer_bolt_slides_pairs.push((
             OsString::from("BOLT_SLIDES_ROOT"),
-            paths.app_root().join("bolt-slides").into_os_string(),
+            paths.app_component("bolt-slides").into_os_string(),
         ));
         outer_bolt_slides_pairs.push((OsString::from("CHATMOCK_API_KEY"), OsString::from("local")));
         for name in [
@@ -3491,7 +3489,7 @@ impl TrustedWorkerEnvironmentSet {
         for (name, value) in [
             (
                 "BREADBOARD_SOLIDWORKS_MCP_PATH",
-                paths.app_root().join("SolidworksMCP-python"),
+                paths.app_component("SolidworksMCP-python"),
             ),
             (
                 "BREADBOARD_SOLIDWORKS_PYTHON",
@@ -3940,8 +3938,8 @@ impl TrustedWorkerEnvironmentSet {
                 .cloned(),
         );
         for (name, value) in [
-            ("VIDEO_USE_ROOT", paths.app_root().join("video-use")),
-            ("SUBSAI_ROOT", paths.app_root().join("subsai")),
+            ("VIDEO_USE_ROOT", paths.app_component("video-use")),
+            ("SUBSAI_ROOT", paths.app_component("subsai")),
             (
                 "BREADBOARD_RUNTIME_V2_MEDIA_PYTHON_PATH",
                 paths
@@ -4075,7 +4073,7 @@ impl TrustedWorkerEnvironmentSet {
         };
         let mut subsai_pairs = tool_pairs.clone();
         for (name, value) in [
-            ("SUBSAI_ROOT", paths.app_root().join("subsai")),
+            ("SUBSAI_ROOT", paths.app_component("subsai")),
             (
                 "BREADBOARD_RUNTIME_V2_MEDIA_BIN",
                 paths.runtime_root().join("bin"),
@@ -4156,7 +4154,7 @@ impl TrustedWorkerEnvironmentSet {
             ),
             (
                 "BREADBOARD_RUNTIME_V2_MEDIA_VIDEO_USE_ROOT",
-                paths.app_root().join("video-use"),
+                paths.app_component("video-use"),
             ),
         ] {
             speech_media_pairs.push((OsString::from(name), value.into_os_string()));
@@ -5356,7 +5354,7 @@ fn build_openwork_environment(
     )?;
     builder.insert(
         "OPENWORK_ROOT",
-        paths.app_root().join("openwork").into_os_string(),
+        paths.app_component("openwork").into_os_string(),
     )?;
     builder.insert(
         "OPENWORK_BUN_PATH",
@@ -5409,12 +5407,12 @@ fn build_openscience_environment(
     )?;
     builder.insert(
         "OPENSCIENCE_ROOT",
-        paths.app_root().join("openscience").into_os_string(),
+        paths.app_component("openscience").into_os_string(),
     )?;
     builder.insert(
         "OPENSCIENCE_CLI_ROOT",
         match mode {
-            RuntimeMode::Packaged => paths.app_root().join("openscience-cli"),
+            RuntimeMode::Packaged => paths.app_component("openscience-cli"),
             RuntimeMode::Lean | RuntimeMode::Hot => paths.managed_payload_path("openscience-cli"),
         }
         .into_os_string(),
@@ -5498,7 +5496,7 @@ fn build_wardrobe_environment(
         os_environment,
     )?;
     let root = match mode {
-        RuntimeMode::Lean | RuntimeMode::Hot => paths.app_root().join("wardrobe"),
+        RuntimeMode::Lean | RuntimeMode::Hot => paths.app_component("wardrobe"),
         RuntimeMode::Packaged => paths.app_root().join("wardrobe-runtime"),
     };
     let runtime_root = match mode {
@@ -5551,9 +5549,7 @@ fn build_penecho_environment(
     // emit WebP only when `require("sharp")` resolves from PenEcho's own
     // package root. A Sharp copy in the dashboard's unrelated dependency tree
     // is not reachable by the PenEcho process and must not select WebP.
-    let sharp_present = paths
-        .app_root()
-        .join("penecho")
+    let sharp_present = paths.app_component("penecho")
         .join("node_modules")
         .join("sharp")
         .exists();
@@ -6373,7 +6369,7 @@ fn build_deer_flow_environment(
         paths,
         os_environment,
     )?;
-    let root = paths.app_root().join("deer-flow");
+    let root = paths.app_component("deer-flow");
     let backend = root.join("backend");
     let state = paths.data_root().join("runtime").join("deer-flow");
     builder.insert("PYTHONUNBUFFERED", "1")?;
@@ -6426,9 +6422,7 @@ fn build_vibe_trading_environment(
     )?;
     builder.insert(
         "BREADBOARD_MANAGED_PYTHON_SOURCE_ROOT",
-        paths
-            .app_root()
-            .join("Vibe-Trading")
+        paths.app_component("Vibe-Trading")
             .join("agent")
             .into_os_string(),
     )?;
@@ -6480,9 +6474,7 @@ fn build_stock_analyst_environment(
     )?;
     builder.insert(
         "BREADBOARD_MANAGED_PYTHON_SOURCE_ROOT",
-        paths
-            .app_root()
-            .join("daily_stock_analysis")
+        paths.app_component("daily_stock_analysis")
             .into_os_string(),
     )?;
     builder.insert(
@@ -6540,9 +6532,7 @@ fn build_solidworks_mcp_environment(
     )?;
     builder.insert(
         "BREADBOARD_SOLIDWORKS_MCP_PATH",
-        paths
-            .app_root()
-            .join("SolidworksMCP-python")
+        paths.app_component("SolidworksMCP-python")
             .into_os_string(),
     )?;
     builder.insert(
@@ -6684,7 +6674,7 @@ fn build_postiz_coordinator_environment(
     builder.insert("SOCIALS_MANAGER_URL", web_url)?;
     builder.insert(
         "SOCIALS_MANAGER_ROOT",
-        paths.app_root().join("postiz-app").into_os_string(),
+        paths.app_component("postiz-app").into_os_string(),
     )?;
     builder.insert("SOCIALS_MANAGER_PROJECT", "breadboard-postiz")?;
     let ready_timeout = if mode == RuntimeMode::Packaged {
@@ -6772,7 +6762,7 @@ fn build_inbox_zero_stack_environment(
     )?;
     builder.insert(
         "INBOX_ZERO_ROOT",
-        paths.app_root().join("inbox-zero").into_os_string(),
+        paths.app_component("inbox-zero").into_os_string(),
     )?;
     builder.insert("INBOX_ZERO_PROJECT", "breadboard-inbox-zero")?;
     for (name, endpoint) in [
@@ -7798,7 +7788,7 @@ fn build_dashboard_environment(
     builder.insert(
         "WARDROBE_ROOT",
         match mode {
-            RuntimeMode::Lean | RuntimeMode::Hot => paths.app_root().join("wardrobe"),
+            RuntimeMode::Lean | RuntimeMode::Hot => paths.app_component("wardrobe"),
             RuntimeMode::Packaged => paths.app_root().join("wardrobe-runtime"),
         }
         .into_os_string(),
@@ -7843,9 +7833,7 @@ fn build_dashboard_environment(
     builder.insert("BREADBOARD_SOLIDWORKS_RUNTIME_MANAGED", "1")?;
     builder.insert(
         "BREADBOARD_SOLIDWORKS_MCP_PATH",
-        paths
-            .app_root()
-            .join("SolidworksMCP-python")
+        paths.app_component("SolidworksMCP-python")
             .into_os_string(),
     )?;
     builder.insert(
@@ -8092,7 +8080,7 @@ fn build_dashboard_environment(
     )?;
     builder.insert(
         "OPENCODE_ROOT",
-        paths.app_root().join("opencode").into_os_string(),
+        paths.app_component("opencode").into_os_string(),
     )?;
     builder.insert(
         "BREADBOARD_OPENCODE_CONFIG",
@@ -8104,7 +8092,7 @@ fn build_dashboard_environment(
     )?;
     builder.insert(
         "TRADINGAGENTS_ROOT",
-        paths.app_root().join("tradingagents").into_os_string(),
+        paths.app_component("tradingagents").into_os_string(),
     )?;
     builder.insert(
         "TRADINGAGENTS_CREDENTIALS_FILE",
@@ -8118,7 +8106,7 @@ fn build_dashboard_environment(
     )?;
     builder.insert(
         "CAREER_OPS_ROOT",
-        paths.app_root().join("career-ops").into_os_string(),
+        paths.app_component("career-ops").into_os_string(),
     )?;
     builder.insert(
         "PLAYWRIGHT_BROWSERS_PATH",
@@ -8187,14 +8175,10 @@ fn graft_cli_path(
 
 fn opencode_binary_path(mode: RuntimeMode, paths: &RuntimePaths) -> PathBuf {
     match mode {
-        RuntimeMode::Packaged => paths
-            .app_root()
-            .join("opencode")
+        RuntimeMode::Packaged => paths.app_component("opencode")
             .join("bin")
             .join("opencode.exe"),
-        RuntimeMode::Lean | RuntimeMode::Hot => paths
-            .app_root()
-            .join("opencode")
+        RuntimeMode::Lean | RuntimeMode::Hot => paths.app_component("opencode")
             .join("packages")
             .join("opencode")
             .join("dist")

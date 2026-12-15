@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { managedPayloadRoot } from "./runtime-v2-bulk-paths.mjs";
 import fs from "node:fs";
@@ -121,7 +122,7 @@ function applicationLayout(dataRoot) {
     appRoot,
     "The staged Career Ops clone is unavailable.",
   );
-  const expectedSource = path.join(appRoot, "career-ops");
+  const expectedSource = componentPath(appRoot, "career-ops");
   if (!samePath(configuredSource, expectedSource)) {
     fail("The Career Ops source root is outside the sealed application closure.");
   }

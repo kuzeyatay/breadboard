@@ -35,7 +35,9 @@ const model = flag("--model", "cliproxy/claude-opus-5-5");
 const effort = flag("--effort", "high");
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const scratch = fs.mkdtempSync(path.join(root, ".tmp-claude-turn-smoke-"));
+const smokeRoot = path.join(root, ".tmp", "smoke");
+fs.mkdirSync(smokeRoot, { recursive: true });
+const scratch = fs.mkdtempSync(path.join(smokeRoot, "claude-turn-smoke-"));
 const token = crypto.randomUUID();
 const toolSecret = crypto.randomUUID();
 const logs = [];

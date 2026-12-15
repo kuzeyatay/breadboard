@@ -90,7 +90,7 @@ A clip that will not encode is reported and skipped; the others still land.
 The clone's local mode needs a Python environment (yt-dlp, faster-whisper,
 opencv), which is a few hundred megabytes. **A run never installs it** — the
 agent's settings panel asks, and the environment lands in
-`AI-Youtube-Shorts-Generator/.venv`, which the clone's own `.gitignore` already
+`vendor/AI-Youtube-Shorts-Generator/.venv`, which the clone's own `.gitignore` already
 covers and which "Remove environment" deletes again. The first run additionally
 downloads a Whisper model.
 

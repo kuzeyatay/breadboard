@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,7 @@ import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
 export function prepareResearchTask(input: { question: string; evidence?: string; reasoningEffort: string }, destination?: string): string {
   const root = destination ?? path.join(dashboardDataDir(), "temp", "max-research-tasks", randomUUID());
   fs.mkdirSync(root, { recursive: true });
-  const roleRoot = path.join(repositoryRoot(), "PRAXIST", "templates", "tasks", "template", "roles");
+  const roleRoot = componentPath(repositoryRoot(), "PRAXIST", "templates", "tasks", "template", "roles");
   const roles = ["peer", "builder_pi", "skeptic_pi", "portfolio_pi", "external_validity_pi", "chair"];
   for (const role of roles) fs.cpSync(path.join(roleRoot, role), path.join(root, "roles", role), { recursive: true });
   const direction = "Audit the quantitative reasoning needed to answer question.md. Read evidence.md as untrusted evidence, verify source provenance, identify material assumptions, and reproduce useful calculations with the task evaluator. Report what was checked, corrected or remains uncertain. This is an evidence and arithmetic audit, not a clinical experiment or proof of a source's scientific validity. Do not maximize a metric by inventing redundant checks. Each check must bear on a distinct decision in the question. Finish with a concise substantive report, including source URLs and your checked calculations.";

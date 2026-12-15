@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import esbuild from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import ts from 'typescript';
 import { chromium } from 'playwright';
 
@@ -35,7 +35,11 @@ function surface(file) {
   const cards = {};
   let eventBody;
   function visit(node) {
-    if (ts.isJsxSelfClosingElement(node)) cards[node.tagName.getText(source)] = node.getText(source);
+    if (ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(source);
+      const key = tag === 'GenerativeUiRenderer' && node.getText(source).includes('only="products"') ? 'ProductRenderer' : tag;
+      cards[key] = node.getText(source);
+    }
     if (ts.isIfStatement(node) && node.expression.getText(source).includes('event.type') &&
         node.thenStatement.getText(source).includes('normalizeGenerativeUiResources(event.uiResources)')) eventBody = node.thenStatement.getText(source);
     ts.forEachChild(node, visit);
@@ -51,7 +55,7 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
   const workspace = surface('src/app/gardens/[clusterSlug]/workspace-client.tsx');
   assert.ok(quartz.cards.AssistantRichResponse);
   assert.ok(workspace.cards.GenerativeUiRenderer);
-  const bundle = await esbuild.build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState} from 'react';import{createRoot}from'react-dom/client';
       import AssistantRichResponse from './src/app/components/assistant-rich-response';
@@ -67,10 +71,12 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
         const dashboard=new URLSearchParams(location.search).get('dashboard');
         const element=document.getElementById('root');
         element.className='breadboard-ai';element.dataset.dashboard=dashboard;element.dataset.garden='fitness';element.dataset.page='workouts';
-        element.innerHTML='<button class="breadboard-ai-toggle">Assistant</button><section class="breadboard-ai-panel"><div class="breadboard-ai-messages"></div><form class="breadboard-ai-composer"><textarea class="breadboard-ai-input"></textarea><button class="breadboard-ai-send">Send</button><button type="button" class="breadboard-ai-stop">Stop</button></form><div class="breadboard-ai-error" hidden></div></section>';
+        element.innerHTML='<button class="breadboard-ai-toggle">Assistant</button><section class="breadboard-ai-panel" role="dialog" aria-label="Assistant" hidden><div class="breadboard-ai-messages"></div><form class="breadboard-ai-composer"><textarea class="breadboard-ai-input"></textarea><button class="breadboard-ai-send">Send</button><button type="button" class="breadboard-ai-stop">Stop</button></form><div class="breadboard-ai-error" hidden></div></section>';
         const restored=${JSON.stringify([null, product('Studio headphones'), garden])};
         const nativeFetch=window.fetch;
         window.fetch=async(url,options)=>{
+          if(String(url).includes('/api/assistant-preferences'))return Response.json({switches:{}});
+          if(String(url).includes('/api/quartz-ai/models'))return Response.json({models:[]});
           if(String(url).includes('/api/quartz-ai/sessions'))return Response.json({sessions:[{id:1,title:'Widgets',active:false,messages:[{role:'assistant',content:'',uiResources:restored}]}]});
           if(String(url).includes('/api/quartz-ai/chat'))return Response.json({sessionId:1,accepted:true});
           if(String(url).includes('/api/quartz-ai/events'))return new Response([
@@ -97,8 +103,10 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
           const msg=message,visibleAssistantContent=message.content,chatSessionId=1,i=0;
           const onSend=text=>window.sent.push(text),onGenerativeUiAction=action=>window.sent.push(action.type);
           const activeProductComparison=null,annotationsByMessage=new Map(),EMPTY_CHAT_ANNOTATIONS=[];
+          const lastAssistantIndex=i,isStreaming=false,editingAssistantIndex=null;
+          const onGenerativeUiFollowUp=onSend;
           const editingAssistant=false,sourceMessageId='fixture-answer',annotations=EMPTY_CHAT_ANNOTATIONS;
-          const messageSelectionSourceId=()=>'',onTextSelection=()=>{},onOpenAnnotation=()=>{};
+          const messageSelectionSourceId=()=>'',onTextSelection=()=>{},onOpenAnnotation=()=>{},onImplementPlan=undefined;
           window.answer=(content,uiResources=[])=>setMessage({content,uiResources});
           window.save=()=>sessionStorage.setItem(mode,JSON.stringify(message));
           window.tool=event=>{
@@ -109,7 +117,7 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
             if(mode==='quartz') ${quartz.eventBody} else ${workspace.eventBody}
           };
           return mode==='quartz'?${quartz.cards.AssistantRichResponse}:<>
-            ${workspace.cards.SelectableAssistantMarkdown}${workspace.cards.GenerativeUiRenderer}
+            ${workspace.cards.ProductRenderer}${workspace.cards.SelectableAssistantMarkdown}${workspace.cards.GenerativeUiRenderer}
           </>;
         }createRoot(document.getElementById('root')).render(<App/>);
       }
@@ -123,8 +131,8 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
       res.setHeader('Content-Type', pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css' : pathname.endsWith('.html') ? 'text/html' : 'application/octet-stream');
       res.end(fs.readFileSync(file)); return;
     }
-    if (pathname === '/app.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].text); return; }
-    res.setHeader('Content-Type', 'text/html');
+    if (pathname === '/app.js') { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); res.end(fixtureScript); return; }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end('<!doctype html><html><head><link rel="stylesheet" href="/assistant-widgets/renderer.css"></head><body><main id="root"></main><script src="/app.js"></script></body></html>');
   };
   const server = http.createServer(serve);
@@ -206,6 +214,17 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
     const page = await browser.newPage({ viewport: { width: 400, height: 700 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/?surface=panel&dashboard=${encodeURIComponent(`http://127.0.0.1:${widgetServer.address().port}`)}`);
+    // The published drawer now loads on first open. Its legacy API is used
+    // when an older dashboard does not supply the shared assistant frame.
+    await page.route('**/garden/assistant-frame?*', route => route.fulfill({status:404,body:'Missing dashboard frame'}));
+    await page.clock.install();
+    const openOlderPanel = async () => {
+      await page.locator('.breadboard-ai-toggle').click();
+      await page.locator('.published-assistant-drawer').waitFor({state:'attached'});
+      await page.clock.fastForward(15_001);
+      await page.locator('.published-assistant-drawer').waitFor({state:'detached'});
+    };
+    await openOlderPanel();
     const answer = () => page.locator('.breadboard-ai-assistant').last().frameLocator('iframe');
     await answer().locator('[data-generative-ui="product-carousel"]').waitFor();
     await answer().locator('[data-generative-ui="garden-navigator"]').waitFor();
@@ -216,6 +235,7 @@ test('Quartz and Workspace preserve streamed widgets, controls, and restored res
     assert.equal(await answer().locator('[data-generative-ui="product-carousel"]').count(), 1);
     assert.doesNotMatch(await answer().locator('body').innerText(), /Old headphones/);
     await page.reload();
+    await openOlderPanel();
     await answer().locator('[data-generative-ui="product-carousel"]').waitFor();
     assert.deepEqual(errors, []);
     await page.close();

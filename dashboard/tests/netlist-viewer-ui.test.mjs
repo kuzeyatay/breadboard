@@ -9,7 +9,7 @@ import tailwind from '@tailwindcss/postcss';
 import { readCircuitDocument } from '../src/lib/netlist-viewer/project.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
-const oscillator = fs.readFileSync(path.join(root, '../multisim-service/docs/verification/2026-09-22/circuit.cir'), 'utf8');
+const oscillator = fs.readFileSync(path.join(root, '../services/multisim-service/docs/verification/2026-09-22/circuit.cir'), 'utf8');
 
 test('real artifact pane opens legacy SPICE downloads, traces pins, navigates models, exports SVG and handles errors', {timeout:90_000}, async () => {
   const bundle = await build({stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -52,7 +52,7 @@ test('real artifact pane opens legacy SPICE downloads, traces pins, navigates mo
     const viewer=page.getByRole('region',{name:'SPICE netlist viewer'});
     await viewer.getByRole('status').filter({hasText:'Loading circuit'}).waitFor();
     assert.equal(await viewer.getAttribute('aria-busy'),'true');
-    assert.equal(await viewer.getByRole('status').locator('svg').count(),1);
+    assert.equal(await viewer.getByRole('status').locator('canvas.bb-loader-orb-canvas').count(),1);
     assert.equal(await viewer.getByRole('button',{name:'Source',exact:true}).isVisible(),true);
     releaseSource();
     await viewer.locator('[data-component="XOSC"]').waitFor();
@@ -135,11 +135,24 @@ test('real artifact pane opens legacy SPICE downloads, traces pins, navigates mo
     sourceGate=new Promise(resolve=>{releaseSource=resolve;});body='fresh text';contentType='text/plain';
     await page.evaluate(()=>window.showArtifact({kind:'text',renderer:'text-file',filename:'notes.txt',previewAvailable:true,version:3}));
     await loading.waitFor();
-    const mark = loading.locator('svg');
+    const mark = loading.locator('canvas.bb-loader-orb-canvas');
+    // The shared loader draws its animation on a 2D canvas. Compare actual
+    // painted frames so a blank or static spinner cannot satisfy both modes.
+    const distinctFrames = () => mark.evaluate(async canvas => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      for (let i=0; i<4; i++) await frame();
+      const frames = new Set();
+      for (let i=0; i<12; i++) {
+        await frame();
+        frames.add(canvas.toDataURL());
+      }
+      const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      return pixels.some((channel,index) => index%4===3 && channel>0) ? frames.size : 0;
+    });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    assert.ok(await mark.evaluate(svg => svg.getAnimations().some(animation => animation.animationName === 'spin')));
+    assert.ok(await distinctFrames() > 1, 'loader should animate');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.ok(await mark.evaluate(svg => svg.getAnimations().every(animation => animation.animationName !== 'spin')));
+    assert.equal(await distinctFrames(), 1, 'reduced motion should paint a stationary loader');
     assert.equal(await mark.isVisible(), true);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     releaseSource();await page.getByText('fresh text',{exact:true}).waitFor();await loading.waitFor({state:'hidden'});

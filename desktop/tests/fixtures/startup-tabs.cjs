@@ -27,6 +27,9 @@ const until = async (probe, label) => {
 };
 
 app.whenReady().then(async () => {
+  // The host's last real input can be hours ago on an unattended runner.
+  // Provide recent input inside this Electron process only.
+  require('electron').powerMonitor.getSystemIdleTime = () => 0;
   const held = new Map();
   const widgetHeld = new Map();
   const widgetsReleased = new Set();
@@ -227,6 +230,12 @@ app.whenReady().then(async () => {
   }
   await until(() => ready && shown, "all tabs complete and the app opens");
   await Promise.all([showing, readiness]);
+  // On Windows retireWindow hides the old host immediately, then lets UI
+  // Automation release its children for one turn before destroying it.
+  if (!loadingWindow.isDestroyed()) {
+    assert.equal(loadingWindow.isVisible(), false, "retired startup host is already hidden");
+    await new Promise(resolve => setImmediate(resolve));
+  }
   assert.equal(loadingWindow.isDestroyed(), true);
   assert.equal(BrowserWindow.getAllWindows().length, 2);
   assert.equal(requests.has("/ungrouped"), true);

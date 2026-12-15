@@ -56,7 +56,7 @@ import { modelAuthoredSyllabusPlanProblems } from "../src/lib/learn-syllabus.ts"
 const learnSource = fs.readFileSync(new URL("../src/lib/learn.ts", import.meta.url), "utf8");
 const golden = JSON.parse(
   fs.readFileSync(
-    new URL("../../chatmock/tests/fixtures/council_request_hash_v1.json", import.meta.url),
+    new URL("../../services/chatmock/tests/fixtures/council_request_hash_v1.json", import.meta.url),
     "utf8",
   ),
 );

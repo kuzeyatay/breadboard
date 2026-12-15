@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,7 +46,7 @@ export function resolvePremortemRuntime(
 ): PremortemRuntime | null {
   const packageRoot =
     configuredValue(env.BREADBOARD_PREMORTEM_ROOT) ??
-    path.join(repositoryRoot(), "premortem");
+    componentPath(repositoryRoot(), "premortem");
   const configuredPython = configuredValue(env.BREADBOARD_PREMORTEM_PYTHON);
   const venvPython = path.join(
     packageRoot,

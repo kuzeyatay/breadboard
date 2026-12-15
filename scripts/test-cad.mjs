@@ -4,6 +4,7 @@
 //   npm run test:cad            every test
 //   npm run test:cad -- fast    guard + validation only (no geometry builds)
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +28,7 @@ const targets = fast
   : ["discover", "-s", "tests", "-t", "."];
 
 const result = spawnSync(python, ["-m", "unittest", ...targets, "-v"], {
-  cwd: path.join(repoRoot, "cad-service"),
+  cwd: componentPath(repoRoot, "cad-service"),
   stdio: "inherit",
   env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
 });

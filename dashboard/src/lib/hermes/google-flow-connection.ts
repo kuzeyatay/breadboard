@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { pathToFileURL } from "node:url";
@@ -25,7 +26,7 @@ const runFile = promisify(execFile);
 
 export function googleFlowPaths(userId: number) {
   if (!Number.isSafeInteger(userId) || userId < 1) throw new Error("Invalid Flow user.");
-  const root = path.join(repositoryRoot(), "google-flow-mcp");
+  const root = componentPath(repositoryRoot(), "google-flow-mcp");
   const data = path.join(dashboardDataDir(), "runtime-v2", "services", "google-flow", "users", String(userId));
   return {
     root,

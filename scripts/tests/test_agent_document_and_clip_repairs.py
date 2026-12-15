@@ -34,7 +34,7 @@ class DocumentAssignmentTests(unittest.TestCase):
 
 class ClipFailureCleanupTests(unittest.TestCase):
     def check_failure(self, missing_api):
-        source = SOURCE / "AI-Youtube-Shorts-Generator/shorts_generator/local/clipper.py"
+        source = SOURCE / "vendor/AI-Youtube-Shorts-Generator/shorts_generator/local/clipper.py"
         module = types.ModuleType("owned_clipper")
         # Configuration is unrelated to cropping; supply only its output default.
         code = source.read_text(encoding="utf-8").replace("from ..config import LOCAL_OUTPUT_DIR", "LOCAL_OUTPUT_DIR = ''")

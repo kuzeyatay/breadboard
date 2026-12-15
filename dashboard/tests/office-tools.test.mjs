@@ -181,7 +181,7 @@ test("an Office turn owes the requested ready artifact before it can complete", 
 });
 
 test("the vendored OfficeCLI clone serves the Office catalog tab", () => {
-  const skillsTree = path.join(repoRoot, "OfficeCLI", "skills");
+  const skillsTree = path.join(repoRoot, "vendor", "OfficeCLI", "skills");
   assert.ok(fs.existsSync(skillsTree), "OfficeCLI/skills must exist for the Office catalog tab");
   const packs = fs.readdirSync(skillsTree, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

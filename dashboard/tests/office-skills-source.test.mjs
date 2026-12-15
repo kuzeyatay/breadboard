@@ -134,7 +134,7 @@ test("the catalog page lists the office pack under its own filter", () => {
 });
 
 test("the vendored OfficeCLI clone is discovered without configuration", () => {
-  const clone = path.join(dashboardRoot, "..", "OfficeCLI", "skills");
+  const clone = path.join(dashboardRoot, "..", "vendor", "OfficeCLI", "skills");
   // The clone is optional: checkouts without it fall back to the catalog only.
   if (!fs.existsSync(clone)) return;
   const previousRoot = process.env.OFFICE_SKILLS_ROOT;

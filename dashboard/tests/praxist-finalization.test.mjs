@@ -16,7 +16,7 @@ test("an early summary cannot stop the runtime before canonical findings are pub
 });
 
 test("the container waiter waits through early summary publication and actual process exit", () => {
-  const python=fileURLToPath(new URL("../../PRAXIST/.venv/Scripts/python.exe",import.meta.url));
+  const python=fileURLToPath(new URL("../../vendor/PRAXIST/.venv/Scripts/python.exe",import.meta.url));
   const result=spawnSync(fs.existsSync(python)?python:"python",[
     fileURLToPath(new URL("./praxist-container-lifecycle.py",import.meta.url)),
     fileURLToPath(new URL("../src/lib/praxist/container-runner.py",import.meta.url)),

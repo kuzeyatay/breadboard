@@ -22,6 +22,7 @@
 // and writes a snapshot, and the read path reads that snapshot synchronously.
 // See snapshot.ts.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -82,7 +83,7 @@ export function resolveLoopxRuntime(
 ): LoopxRuntime | null {
   const packageRoot =
     configuredPath(env.BREADBOARD_LOOPX_ROOT) ??
-    path.join(repositoryRoot(), "loopx");
+    componentPath(repositoryRoot(), "loopx");
   if (!fs.existsSync(path.join(packageRoot, "loopx", "entrypoint.py"))) {
     return null;
   }
@@ -91,7 +92,7 @@ export function resolveLoopxRuntime(
   const candidates = [
     configuredPath(env.BREADBOARD_LOOPX_PYTHON),
     path.join(repositoryRoot(), "hermes-agent", ".venv", binary, executable),
-    path.join(repositoryRoot(), "chatmock", ".venv", binary, executable),
+    componentPath(repositoryRoot(), "chatmock", ".venv", binary, executable),
     path.join(packageRoot, ".venv", binary, executable),
   ];
   for (const candidate of candidates) {

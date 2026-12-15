@@ -28,6 +28,7 @@
 // Upstream is CC BY-NC 4.0. Nothing here redistributes the dataset; it is read
 // from the clone on the machine that already has it.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { repositoryRoot } from "../runtime-paths.ts";
@@ -65,7 +66,7 @@ export function cogniviaEnabled(): boolean {
 export function cogniviaRoot(): string {
   const configured = process.env.COGNIVIA_DIR?.trim();
   if (configured) return path.resolve(configured);
-  return path.join(repositoryRoot(), "Cognivia");
+  return componentPath(repositoryRoot(), "Cognivia");
 }
 
 // --- the clone --------------------------------------------------------------

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
 import esbuild from "esbuild";
+import { fixtureFonts } from "./helpers/bundle-browser-script.mjs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -14,7 +15,7 @@ const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.Scrip
 const declarations = new Map();
 let actions, body, activity;
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ["responseFailure", "responseContent", "retryResponse"].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ["responseFailure", "responseContent", "retryResponse", "liveIntermediateTurn", "liveDraft", "heldAnswerKey", "answerBody"].includes(node.name.getText(source))) {
     declarations.set(node.name.getText(source), `const ${node.getText(source)};`);
   }
   if (ts.isJsxExpression(node)) {
@@ -26,7 +27,7 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(source);
-assert.equal(declarations.size, 3);
+assert.equal(declarations.size, 7);
 assert.ok(actions && body && activity);
 
 // Execute the real failure-content logic and transcript JSX. Keep unrelated
@@ -35,6 +36,8 @@ const bundle = await esbuild.build({
   stdin: { loader: "tsx", resolveDir: root, contents: `
     import React from 'react';
     import AssistantMessageActions from './src/app/components/assistant-message-actions';
+    import { ReplyText } from './src/app/components/loading-text-reveal';
+    import { TypeInAnswer } from './src/app/components/hermes/inline-progress-notes';
     import ActivityPanel from './src/app/components/hermes/activity-panel';
     import ChatMarkdown from './src/app/components/chat-markdown';
     const SelectableAssistantMarkdown = ChatMarkdown, SteeredAssistantResponse = ChatMarkdown;
@@ -55,18 +58,21 @@ const bundle = await esbuild.build({
       const branchNavigationForAssistant = () => branched ? ({current: 2, total: 2, onPrevious() {}, onNext() {}}) : undefined;
       const delegatedAgentActive = false, delegatedAgentLabel = undefined, isAgentContinuationResponse = false;
       const inlineRunActive = false, streaming = running, connection = running ? 'streaming' : 'idle';
-      const thinkingUpdates = message.progressNotes, totalUsage = message.usage, carriedDurationMs = 0;
+      const continuedAssistants = new Set(), intermediateResponses = false, companionBuilding = false;
+      const botChat = false, implementPlan = () => {};
+      const thinkingUpdates = message.progressNotes ?? [], totalUsage = message.usage, carriedDurationMs = 0;
       const delegatedAgentStartedAt = undefined, onPermissionDecision = () => {}, onClarificationAnswer = () => {};
-      const pendingPermission = null, pendingClarification = null, activities = [];
+      const pendingPermission = null, pendingClarification = null, activities = [], interactiveActivity = null;
       ${[...declarations.values()].join("\n")}
       return <>{${activity}}{${body}}{${actions}}</>;
     }
   ` },
+  outfile: "fixture.js", loader: { ...fixtureFonts, ".module.css": "local-css" },
   bundle: true, write: false, platform: "node", format: "cjs", jsx: "automatic",
   alias: { "@": path.join(root, "src") }, external: ["react", "react-dom", "react/jsx-runtime"], logLevel: "silent",
 });
 const module = { exports: {} };
-new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
+new Function("require", "module", "exports", bundle.outputFiles.find(file => file.path.endsWith(".js")).text)(createRequire(import.meta.url), module, module.exports);
 function render(message, overrides = {}) {
   return renderToStaticMarkup(React.createElement(module.exports.Fixture, {
     message: { role: "assistant", clientMessageId: "saved-message", responseDurationMs: 11000, ...message }, ...overrides,

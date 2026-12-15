@@ -49,11 +49,12 @@ async function browserFixture(t, initialState, { storedWidth } = {}) {
       return <><button type="button" aria-label="Hide assistant" onClick={onClose} /><textarea aria-label="Terminal message" value={draft} onChange={e => setDraft(e.target.value)} /></>;
     }
   `);
+  mocks.set("./browser-navigation", "export default () => null; export const useBrowserPathInput = () => ({error: null, reset() {}});");
   mocks.set("./use-browser-saved-items", "export const useBrowserSavedItems = () => ({items: [], ready: true});");
   mocks.set("./use-browser-recent-searches", "export const useBrowserRecentSearches = () => ({items: []});");
   mocks.set("./browser-recent-searches", "export const searchSuggestions = () => []; export const looksLikeBrowserAddress = () => false;");
   mocks.set("@/app/components/use-page-appearance", "export const usePageAppearance = () => ({ready: true});");
-  mocks.set("@/app/components/hermes/use-chat-greeting", "export const useChatGreeting = () => ({greeting: '', suggestionSources: {}});");
+  mocks.set("@/app/components/hermes/use-chat-greeting", "export const useChatGreeting = () => ({greeting: '', suggestions: [], suggestionScopeKey: 'test'});");
   mocks.set("@/lib/speech/clap/targets", "export const registerClapDock = () => () => {};");
   const bundle = await build({
     absWorkingDir: root, bundle: true, write: false, splitting: true, format: "esm",

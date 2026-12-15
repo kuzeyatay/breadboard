@@ -374,7 +374,7 @@ function runWorker(fixture, serviceUrl, { cancelWhen } = {}) {
         BREADBOARD_RUNTIME_V2_MEDIA_PYTHON_PATH: process.execPath,
         BREADBOARD_RUNTIME_V2_MEDIA_FFMPEG_PATH: process.execPath,
         BREADBOARD_RUNTIME_V2_MEDIA_FFPROBE_PATH: process.execPath,
-        VIDEO_USE_ROOT: path.join(repositoryRoot, "video-use"),
+        VIDEO_USE_ROOT: path.join(repositoryRoot, "vendor", "video-use"),
         VIDEO_TRANSCRIPTION_ENABLED: "false",
         SUBSAI_ROOT: path.join(fixture.dataRoot, "missing-subsai"),
         CHATMOCK_API_KEY: CHATMOCK_KEY,

@@ -13,6 +13,7 @@
 // `scripts/provider.py`, and nothing here imports it. That is what makes the
 // integration key-free rather than merely key-optional.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -47,7 +48,7 @@ export function resolveVoxFfprobe(env: NodeJS.ProcessEnv = process.env): string 
   const root = repositoryRoot();
   for (const candidate of [
     path.join(root, "desktop", "resources", "bin", executableName("ffprobe")),
-    path.join(root, "agent-reach", ".tools", "bin", executableName("ffprobe")),
+    componentPath(root, "agent-reach", ".tools", "bin", executableName("ffprobe")),
   ]) {
     if (fs.existsSync(candidate)) return candidate;
   }
@@ -76,9 +77,9 @@ export function resolveVoxDirectorRoot(
   const candidates: Array<{ root: string; source: VoxDirectorRuntime["source"] }> = [];
   const explicit = configured(env.VOX_DIRECTOR_ROOT);
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "vox-director"), source: "repository" });
-  candidates.push({ root: path.resolve(process.cwd(), "vox-director"), source: "cwd" });
-  candidates.push({ root: path.resolve(process.cwd(), "..", "vox-director"), source: "cwd" });
+  candidates.push({ root: componentPath(repositoryRoot(), "vox-director"), source: "repository" });
+  candidates.push({ root: componentPath(process.cwd(), "vox-director"), source: "cwd" });
+  candidates.push({ root: componentPath(path.resolve(process.cwd(), ".."), "vox-director"), source: "cwd" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

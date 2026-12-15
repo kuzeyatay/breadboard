@@ -88,7 +88,7 @@ either setup or the model service.
 
 **Models are never downloaded for you.** A checkpoint is several gigabytes and
 often a licence decision. In development, put `.safetensors` files in
-`comfyui/models/checkpoints`; packaged desktop uses
+`vendor/comfyui/models/checkpoints`; packaged desktop uses
 `<userData>/Data/comfyui/models/checkpoints`. The panel lists whatever
 `/object_info` reports.
 

@@ -1531,7 +1531,7 @@ test("generated Python never runs in the Breadboard application process", () => 
 });
 
 test("the Python service exists with its execution boundary intact", () => {
-  const serviceRoot = path.join(repoRoot, "cad-service");
+  const serviceRoot = path.join(repoRoot, "services", "cad-service");
   for (const file of [
     "requirements.txt",
     "pyproject.toml",

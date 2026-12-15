@@ -10,6 +10,7 @@
 // reports NDJSON, and `scripts/deeptutor-files-mcp.mjs` is the read-only file
 // server the tutor reaches its material through.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { repositoryRoot, runtimeV2ServiceVenv } from "../runtime-paths.ts";
 import {
@@ -76,7 +77,7 @@ export function resolveDeepTutorRoot(
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "DeepTutor"), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), "DeepTutor"), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

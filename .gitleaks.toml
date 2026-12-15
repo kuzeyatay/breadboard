@@ -62,7 +62,7 @@ regexes = ['''^(6922a2c8-d1e9-43be-b201-749543d28fe1|d35e161b-abb4-4949-b523-003
 description = "Pinned upstream source-file SHA-256 checksums"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^multisim-service/vendor/UPSTREAM\.json$''', '''^scripts/google-flow-upstream\.json$''']
+paths = ['''^services/multisim-service/vendor/UPSTREAM\.json$''', '''^scripts/google-flow-upstream\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"(multisim_mcp/(api_contract|workbench_api)\.py|tests/page-access\.test\.ts)": "[a-f0-9]{64}",?\s*$''']
 
@@ -85,47 +85,47 @@ regexes = ['''^(0631fcce82fb9b82b29766b550adcb6072954557|934912b3e760e068a91cd6c
 [[allowlists]]
 description = "api-anything upstream test fixtures: invented tokens, passwords and JWTs in its own test suites"
 targetRules = ["generic-api-key", "jwt"]
-paths = ['''^api-anything/(test|registry/test)/.*\.ts$''']
+paths = ['''^vendor/api-anything/(test|registry/test)/.*\.ts$''']
 
 [[allowlists]]
 description = "api-anything site definitions: Airbnb's public web client key and a Bluesky record key, neither of which is a credential"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^api-anything/sites/(airbnb|bluesky)\.json$''']
+paths = ['''^vendor/api-anything/sites/(airbnb|bluesky)\.json$''']
 regexTarget = "match"
 regexes = ['''x-airbnb-api-key": "d306zoyjsyarp7ifhu67rjxn52tv0t20"''', '''rkey": "3mxz7goeycc2f"''']
 
 [[allowlists]]
 description = "feynman upstream snapshot: sha256 file receipts in its patch scripts and fixtures, example tokens in its changelog and tests, and its own public PostHog project token"
 targetRules = ["generic-api-key"]
-paths = ['''^feynman/(CHANGELOG\.md|scripts/lib/[^/]+\.mjs|fixtures/.*|src/telemetry/posthog\.ts|tests/.*)$''']
+paths = ['''^vendor/feynman/(CHANGELOG\.md|scripts/lib/[^/]+\.mjs|fixtures/.*|src/telemetry/posthog\.ts|tests/.*)$''']
 
 [[allowlists]]
 description = "PRAXIST upstream snapshot: sha256 artifact receipts in its examples and a placeholder key in its hardening tests"
 targetRules = ["generic-api-key"]
-paths = ['''^PRAXIST/(examples|tests)/.*''']
+paths = ['''^vendor/PRAXIST/(examples|tests)/.*''']
 
 [[allowlists]]
 description = "codenotch upstream snapshot: a dummy token in its tests and the public Sparkle EdDSA update key"
 targetRules = ["generic-api-key"]
-paths = ['''^codenotch/(Tests/.*|project\.yml)$''']
+paths = ['''^vendor/codenotch/(Tests/.*|project\.yml)$''']
 
 [[allowlists]]
 description = "OpenExecutive upstream snapshot: invented Discord user ids in its unit tests"
 targetRules = ["discord-client-id"]
-paths = ['''^OpenExecutive/packages/core/tests/.*''']
+paths = ['''^vendor/OpenExecutive/packages/core/tests/.*''']
 
 
 [[allowlists]]
 description = "FreeLLMAPI test fixtures: fake provider keys (gsk_test…, agnes_test…) and redaction samples"
 targetRules = ["generic-api-key"]
-paths = ['''^freellmapi/server/src/__tests__/''']
+paths = ['''^vendor/freellmapi/server/src/__tests__/''']
 
 [[allowlists]]
 description = "FreeLLMAPI migration file names, chart data keys and the backup key placeholder"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^freellmapi/(server/src/db/migrate/defaults\.ts|client/src/pages/AnalyticsPage\.tsx|server/src/lib/db-backup\.ts)$''']
+paths = ['''^vendor/freellmapi/(server/src/db/migrate/defaults\.ts|client/src/pages/AnalyticsPage\.tsx|server/src/lib/db-backup\.ts)$''']
 regexTarget = "line"
 regexes = ['''(_FILENAME = '\d{8}_\d{6}_[a-z_]+\.ts'|dataKey="p95|PLACEHOLDER_KEY = 'replace-with-64-char-hex')''']
 
@@ -139,20 +139,20 @@ regexes = ['''NEXTAUTH_SECRET = 'crumbs-(ui-)?test-secret-0123456789'''', '''INS
 description = "PaperOrchestra result dictionary key name"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^paper-orchestra/utils/paper_banana_utils\.py$''']
+paths = ['''^vendor/paper-orchestra/utils/paper_banana_utils\.py$''']
 regexTarget = "line"
 regexes = ['''^\s*output_key = "top10_diagrams"\s*$''']
 
 [[allowlists]]
 description = "Doory upstream snapshot: placeholder tokens in its tests, the RFC 6455 sample WebSocket key in CI, and a localStorage key name"
 targetRules = ["generic-api-key"]
-paths = ['''^doory/(\.github/workflows/ci\.yml|backend/apps/[^/]+/tests/.*|frontend/src/features/settings/ApiTokensSection\.test\.tsx|frontend/src/lib/contrast\.ts)$''']
+paths = ['''^vendor/doory/(\.github/workflows/ci\.yml|backend/apps/[^/]+/tests/.*|frontend/src/features/settings/ApiTokensSection\.test\.tsx|frontend/src/lib/contrast\.ts)$''']
 
 [[allowlists]]
 description = "AFFiNE upstream entitlement test key pair"
 targetRules = ["private-key"]
 condition = "AND"
-paths = ['''^affine/packages/backend/native/src/entitlement\.rs$''']
+paths = ['''^vendor/affine/packages/backend/native/src/entitlement\.rs$''']
 regexTarget = "line"
 regexes = ['''TEST_PRIVATE_KEY''']
 
@@ -160,7 +160,7 @@ regexes = ['''TEST_PRIVATE_KEY''']
 description = "AFFiNE upstream expected upload token in a storage test"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^affine/packages/backend/native/src/runtime/object_storage/tests\.rs$''']
+paths = ['''^vendor/affine/packages/backend/native/src/runtime/object_storage/tests\.rs$''']
 regexTarget = "line"
 regexes = ['''^\s*assert_eq!\(token, "NXaxFbKQjOOnqo5ggDsuK1jf8w5LlM7tLRWRoj_EmtY"\);\s*$''']
 
@@ -184,7 +184,7 @@ regexes = ['''test-key-1234567890''']
 description = "Vendored mem0 plugins: mem0's public PostHog project key (client write-only, published upstream)"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^mem0/integrations/[^/]+(/[^/]+)*/telemetry\.(py|ts)$''']
+paths = ['''^vendor/mem0/integrations/[^/]+(/[^/]+)*/telemetry\.(py|ts)$''']
 regexTarget = "line"
 regexes = ['''^\s*(const )?POSTHOG_API_KEY = "phc_[A-Za-z0-9]+";?\s*$''']
 
@@ -192,7 +192,7 @@ regexes = ['''^\s*(const )?POSTHOG_API_KEY = "phc_[A-Za-z0-9]+";?\s*$''']
 description = "Vendored mem0 plugins: fixed placeholder credentials in tests and docs"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^mem0/integrations/[^/]+/(README\.md|(.+/)?tests?/.+)$''']
+paths = ['''^vendor/mem0/integrations/[^/]+/(README\.md|(.+/)?tests?/.+)$''']
 regexTarget = "line"
 regexes = ['''(sk-eval-12345678901234567890|m0-disposable-test-key|m0-invalid-key|m0-abcdefghijklmnop|sk-secret-12345|ABCDEFGHIJ1234567890|keyFingerprint: "0123456789abcdef")''']
 

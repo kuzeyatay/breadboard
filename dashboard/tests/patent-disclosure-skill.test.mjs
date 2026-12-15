@@ -42,7 +42,7 @@ import {
 } from "../../desktop/scripts/patent-disclosure-package.mjs";
 
 const repositoryRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
-const sourceRoot = path.join(repositoryRoot, PATENT_DISCLOSURE_SKILL);
+const sourceRoot = path.join(repositoryRoot, "vendor", PATENT_DISCLOSURE_SKILL);
 test("Patent Disclosure is a ready first-party skill on authenticated chat surfaces", () => {
   for (const surface of ["dashboard_terminal", "garden_chat"]) {
     const skill = listFirstPartySkills(surface).find(

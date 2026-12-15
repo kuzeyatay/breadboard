@@ -23,6 +23,7 @@
 // its .gitignore, removable by deleting one directory — and Breadboard never
 // builds it behind a run: the Agents tab asks and the user agrees.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
 import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.ts";
@@ -85,7 +86,7 @@ export function resolveLegalRoot(env: NodeJS.ProcessEnv = process.env): LegalRun
       : null;
   }
   if (explicit) candidates.push({ root: explicit, source: "configured" });
-  candidates.push({ root: path.join(repositoryRoot(), "harvey-labs"), source: "repository" });
+  candidates.push({ root: componentPath(repositoryRoot(), "harvey-labs"), source: "repository" });
   return candidates.find((candidate) => isClone(candidate.root)) ?? null;
 }
 

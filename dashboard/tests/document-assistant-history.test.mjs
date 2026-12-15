@@ -8,6 +8,7 @@ import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
+import './helpers/dashboard-node-imports.mjs';
 import { listUnreadChatMessages, markUnreadChatMessagesSeen, chatNotificationMessageId } from '../src/lib/chat-notifications/store.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-document-history-'));
@@ -141,12 +142,19 @@ test('browser imports both caches without opening editors, then safely syncs a t
       import {watchLegacyDocumentAssistantHistory} from './src/lib/document-assistant-history-client';
       import {useDocumentAssistantHistory} from './src/app/components/use-document-assistant-history';
       import {UnreadChatDot} from './src/app/components/hermes/history-client';
+      import {notificationMessageKeys} from './src/lib/chat-notification-visibility';
       function Editor() {
         const [chat,setChat] = useState([]);
         const [busy,setBusy] = useState(false);
         const [viewing,setViewing] = useState(true);
-        const {error,unread} = useDocumentAssistantHistory({artifactId:${JSON.stringify(word.artifactId)},kind:'word',chat,setChat,busy,viewing});
-        return <><output data-unread={unread}>{chat.map(e => e.text).join('|')}</output><div role="status">{error}</div>
+        const {error,unread,conversationId} = useDocumentAssistantHistory({artifactId:${JSON.stringify(word.artifactId)},kind:'word',chat,setChat,busy,viewing});
+        return <><output data-unread={unread}
+          data-notification-chat={viewing && conversationId ? 'dashboard_terminal:'+conversationId : undefined}>
+          {chat.map((entry,i)=><React.Fragment key={entry.id}>
+            {i>0?'|':''}<span style={{display:'inline-block'}} data-notification-message={entry.role==='assistant'
+              ? JSON.stringify(notificationMessageKeys({id:entry.id,entryId:entry.id})) : undefined}>{entry.text}</span>
+          </React.Fragment>)}
+        </output><div role="status">{error}</div>
           {unread&&<UnreadChatDot className="ai-unread-chat-dot" label="Unread document response"/>}
           <button onClick={()=>setViewing(value=>!value)}>{viewing?'Collapse':'Expand'}</button>
           <button onClick={() => {setBusy(true);setChat(c => [...c,{id:'q2',role:'user',text:'Second question'}]);}}>Begin</button>
@@ -243,6 +251,8 @@ test('browser imports both caches without opening editors, then safely syncs a t
     }),{width:'8px',height:'8px',color:'rgb(47, 158, 90)'});
     assert.ok(listUnreadChatMessages(db,1).some(record=>record.target.chatId===background.conversationId));
     await page.getByRole('button',{name:'Expand',exact:true}).click();
+    // An answer counts as read only after input while it is on screen.
+    await page.getByText('Background answer',{exact:true}).hover();
     await page.waitForFunction(()=>document.querySelector('output')?.dataset.unread==='false');
     for(let attempt=0;attempt<50 && listUnreadChatMessages(db,1).some(record=>record.target.chatId===background.conversationId);attempt++) await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(listUnreadChatMessages(db,1).some(record=>record.target.chatId===background.conversationId),false);

@@ -25,7 +25,7 @@
     "test:multisim": "node scripts/test-multisim.mjs",
     "setup:colpali": "node scripts/setup-colpali.mjs",
     "setup:humanizer": "node scripts/setup-humanizer.mjs",
-    "test:humanizer": "python -m unittest discover -s humanizer-service/tests -t humanizer-service",
+    "test:humanizer": "python -m unittest discover -s services/humanizer-service/tests -t services/humanizer-service",
     "smoke:humanizer": "node scripts/humanizer-smoke.mjs",
     "setup:officecli": "node scripts/setup-officecli.mjs",
     "setup:mem0": "node scripts/setup-mem0.mjs",
@@ -38,8 +38,8 @@
     "test:cad": "node scripts/test-cad.mjs",
     "dev:cliproxy": "node scripts/start-cliproxy.mjs",
     "test:dashboard": "npm --prefix dashboard test",
-    "test:ui-tars": "node --test --experimental-strip-types ui-tars-adapter/test/*.test.ts",
-    "test:ui-tars:e2e": "node --test --experimental-strip-types ui-tars-adapter/test/e2e/*.test.ts",
+    "test:ui-tars": "node --test --experimental-strip-types services/ui-tars-adapter/test/*.test.ts",
+    "test:ui-tars:e2e": "node --test --experimental-strip-types services/ui-tars-adapter/test/e2e/*.test.ts",
     "dev:ui-tars": "node scripts/start-ui-tars.mjs",
     "desktop:dev": "npm --prefix desktop run dev",
     "desktop:dev:lean": "node desktop/scripts/dev-fast.mjs",
@@ -113,7 +113,6 @@
     "typescript": "^5.9.3"
   },
   "version": "1.0.0",
-  "main": "pdf.js",
   "directories": {
     "doc": "docs"
   },

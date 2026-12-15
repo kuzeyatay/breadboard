@@ -23,12 +23,13 @@
 //
 // `dashboard/tests/diagram-design-skill.test.mjs` fails when the shipped copy
 // and the clone have drifted apart.
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const cloneRoot = path.join(repositoryRoot, "diagram-design", "skills", "diagram-design");
+export const cloneRoot = componentPath(repositoryRoot, "diagram-design", "skills", "diagram-design");
 export const targetRoot = path.join(repositoryRoot, "hermes-skills", "prebuilt", "diagram-design");
 
 /** The templates the procedure tells you to copy; the 100+ examples are not shipped. */

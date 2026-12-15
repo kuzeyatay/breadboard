@@ -10,6 +10,7 @@
 // Managed local mode is exclusively Runtime V2-owned. External mode is the
 // only path that adopts an independently managed HTTP endpoint.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { configuredManagedPayloadRoot } from "../../../scripts/runtime-v2-bulk-paths.mjs";
 import { repositoryRoot } from "../runtime-paths.ts";
@@ -78,7 +79,7 @@ export function resolveComfyUiConfig(env: NodeJS.ProcessEnv = process.env): Comf
   const root = repositoryRoot();
   const cloneRoot = runtimeManaged
     ? requiredRuntimeValue(env, "COMFYUI_ROOT")
-    : path.join(root, "comfyui");
+    : componentPath(root, "comfyui");
   const envDir = runtimeManaged
     ? requiredRuntimeValue(env, "COMFYUI_ENV_DIR")
     : path.join(root, ".runtime", "comfyui-venv");

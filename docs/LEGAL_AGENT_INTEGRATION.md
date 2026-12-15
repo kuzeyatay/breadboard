@@ -4,7 +4,7 @@ Attach contracts, filings or a data room, say what you need — a review, an
 issues list, a memo, a draft — and get back the finished document. Built to
 `docs/ADDING_AN_AGENT.md`.
 
-The runtime is the execution harness from **Harvey LAB** (`harvey-labs/`), the
+The runtime is the execution harness from **Harvey LAB** (`vendor/harvey-labs/`), the
 open Legal Agent Benchmark. The agent is named for the work rather than the
 stack, on the same reasoning as the Socials Manager: nobody asks for a harness
 run, they ask for a contract to be reviewed.
@@ -58,14 +58,14 @@ dashboard/src/lib/legal/
   workspace.ts                       per-run tree; attachments → documents
   artifact.ts                        deliverables → artifacts of the chat
   run-manager.ts                     spawn, NDJSON → events, abort, cleanup
-  setup.ts                           builds harvey-labs/.venv on the user's word
+  setup.ts                           builds vendor/harvey-labs/.venv on the user's word
 dashboard/src/app/api/legal/         runs, events, abort, files, health, setup
 dashboard/src/app/components/hermes/inline-legal-run.tsx
 dashboard/tests/legal-agent.test.mjs
 ```
 
 The bridge lives in Breadboard's `scripts/`, not in the clone, so a `git pull`
-in `harvey-labs/` never conflicts with a file of ours.
+in `vendor/harvey-labs/` never conflicts with a file of ours.
 
 ## The model layer
 
@@ -76,7 +76,7 @@ ChatMock models work: the live verification below ran on
 
 ## Setup
 
-`harvey-labs/.venv`, built from the agent's settings — never behind a run. The
+`vendor/harvey-labs/.venv`, built from the agent's settings — never behind a run. The
 install list is **not** the clone's `pyproject.toml`: that file is written for
 the benchmark and pulls in four provider SDKs, matplotlib and seaborn for the
 comparison dashboards, and pytest. `RUNTIME_PACKAGES` in `setup.ts` is what the

@@ -10,6 +10,8 @@ const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-terminal-hub-
 process.env.BREADBOARD_DATA_DIR = dataRoot;
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");
+const primary = await import("../src/lib/conversations/primary.ts");
+const bots = await import("../src/lib/bots/server.ts");
 const presentation = await import("../src/lib/hermes/session-presentation.ts");
 const surfacePolicy = await import("../src/lib/hermes/session-surface.ts");
 const runtime = await import("../src/lib/hermes/runtime-store.ts");
@@ -46,6 +48,8 @@ function route(relative, overrides = {}) {
     "@/lib/pdf-assistant-scope.ts": pdfScope,
     "@/lib/browser-terminal.ts": { parseBrowserTerminalAccess: () => undefined },
     "@/lib/conversations/store.ts": store,
+    "@/lib/conversations/primary.ts": primary,
+    "@/lib/bots/server.ts": bots,
     "@/lib/conversations/origin-label.ts": origins,
     "@/lib/conversations/search.ts": search,
     "@/lib/chat-notifications/store": notificationStore,
@@ -185,6 +189,18 @@ test("terminal workspace selection creates one shared workspace conversation and
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM chat_sessions").get().count, legacyCountBefore);
 });
 
+// Fetching terminal history also initializes one Primary conversation.
+// Check it independently from the documents and conversations seeded below.
+function checkPrimaryHistory(rows) {
+  const account = primary.ensurePrimaryConversation(1);
+  const primaryRows = rows.filter(row => row.id === account.public_id);
+  assert.equal(primaryRows.length, 1);
+  assert.equal(primaryRows[0].originLabel, "Primary");
+  assert.equal(primaryRows[0].messageCount, 0);
+  assert.ok(!Object.hasOwn(primaryRows[0], "messages"));
+  return rows.filter(row => row.id !== account.public_id);
+}
+
 test("terminal history includes every saved surface with source labels before a runtime exists", async () => {
   const terminal = store.createConversation({ userId: 1, title: "General chat" });
   const workspace = gardenChat();
@@ -196,7 +212,8 @@ test("terminal history includes every saved surface with source labels before a 
   const api = route("route.ts");
   const response = await api.GET(new Request("http://localhost/api/hermes/sessions?surface=dashboard_terminal"));
   assert.equal(response.status, 200);
-  const { sessions } = await response.json();
+  const { sessions: rows } = await response.json();
+  const sessions = checkPrimaryHistory(rows);
   assert.equal(sessions.length, 4);
   assert.deepEqual(new Set(sessions.map((chat) => chat.originLabel)), new Set(["Terminal", "EM 1: Workspace", "EM 2: Explore", "EM 1: Page AI"]));
   assert.ok(sessions.every((chat) => chat.messageCount === 2 && !Object.hasOwn(chat, "messages")));
@@ -437,7 +454,8 @@ test("Terminal history includes older chats beyond 100 without pins consuming Re
   const api = route("route.ts");
   const response = await api.GET(new Request("http://localhost/api/hermes/sessions?surface=dashboard_terminal"));
   assert.equal(response.status, 200);
-  const { sessions } = await response.json();
+  const { sessions: rows } = await response.json();
+  const sessions = checkPrimaryHistory(rows);
   assert.equal(sessions.length, 1205);
   assert.equal(sessions.filter(chat => chat.pinned).length, 4);
   assert.equal(sessions.filter(chat => !chat.pinned).length, 1201);

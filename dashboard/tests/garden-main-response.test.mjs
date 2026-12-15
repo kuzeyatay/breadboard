@@ -7,7 +7,7 @@ import { gardenTurnCompletedOnServer, readGardenResponseData } from '../src/lib/
 // Execute the production send/catch/finally path with an HTTP stream that stays
 // open, reproducing the stuck viewer without a browser or a model request.
 const source = fs.readFileSync(new URL('../src/app/garden/garden-assistant.tsx', import.meta.url), 'utf8');
-const start = source.indexOf('    let agentFailed = false;', source.indexOf('async function sendMessage('));
+const start = source.indexOf('    const mapTurn = map.begin(text);', source.indexOf('async function sendMessage('));
 const end = source.indexOf('\n  }', start);
 assert.ok(start > 0 && end > start);
 const js = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -28,6 +28,9 @@ async function runResponse(frames, durable) {
   });
   const dependencies = {
     turnSignal, turnObserverRef, localTurnRef, steerContext,
+    text: 'Question', knowledge: null, voice: undefined, responseSelection: null,
+    map: { begin: () => ({ evidence: Promise.resolve({}), update() {}, finish() { state.mapFinished = true; } }) },
+    resolveGardenPdfAttachments: async files => files,
     activeSteerContextRef: { current: steerContext },
     activeMarkdown: null, session: { id: 968 }, clientMessageId: 'current-turn',
     nextMessages: [], sessionTitle: 'RC question', pendingAttachments: [],
@@ -57,6 +60,7 @@ async function runResponse(frames, durable) {
   assert.equal(turnObserverRef.current, null);
   assert.equal(turnSignal.aborted, false, 'viewer cleanup must not stop the server-owned run');
   assert.equal(state.cancelled, true);
+  assert.equal(state.mapFinished, true);
   return state;
 }
 

@@ -83,6 +83,7 @@ test("dashboard test discovery partitions the exact real-browser lane", () => {
     "thinking-progress-restore.test.mjs",
     "text-highlight-persistence.test.mjs",
     "page-understanding-ui.test.mjs",
+    "reading-dwell-browser.test.mjs",
     "terminal-highlight-click-ui.test.mjs",
     "inline-answer-actions-browser.test.mjs",
     "inline-answer-design-browser.test.mjs",
@@ -218,4 +219,21 @@ test("the browser lane is awaited serially and the first failure propagates", as
     `browser:${SERIAL_BROWSER_TEST_FILES[0]}`,
     failureLane,
   ]);
+});
+
+test("Windows batches preserve every ordinary test once and keep browser order", () => {
+  const discovered = [
+    ...SERIAL_BROWSER_TEST_FILES,
+    ...Array.from({ length: 1800 }, (_, i) => "ordinary test with spaces " + i + ".test.mjs"),
+  ];
+  const expected = partitionDashboardTestFiles(discovered);
+  const lanes = dashboardTestLanes(discovered, "win32");
+  const batches = lanes.filter((lane) => lane.mode === "parallel");
+  assert.ok(batches.length > 1);
+  assert.deepEqual(batches.flatMap((lane) => lane.files), expected.parallel);
+  assert.deepEqual(lanes.slice(batches.length).flatMap((lane) => lane.files), expected.browser);
+  for (const lane of batches) {
+    assert.ok(nodeTestArguments(lane).map((arg) => JSON.stringify(arg)).join(" ").length < 32767);
+  }
+  assert.deepEqual(dashboardTestLanes(discovered, "linux")[0].files, expected.parallel);
 });

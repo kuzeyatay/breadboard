@@ -11,7 +11,7 @@ import { isSpiceNetlistArtifact, MAX_NETLIST_BYTES } from '../src/lib/netlist-vi
 import { inspectArtifactImport, inferArtifactKindForFile } from '../src/lib/hermes/artifact-import.ts';
 import { STORED_FILE_ATTACHMENT_FORMATS, storedFileAttachmentFormat } from '../src/lib/stored-file-attachments.ts';
 
-const oscillatorPath = path.resolve(import.meta.dirname, '../../multisim-service/docs/verification/2026-09-22/circuit.cir');
+const oscillatorPath = path.resolve(import.meta.dirname, '../../services/multisim-service/docs/verification/2026-09-22/circuit.cir');
 const projectPath = path.join(import.meta.dirname, 'fixtures/netlist-viewer/oscillator.bbcir');
 
 test('portable project opens the exact circuit with routed wires, op amp symbols, model data and unfinished-design warnings', () => {

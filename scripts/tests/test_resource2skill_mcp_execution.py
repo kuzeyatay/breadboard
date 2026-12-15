@@ -15,9 +15,9 @@ SOURCE = Path(os.environ.get("BREADBOARD_TEST_CANDIDATE", ROOT))
 
 
 def serve_fixture():
-    original = ROOT / "Resource2Skill/domains/web/mcp_server"
-    candidate = SOURCE / "Resource2Skill/domains/web/mcp_server"
-    sys.path[:0] = [str(original), str(ROOT / "Resource2Skill")]
+    original = ROOT / "vendor/Resource2Skill/domains/web/mcp_server"
+    candidate = SOURCE / "vendor/Resource2Skill/domains/web/mcp_server"
+    sys.path[:0] = [str(original), str(ROOT / "vendor" / "Resource2Skill")]
     from core import llm
     def unexpected_provider(*args, **kwargs):
         raise AssertionError("This local MCP regression must not call a provider")
@@ -40,7 +40,7 @@ class McpSubprocessTests(unittest.IsolatedAsyncioTestCase):
             for name in ("meta.json", "text/overview.md"):
                 dest = owned / "skills" / skill / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / "Resource2Skill/skills_wiki/web" / skill / name, dest)
+                shutil.copyfile(ROOT / "vendor/Resource2Skill/skills_wiki/web" / skill / name, dest)
             env = {key:value for key,value in os.environ.items() if key.upper() in {"SYSTEMROOT","WINDIR","PATH","PATHEXT","COMSPEC","PLAYWRIGHT_BROWSERS_PATH"}}
             env.update({"BREADBOARD_TEST_REPO":str(ROOT), "BREADBOARD_TEST_CANDIDATE":str(SOURCE), "TEMP":str(owned), "TMP":str(owned), "PYTHONUTF8":"1", "PYTHONDONTWRITEBYTECODE":"1", "PYTHONNOUSERSITE":"1"})
             params = StdioServerParameters(command=sys.executable, args=[__file__, "--server", "--skills-dir", str(owned / "skills"), "--demo-dir", str(owned / "output")], env=env)

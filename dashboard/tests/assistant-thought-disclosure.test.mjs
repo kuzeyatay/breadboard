@@ -1,3 +1,4 @@
+import { responseDisclosure } from "./helpers/response-disclosure.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -89,7 +90,7 @@ test("the final delegation status belongs only to the Thinking dropdown", async 
   };
   const page = await pageFor(t, []);
   await page.evaluate((value) => window.renderHandoff(value), message);
-  const trigger = page.getByRole("button", { name: /^Thinking/ });
+  const trigger = responseDisclosure(page, "Thinking");
   assert.equal(await page.getByText(note, { exact: true }).count(), 0);
   await trigger.click();
   assert.deepEqual(await page.getByRole("list", { name: "Thinking updates" }).getByRole("listitem").allInnerTexts(), [...message.progressNotes, note]);
@@ -112,7 +113,7 @@ test("the final delegation status belongs only to the Thinking dropdown", async 
 test("thinking stays open on completion and can be collapsed and reopened by keyboard", async (t) => {
   const panel = { id: "turn-1", connection: "streaming", responseDurationMs: 1000, progressNotes: ["I’m checking the sources."] };
   const page = await pageFor(t, [panel]);
-  const trigger = page.getByRole("button", { name: /^Thinking/ });
+  const trigger = responseDisclosure(page, "Thinking");
   await trigger.click();
   assert.equal(await trigger.getAttribute("aria-expanded"), "true");
   assert.equal(await page.getByRole("list", { name: "Thinking updates" }).innerText(), panel.progressNotes[0]);
@@ -125,7 +126,7 @@ test("thinking stays open on completion and can be collapsed and reopened by key
     activities: [{ id: "search", kind: "web_search", label: "Searched sources", status: "completed", detail: "Found two matching references.", startedAt: new Date(0).toISOString() }],
   };
   await page.evaluate((value) => window.renderPanels([value]), completed);
-  const thought = page.getByRole("button", { name: /^Thought/ });
+  const thought = responseDisclosure(page, "Thought");
   assert.equal(await thought.getAttribute("aria-expanded"), "true");
   assert.equal(await page.locator("[data-response-reasoning]").count(), 0);
   assert.deepEqual(await page.getByRole("list", { name: "Thinking updates" }).getByRole("listitem").allInnerTexts(), [...completed.progressNotes, completed.reasoning]);
@@ -158,7 +159,7 @@ test("restored weather answer previews leave one weather card and a progress upd
       { id: "command", kind: "terminal", label: "Running command", status: "completed", startedAt: new Date(0).toISOString() },
     ],
   }]);
-  const trigger = page.getByRole("button", { name: /^Thought/ });
+  const trigger = responseDisclosure(page, "Thought");
   assert.equal(await trigger.getAttribute("aria-expanded"), "false");
   await trigger.click();
   assert.equal(await page.locator("[data-response-reasoning]").count(), 0);
@@ -212,7 +213,7 @@ test("the expanded dropdown restores the full dotted timeline with formatted tho
     progressNotes, responseDurationMs: 824000,
     usage: { inputTokens: 2590000, outputTokens: 10000, totalTokens: 2600000, scope: "response" },
   }]);
-  const trigger = page.getByRole("button", { name: /^Thought/ });
+  const trigger = responseDisclosure(page, "Thought");
   await page.keyboard.press("Tab");
   assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
   assert.equal(await trigger.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
@@ -255,7 +256,7 @@ test("saved progress timelines keep independent disclosures", async (t) => {
     { id: "new", progressNotes: ["Progress from the second response."] },
   ];
   const page = await pageFor(t, panels);
-  const buttons = page.getByRole("button", { name: /^Thought/ });
+  const buttons = responseDisclosure(page, "Thought");
   assert.equal(await buttons.count(), 2);
   const ids = await buttons.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-controls")));
   assert.equal(new Set(ids).size, 2);
@@ -273,7 +274,7 @@ test("completed responses without details have no empty disclosure or invented z
     { id: "spinner-only", reasoning: "(⌐■_■) reflecting...", responseDurationMs: 1000 },
   ]);
   assert.equal(await page.locator('[data-test-response="empty"]').innerText(), "");
-  assert.equal(await page.getByRole("button", { name: /^Thought/ }).count(), 0);
+  assert.equal(await responseDisclosure(page, "Thought").count(), 0);
   const meta = await page.locator('[data-test-response="answer"] .assistant-response-meta').innerText();
   assert.match(meta, /Thought/);
   assert.match(meta, /5s/);
@@ -306,11 +307,11 @@ test("failed agent responses keep thinking above the visible error and normal re
 test("live responses without progress show metadata without an empty dropdown", async (t) => {
   const panel = { id: "live", connection: "streaming" };
   const page = await pageFor(t, [panel]);
-  assert.equal(await page.getByRole("button", { name: /^Thinking/ }).count(), 0);
+  assert.equal(await responseDisclosure(page, "Thinking").count(), 0);
   assert.match(await page.locator(".assistant-response-meta").innerText(), /Thinking/);
   await page.evaluate((value) => window.renderPanels([value]), { ...panel, connection: "idle", answerContent: "Done.", responseDurationMs: 1000 });
   assert.equal(await page.locator("[data-response-progress]").count(), 0);
-  assert.equal(await page.getByRole("button", { name: /^Thought/ }).count(), 0);
+  assert.equal(await responseDisclosure(page, "Thought").count(), 0);
   assert.equal(await page.getByText("Done.", { exact: true }).count(), 1);
 });
 
@@ -381,7 +382,7 @@ test("a failed visualization keeps the ongoing chat header, timer and token indi
   assert.equal(await label.textContent(), "Thinking");
   assert.match(await label.getAttribute("class"), /thinking-shimmer/);
   assert.match(await meta.innerText(), /20s/);
-  await page.getByRole("button", { name: /^Thinking/ }).click();
+  await responseDisclosure(page, "Thinking").click();
   await page.clock.fastForward(3000);
   assert.match(await meta.innerText(), /23s/);
   assert.equal(await page.getByRole("list", { name: "Thinking updates" }).innerText(), panel.progressNotes[0]);
@@ -396,7 +397,7 @@ test("a failed visualization keeps the ongoing chat header, timer and token indi
     await page.evaluate(value => window.renderPanels([value]), { ...panel, ...overrides });
     assert.equal(await meta.getAttribute("data-response-state"), "active");
     assert.equal(await label.textContent(), expectedLabel);
-    assert.match(await meta.innerText(), /counting tokens/);
+    assert.match(await meta.innerText(), /usage pending/);
   }
 });
 
@@ -420,14 +421,14 @@ test("thinking keeps its token indicator until usage arrives and retains the com
     { ...usage, totalTokens: 900000, scope: "session" },
   ]) {
     await render({ ...panel, usage: unreported });
-    assert.match(await meta.innerText(), /Thinking\s*\(3s · ↓ counting tokens\.\.\.\)/);
+    assert.match(await meta.innerText(), /Thinking\s*\(3s · ↓ usage pending\)/);
     assert.equal(await meta.locator(".thinking-token-arrow").count(), 1);
     assert.doesNotMatch(await meta.innerText(), /(?:0|900k) tokens/);
   }
 
   await render({ ...panel, usage });
   assert.match(await meta.innerText(), /3s · ↓ 1\.2k tokens/);
-  assert.doesNotMatch(await meta.innerText(), /counting tokens/);
+  assert.doesNotMatch(await meta.innerText(), /usage pending|counting tokens/);
   assert.equal(await meta.locator(".thinking-token-arrow").count(), 1);
 
   await render({
@@ -473,7 +474,7 @@ test("visualization recovery settles only when the response ends and preserves r
   await render({ ...panel, connection: "idle", responseDurationMs: 25000 });
   assert.equal(await meta.getAttribute("data-response-state"), "failed");
   assert.equal(await label.textContent(), "Could not build Wire");
-  assert.doesNotMatch(await meta.innerText(), /counting tokens/);
+  assert.doesNotMatch(await meta.innerText(), /usage pending|counting tokens/);
   // An explicit interruption still wins over stale activity.
   await render({ ...panel, stateFailed: true, stateLabel: "Interrupted" });
   assert.equal(await meta.getAttribute("data-response-state"), "failed");

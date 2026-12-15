@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Ordered full-stack launcher: providers + local services -> Hermes -> Quartz -> dashboard.
 
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn } from "node:child_process";
 import fsSync, { existsSync } from "node:fs";
 import crypto from "node:crypto";
@@ -431,7 +432,7 @@ async function main() {
   // on every launch after the first, and it is never waited on — the layer
   // degrades truthfully while it builds and picks itself up when it lands.
   const mem0Autosetup = !/^(0|false|no|off)$/i.test(process.env.MEM0_AUTOSETUP?.trim() ?? "");
-  if (mem0Autosetup && existsSync(path.join(repoRoot, "mem0", "mem0-ts"))) {
+  if (mem0Autosetup && existsSync(componentPath(repoRoot, "mem0", "mem0-ts"))) {
     startService("mem0", process.execPath, [
       path.join(repoRoot, "scripts", "setup-mem0.mjs"),
       "--if-needed",

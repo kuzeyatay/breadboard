@@ -5,6 +5,7 @@
 // needed, starts Docker only after disabling its dashboard window. Credentials
 // minted during bootstrap live next to the app database.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import path from "node:path";
 import { dashboardDataDir, repositoryRoot } from "../runtime-paths.ts";
 
@@ -91,7 +92,7 @@ export function resolveSocialsManagerConfig(
     publicApiUrl: `${baseUrl}/api/public/v1`,
     appApiUrl: `${baseUrl}/api`,
     cloneRoot:
-      socialsManagerEnv(env, "ROOT")?.trim() || path.join(repositoryRoot(), "postiz-app"),
+      socialsManagerEnv(env, "ROOT")?.trim() || componentPath(repositoryRoot(), "postiz-app"),
     stateDir,
     overrideFile: path.join(stateDir, "docker-compose.breadboard.yaml"),
     credentialsFile: path.join(stateDir, "credentials.json"),

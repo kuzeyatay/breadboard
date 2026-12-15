@@ -23,10 +23,10 @@ def registry_module():
     module = types.ModuleType(name)
     # The unchanged schemas remain beside the original module. Only code is
     # overlaid when validating a staged candidate before an idle activation.
-    original = ROOT / "Resource2Skill/core/skill_wiki/registry.py"
+    original = ROOT / "vendor/Resource2Skill/core/skill_wiki/registry.py"
     module.__file__ = str(original)
     sys.modules[name] = module
-    source = SOURCE / "Resource2Skill/core/skill_wiki/registry.py"
+    source = SOURCE / "vendor/Resource2Skill/core/skill_wiki/registry.py"
     exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), module.__dict__)
     return module
 

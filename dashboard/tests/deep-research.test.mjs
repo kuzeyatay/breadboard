@@ -380,8 +380,8 @@ test("completed research clears its writing phase and reports aggregated model u
   const inline = source(
     "src/app/components/hermes/inline-deep-research-run.tsx",
   );
-  const engine = source("../deep-research/src/deep-research.ts");
-  const service = source("../deep-research/src/api.ts");
+  const engine = source("../vendor/deep-research/src/deep-research.ts");
+  const service = source("../vendor/deep-research/src/api.ts");
 
   assert.match(inline, /"run\.usage"/);
   assert.match(inline, /usage=\{usage\}/);

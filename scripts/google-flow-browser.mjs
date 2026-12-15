@@ -1,14 +1,15 @@
 // Breadboard-owned adapter for the pinned, unmodified Flow runtime. Only the
 // authenticated desktop bridge chooses a target; callers cannot supply CDP URLs.
+import { componentPath } from "../dashboard/scripts/runtime-v2-paths.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const requireFlow = createRequire(path.join(root, "google-flow-mcp", "package.json"));
+const requireFlow = createRequire(componentPath(root, "google-flow-mcp", "package.json"));
 const { chromium } = requireFlow("playwright");
-const upstream = name => import(pathToFileURL(path.join(root, "google-flow-mcp", "dist", name)).href);
+const upstream = name => import(pathToFileURL(componentPath(root, "google-flow-mcp", "dist", name)).href);
 export const { BrowserManager } = await upstream("browser-manager.js");
 export const { FlowAdapter } = await upstream("flow-adapter.js");
 export const { FlowStore } = await upstream("store.js");

@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import crypto from "node:crypto";
 import { load as loadYaml, JSON_SCHEMA } from "js-yaml";
 import {
@@ -64,7 +65,7 @@ export function localEngineeringSkillsRepository(): string | null {
   const configured = process.env.AGENT_SKILLS_ROOT?.trim();
   const candidates = configured
     ? [path.resolve(configured), path.resolve(configured, "..")]
-    : [path.join(repositoryRoot(), "agent-skills")];
+    : [componentPath(repositoryRoot(), "agent-skills")];
   for (const candidate of candidates) {
     if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) continue;
     const tree = path.join(candidate, SKILL_TREE_SUBPATH);

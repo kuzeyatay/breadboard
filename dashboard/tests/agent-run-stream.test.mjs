@@ -364,7 +364,7 @@ test("every inline run card resolves stream errors through the one helper", () =
       text.includes("resolveAgentRunStreamError") ||
       // Closing outright is the other correct answer, and predates the helper.
       /\.onerror\s*=\s*\(\)\s*=>\s*\w+\.close\(\)/.test(text) ||
-      /\.onerror\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,800}?(?:\w+\.close\(\)|closeStream\(\))/.test(text);
+      /\.onerror\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,800}?(?:\w+\??\.close\(\)|closeStream\(\))/.test(text);
     if (!resolved) unrouted.push(name);
     if (
       text.includes("resolveAgentRunStreamError") &&

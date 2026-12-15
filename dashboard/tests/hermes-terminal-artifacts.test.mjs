@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -199,8 +200,18 @@ test("dedicated Terminal authorizes ordinary inspection and focused verification
   assert.equal(pwd.exitCode, 0);
   assert.equal(pwd.cwd, ".");
   assert.ok(pwd.stdout.trim());
-  const git = await runAuthorizedTerminalCommand("git status --short", runtime);
-  assert.equal(git.exitCode, 0);
+  // Inspect a real repository with known contents. Scanning the developer's
+  // entire checkout is sensitive to its size and concurrent builds.
+  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-terminal-git-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: workspaceRoot, windowsHide: true });
+    fs.writeFileSync(path.join(workspaceRoot, "terminal-fixture.txt"), "pending\n");
+    const git = await runAuthorizedTerminalCommand("git status --short", { ...runtime, workspaceRoot });
+    assert.equal(git.exitCode, 0, git.stderr);
+    assert.equal(git.stdout.trim(), "?? terminal-fixture.txt");
+  } finally {
+    fs.rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 3 });
+  }
   const focused = await runAuthorizedTerminalCommand(
     "node --test --experimental-strip-types dashboard/tests/ai-models.test.mjs",
     runtime,

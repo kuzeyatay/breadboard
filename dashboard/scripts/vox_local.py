@@ -38,6 +38,8 @@ def clone_root():
         return os.path.abspath(explicit)
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.abspath(os.path.join(here, "..", ".."))
+    if os.path.isfile(os.path.join(repo, "scripts", "checkout-layout.json")):
+        repo = os.path.join(repo, "vendor")
     return os.path.join(repo, "vox-director")
 
 

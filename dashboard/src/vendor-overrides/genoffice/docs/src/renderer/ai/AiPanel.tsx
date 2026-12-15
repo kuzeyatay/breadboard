@@ -6,6 +6,7 @@ import type { AiSettings } from '../../shared/ipc'
 import { executeTool } from './tools'
 import { useDocumentAssistantHistory } from '@/app/components/use-document-assistant-history'
 import { notificationMessageKeys } from '@/lib/chat-notification-visibility'
+import { UnreadChatDot } from '@/app/components/hermes/history-client'
 import type { DocumentAssistantChatEntry as ChatEntry } from '@/lib/document-assistant-history-types'
 
 interface NumIds {
@@ -283,7 +284,7 @@ export function AiPanel({
   const [input, setInput] = useState('')
   const [chat, setChat] = useState<ChatEntry[]>(readStoredChat)
   const [busy, setBusy] = useState(false)
-  const { error: historyError, conversationId: notificationConversationId } = useDocumentAssistantHistory({ artifactId: artifactIdFromLocation(), kind: 'word', chat, setChat, busy, viewing: open })
+  const { error: historyError, unread, conversationId: notificationConversationId } = useDocumentAssistantHistory({ artifactId: artifactIdFromLocation(), kind: 'word', chat, setChat, busy, viewing: open })
   const [selectionPreview, setSelectionPreview] = useState(() => selectedText(editor))
   const controllerRef = useRef<AbortController | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
@@ -417,8 +418,9 @@ export function AiPanel({
 
   if (!open) {
     return (
-      <button className="ai-rail" aria-label="Open Bread AI" onClick={onExpand}>
+      <button className="ai-rail" aria-label={unread ? "Open Bread AI — unread response" : "Open Bread AI"} onClick={onExpand}>
         <span aria-hidden="true">AI</span>
+        {unread ? <UnreadChatDot className="ai-unread-chat-dot" label="Unread document chat response" /> : null}
       </button>
     )
   }

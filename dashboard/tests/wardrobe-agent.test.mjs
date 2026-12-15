@@ -56,7 +56,7 @@ const { DEFAULT_WARDROBE_SETTINGS, requestDefaultsFrom, wardrobeSettingsFrom } =
 
 const { summarizeImport } = await import("../src/lib/wardrobe/run-manager.ts");
 
-const clone = path.join(repositoryRoot, "wardrobe");
+const clone = path.join(repositoryRoot, "vendor", "wardrobe");
 const cloneApiSource = fs.readFileSync(
   path.join(clone, "scripts", "import-job-api.mjs"),
   "utf8",

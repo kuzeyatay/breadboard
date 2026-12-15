@@ -7,6 +7,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { observedScreenTime, sameScreenTimeActivity, screenTimeActivity, screenTimePreferences,
   type ScreenTimeContext, type ScreenTimeSample, type ScreenTimeSlice, type ScreenTimePreferences } from "./screen-time-policy";
 
+// Windows CreateProcess cannot start a child from an ASAR virtual path.
+export function screenTimeHelperPath(moduleDir: string): string {
+  const dist = path.dirname(moduleDir);
+  const app = path.dirname(dist);
+  const physicalDist = path.basename(app) === "app.asar"
+    ? path.join(app + ".unpacked", path.basename(dist))
+    : dist;
+  return path.join(physicalDist, "native", "windows-screen-time.exe");
+}
+
 async function retryFileContention<T>(operation: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try { return await operation(); }
@@ -104,7 +114,7 @@ export class ScreenTimeTracker {
   }
 
   private launch(): void {
-    const child = spawn(path.join(this.options.moduleDir, "..", "native", "windows-screen-time.exe"), [String(process.pid)],
+    const child = spawn(screenTimeHelperPath(this.options.moduleDir), [String(process.pid)],
       { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     this.helper = child;
     this.state = "starting";

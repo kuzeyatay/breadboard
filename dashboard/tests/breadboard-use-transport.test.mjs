@@ -41,14 +41,23 @@ test('browser recovery errors reach the agent through the real transport and rou
       [400, 'The page is loading. Read state again before interacting.'],
       [400, 'Snapshot expired. Take another snapshot before acting.'],
       [403, 'The desktop app is signed into a different account.'],
-      [409, 'Another Breadboard action is running. Read fresh state and retry.'],
+      // A 409 means the desktop refused the action before execution.
     ]) {
       reply = { status, body: { error } };
       assert.deepEqual(await call(), { status, body: { error } });
     }
-    assert.equal(calls, 5, 'transport must not replay actions automatically');
+    assert.equal(calls, 4, 'transport must not replay a rejected action');
+    reply = { status: 409, body: { error: 'Another Breadboard action is running. Read fresh state and retry.' } };
+    const beforeBusy = calls;
+    const began = performance.now();
+    assert.deepEqual(await call(), reply);
+    assert.ok(calls > beforeBusy + 1, 'a busy desktop allows bounded retries before execution');
+    assert.ok(performance.now() - began >= 19_000, 'the busy deadline is twenty seconds');
+    assert.ok(calls - beforeBusy <= 24, 'a busy desktop must back off between attempts');
+    const beforeSuccess = calls;
     reply = { status: 200, body: { snapshotId: 'fresh', elements: [{ ref: 'e1', name: 'SAT SCORE' }] } };
     assert.deepEqual(await call(), reply.body);
+    assert.equal(calls, beforeSuccess + 1, "an accepted action is delivered only once");
     reply = { status: 400, body: null };
     assert.equal((await call()).status, 400);
     reply = { status: 502, body: 'private stack trace or invalid response' };

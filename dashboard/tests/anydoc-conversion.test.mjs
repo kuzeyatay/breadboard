@@ -15,7 +15,7 @@ import { convertWithAnydoc, splitAnydocSections } from '../src/lib/anydoc/conver
 
 // The clone the bindings were built from. Its test corpus is the only set of
 // documents in the repo that exercises every format anydoc claims.
-const FIXTURES = new URL('../../anydoc/tests/fixtures/', import.meta.url);
+const FIXTURES = new URL('../../vendor/anydoc/tests/fixtures/', import.meta.url);
 const fixture = (relativePath) => fs.readFileSync(new URL(relativePath, FIXTURES));
 const haveFixtures = fs.existsSync(FIXTURES);
 

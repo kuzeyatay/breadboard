@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import esbuild from "esbuild";
+import { BROWSER_WRAPPER_EXIT_HOLD_MS } from "../scripts/runtime-v2-interactive-visualizer-executor.mjs";
 
 import {
   findGeneratedVisualBrowser,
@@ -494,7 +495,9 @@ test("a natural cleanup failure preserves its exit shape through the Runtime par
   const observed = await runObservedGeneratedVisualBrowserProcess({
     executable: process.execPath,
     args: [script],
-    timeoutMs: 5_000,
+    // The wrapper intentionally holds its PID after the child exits. Give the
+    // child the same five seconds, plus that mandatory hold for a natural close.
+    timeoutMs: 5_000 + BROWSER_WRAPPER_EXIT_HOLD_MS,
     naturalCloseProof: async () => ({
       method: "natural-exit-unconfirmed",
       confirmed: false,

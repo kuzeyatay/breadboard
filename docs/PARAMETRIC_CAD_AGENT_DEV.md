@@ -53,7 +53,7 @@ trail from the existing runtime-run and artifact-provenance records.
 
 ### The CAD engine seam
 
-`cad-service/breadboard_cad/engine.py` defines `CadEngine` and `BuiltModel` in
+`services/cad-service/breadboard_cad/engine.py` defines `CadEngine` and `BuiltModel` in
 terms of *named solids* and *measurements* — never CadQuery objects. Adding
 build123d means implementing that protocol and calling `register_engine`;
 nothing in the executor, the validator, the tool contracts, or the artifact
@@ -90,7 +90,7 @@ Windows-specific details are handled in code:
 
 ### Pinned versions
 
-`cad-service/requirements.txt`:
+`services/cad-service/requirements.txt`:
 
 | Package | Version | Role |
 | --- | --- | --- |
@@ -364,7 +364,7 @@ changes.
 ## 9. Adding another CAD engine
 
 1. Implement `CadEngine` and `BuiltModel` in a new module under
-   `cad-service/breadboard_cad/`.
+   `services/cad-service/breadboard_cad/`.
 2. Call `register_engine(YourEngine())` at import time.
 3. Import it from `worker.py` alongside `cadquery_engine`.
 4. Add the engine name to the health response's `engines` list.

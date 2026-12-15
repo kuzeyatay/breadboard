@@ -111,7 +111,7 @@
     "mathjax-full": "^3.2.2",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-to-markdown": "^2.1.2",
-    "mem0ai": "file:../mem0/mem0-ts",
+    "mem0ai": "file:../vendor/mem0/mem0-ts",
     "metal-fx": "^2.0.10",
     "motion": "^13.1.0",
     "mqtt": "5.15.1",

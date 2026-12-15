@@ -23,7 +23,7 @@ Terminal / Garden chat
 
 ## Why it is built this way
 
-The cloned `OpenMontage/` is **a production system with no orchestrator**.
+The cloned `vendor/OpenMontage/` is **a production system with no orchestrator**.
 Upstream is explicit about it: *"The AI agent IS the intelligence. Python exists
 only for tools and persistence."* What ships is 102 Python tools, 13 pipeline
 manifests in `pipeline_defs/`, and a library of stage-director and meta skills —
@@ -126,11 +126,11 @@ is shared, the media providers are not.
 
 | Piece | Resolution order | Blocking |
 | --- | --- | --- |
-| Clone | `OPENMONTAGE_ROOT` → `OpenMontage/` beside the dashboard | yes |
+| Clone | `OPENMONTAGE_ROOT` → `vendor/OpenMontage/` beside the dashboard | yes |
 | Python | `OPENMONTAGE_PYTHON` → the clone's `.venv` → PATH | yes — the panel builds the venv and installs `requirements.txt` |
-| ffmpeg/ffprobe | `OPENMONTAGE_FFMPEG_PATH` → `agent-reach/.tools/bin` → `desktop/node_modules/ffmpeg-static` → PATH | yes |
+| ffmpeg/ffprobe | `OPENMONTAGE_FFMPEG_PATH` → `vendor/agent-reach/.tools/bin` → `desktop/node_modules/ffmpeg-static` → PATH | yes |
 | Remotion | `remotion-composer/node_modules` | no — the panel installs it; the ffmpeg path renders without it |
-| Coding runtime | `CODEX_BIN` → built `codex/` clone → `codex` on PATH | yes |
+| Coding runtime | `CODEX_BIN` → built `vendor/codex/` clone → `codex` on PATH | yes |
 
 Reusing Agent Reach's portable ffmpeg is deliberate: a working install needs no
 admin rights and no second copy of anything. The venv is created with `uv` when

@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 import { compile } from "tailwindcss";
 
 test("a goal handoff streams the second response and retains a colliding follow-up", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react';
       import {createRoot} from 'react-dom/client';
@@ -40,11 +40,7 @@ test("a goal handoff streams the second response and retains a colliding follow-
       createRoot(document.getElementById('root')).render(<Chat/>);
     ` },
     jsx: "automatic", bundle: true, write: false, platform: "browser",
-    define: { "process.env.NODE_ENV": '"production"' },
-    plugins: [{ name: "unrelated-artifacts", setup(builder) {
-      builder.onResolve({ filter: /^\.\/inline-artifact-cards$/ }, () => ({ path: "cards", namespace: "fixture" }));
-      builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: "export const primeInlineArtifacts = async () => [];" }));
-    } }],
+    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
   });
   const sourceCss = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const shimmer = sourceCss.slice(sourceCss.indexOf("@keyframes thinking-shimmer"), sourceCss.indexOf("@keyframes thinking-token-arrow-down"));
@@ -66,8 +62,8 @@ test("a goal handoff streams the second response and retains a colliding follow-
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const json = data => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data)); };
-    if (url.pathname === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); }
-    else if (url.pathname === "/") res.end('<!doctype html><style>' + utilities + shimmer +
+    if (url.pathname === "/bundle.js") { res.setHeader("Content-Type", "text/javascript; charset=utf-8"); res.end(fixtureScript); }
+    else if (url.pathname === "/") res.end('<!doctype html><meta charset="utf-8"><style>' + utilities + shimmer +
       'footer{position:fixed;bottom:0;left:0;right:0} textarea{display:block}</style><div id="root"></div><script src="/bundle.js"></script>');
     else if (url.pathname === "/api/hermes/sessions") json({ sessions: [{ id: sessionId, pageSlug: "goal-test" }] });
     else if (url.pathname.endsWith("/messages") && req.method === "POST") {

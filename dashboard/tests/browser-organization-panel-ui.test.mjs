@@ -15,11 +15,11 @@ import { ensureBuzzSchema } from '../src/lib/buzz/schema.ts';
 import { AnnotationError, readBrowserAnnotations, writeBrowserAnnotation } from '../src/lib/browser-annotations-store.ts';
 import { CrumbsError, createCrumbs } from '../src/lib/crumbs/core.ts';
 import { browserAnnotationCaptureScript, browserAnnotationPaintScript } from '../../desktop/src/main/browser-annotations-dom.ts';
-import { openDatabase } from '../../crumbs/lib/db.mjs';
-import { serve } from '../../crumbs/lib/http.mjs';
-import { createIndexer, settings as indexerSettings } from '../../crumbs/indexer.mjs';
-import { createOrgStore, settings as orgSettings } from '../../crumbs/org-store.mjs';
-import { did, startFakeNetwork } from '../../crumbs/test/fake-network.mjs';
+import { openDatabase } from '../../services/crumbs/lib/db.mjs';
+import { serve } from '../../services/crumbs/lib/http.mjs';
+import { createIndexer, settings as indexerSettings } from '../../services/crumbs/indexer.mjs';
+import { createOrgStore, settings as orgSettings } from '../../services/crumbs/org-store.mjs';
+import { did, startFakeNetwork } from '../../services/crumbs/test/fake-network.mjs';
 
 process.env.NEXTAUTH_SECRET = 'crumbs-ui-test-secret-0123456789';
 const PAGE = 'https://example.com/article';

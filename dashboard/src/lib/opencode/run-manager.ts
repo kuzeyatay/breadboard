@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { commandWriteTargets } from "../agent-edits/command-edits.ts";
 import { tmpdir } from "node:os";
@@ -166,7 +167,7 @@ function imageInstruction(repositoryPath: string, paths: readonly string[]): str
 function resolveOpenCodeRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
     env.OPENCODE_ROOT?.trim(),
-    path.join(repositoryRoot(), "opencode"),
+    componentPath(repositoryRoot(), "opencode"),
   ].filter((candidate): candidate is string => Boolean(candidate));
   return (
     candidates.find((candidate) =>

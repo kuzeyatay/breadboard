@@ -1,3 +1,4 @@
+import { componentPath } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -14,7 +15,7 @@ import { assertWindowsCommitHeadroom } from "./commit-preflight.mjs";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(desktopRoot, "..");
-const sourceRoot = path.join(repoRoot, "voicebox");
+const sourceRoot = componentPath(repoRoot, "voicebox");
 const python = path.join(repoRoot, ".runtime", "voicebox-venv", "Scripts", "python.exe");
 const provenanceRoot = path.join(repoRoot, ".runtime", "voicebox-build-provenance");
 const builderWheelhouse = path.join(provenanceRoot, "wheelhouse-reviewed");

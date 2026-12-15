@@ -16,7 +16,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
-const clone = process.env.SOUNDSHUMAN_DIR || path.join(repoRoot, "soundshuman");
+const clone = process.env.SOUNDSHUMAN_DIR || path.join(repoRoot, "vendor", "soundshuman");
 const sloplint = path.join(clone, "bin", "sloplint.js");
 
 const upstreamOpts = {
@@ -153,11 +153,13 @@ test("source citation labels are bibliography structure, not inline prose headin
 
 test("the profile can only forgive, never add findings", () => {
   const page = fs.readFileSync(
-    path.join(repoRoot, "quartz", "content", "physics-for-ee", "_index.md"),
+    path.join(here, "fixtures", "threshold-crossing.md"),
     "utf8",
   );
-  const { tuned, upstream } = scoreGardenPage(page);
-  assert.ok(tuned.findings.length <= upstream.findings.length);
+  for (const sample of [page, HUMAN, SLOP, page + "\n\n" + SLOP]) {
+    const { tuned, upstream } = scoreGardenPage(sample);
+    assert.ok(tuned.findings.length <= upstream.findings.length);
+  }
 });
 
 test("the vendored rule pack records where it came from", () => {

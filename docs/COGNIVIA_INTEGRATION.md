@@ -4,7 +4,7 @@ When a message is about the user's mental health, Breadboard stops answering as
 a general assistant and answers as a cognitive behavioral therapy copilot. This
 is Cognivia, from "A Cognitive Behavioral Therapy Copilot for Evidence-Based
 Mental Healthcare" (Chen, Luo, Wang, Shi, Rao and Zhao), cloned at
-[`Cognivia/`](../Cognivia). Its claim is that a supportive answer is worth more
+[`vendor/Cognivia/`](../vendor/Cognivia). Its claim is that a supportive answer is worth more
 when it identifies the *cognitive distortion* in what the person actually said
 and answers that with a technique, instead of offering sympathy and stopping.
 
@@ -66,7 +66,7 @@ first when the message is really a technical one.
 ## The clone is a live dependency
 
 The distortion taxonomy and the reference thoughts are read out of
-`Cognivia/data/CBT_Cognitive_Triplet_Dataset.xlsx` at request time, cached by
+`vendor/Cognivia/data/CBT_Cognitive_Triplet_Dataset.xlsx` at request time, cached by
 mtime, so pulling the clone changes what Breadboard says without a restart. The
 workbook's second sheet is the eleven distortions with Burns's definitions; the
 first is 318 thoughts curated from CBT literature, each labelled with its

@@ -35,7 +35,8 @@ from pathlib import Path
 # rather than an installed package — `sf3d` is not on PyPI. Prepending rather
 # than appending would let it shadow a real dependency of the same name.
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SF3D_ROOT = Path(os.environ.get("SF3D_ROOT") or (REPO_ROOT / "stable-fast-3d")).resolve()
+SOURCE_ROOT = REPO_ROOT / "vendor" if (REPO_ROOT / "scripts/checkout-layout.json").is_file() else REPO_ROOT
+SF3D_ROOT = Path(os.environ.get("SF3D_ROOT") or (SOURCE_ROOT / "stable-fast-3d")).resolve()
 
 
 def emit(payload: dict) -> None:

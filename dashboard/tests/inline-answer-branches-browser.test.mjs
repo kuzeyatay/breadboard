@@ -4,7 +4,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import {build} from 'esbuild';
+import postcss from 'postcss';
+import tailwindcss from '@tailwindcss/postcss';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium, expect} from '@playwright/test';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -28,7 +30,7 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
     })(tree);
     assert.equal(handlers.size, 3);
     const handler = [...handlers.values()].join('\n');
-    const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    const fixtureScript = await bundleBrowserScript({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
         import React, {useState} from 'react';
         import {createRoot} from 'react-dom/client';
@@ -88,8 +90,10 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
       ? route.fulfill({json: {messages: []}})
       : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="root"></div>'}));
     await page.goto('http://localhost:53160/');
-    await page.addStyleTag({content: '.bb-inline-answer{position:fixed;overflow-y:auto;background:white;border:1px solid #ccc;padding:20px;box-sizing:border-box}'});
-    await page.addScriptTag({content: bundle.outputFiles[0].text});
+    const stylesheet = path.join(root, 'src/app/globals.css');
+    const css = (await postcss([tailwindcss({base: root})]).process(readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
+    await page.addStyleTag({content: css});
+    await page.addScriptTag({content: fixtureScript});
 
     const cards = page.getByRole('dialog', {name: 'Answer about highlighted text'});
     const ask = async (card, question) => {

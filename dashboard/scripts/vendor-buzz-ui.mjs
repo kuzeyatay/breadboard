@@ -15,7 +15,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const SRC = "../buzz/desktop/src";
+const SRC = "../vendor/buzz/desktop/src";
 const OUT = "src/app/buzz";
 
 /** [source, destination] — destination is relative to OUT. */

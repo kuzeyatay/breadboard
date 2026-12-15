@@ -9,7 +9,7 @@ opening that artifact opens a **studio** where further prompts keep changing the
 same video.
 
 The clone is [browser-use/video-use](https://github.com/browser-use/video-use),
-at `video-use/` beside the dashboard.
+at `vendor/video-use/` beside the dashboard.
 
 ---
 
@@ -55,7 +55,7 @@ An edit is **a program, not a filter stack.**
 Every pass replays the whole program against a retained, untouched original:
 
 ```
-video-use/<userId>/<artifactId>/
+vendor/video-use/<userId>/<artifactId>/
   source/source.mp4          the original, written once, never replaced
   edit/
     transcripts/source.json  Scribe output, cached forever (Hard Rule 9)

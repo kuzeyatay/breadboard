@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { build } from 'esbuild';
+import { bundleBrowserScript } from './helpers/bundle-browser-script.mjs';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
@@ -22,18 +22,22 @@ visit(tree);
 test('Quartz sent-message controls work on hover, focus and touch and preserve the surrounding history', { timeout: 60_000 }, async () => {
   // Use the actual Quartz row and edit/delete handlers. Only persistence and
   // model dispatch are replaced, so the fixture never changes a user's chat.
-  const bundle = await build({ bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
+  const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@': path.join(root, 'src') },
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{memo,useRef,useState} from 'react';import{createRoot}from'react-dom/client';
       import UserMessageControls from '@/app/components/chat/user-message-controls';
       import CollapsibleUserMessage from '@/app/components/chat/collapsible-user-message';
       import {UserMessageText} from '@/app/components/hermes/command-text';
-      import {reusableChatAttachments} from '@/lib/chat-attachments';
+      import {visibleChatMessageText} from '@/lib/chat-attachments';
+      import {reusablePdfTurnAttachments} from '@/lib/pdf-sent-view';
+      import {sentBubbleRef} from '@/lib/sent-message-entrance';
+      import {notificationMessageKeys} from '@/lib/chat-notification-visibility';
+      import {IntermediateTurn,isLiveConnection} from '@/app/components/hermes/inline-progress-notes';
       import {isClarificationAnswerMessage} from '@/lib/steered-response';
       const gardenAssistantVisibleContent=m=>m.content,uiResourcesForUserRequest=r=>r??[];
       const delegatedThinkingUpdates=()=>[],delegatedAgentCompletedLabelForMessage=()=>'';
-      const ActivityPanel=()=>null,ChatTimeSeparator=()=>null,AssistantMessageActions=()=>null,ChatMessageAttachments=()=>null,ChatVideoLinkEmbeds=()=>null,QuotedChatSelection=()=>null,InlineProposalCards=()=>null;
+      const ActivityPanel=()=>null,ChatTimeSeparator=()=>null,AssistantMessageActions=()=>null,ChatMessageAttachments=()=>null,ChatVideoLinkEmbeds=()=>null,QuotedChatSelection=()=>null,InlineProposalCards=()=>null,InlineArtifactCards=()=>null;
       const AssistantRichResponse=({markdown})=>markdown,SelectableAssistantMarkdown=({content})=><p>{content}</p>;
       ${declarations.get('TranscriptRow')}
       window.sent=[];window.saved=[];window.branches=[];
@@ -78,7 +82,7 @@ test('Quartz sent-message controls work on hover, focus and touch and preserve t
     });
     await page.goto('http://localhost:53140/');
     await page.addStyleTag({ content: css });
-    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.addScriptTag({ content: fixtureScript });
     const first = page.locator('[data-message="u1"]');
     const actions = first.getByLabel('Sent message actions');
     const copy = first.getByRole('button', { name: 'Copy message', exact: true });
@@ -140,7 +144,7 @@ test('Quartz sent-message controls work on hover, focus and touch and preserve t
     const touch = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
     await touch.setContent('<div id="root"></div>');
     await touch.addStyleTag({ content: css });
-    await touch.addScriptTag({ content: bundle.outputFiles[0].text });
+    await touch.addScriptTag({ content: fixtureScript });
     await touch.getByLabel('Sent message actions').first().waitFor();
     assert.equal(await touch.getByLabel('Sent message actions').first().evaluate(el => getComputedStyle(el).opacity), '1');
   } finally { await browser.close(); }

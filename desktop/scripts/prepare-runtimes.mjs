@@ -21,6 +21,7 @@
 // The script is deterministic for a given machine toolchain and fails loudly
 // when a runtime cannot be produced — packaging must not silently drop one.
 
+import { componentPath, componentRelative } from "../../dashboard/scripts/runtime-v2-paths.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -39,7 +40,7 @@ const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const repoRoot = path.resolve(desktopRoot, "..");
 const runtimesDir = path.join(desktopRoot, "build-resources", "runtimes");
 const hermesRoot = path.join(repoRoot, "hermes-agent");
-const ifixAiRoot = path.join(repoRoot, "iFixAi");
+const ifixAiRoot = componentPath(repoRoot, "iFixAi");
 const HERMES_UPSTREAM_COMMIT = "4f5c688775a4ba850d7d3adc5dfd54efcf39ebd3";
 const IFIXAI_UPSTREAM_COMMIT = "4ac9cc1c8765427300d98dc30855c18349610cf1";
 const PYTHON_VERSION = "3.13.9";
@@ -561,7 +562,7 @@ function requireIfixAiPin() {
 
 function requirePackagedServiceSources(
   service,
-  { serviceRoot = path.join(repoRoot, service.serviceDirectory), archiveSource = false, cleanupRoot = null } = {},
+  { serviceRoot = componentPath(repoRoot, service.serviceDirectory), archiveSource = false, cleanupRoot = null } = {},
 ) {
   const moduleRoot = path.join(serviceRoot, service.moduleDirectory);
   const sourceLockFile = service.sourceLockFile ?? "pylock.packaged.toml";
@@ -574,7 +575,7 @@ function requirePackagedServiceSources(
   ];
   for (const relativePath of checkoutPaths) {
     if (!fs.existsSync(path.join(serviceRoot, ...relativePath.split("/")))) {
-      fail(`${service.id} packaged source closure is missing ${service.serviceDirectory}/${relativePath}.`);
+      fail(`${service.id} packaged source closure is missing ${componentRelative(repoRoot, service.serviceDirectory)}/${relativePath}.`);
     }
   }
   if (!archiveSource) {
@@ -592,7 +593,7 @@ function requirePackagedServiceSources(
             "--porcelain=v1",
             "--untracked-files=all",
             "--",
-            ...checkoutPaths.map((relativePath) => `${service.serviceDirectory}/${relativePath}`),
+            ...checkoutPaths.map((relativePath) => `${componentRelative(repoRoot, service.serviceDirectory)}/${relativePath}`),
           ],
           { encoding: "utf8", shell: false },
         );
@@ -612,7 +613,7 @@ function requirePackagedServiceSources(
         "rev-parse",
         service.independentCheckout
           ? `HEAD:${service.moduleDirectory}`
-          : `HEAD:${service.serviceDirectory}/${service.moduleDirectory}`,
+          : `HEAD:${componentRelative(repoRoot, service.serviceDirectory)}/${service.moduleDirectory}`,
       ],
       { encoding: "utf8", shell: false },
     );
@@ -648,7 +649,7 @@ function requirePackagedServiceSources(
 }
 
 async function resolvePackagedServiceSources(service) {
-  const checkoutRoot = path.join(repoRoot, service.serviceDirectory);
+  const checkoutRoot = componentPath(repoRoot, service.serviceDirectory);
   if (fs.existsSync(checkoutRoot) || !service.sourceArchive) {
     return requirePackagedServiceSources(service);
   }

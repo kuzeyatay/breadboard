@@ -1,5 +1,6 @@
 // Opt-in live acceptance: real configured model -> CAD kernel -> saved files.
 // Usage: node --experimental-strip-types scripts/design-request-smoke.mjs
+import { componentPath } from "./runtime-v2-paths.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +31,7 @@ process.env.CAD_SERVICE_SECRET = secret;
 const service = spawn(path.join(repo, ".runtime/cad-venv/Scripts/python.exe"), [
   "-m", "breadboard_cad", "serve", "--host", "127.0.0.1", "--port", String(port),
 ], {
-  cwd: path.join(repo, "cad-service"), windowsHide: true,
+  cwd: componentPath(repo, "cad-service"), windowsHide: true,
   env: { ...process.env, BREADBOARD_CAD_SECRET: secret, BREADBOARD_CAD_WORKSPACE: path.join(output, "kernel"), PYTHONDONTWRITEBYTECODE: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });

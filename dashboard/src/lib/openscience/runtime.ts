@@ -22,6 +22,7 @@
 // version that is — and stays readable — which is the same bargain HyperFrames
 // and OfficeCLI already make.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { plainOpensciencePath as plainPath } from "./state-paths.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
@@ -70,9 +71,9 @@ function configured(value: string | undefined): string | null {
 export function resolveOpenscienceRoot(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates = [
     configured(env.OPENSCIENCE_ROOT),
-    path.join(repositoryRoot(), "openscience"),
-    path.resolve(process.cwd(), "openscience"),
-    path.resolve(process.cwd(), "..", "openscience"),
+    componentPath(repositoryRoot(), "openscience"),
+    componentPath(process.cwd(), "openscience"),
+    componentPath(path.resolve(process.cwd(), ".."), "openscience"),
   ];
   return (
     candidates.find(

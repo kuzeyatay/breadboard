@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import { chromium, expect } from "@playwright/test";
 
 test("a pasted video link plays inline and leaves enlarging to the player's own fullscreen control", { timeout: 60_000 }, async (t) => {
   const root = path.resolve(import.meta.dirname, "..");
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     absWorkingDir: root,
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react';
@@ -49,7 +49,7 @@ test("a pasted video link plays inline and leaves enlarging to the player's own 
   // A transformed, clipped transcript must not constrain the enlarged player.
   await page.setContent('<html data-theme="light"><body><section style="width:500px;height:440px;overflow:auto;transform:translateY(20px)"><div id="root"></div><p id="next-message">Next message</p></section></body></html>');
   await page.addStyleTag({ content: css });
-  await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".js")).text });
+  await page.addScriptTag({ content: fixtureScript });
 
   // The only control before play is the facade; the card adds no enlarge
   // button of its own, since the player's iframe ships a fullscreen control.

@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import ts from 'typescript';
-import {build} from 'esbuild';
+import {bundleBrowserScript} from './helpers/bundle-browser-script.mjs';
 import {chromium} from 'playwright';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
@@ -22,7 +22,7 @@ visit(tree);
 assert.ok(handler);
 
 test('terminal highlight clicks show their popup above the dock and preserve the composer', {timeout:60000}, async t => {
-  const bundle = await build({bundle:true, write:false, platform:'browser', format:'iife', jsx:'automatic',
+  const fixtureScript = await bundleBrowserScript({bundle:true, write:false, platform:'browser', format:'iife', jsx:'automatic',
     alias:{'@':path.join(root, 'src')}, logLevel:'silent', stdin:{resolveDir:root, loader:'tsx', contents:`
       import React, {useState,useRef,useCallback} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -79,7 +79,7 @@ test('terminal highlight clicks show their popup above the dock and preserve the
   await page.route('http://highlight.test/', route=>route.fulfill({contentType:'text/html',body:'<html><body><div id="root"></div></body></html>'}));
   await page.goto('http://highlight.test/');
   await page.addStyleTag({content:css});
-  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.addScriptTag({content:fixtureScript});
   const dialogs = page.getByRole('dialog',{name:'Answer about highlighted text'});
   const mark = id=>page.locator('[data-chat-selection-id="'+id+'"]');
   await mark('plain').click();

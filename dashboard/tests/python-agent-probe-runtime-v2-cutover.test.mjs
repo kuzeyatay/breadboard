@@ -98,7 +98,7 @@ function legalHealth(overrides = {}) {
   return {
     available: true,
     cloned: true,
-    root: path.join(repositoryRoot, "harvey-labs"),
+    root: path.join(repositoryRoot, "vendor", "harvey-labs"),
     environmentReady: true,
     harnessImportable: true,
     pandocAvailable: true,
@@ -115,7 +115,7 @@ function shortsHealth(overrides = {}) {
   return {
     available: true,
     cloned: true,
-    root: path.join(repositoryRoot, "AI-Youtube-Shorts-Generator"),
+    root: path.join(repositoryRoot, "vendor", "AI-Youtube-Shorts-Generator"),
     environmentReady: true,
     dependenciesInstalled: true,
     missing: [],
@@ -132,7 +132,7 @@ function tradingagentsHealth(overrides = {}) {
   return {
     available: true,
     cloned: true,
-    root: path.join(repositoryRoot, "tradingagents"),
+    root: path.join(repositoryRoot, "vendor", "tradingagents"),
     environmentReady: true,
     packageInstalled: true,
     systemPython: path.resolve(
@@ -203,14 +203,14 @@ test("the shared worker accepts only fixed user-global health contracts", () => 
   assert.equal(validateRuntimeV2PythonAgentProbeRequest(request), request);
   assert.equal(validateRuntimeV2PythonAgentProbeScope(scope), scope);
   assert.doesNotThrow(() => validateRuntimeV2PythonAgentProbeEnvironment("legal", {
-    HARVEY_LABS_ROOT: path.join(repositoryRoot, "harvey-labs"),
+    HARVEY_LABS_ROOT: path.join(repositoryRoot, "vendor", "harvey-labs"),
   }));
   assert.doesNotThrow(() => validateRuntimeV2PythonAgentProbeEnvironment("shorts", {
-    SHORTS_ROOT: path.join(repositoryRoot, "AI-Youtube-Shorts-Generator"),
+    SHORTS_ROOT: path.join(repositoryRoot, "vendor", "AI-Youtube-Shorts-Generator"),
     SHORTS_PYTHON: path.resolve("runtime-v2", "services", "shorts", ".venv", "python.exe"),
   }));
   assert.doesNotThrow(() => validateRuntimeV2PythonAgentProbeEnvironment("tradingagents", {
-    TRADINGAGENTS_ROOT: path.join(repositoryRoot, "tradingagents"),
+    TRADINGAGENTS_ROOT: path.join(repositoryRoot, "vendor", "tradingagents"),
   }));
   for (const forged of [
     { ...request, adapter: "legal" },
@@ -486,9 +486,9 @@ test("all fixed workers use private homes and strip model, control, and proxy se
       );
       fs.mkdirSync(path.dirname(python), { recursive: true });
       fs.writeFileSync(python, "fixed interpreter receipt\n");
-      process.env.HARVEY_LABS_ROOT = path.join(repositoryRoot, "harvey-labs");
-      process.env.SHORTS_ROOT = path.join(repositoryRoot, "AI-Youtube-Shorts-Generator");
-      process.env.TRADINGAGENTS_ROOT = path.join(repositoryRoot, "tradingagents");
+      process.env.HARVEY_LABS_ROOT = path.join(repositoryRoot, "vendor", "harvey-labs");
+      process.env.SHORTS_ROOT = path.join(repositoryRoot, "vendor", "AI-Youtube-Shorts-Generator");
+      process.env.TRADINGAGENTS_ROOT = path.join(repositoryRoot, "vendor", "tradingagents");
       process.env.SHORTS_PYTHON = path.join(
         dataRoot,
         "runtime-v2",

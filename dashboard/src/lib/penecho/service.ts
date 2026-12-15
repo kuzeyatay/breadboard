@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import "server-only";
 
 import fs from "node:fs";
@@ -25,7 +26,7 @@ export function resolvePenechoRoot(): string | null {
   const configured = process.env.PENECHO_ROOT?.trim();
   const root = configured
     ? path.resolve(configured)
-    : path.join(repositoryRoot(), "penecho");
+    : componentPath(repositoryRoot(), "penecho");
   return fs.existsSync(path.join(root, "server.js")) ? root : null;
 }
 

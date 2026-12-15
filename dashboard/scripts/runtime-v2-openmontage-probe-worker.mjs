@@ -1,3 +1,4 @@
+import { componentPath } from "./runtime-v2-paths.mjs";
 import { sameRuntimePath as samePath, runtimePathWithin as pathWithin } from "./runtime-v2-paths.mjs";
 import { managedPayloadRoot, managedVenvRoot, runtimeBulkDataRoot } from "./runtime-v2-bulk-paths.mjs";
 import fs from "node:fs";
@@ -139,7 +140,7 @@ function optionalManagedSource(candidate, dataRoot, label = "managed") {
 
 /** Read installation markers only; never import or execute from the checkout. */
 export function openMontageInstallationSource(appRoot) {
-  return optionalManagedSource(path.join(appRoot, "OpenMontage"), appRoot, "application");
+  return optionalManagedSource(componentPath(appRoot, "OpenMontage"), appRoot, "application");
 }
 
 function optionalConfiguredFile(candidate, label) {

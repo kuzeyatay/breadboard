@@ -302,7 +302,7 @@ The approach is the one [Chat On Steroids](https://github.com/totec448-spec/chat
 takes: no API key and no OAuth client — the person signs in to chatgpt.com
 exactly as they would to use it, and the app types into the page. Where that
 project pairs a Chrome extension with its app, ChatMock drives a page over the
-DevTools protocol (`chatmock/chatmock/providers/chatgpt_web.py`). Its page
+DevTools protocol (`services/chatmock/chatmock/providers/chatgpt_web.py`). Its page
 script is a port of the extension's two working parts: chatgpt-dom.js's
 composer insert/send (`execCommand('insertHTML')` and the native send button)
 and usage.js's passive `fetch` observer, which reads the conversation event
@@ -411,7 +411,7 @@ JSON comes back only because the prompt asks for it, and its composer accepts
 a bounded message, so a very large prompt fails honestly (the insert is
 verified against what was typed) rather than being silently truncated.
 
-Tests: `chatmock/tests/test_chatgpt_web.py` (the page reducer runs under
+Tests: `services/chatmock/tests/test_chatgpt_web.py` (the page reducer runs under
 Node; Learn's strict routing is admitted),
 `desktop/tests/chatgpt-web-tab-integration.test.ts` (a real Electron window:
 the handshake end to end, the page parked and shown and parked again, and
@@ -438,7 +438,7 @@ and a `localAvailable` flag. Embedding models are deliberately **absent** from
 model that produces no answer.
 
 The local backend is an optional extra — `pip install -e '.[embeddings]'` in
-`chatmock/` — because it pulls ONNX Runtime and tokenizers. Without it the
+`services/chatmock/` — because it pulls ONNX Runtime and tokenizers. Without it the
 endpoint answers 503 naming the install and everything else keeps working.
 
 **Three subsystems embed through it**, and all three default to the local model,
@@ -481,7 +481,7 @@ invalidation.
 
 ## Tests
 
-* `chatmock/tests/test_providers.py` — 54 tests: store round-trip and
+* `services/chatmock/tests/test_providers.py` — 54 tests: store round-trip and
   redaction, id resolution, router fallback, OpenAI-compatible passthrough,
   Anthropic translation (messages, tools, streaming), management API, and
   end-to-end routing through both the council and the passthrough.
@@ -502,7 +502,7 @@ subscription sign-in requires the user's own credentials and was not performed.
 ## Free LLM API (free-tier router)
 
 [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) (MIT) is vendored at
-`freellmapi/` (commit in `freellmapi/UPSTREAM_COMMIT`). `scripts/start-freellmapi.mjs`
+`vendor/freellmapi/` (commit in `vendor/freellmapi/UPSTREAM_COMMIT`). `scripts/start-freellmapi.mjs`
 installs, builds and runs it on `127.0.0.1:3417`; `npm run dev` and the desktop
 app (source checkouts only) both start it. State and the loopback bearer live
 in `.runtime/freellmapi/`. `FREELLMAPI_MODE=disabled` turns it off.

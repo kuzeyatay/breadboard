@@ -11,6 +11,7 @@
 // The server would attach the full skill by itself to any Breadboard system
 // prompt; the assistant identity line is reworded in every arm so that only the
 // directive this script appends is in play. Spends quota: prompts x arms calls.
+import { componentPath } from "../runtime-v2-paths.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -54,11 +55,11 @@ const PROMPTS = suite === 'judgment' ? [
   'I keep procrastinating on my thesis. Any advice?',
 ];
 
-const venv = path.join(repo, 'chatmock', '.venv', 'Scripts', 'python.exe');
-const python = fs.existsSync(venv) ? venv : path.join(repo, 'chatmock', '.venv', 'bin', 'python');
+const venv = componentPath(repo, 'chatmock', '.venv', 'Scripts', 'python.exe');
+const python = fs.existsSync(venv) ? venv : componentPath(repo, 'chatmock', '.venv', 'bin', 'python');
 const raw = execFileSync(python, [path.join(here, 'unslop_directives.py'), path.join(here, 'tone-profile-fixture.md')], {
-  cwd: path.join(repo, 'chatmock'), encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
-  stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: path.join(repo, 'chatmock') },
+  cwd: componentPath(repo, 'chatmock'), encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+  stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: componentPath(repo, 'chatmock') },
 });
 const directives = JSON.parse(raw.slice(raw.indexOf('{')));
 

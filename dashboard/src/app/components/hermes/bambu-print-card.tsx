@@ -34,8 +34,9 @@ export default function BambuPrintCard({ resource, legacyChatSessionId }: { reso
     if (!job) return;
     setReview(job.review ?? (job.file && view?.printers.length ? { printerId: view.printers[0].id, plateId: job.file.plates[0].id, mapping: [], options: { bedLeveling:true, flowCalibration:false, vibrationCalibration:true } } : null));
     setPlateClear(false); setPhysicalSetup(false);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- Only a new durable revision resets the local draft; telemetry polling must preserve in-progress edits.
-  }, [job?.revision, job?.id, view?.printers.length]);
+  // A poll can see validation start before the file arrives at the same revision.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Telemetry alone must preserve in-progress edits.
+  }, [job?.revision, job?.id, job?.file?.id, view?.printers.length]);
   const spokenStatus = job ? `${labels[job.state]}${stale ? ". Status is stale." : ""}` : "Preparing printer card";
   useEffect(() => { const timer = setTimeout(() => setAnnouncement(spokenStatus), 1500); return () => clearTimeout(timer); }, [spokenStatus]);
   const scopeQuery = legacyChatSessionId ? `&chatSessionId=${legacyChatSessionId}` : "";

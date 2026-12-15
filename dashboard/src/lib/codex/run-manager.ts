@@ -1,3 +1,4 @@
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { commandWriteTargets } from "../agent-edits/command-edits.ts";
 import { randomUUID } from "node:crypto";
@@ -166,8 +167,8 @@ function localBinaryCandidates(env: NodeJS.ProcessEnv): string[] {
   const executable = process.platform === "win32" ? "codex.exe" : "codex";
   return [
     env.CODEX_BIN?.trim() ?? "",
-    path.join(repositoryRoot(), "codex", "codex-rs", "target", "release", executable),
-    path.join(repositoryRoot(), "codex", "codex-rs", "target", "debug", executable),
+    componentPath(repositoryRoot(), "codex", "codex-rs", "target", "release", executable),
+    componentPath(repositoryRoot(), "codex", "codex-rs", "target", "debug", executable),
     ...codexExtensionBinaryCandidates(env),
   ].filter(Boolean);
 }
@@ -205,7 +206,7 @@ export function runtimeAvailability(env: NodeJS.ProcessEnv = process.env): {
     return { available: true, installed: true, version: launcher.version };
   }
   const cloneCandidates = [
-    path.join(repositoryRoot(), "codex", "codex-rs", "Cargo.toml"),
+    componentPath(repositoryRoot(), "codex", "codex-rs", "Cargo.toml"),
   ];
   const cloned = cloneCandidates.some((candidate) => externalRuntimePathExists(candidate));
   return {

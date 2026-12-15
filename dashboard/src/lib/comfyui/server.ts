@@ -5,6 +5,7 @@
 // their sole process owner. Explicit external endpoints are HTTP-only and are
 // never spawned by the dashboard.
 
+import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -103,7 +104,7 @@ function setupStatusAuthority(config: ComfyUiConfig): string {
 }
 
 function setupSourceAvailable(): boolean {
-  const root = path.join(repositoryRoot(), "comfyui");
+  const root = componentPath(repositoryRoot(), "comfyui");
   try {
     const rootMetadata = fs.lstatSync(root);
     if (!rootMetadata.isDirectory() || rootMetadata.isSymbolicLink()) return false;

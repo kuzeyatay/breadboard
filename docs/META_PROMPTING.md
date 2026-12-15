@@ -3,7 +3,7 @@
 Every Hermes turn now settles the structure of the answer before its content.
 This is Meta Prompting, from "Meta Prompting for AI Systems"
 ([arXiv:2311.11482](https://arxiv.org/abs/2311.11482), ICLR 2024 BGPT workshop),
-cloned at [`meta-prompting/`](../meta-prompting). The paper's claim is that a
+cloned at [`vendor/meta-prompting/`](../vendor/meta-prompting). The paper's claim is that a
 single example-agnostic scaffold, the shape a correct answer for a task category
 must have, beats content-rich few-shot examples and costs far fewer tokens. It
 is a functor in the paper's formalism, which is the precise way of saying the
@@ -84,7 +84,7 @@ it cannot turn an unavailable action into an assumed one.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `ENABLE_META_PROMPTING` | on | `0`, `false`, `off`, or `no` removes both halves |
-| `META_PROMPTING_DIR` | sibling `meta-prompting/` clone | where the parsed assets are read from |
+| `META_PROMPTING_DIR` | sibling `vendor/meta-prompting/` clone | where the parsed assets are read from |
 
 The packaged desktop app stages the five parsed files beside `hermes-config`
 (see `desktop/scripts/prepare-app-resources.mjs`), and the build fails if one is

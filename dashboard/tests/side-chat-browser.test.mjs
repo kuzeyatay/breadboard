@@ -62,7 +62,7 @@ test("workspace side chats send independently, discard on close, and reopen star
     if (url.pathname === "/api/hermes/sessions" && req.method() === "POST") {
       creations.push(body);
       const id = `conv_side_${creations.length}`;
-      const session = { id, title: "Side chat", surface: body.surface, messages: [], temporary: true, gardenId: body.gardenSlug ?? null };
+      const session = { id, title: "Side chat", surface: body.surface, messages: [], status: "idle", temporary: true, gardenId: body.gardenSlug ?? null };
       sessions.set(id, session);
       if (delayCreation) await delayCreation;
       return route.fulfill({ json: { session } });
@@ -72,7 +72,7 @@ test("workspace side chats send independently, discard on close, and reopen star
       turns.push(body);
       const session = sessions.get(direct[1]);
       session.messages.push({ id: `msg_${turns.length * 2}`, clientMessageId: body.clientMessageId, role: "user", content: body.text },
-        { id: `msg_${turns.length * 2 + 1}`, clientMessageId: body.clientMessageId, role: "assistant", content: "Side answer from the model", status: "completed" });
+        { id: `msg_${turns.length * 2 + 1}`, clientMessageId: body.clientMessageId, role: "assistant", content: "Side answer from the model", pending: false, failed: false, responseCompletedAt: new Date().toISOString(), responseDurationMs: 370 });
       return route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"delta","text":"Side answer from the model"}\n\ndata: [DONE]\n\n' });
     }
     const sessionPath = url.pathname.match(/^\/api\/hermes\/sessions\/([^/]+)$/);
@@ -88,6 +88,7 @@ test("workspace side chats send independently, discard on close, and reopen star
       }
       return route.fulfill({ json: { session: sessions.get(id) } });
     }
+    if (url.pathname === "/api/generative-ui/interactive") return route.fulfill({ json: { status: "none" } });
     if (url.pathname === "/api/starred-messages") {
       if (req.method() === "PUT") {
         const session = sessions.get(body.conversationId);

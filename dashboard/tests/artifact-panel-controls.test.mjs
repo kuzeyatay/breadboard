@@ -71,7 +71,7 @@ test("the artifact viewer uses an icon download action and fits Office pages", (
   assert.match(genOffice, /mode\?: "edit" \| "preview"/);
   assert.match(genOffice, /data-genoffice-artifact-preview/);
   assert.match(genOfficeHost, /const readOnly = params\.get\('mode'\) === 'preview'/);
-  assert.match(genOfficeHost, /<App readOnly=\{readOnly\} \/>/);
+  assert.match(genOfficeHost, /<App\s+readOnly=\{readOnly\}\s+onDirtyChange=\{libraryFile \?[\s\S]+?onAskAi=\{libraryFile \?[\s\S]+?\/>/);
   // The preview must keep GenOffice's paginated print layout: Read Mode drops
   // the page gaps and flows the document as one sheet, so a read-only host
   // locks the editor without entering it.
@@ -172,19 +172,22 @@ test("the archive hides unfinished and failed artifacts", () => {
   assert.doesNotMatch(panel, />\s*Failed\s*</);
 });
 
-test("artifacts attach through an explicit button while highlighting stays in the menu", () => {
+test("a second click attaches an artifact and cancels the pending highlight palette", () => {
   const panel = source("../src/app/components/hermes/artifact-panel.tsx");
   const terminal = source("../src/app/components/hermes/dashboard-agent-terminal.tsx");
 
-  assert.match(panel, /`Attach \$\{artifact\.title\} to chat`/);
-  assert.match(panel, /`Remove \$\{artifact\.title\} from chat`/);
-  assert.match(panel, /onToggleArtifactAttachment\(artifact\)/);
-  assert.match(panel, /disabled=\{attachmentSelectionBusy\}/);
-  assert.match(panel, /aria-pressed=\{attached\}/);
-  assert.doesNotMatch(panel, /Click twice|handleArtifactColorButtonClick|ArtifactColorPalette/);
+  assert.match(panel, /Artifact color; click twice to select for chat/);
+  assert.match(panel, /Artifact color; selected for chat/);
+  assert.match(panel, /aria-pressed=\{onToggleArtifactAttachment \? attached : undefined\}/);
+  assert.match(panel, /handleArtifactColorButtonClick\(\s*artifact,\s*Boolean\(\s*onToggleArtifactAttachment &&\s*artifact\.downloadAvailable &&\s*!attachmentSelectionBusy,/);
+  assert.match(panel, /if \(pendingTimer !== undefined\) \{\s*window\.clearTimeout\(pendingTimer\);[\s\S]*?if \(!selectableForChat \|\| !onToggleArtifactAttachment\)[\s\S]*?return;[\s\S]*?setOpenColorPaletteId\(null\);[\s\S]*?onToggleArtifactAttachment\(artifact\)/);
+  assert.match(panel, /const timer = window\.setTimeout\(\(\) => \{[\s\S]*?setOpenColorPaletteId\([\s\S]*?\}, 250\);/);
+  assert.match(panel, /<ArtifactColorPalette/);
   assert.match(panel, /<HighlightBar/);
   assert.match(terminal, /fetch\(artifactUrl\(artifact, "download"\)\)/);
-  assert.match(terminal, /sourceArtifactId: artifact\.id/);
+  assert.match(terminal, /toggleRemoteAttachment\(artifact\.id, artifact\.title, async \(\) =>/);
+  assert.match(terminal, /sourceArtifactId: sourceId/);
+  assert.match(terminal, /attachment\.sourceArtifactId !== sourceId/);
   assert.match(terminal, /attachedArtifactIds=\{attachedArtifactIds\}/);
   assert.match(terminal, /onToggleArtifactAttachment=\{toggleArtifactAttachment\}/);
 });

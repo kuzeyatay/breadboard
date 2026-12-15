@@ -1065,6 +1065,7 @@ export function dashboardBuildFingerprint(repoRoot) {
   ]) {
     collectFiles(dashboard, path.join(dashboard, relative), files);
   }
+  collectFiles(repoRoot, path.join(repoRoot, "scripts", "checkout-layout.json"), files);
   collectFiles(repoRoot, path.join(repoRoot, "scripts", "setup-mem0.mjs"), files);
   collectFiles(repoRoot, path.join(repoRoot, "desktop", "scripts", "dashboard-server-chunks.mjs"), files);
   files.sort((left, right) => left.relative.localeCompare(right.relative));

@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { build } from "esbuild";
+import { bundleBrowserScript } from "./helpers/bundle-browser-script.mjs";
 import { chromium } from "playwright";
 
 test("attachment preview ignores a detached click but accepts a direct click", { timeout: 30_000 }, async (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const bundle = await build({
+  const fixtureScript = await bundleBrowserScript({
     stdin: {
       resolveDir: root,
       loader: "tsx",
@@ -39,12 +39,13 @@ test("attachment preview ignores a detached click but accepts a direct click", {
         setup(builder) {
           const stubs = {
             "@/app/components/link-context-menu": `
+              export default function LinkContextMenu({ children }) { return children; }
               export function ContextMenuSurface({ children }) { return children; }
               export function OpenInNewTabItem() { return null; }
               export function OpenInNewWindowItem() { return null; }
             `,
             "@/app/components/reclaiming-media":
-              "export function ReclaimingVideo() { return null; }",
+              "export function ReclaimingVideo() { return null; } export function ReclaimingAudio() { return null; }",
             "@/app/components/breadboard-audio-player":
               "export default function BreadboardAudioPlayer() { return null; }",
           };
@@ -67,14 +68,20 @@ test("attachment preview ignores a detached click but accepts a direct click", {
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
     "/usr/bin/chromium",
   ].find(existsSync);
+  // A slow bundle can outlive the test before Playwright starts.
+  t.signal.throwIfAborted();
   const browser = await chromium.launch({
     headless: true,
     ...(executablePath ? { executablePath } : {}),
   });
+  if (t.signal.aborted) {
+    await browser.close();
+    t.signal.throwIfAborted();
+  }
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent(
-    `<div id="root"></div><script>${bundle.outputFiles[0].text}</script>`,
+    `<div id="root"></div><script>${fixtureScript}</script>`,
   );
 
   const trigger = page.getByRole("button", { name: "Open notes.pdf preview" });
