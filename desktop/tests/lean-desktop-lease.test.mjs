@@ -159,6 +159,7 @@ test("the build entry point locks before resource admission and releases only ow
       ["dashboard-build-cache.mjs", ["assertDashboardBuildOutputUnused", "availableDashboardBuild", "reusableDashboardBuild", "dashboardBuildPaths", "beginDashboardBuild", "completeDashboardBuild",
         "recoverInterruptedDashboardBuild", "refreshStandaloneDashboardAssets", "writeDashboardBuildManifest"]],
       ["dashboard-build-retry.mjs", ["isTransientDashboardBuildFailure"]],
+      ["dashboard-server-chunks.mjs", ["checkServerChunks"]],
       ["dashboard-trace-safety.mjs", ["assertSafeDashboardTraces"]],
       ["verify-livekit-runtime.mjs", ["verifyLiveKitRuntime"]],
     ]) {

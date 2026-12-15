@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { InitiativeSettings } from '../initiative/gate.ts';
 
 import { cleanRecommendationText as text, type RecommendationEvidence } from './types.ts';
 
@@ -7,17 +8,18 @@ function safe(read: () => RecommendationEvidence[]): RecommendationEvidence[] {
 }
 
 /** Account-owned project facts and failed automation runs. */
-export function activityRecommendationEvidence(database: Database.Database, userId: number, includeScheduledFailures = true): RecommendationEvidence[] {
-  const memories = safe(() => (database.prepare(`SELECT id, content, kind, COALESCE(last_confirmed_at, created_at) AS at
+export function activityRecommendationEvidence(database: Database.Database, userId: number, includeScheduledFailures = true, sources: InitiativeSettings['sources'] = {}): RecommendationEvidence[] {
+  const memories = sources.memory === false ? [] : safe(() => (database.prepare(`SELECT id, content, kind, state, COALESCE(last_confirmed_at, created_at) AS at
       FROM durable_memories
      WHERE user_id = ? AND scope = 'global' AND kind IN ('project_fact','decision')
        AND (state = 'confirmed' OR (state = 'candidate' AND confidence >= 0.5))
        AND COALESCE(last_confirmed_at, created_at) >= datetime('now','-30 days')
-     ORDER BY at DESC LIMIT 3`).all(userId) as Array<{ id: number; content: string; kind: string; at: string }>)
+     ORDER BY state='confirmed' DESC, at DESC LIMIT 5`).all(userId) as Array<{ id: number; content: string; kind: string; state: string; at: string }>)
     .map(row => ({ id: `memory:${row.id}`, source: 'memory' as const, title: text(row.content, 140),
-      summary: `Remembered ${row.kind === 'decision' ? 'decision' : 'project fact'} from an earlier chat.`, timestamp: row.at })));
+      summary: [`${row.state === 'confirmed' ? 'Remembered' : 'Unconfirmed'} ${row.kind === 'decision' ? 'decision' : 'project fact'} from an earlier chat.`,
+        row.content.length > 140 ? text(row.content, 500) : ''].filter(Boolean).join(' '), timestamp: row.at })));
 
-  const jobs = !includeScheduledFailures ? [] : safe(() => (database.prepare(`SELECT id, title, prompt, last_error, last_run_at
+  const jobs = !includeScheduledFailures || sources.tasks === false ? [] : safe(() => (database.prepare(`SELECT id, title, prompt, last_error, last_run_at
       FROM scheduled_chat_jobs
      WHERE user_id = ? AND enabled = 1 AND delivery_mode IS NULL AND last_status = 'failed'
        AND datetime(last_run_at) BETWEEN datetime('now','-3 days') AND datetime('now')
@@ -26,7 +28,7 @@ export function activityRecommendationEvidence(database: Database.Database, user
       summary: `Scheduled task failed on its last run: ${text(row.last_error, 300) || 'no error recorded'}.`, timestamp: row.last_run_at })));
 
   // Only command hooks record an outcome; "Exit 0" is a success.
-  const hooks = safe(() => (database.prepare(`SELECT id, name, last_result, last_fired_at FROM hooks
+  const hooks = sources.tasks === false ? [] : safe(() => (database.prepare(`SELECT id, name, last_result, last_fired_at FROM hooks
      WHERE user_id = ? AND enabled = 1 AND last_result IS NOT NULL AND last_result NOT LIKE 'Exit 0%'
        AND last_fired_at >= datetime('now','-7 days')
      ORDER BY last_fired_at DESC LIMIT 2`).all(userId) as Array<{ id: string; name: string; last_result: string; last_fired_at: string }>)

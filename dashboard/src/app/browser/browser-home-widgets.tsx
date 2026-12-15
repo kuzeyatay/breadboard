@@ -42,7 +42,9 @@ import {
 import { loadingIconMotion } from "@/app/components/loading-icon-motion";
 import { useLoadingTextReveal } from "@/app/components/loading-text-reveal";
 import {
+  memo,
   useCallback,
+  useContext,
   useId,
   useEffect,
   useMemo,
@@ -67,7 +69,7 @@ import { applyShortcutEdits, normalizeShortcutEdits, type ShortcutEdit } from "@
 import { shortcutEditsControl } from "./shortcut-edits-control";
 import { ShortcutContextMenu } from "./shortcut-context-menu";
 import { finiteEstimate, type DockBattery, type DockNetwork, type DockWeather } from "./browser-dock-data";
-import { BatteryDetails, DockPopover, NetworkDetails, useWorldCities, WorldClocks, WorldWeather, type DockPanel } from "./browser-dock-popovers";
+import { BatteryDetails, DockPopover, DockTriggerGlass, NetworkDetails, useWorldCities, WorldClocks, WorldWeather, type DockPanel } from "./browser-dock-popovers";
 import {
   getStoredCurrentLocationPreference,
   subscribeCurrentLocation,
@@ -83,7 +85,8 @@ import {
   paletteFromCover,
   playerPaletteFromDominant,
 } from "@/lib/spotify/player-palette";
-import { TerminalGlass } from "@/app/new-tab/terminal-glass";
+import { TerminalGlass, TerminalGlassContext } from "@/app/new-tab/terminal-glass";
+import { GlassOpenContract, GlassPopupSurface, GlassRadixAnchor, useGlassPopup } from "@/app/components/glass-radix-popup";
 
 export interface BrowserLink {
   label: string;
@@ -546,9 +549,10 @@ interface BatteryManagerLike extends EventTarget {
   dischargingTime?: number;
 }
 
-function useBatteryStatus(): DockBattery | null {
+function useBatteryStatus(active: boolean, preparing: boolean, details: boolean): DockBattery | null {
   const [battery, setBattery] = useState<DockBattery | null>(null);
   useEffect(() => {
+    if (!active && !preparing) return;
     let manager: BatteryManagerLike | null = null;
     let cancelled = false;
     const navigatorWithBattery = navigator as Navigator & {
@@ -556,12 +560,15 @@ function useBatteryStatus(): DockBattery | null {
     };
     const update = () => {
       if (!manager || cancelled) return;
-      setBattery({
+      const next = {
         percent: Math.max(0, Math.min(100, Math.round(manager.level * 100))),
         charging: manager.charging,
         chargingTime: finiteEstimate(manager.chargingTime),
         dischargingTime: finiteEstimate(manager.dischargingTime),
-      });
+      };
+      setBattery(previous => previous?.percent === next.percent && previous.charging === next.charging &&
+        (!details || (previous.chargingTime === next.chargingTime && previous.dischargingTime === next.dischargingTime))
+        ? previous : next);
     };
     const readBattery = navigatorWithBattery.getBattery;
     if (!readBattery) return;
@@ -569,10 +576,13 @@ function useBatteryStatus(): DockBattery | null {
       if (cancelled) return;
       manager = next;
       update();
+      if (!active) return;
       manager.addEventListener("levelchange", update);
       manager.addEventListener("chargingchange", update);
-      manager.addEventListener("chargingtimechange", update);
-      manager.addEventListener("dischargingtimechange", update);
+      if (details) {
+        manager.addEventListener("chargingtimechange", update);
+        manager.addEventListener("dischargingtimechange", update);
+      }
     }).catch(() => undefined);
     return () => {
       cancelled = true;
@@ -581,7 +591,7 @@ function useBatteryStatus(): DockBattery | null {
       manager?.removeEventListener("chargingtimechange", update);
       manager?.removeEventListener("dischargingtimechange", update);
     };
-  }, []);
+  }, [active, preparing, details]);
   return battery;
 }
 
@@ -592,9 +602,10 @@ interface NetworkInformationLike extends EventTarget {
   saveData?: boolean;
 }
 
-function useNetworkStatus() {
+function useNetworkStatus(active: boolean, preparing: boolean, details: boolean) {
   const [network, setNetwork] = useState<DockNetwork>({ online: true, detail: "Connection active", effectiveType: null, downlink: null, rtt: null, saveData: null });
   useEffect(() => {
+    if (!active && !preparing) return;
     const navigatorWithConnection = navigator as Navigator & {
       connection?: NetworkInformationLike;
       mozConnection?: NetworkInformationLike;
@@ -609,16 +620,20 @@ function useNetworkStatus() {
         ? `${Math.round(connection.downlink * 10) / 10} Mbps`
         : "Connection active";
       const kind = connection?.effectiveType?.toLocaleUpperCase();
-      setNetwork({
+      const next = {
         online,
         detail: online ? [kind, speed].filter(Boolean).join(" · ") : "Check your connection",
         effectiveType: kind ?? null,
         downlink: finiteEstimate(connection?.downlink),
         rtt: finiteEstimate(connection?.rtt),
         saveData: typeof connection?.saveData === "boolean" ? connection.saveData : null,
-      });
+      };
+      setNetwork(previous => previous.online === next.online && previous.detail === next.detail &&
+        (!details || (previous.rtt === next.rtt && previous.saveData === next.saveData &&
+          previous.effectiveType === next.effectiveType && previous.downlink === next.downlink)) ? previous : next);
     };
     update();
+    if (!active) return;
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     connection?.addEventListener("change", update);
@@ -627,7 +642,7 @@ function useNetworkStatus() {
       window.removeEventListener("offline", update);
       connection?.removeEventListener("change", update);
     };
-  }, []);
+  }, [active, preparing, details]);
   return network;
 }
 
@@ -747,8 +762,41 @@ function unknownPlayback(code?: string) {
   return code === "provider_unavailable" || code === "spotify_status_unavailable" || code === "spotify_rate_limited";
 }
 
-function useSpotifyDock(active: boolean) {
+function sameTrack(a: SpotifyDockTrack, b: SpotifyDockTrack) {
+  return a === b || (a.uri === b.uri && a.id === b.id && a.name === b.name && a.artist === b.artist &&
+    a.album === b.album && a.albumUri === b.albumUri && a.imageUrl === b.imageUrl && a.durationMs === b.durationMs);
+}
+
+function sameEngine(a: SpotifyDockState["engine"], b: SpotifyDockState["engine"]) {
+  return a.ready === b.ready && a.deviceId === b.deviceId && a.status === b.status && a.error === b.error;
+}
+
+// Position already advances locally from the last sample. Ignore ordinary
+// transport jitter, but always accept a seek, pause, device or metadata change.
+function samePlayback(a: SpotifyDockState["playback"], b: SpotifyDockState["playback"]) {
+  if (a === b) return true;
+  if (!a || !b || a.deviceId !== b.deviceId || a.deviceName !== b.deviceName ||
+      a.isPlaying !== b.isPlaying || !sameTrack(a.track, b.track)) return false;
+  if (!a.isPlaying) return a.positionMs === b.positionMs;
+  const elapsed = Math.max(0, (b.sampledAtMs ?? 0) - (a.sampledAtMs ?? 0));
+  return Math.abs(Math.min(a.track.durationMs, a.positionMs + elapsed) - b.positionMs) < 100;
+}
+
+function sameDockState(a: SpotifyDockState, b: SpotifyDockState) {
+  return a.connected === b.connected && a.status === b.status && a.playbackError === b.playbackError &&
+    a.playbackErrorCode === b.playbackErrorCode && a.playlistAccess === b.playlistAccess &&
+    a.playlistWriteAccess === b.playlistWriteAccess && a.savedTrack === b.savedTrack &&
+    a.selectedDevice?.id === b.selectedDevice?.id && a.selectedDevice?.name === b.selectedDevice?.name &&
+    sameEngine(a.engine, b.engine) && samePlayback(a.playback, b.playback) &&
+    (a.history === b.history || (a.history?.length === b.history?.length && a.history.every((track, i) => sameTrack(track, b.history[i]))));
+}
+
+function useSpotifyDock(active: boolean, live = active) {
   const activeRef = useRef(active);
+  const liveRef = useRef(live);
+  const peerAt = useSpotifyAmbientSource()?.observedAt;
+  const peerAtRef = useRef(peerAt);
+  useEffect(() => { peerAtRef.current = peerAt; }, [peerAt]);
   const eventsRef = useRef<ForegroundEventSource | null>(null);
   const connectedRef = useRef(false);
   const controlPendingRef = useRef(false);
@@ -774,9 +822,42 @@ function useSpotifyDock(active: boolean) {
 
   useEffect(() => {
     activeRef.current = active;
-    eventsRef.current?.setActive(active && !streamSuspendedRef.current);
     if (active) refreshRef.current();
   }, [active]);
+
+  // The spare Terminal reads one snapshot for first paint. Only a presented
+  // player needs ongoing status updates. Audio leases are independent below.
+  useEffect(() => {
+    liveRef.current = live;
+    eventsRef.current?.setActive(live && !streamSuspendedRef.current);
+    if (!live) return;
+    let timer: number | undefined;
+    const refresh = () => refreshRef.current();
+    let lastResume = -Infinity;
+    const visible = () => {
+      window.clearInterval(timer);
+      if (document.hidden) return;
+      timer = window.setInterval(refresh, 8_000);
+    };
+    const resume = () => {
+      visible();
+      // The window can gain focus in the same frame as the document returns.
+      if (!document.hidden && performance.now() - lastResume > 250) {
+        lastResume = performance.now();
+        refresh();
+      }
+    };
+    visible();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("breadboard:spotify-playback-changed", refresh);
+    window.addEventListener("focus", resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("breadboard:spotify-playback-changed", refresh);
+      window.removeEventListener("focus", resume);
+    };
+  }, [live]);
 
   useEffect(() => {
     // Give each effect lifetime its own lease, including React's setup replay.
@@ -787,6 +868,7 @@ function useSpotifyDock(active: boolean) {
     let refreshRequested = false;
     let refreshTimer: number | undefined;
     let engineTimer: number | undefined;
+    let leaseTimer: number | undefined;
     let renewing = false;
     let firstLoad = true;
     let connectionChecked = false;
@@ -809,7 +891,7 @@ function useSpotifyDock(active: boolean) {
         const engine = (await response.json()) as SpotifyDockState["engine"];
         if (cancelled || (connectionChecked && !connectedRef.current)) return;
         if (!connectionChecked) startupEngine = engine;
-        if (activeRef.current) setSpotify(current => current?.connected ? { ...current, engine } : current);
+        if (activeRef.current) setSpotify(current => current?.connected && !sameEngine(current.engine, engine) ? { ...current, engine } : current);
         if (engine.status === "starting" && !engine.ready && Date.now() < engineWarmupDeadline) {
           engineTimer = window.setTimeout(() => void renewLease(), 1_000);
         }
@@ -875,13 +957,20 @@ function useSpotifyDock(active: boolean) {
         connectionChecked = true;
         connectedRef.current = next.connected;
         if (!next.connected) {
+          window.clearInterval(leaseTimer);
+          leaseTimer = undefined;
           playbackDeviceRef.current = null;
           expectedDeviceRef.current = null;
           confirmedPlaybackAt = null;
           if (wasConnected || startupEngine) void releaseLease();
-        } else if (!wasConnected) {
-          if (startupEngine?.ready && !next.engine.ready) next = { ...next, engine: startupEngine };
-          if (!startupEngine?.ready) void renewLease();
+        } else {
+          // A connected player keeps audio alive while hidden, independent of
+          // UI polling and commands. The server hold expires after 70s.
+          leaseTimer ??= window.setInterval(() => void renewLease(), 20_000);
+          if (!wasConnected) {
+            if (startupEngine?.ready && !next.engine.ready) next = { ...next, engine: startupEngine };
+            if (!startupEngine?.ready) void renewLease();
+          }
         }
         startupEngine = null;
         // Show the playback sample immediately; renewing the protected-audio
@@ -900,15 +989,19 @@ function useSpotifyDock(active: boolean) {
             playbackDeviceRef.current = next.playback.deviceId;
             expectedDeviceRef.current = null;
           }
+          const peer = peerAtRef.current ?? 0;
           setSpotify(current => {
             const selectedDevice = next.connected && (!next.playback || deviceSettling) ? current?.selectedDevice : null;
             const state = { ...next, selectedDevice, observedAt,
               savedTrack: current && (savedRevision !== savedRevisionRef.current || next.savedTrack === null) && next.playback?.track.uri === current.playback?.track.uri
                 ? current.savedTrack : next.savedTrack };
-            return recovering && current ? {
+            const result = recovering && current ? {
               ...state, playback: current.playback, savedTrack: current.savedTrack,
               playbackError: undefined, playbackErrorCode: undefined,
             } : settling && current ? { ...state, playback: current.playback, savedTrack: current.savedTrack } : state;
+            // A newer peer may be showing a different paused track. Keep the
+            // confirmation timestamp in that case, even if our own UI matches.
+            return current && !expected && peer <= (current.observedAt ?? 0) && sameDockState(current, result) ? current : result;
           });
           const skip = pendingRemoteSkipRef.current;
           const staleSkip = skip && !next.playbackError && next.playback?.deviceId === skip.deviceId &&
@@ -936,11 +1029,7 @@ function useSpotifyDock(active: boolean) {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 8_000);
-    // Keep audio alive independently of slow/failed cloud reads and UI controls,
-    // including when this tab is hidden. The server hold expires after 70s.
-    const leaseTimer = window.setInterval(() => void renewLease(), 20_000);
-    const playbackEvents = new ForegroundEventSource('/api/browser/spotify/events', activeRef.current);
+    const playbackEvents = new ForegroundEventSource('/api/browser/spotify/events', liveRef.current);
     eventsRef.current = playbackEvents;
     playbackEvents.onmessage = event => {
       if (cancelled) return;
@@ -968,32 +1057,33 @@ function useSpotifyDock(active: boolean) {
         playbackDeviceRef.current = playback.deviceId;
         if (connectedRef.current) playbackRevisionRef.current += 1;
         const observedAt = Date.now();
-        setSpotify(current => current?.connected ? { ...current, playback, observedAt,
-          playbackError: undefined, playbackErrorCode: undefined,
-          savedTrack: current.playback?.track.uri === playback.track.uri ? current.savedTrack : null,
-          history: playback.isPlaying ? [playback.track, ...current.history.filter(track => track.uri !== playback.track.uri)].slice(0, 50) : current.history,
-        } : current);
+        const peer = peerAtRef.current ?? 0;
+        setSpotify(current => {
+          if (!current?.connected) return current;
+          const promote = playback.isPlaying && (!current.history[0] || !sameTrack(current.history[0], playback.track));
+          if (!promote && !expected && !current.playbackError && !current.playbackErrorCode &&
+            peer <= (current.observedAt ?? 0) && samePlayback(current.playback, playback)) return current;
+          return {
+            ...current, playback, observedAt, playbackError: undefined, playbackErrorCode: undefined,
+            savedTrack: current.playback?.track.uri === playback.track.uri ? current.savedTrack : null,
+            history: promote ? [playback.track, ...current.history.filter(track => track.uri !== playback.track.uri)].slice(0, 50) : current.history,
+          };
+        });
         if (connectedRef.current) setError("");
       } catch { /* Keep the periodic status fallback if the stream is interrupted. */ }
     };
     playbackEvents.onerror = () => { localPlayback = null; };
-    const refreshPlayback = () => { void load(); };
-    refreshRef.current = refreshPlayback;
-    window.addEventListener('breadboard:spotify-playback-changed', refreshPlayback);
-    window.addEventListener('focus', refreshPlayback);
+    refreshRef.current = () => { void load(); };
     return () => {
       cancelled = true;
       queuedSelection.current?.resolve(false);
       queuedSelection.current = null;
-      window.clearInterval(timer);
       window.clearInterval(leaseTimer);
       window.clearTimeout(engineTimer);
       playbackEvents.close();
       eventsRef.current = null;
       window.clearTimeout(refreshTimer);
       refreshRef.current = () => {};
-      window.removeEventListener('breadboard:spotify-playback-changed', refreshPlayback);
-      window.removeEventListener('focus', refreshPlayback);
       if (connectedRef.current || startupEngine) {
         void releaseLease();
       }
@@ -1156,7 +1246,7 @@ function useSpotifyDock(active: boolean) {
       controlPendingRef.current = false;
       streamSuspendedRef.current = false;
       setBusyAction(null);
-      eventsRef.current?.setActive(activeRef.current);
+      eventsRef.current?.setActive(liveRef.current);
     }
   }, [busyAction, spotify]);
 
@@ -1246,6 +1336,9 @@ function BrowserSpotifyDock({
   const rootRef = useRef<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // The player swells out of the dock as one body of glass (glass-radix-popup.tsx).
+  const glassScene = useContext(TerminalGlassContext);
+  const playerGlass = useGlassPopup({ tempo: "quick" });
   const shared = useSpotifyAmbientSource();
   const pausedPreview = shared?.playing === false && (initializing || !spotify || (spotify.connected &&
     (unknownPlayback(spotify.playbackErrorCode) || (shared.observedAt ?? 0) > (spotify.observedAt ?? 0)))) ? shared : null;
@@ -1328,7 +1421,8 @@ function BrowserSpotifyDock({
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      setRecentSearches(readSpotifySearchHistory());
+      const saved = readSpotifySearchHistory();
+      if (saved.length) setRecentSearches(saved);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
@@ -1352,8 +1446,10 @@ function BrowserSpotifyDock({
 
   useEffect(() => {
     let cancelled = false;
-    if (!coverUrl || sharedPalette) return;
-    void paletteFromCover(coverUrl)
+    if (!coverUrl || sampledPalette.source === coverUrl) return;
+    // Keep a restored palette as the last good sample too. Otherwise the next
+    // track briefly falls back to green while its cover is still downloading.
+    void (sharedPalette ? Promise.resolve(sharedPalette) : paletteFromCover(coverUrl))
       .then((nextPalette) => {
         if (!cancelled) setSampledPalette({ source: coverUrl, palette: nextPalette });
       })
@@ -1363,7 +1459,7 @@ function BrowserSpotifyDock({
     return () => {
       cancelled = true;
     };
-  }, [coverUrl, sharedPalette]);
+  }, [coverUrl, sharedPalette, sampledPalette.source]);
 
   // On a cold open the existing image sampler settles this hold on either
   // success or failure. A restored palette is immediately presentable.
@@ -1695,6 +1791,22 @@ function BrowserSpotifyDock({
     "--browser-spotify-overlay-middle": palette.overlayMiddle,
     "--browser-spotify-overlay-end": palette.overlayEnd,
   } as CSSProperties : undefined;
+  // The anchor and player share a tint. Only a changing palette needs a
+  // refresh, and only while its actual CSS transition is running.
+  const glassTint = coverUrl ? palette.surface : null;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!glassScene || !root?.hasAttribute("data-glass-host")) return;
+    const transition = root.getAnimations().find(animation =>
+      animation instanceof CSSTransition && animation.transitionProperty === "--browser-spotify-surface");
+    let frame = 0;
+    const measure = () => {
+      root.dispatchEvent(new Event("glass-measure"));
+      if (transition?.playState === "running") frame = requestAnimationFrame(measure);
+    };
+    measure();
+    return () => cancelAnimationFrame(frame);
+  }, [glassTint, glassScene]);
   const playlistPermissionMissing = view === "playlists" && spotify?.playlistAccess === false;
   const displayedLibraryError = libraryError || (open ? error : "");
 
@@ -1708,6 +1820,7 @@ function BrowserSpotifyDock({
       data-open={open}
       style={dockStyle}
     >
+      {glassScene ? <GlassRadixAnchor popup={playerGlass} /> : <TerminalGlass look="field" />}
       <span className="browser-spotify-background" aria-hidden="true">
         {coverUrl ? (
           <span className="browser-spotify-ambient" style={{ backgroundImage: `url("${coverUrl.replace(/"/gu, "%22")}")` }} />
@@ -1763,11 +1876,13 @@ function BrowserSpotifyDock({
           role="dialog"
           aria-label={devicesOpen ? "Spotify devices" : "Spotify player and library"}
           aria-hidden={!open}
-          data-open={open}
+          data-open={open ? "true" : undefined}
+          {...(glassScene ? { "data-glass-popup": "", "data-glass-skip": "" } : {})}
           data-artist-profile={Boolean(selectedArtist)}
           data-devices={devicesOpen}
           inert={!open || awaitingPlayback ? true : undefined}
         >
+          {glassScene ? <><GlassPopupSurface popup={playerGlass} /><GlassOpenContract open={open} /></> : <TerminalGlass look="field" />}
           {track?.imageUrl ? (
             <span className="browser-spotify-popover-ambient" aria-hidden="true" style={{ backgroundImage: `url("${track.imageUrl.replace(/"/gu, "%22")}")` }} />
           ) : null}
@@ -1963,6 +2078,172 @@ function BrowserSpotifyDock({
   );
 }
 
+interface DockWidgetProps {
+  active: boolean;
+  preparing: boolean;
+  open: boolean;
+  setPanelOpen: (panel: DockPanel, open: boolean) => void;
+}
+
+// Keep live data next to its widget. A playback sample or a battery change
+// shouldn't reconcile every other popover and its glass anchor.
+const SpotifyWidget = memo(function SpotifyWidget({ active, preparing, open, setPanelOpen }: DockWidgetProps) {
+  const setOpen = useCallback((next: boolean) => setPanelOpen("spotify", next), [setPanelOpen]);
+  const readWidgets = active || preparing;
+  const { spotify, ...player } = useSpotifyDock(readWidgets, active);
+  // Only the shown dock publishes lighting. A prepared spare tab has no local
+  // player stream, so a song paused on Breadboard reads as "nothing playing"
+  // from Spotify's cloud status; publishing that would fight the shown dock's
+  // sample every poll and flicker the background between album and default.
+  usePublishSpotifyAmbient(spotify?.connected && spotify.playback ? {
+    imageUrl: spotify.playback.track.imageUrl,
+    name: spotify.playback.track.name,
+    artist: spotify.playback.track.artist,
+    playing: spotify.playback.isPlaying,
+  } : null, active && spotify !== null && (!spotify.connected || !unknownPlayback(spotify.playbackErrorCode)), spotify?.playback?.sampledAtMs, spotify?.observedAt);
+  return <BrowserSpotifyDock {...player} spotify={spotify} preparingDisplay={readWidgets} open={open} setOpen={setOpen} />;
+});
+
+type CityWidgetProps = DockWidgetProps & ReturnType<typeof useWorldCities>;
+
+const ClockWidget = memo(function ClockWidget({ active, preparing, open, setPanelOpen, cities, save: saveCities }: CityWidgetProps) {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    if (!active && !preparing) return;
+    let timer: number | undefined;
+    const tick = () => {
+      window.clearTimeout(timer);
+      const current = new Date();
+      setNow(current);
+      if (active && !document.hidden) {
+        timer = window.setTimeout(tick, 60_000 - current.getTime() % 60_000);
+      }
+    };
+    tick();
+    const visibility = () => {
+      if (document.hidden) window.clearTimeout(timer);
+      else tick();
+    };
+    if (active) document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [active, preparing]);
+
+  const { time, day } = useMemo(() => ({
+    time: now?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "--:--",
+    day: now?.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) ?? "Today",
+  }), [now]);
+  return (
+    <DockPopover
+      panel="time"
+      open={open}
+      onOpenChange={(open) => setPanelOpen("time", open)}
+      trigger={
+        <button type="button" className="browser-dock-time" aria-label="Open world clocks">
+          <DockTriggerGlass />
+          <span>{day}</span>
+          <strong>{time}</strong>
+        </button>
+      }
+    >
+      <WorldClocks now={now} cities={cities} save={saveCities} />
+    </DockPopover>
+  );
+});
+
+const WeatherWidget = memo(function WeatherWidget({ active, preparing, open, setPanelOpen, cities, save: saveCities }: CityWidgetProps) {
+  const { weather, status: weatherStatus, retry: retryLocalWeather } = useDockWeather(active || preparing);
+  const currentWeather = weatherStatus === "ready" || weatherStatus === "stale" ? weather : null;
+  const currentKind = currentWeather ? weatherKind(currentWeather.code) : undefined;
+  const weatherButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    weatherButtonRef.current?.dispatchEvent(new Event("glass-measure"));
+  }, [currentKind, currentWeather?.isDay]);
+  const weatherMessage = weatherStatus === "off" ? "Location is off" : weatherStatus === "loading" ? "Checking." : "Unavailable";
+  return (
+    <DockPopover
+      panel="weather"
+      open={open}
+      onOpenChange={(open) => {
+        setPanelOpen("weather", open);
+        if (open && (weatherStatus === "unavailable" || weatherStatus === "stale")) retryLocalWeather();
+      }}
+      trigger={
+        <button
+          type="button"
+          ref={weatherButtonRef}
+          className="browser-dock-weather"
+          data-weather-kind={currentKind}
+          data-daylight={currentWeather ? (currentWeather.isDay ? "day" : "night") : undefined}
+          data-weather-status={weatherStatus}
+          aria-label={currentWeather ? `Open world weather. Local weather: ${currentWeather.condition}, ${currentWeather.temperatureC}°C, feels like ${currentWeather.apparentC}°C${weatherStatus === "stale" ? ". Updating last reading" : ""}` : `Open world weather. Local weather: ${weatherMessage}`}
+          title={currentWeather ? `${weatherStatus === "stale" ? "Updating last reading. " : ""}Feels like ${currentWeather.apparentC}°C, ${currentWeather.condition}` : weatherStatus === "off" ? "Enable current location in Settings for local weather" : weatherMessage}
+        >
+          <DockTriggerGlass look={null} keepFill />
+          <span className="browser-weather-sky" aria-hidden="true" />
+          <span className="browser-weather-heading" aria-hidden="true">Local weather <Navigation /></span>
+          <span className="browser-weather-icon" aria-hidden="true">
+            {currentWeather && currentKind ? <WeatherIcon kind={currentKind} isDay={currentWeather.isDay} /> : weatherStatus === "off" ? <MapPinOff /> : <CloudSun />}
+          </span>
+          <strong className="browser-weather-temperature" aria-hidden="true">{currentWeather ? `${currentWeather.temperatureC}°` : "–°"}</strong>
+          <span className="browser-weather-detail" aria-hidden="true">
+            <span>{weatherStatus === "stale" ? "Updating." : currentWeather?.condition ?? weatherMessage}</span>
+            {currentWeather ? <span>Feels like {currentWeather.apparentC}°</span> : <span>{weatherStatus === "off" ? "Enable in Settings" : "Local forecast"}</span>}
+          </span>
+        </button>
+      }
+    >
+      <WorldWeather cities={cities} save={saveCities} localWeather={currentWeather}
+        localWeatherUnavailable={weatherStatus === "unavailable"} onRetryLocalWeather={retryLocalWeather} />
+    </DockPopover>
+  );
+});
+
+const NetworkWidget = memo(function NetworkWidget({ active, preparing, open, setPanelOpen }: DockWidgetProps) {
+  const network = useNetworkStatus(active, preparing, open);
+  return (
+    <DockPopover
+      panel="network"
+      open={open}
+      onOpenChange={(open) => setPanelOpen("network", open)}
+      trigger={
+        <button type="button" className="browser-dock-network" data-online={network.online} aria-label={`Open connection details. ${network.online ? "Online" : "Offline"}`}>
+          <DockTriggerGlass />
+          <span className="browser-network-mark" aria-hidden="true"><Globe2 /></span>
+          <span>
+            <strong>{network.online ? "Online" : "Offline"}</strong>
+            <small>{network.detail}</small>
+          </span>
+        </button>
+      }
+    >
+      <NetworkDetails network={network} />
+    </DockPopover>
+  );
+});
+
+const BatteryWidget = memo(function BatteryWidget({ active, preparing, open, setPanelOpen }: DockWidgetProps) {
+  const battery = useBatteryStatus(active, preparing, open);
+  return (
+    <DockPopover
+      panel="battery"
+      open={open}
+      onOpenChange={(open) => setPanelOpen("battery", open)}
+      trigger={
+        <button type="button" className="browser-battery" data-low={Boolean(battery && battery.percent <= 20 && !battery.charging)} aria-label={battery ? `Open battery details. Battery ${battery.percent} percent${battery.charging ? ", charging" : ""}` : "Open battery details. Battery percentage unavailable"} title={battery?.charging ? "Charging" : battery ? "On battery" : "Battery percentage unavailable"} style={{ "--browser-battery": `${(battery?.percent ?? 0) * 3.6}deg` } as CSSProperties}>
+          <DockTriggerGlass />
+          {battery?.charging ? <BatteryCharging aria-hidden="true" /> : <Laptop aria-hidden="true" />}
+          <span className="browser-battery-reading" aria-hidden="true">{battery?.percent ?? "–"}{battery ? <small>%</small> : null}</span>
+        </button>
+      }
+    >
+      <BatteryDetails battery={battery} />
+    </DockPopover>
+  );
+});
+
 export function BrowserDock({
   active = true,
   preparing = false,
@@ -1975,127 +2256,17 @@ export function BrowserDock({
   setPanelOpen: (panel: DockPanel, open: boolean) => void;
 }) {
   const dockRef = useRef<HTMLDivElement>(null);
-  const { cities, save: saveCities } = useWorldCities();
-  const setSpotifyOpen = useCallback((open: boolean) => setPanelOpen("spotify", open), [setPanelOpen]);
-  const [now, setNow] = useState<Date | null>(null);
-  const battery = useBatteryStatus();
-  const network = useNetworkStatus();
-  const readWidgets = active || preparing;
-  const { weather, status: weatherStatus, retry: retryLocalWeather } = useDockWeather(readWidgets);
-  const { spotify, initializing: spotifyInitializing, busy: spotifyBusy, busyAction: spotifyAction, error: spotifyError, control: controlSpotify } = useSpotifyDock(readWidgets);
-  // Only the shown dock publishes lighting. A prepared spare tab has no local
-  // player stream, so a song paused on Breadboard reads as "nothing playing"
-  // from Spotify's cloud status; publishing that would fight the shown dock's
-  // sample every poll and flicker the background between album and default.
-  usePublishSpotifyAmbient(spotify?.connected && spotify.playback ? {
-    imageUrl: spotify.playback.track.imageUrl,
-    name: spotify.playback.track.name,
-    artist: spotify.playback.track.artist,
-    playing: spotify.playback.isPlaying,
-  } : null, active && spotify !== null && (!spotify.connected || !unknownPlayback(spotify.playbackErrorCode)), spotify?.playback?.sampledAtMs, spotify?.observedAt);
-
-  useEffect(() => {
-    if (!readWidgets) return;
-    const tick = () => setNow(new Date());
-    tick();
-    const timer = window.setInterval(tick, 30_000);
-    return () => window.clearInterval(timer);
-  }, [readWidgets]);
-
-  const time = now?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "--:--";
-  const day = now?.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) ?? "Today";
-  const currentWeather = weatherStatus === "ready" || weatherStatus === "stale" ? weather : null;
-  const weatherMessage = weatherStatus === "off" ? "Location is off" : weatherStatus === "loading" ? "Checking." : "Unavailable";
-
+  const { cities, save } = useWorldCities();
+  const common = { active, preparing, setPanelOpen };
   return (
     <div ref={dockRef} className="browser-dock" role="group" aria-label="Quick tools">
       <TerminalGlass />
       <BrowserSketchOutline targetRef={dockRef} index={8} />
-      <DockPopover
-        panel="time"
-        open={active && openPanel === "time"}
-        onOpenChange={(open) => setPanelOpen("time", open)}
-        trigger={
-          <button type="button" className="browser-dock-time" aria-label="Open world clocks">
-            <span>{day}</span>
-            <strong>{time}</strong>
-          </button>
-        }
-      >
-        <WorldClocks now={now} cities={cities} save={saveCities} />
-      </DockPopover>
-      <DockPopover
-        panel="weather"
-        open={active && openPanel === "weather"}
-        onOpenChange={(open) => {
-          setPanelOpen("weather", open);
-          if (open && (weatherStatus === "unavailable" || weatherStatus === "stale")) retryLocalWeather();
-        }}
-        trigger={
-          <button
-            type="button"
-            className="browser-dock-weather"
-            data-weather-kind={currentWeather ? weatherKind(currentWeather.code) : undefined}
-            data-daylight={currentWeather ? (currentWeather.isDay ? "day" : "night") : undefined}
-            data-weather-status={weatherStatus}
-            aria-label={currentWeather ? `Open world weather. Local weather: ${currentWeather.condition}, ${currentWeather.temperatureC}°C, feels like ${currentWeather.apparentC}°C${weatherStatus === "stale" ? ". Updating last reading" : ""}` : `Open world weather. Local weather: ${weatherMessage}`}
-            title={currentWeather ? `${weatherStatus === "stale" ? "Updating last reading. " : ""}Feels like ${currentWeather.apparentC}°C, ${currentWeather.condition}` : weatherStatus === "off" ? "Enable current location in Settings for local weather" : weatherMessage}
-          >
-            <span className="browser-weather-heading" aria-hidden="true">Local weather <Navigation /></span>
-            <span className="browser-weather-icon" aria-hidden="true">
-              {currentWeather ? <WeatherIcon kind={weatherKind(currentWeather.code)} isDay={currentWeather.isDay} /> : weatherStatus === "off" ? <MapPinOff /> : <CloudSun />}
-            </span>
-            <strong className="browser-weather-temperature" aria-hidden="true">{currentWeather ? `${currentWeather.temperatureC}°` : "–°"}</strong>
-            <span className="browser-weather-detail" aria-hidden="true">
-              <span>{weatherStatus === "stale" ? "Updating." : currentWeather?.condition ?? weatherMessage}</span>
-              {currentWeather ? <span>Feels like {currentWeather.apparentC}°</span> : <span>{weatherStatus === "off" ? "Enable in Settings" : "Local forecast"}</span>}
-            </span>
-          </button>
-        }
-      >
-        <WorldWeather cities={cities} save={saveCities} localWeather={currentWeather}
-          localWeatherUnavailable={weatherStatus === "unavailable"} onRetryLocalWeather={retryLocalWeather} />
-      </DockPopover>
-      <DockPopover
-        panel="network"
-        open={active && openPanel === "network"}
-        onOpenChange={(open) => setPanelOpen("network", open)}
-        trigger={
-          <button type="button" className="browser-dock-network" data-online={network.online} aria-label={`Open connection details. ${network.online ? "Online" : "Offline"}`}>
-            <span className="browser-network-mark" aria-hidden="true"><Globe2 /></span>
-            <span>
-              <strong>{network.online ? "Online" : "Offline"}</strong>
-              <small>{network.detail}</small>
-            </span>
-          </button>
-        }
-      >
-        <NetworkDetails network={network} />
-      </DockPopover>
-      <DockPopover
-        panel="battery"
-        open={active && openPanel === "battery"}
-        onOpenChange={(open) => setPanelOpen("battery", open)}
-        trigger={
-          <button type="button" className="browser-battery" data-low={Boolean(battery && battery.percent <= 20 && !battery.charging)} aria-label={battery ? `Open battery details. Battery ${battery.percent} percent${battery.charging ? ", charging" : ""}` : "Open battery details. Battery percentage unavailable"} title={battery?.charging ? "Charging" : battery ? "On battery" : "Battery percentage unavailable"} style={{ "--browser-battery": `${(battery?.percent ?? 0) * 3.6}deg` } as CSSProperties}>
-            {battery?.charging ? <BatteryCharging aria-hidden="true" /> : <Laptop aria-hidden="true" />}
-            <span className="browser-battery-reading" aria-hidden="true">{battery?.percent ?? "–"}{battery ? <small>%</small> : null}</span>
-          </button>
-        }
-      >
-        <BatteryDetails battery={battery} />
-      </DockPopover>
-      <BrowserSpotifyDock
-        spotify={spotify}
-        initializing={spotifyInitializing}
-        preparingDisplay={readWidgets}
-        busy={spotifyBusy}
-        busyAction={spotifyAction}
-        error={spotifyError}
-        control={controlSpotify}
-        open={active && openPanel === "spotify"}
-        setOpen={setSpotifyOpen}
-      />
+      <ClockWidget {...common} open={active && openPanel === "time"} cities={cities} save={save} />
+      <WeatherWidget {...common} open={active && openPanel === "weather"} cities={cities} save={save} />
+      <NetworkWidget {...common} open={active && openPanel === "network"} />
+      <BatteryWidget {...common} open={active && openPanel === "battery"} />
+      <SpotifyWidget {...common} open={active && openPanel === "spotify"} />
     </div>
   );
 }

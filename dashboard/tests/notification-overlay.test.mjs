@@ -20,8 +20,8 @@ test("desktop notifications use one native overlay above every tab surface", () 
   assert.doesNotMatch(toast, /disabled:opacity-45/);
   assert.equal(
     (toast.match(/className=\{TOAST_ACTION_BUTTON_CLASS\}/g) ?? []).length,
-    4,
-    "open and dismiss actions use the same button treatment",
+    5,
+    "website, Learn, organization, chat and dismiss actions use the same button treatment",
   );
   assert.match(toast, /<h2 className=/);
   assert.match(styles, /\.bb-toast-card \{/);

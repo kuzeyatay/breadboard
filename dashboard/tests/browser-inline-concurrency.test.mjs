@@ -45,6 +45,8 @@ test('web Ask here and main chat run independently, stop separately, and restore
       import {useInlineAgentQuestions} from './src/app/components/hermes/use-inline-agent-questions';
       function App(){
         const temporaryChat=false,presentation='drawer',voicePresentation=false,newChatWorkspace=null;
+        const restoreOwnerKey='browser',scope='mine',privateBrowser=false,viewingWebsite='Gauss law';
+        const botChatIds=useMemo(()=>new Set(),[]);
         const runtimeUnavailable=false, model='previous-main-model';
         const selectedModel='gpt-6.1-sol', selectedReasoningEffort='max';
         const [chatAttachments,setChatAttachments]=useState([]),[,setAttachmentStatus]=useState('');
@@ -71,7 +73,7 @@ test('web Ask here and main chat run independently, stop separately, and restore
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/bundle.js') {
-      response.setHeader('content-type', 'text/javascript'); response.end(bundle.outputFiles[0].text); return;
+      response.setHeader('content-type', 'text/javascript; charset=utf-8'); response.end(bundle.outputFiles[0].text); return;
     }
     if (!url.pathname.startsWith('/api/')) {
       response.setHeader('content-type', 'text/html');

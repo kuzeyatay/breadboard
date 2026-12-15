@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import ChatMarkdown from "@/app/components/chat-markdown";
 import { CourseCorrectionBubble } from "@/app/components/steered-assistant-response";
 import {
@@ -17,43 +17,24 @@ import { useIntermediateResponses } from "./use-intermediate-responses";
  * whole text at once (notes that were already there when the view opened).
  */
 export function useTypedText(text: string, instant: boolean): string {
-  const [shown, setShown] = useState(instant ? text.length : 0);
-  const shownRef = useRef(shown);
-  const previous = useRef(text);
-  // A rewrite that is not a continuation restarts from the shared prefix.
-  if (previous.current !== text) {
-    if (!text.startsWith(previous.current.slice(0, shownRef.current))) {
-      let common = 0;
-      while (common < shownRef.current && previous.current[common] === text[common]) common += 1;
-      shownRef.current = common;
-    }
-    previous.current = text;
+  const [shown, setShown] = useState(instant ? text : "");
+  // A sealed note can replace the draft as a steer arrives. Never show a
+  // stale suffix or mutate the previous frame during a concurrent render.
+  let length = shown.length;
+  if (!text.startsWith(shown)) {
+    length = 0;
+    while (length < shown.length && text[length] === shown[length]) length++;
   }
   useEffect(() => {
-    if (shownRef.current >= text.length) {
-      if (shown !== text.length) setShown(text.length);
-      shownRef.current = text.length;
-      return;
-    }
-    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      shownRef.current = text.length;
-      setShown(text.length);
-      return;
-    }
-    let frame = 0;
-    const step = () => {
-      const remaining = text.length - shownRef.current;
-      if (remaining <= 0) return;
-      // Fast enough to keep up with a stream, slow enough to read as typing.
-      shownRef.current += Math.max(2, Math.ceil(remaining / 18));
-      shownRef.current = Math.min(shownRef.current, text.length);
-      setShown(shownRef.current);
-      frame = window.requestAnimationFrame(step);
-    };
-    frame = window.requestAnimationFrame(step);
+    if (shown === text) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const frame = window.requestAnimationFrame(() => {
+      const step = Math.max(2, Math.ceil((text.length - length) / 18));
+      setShown(reduced ? text : text.slice(0, length + step));
+    });
     return () => window.cancelAnimationFrame(frame);
-  }, [text, shown]);
-  return text.slice(0, Math.min(shown, text.length));
+  }, [text, shown, length]);
+  return text.slice(0, length);
 }
 
 /**
@@ -133,11 +114,10 @@ export default function InlineProgressNotes({
   // Notes already present when this view opened (a reload mid-turn) are shown
   // whole, except the newest, which types in like every note after it. The
   // list mounts with its first note, so that one always types in too.
-  const initialKeys = useRef<Set<string> | null>(null);
-  if (initialKeys.current === null) {
+  const [initialKeys] = useState(() => {
     const keys = timeline.flatMap((item) => (item.kind === "note" ? [item.key] : []));
-    initialKeys.current = new Set(keys.slice(0, -1));
-  }
+    return new Set(keys.slice(0, -1));
+  });
   if (!timeline.length && !waiting) return null;
   let lastNote = -1;
   timeline.forEach((item, index) => {
@@ -150,23 +130,20 @@ export default function InlineProgressNotes({
           <TypedNote
             key={item.key}
             text={item.text}
-            instant={initialKeys.current!.has(item.key)}
+            instant={initialKeys.has(item.key)}
             active={live && !waiting && index === lastNote}
           />
         ) : (
           <CourseCorrectionBubble
             key={`steer-${item.correction.id}`}
-            id={item.correction.id}
-            bubbleRef={item.correction.bubbleRef}
-            content={item.correction.content}
-            textSelection={item.correction.textSelection}
+            {...item.correction}
           />
         ),
       )}
       {waiting ? (
         <div data-progress-waiting className="grid grid-cols-[8px_minmax(0,1fr)] gap-3 text-sm leading-6">
           <NoteDot active />
-          <span className="thinking-shimmer">Reading your message</span>
+          <span className="thinking-shimmer">Thinking</span>
         </div>
       ) : null}
     </div>
@@ -213,8 +190,8 @@ export function IntermediateTurn({
   answer: string;
   /**
    * Steers the user sent during this turn. While it runs they sit between the
-   * notes where they happened, and one not yet answered gets a pulsing
-   * "Reading your message…" dot; afterwards they sit above the Thinking row.
+   * notes where they happened. An unanswered steer shows a pulsing dot beside
+   * "Thinking". After completion, steers sit above the Thinking row.
    * A steer without a recorded note position falls after the latest note.
    */
   corrections?: readonly CourseCorrectionBoundary[];
@@ -238,7 +215,7 @@ export function IntermediateTurn({
       ...layout.timeline,
     ];
   }, [liveNotes, notes, answer, corrections]);
-  const waiting = liveNotes && timeline.at(-1)?.kind === "correction";
+  const waiting = liveNotes && (timeline.at(-1)?.kind === "correction" || corrections.some(correction => correction.pending));
   // A steer the runtime has not taken yet is being held for the turn's next
   // opening. It reads as waiting whatever the Intermediate responses setting.
   const heldOnly = !liveNotes && live && corrections.some((correction) => correction.pending);
@@ -249,10 +226,7 @@ export function IntermediateTurn({
           {corrections.map((correction) => (
             <CourseCorrectionBubble
               key={`steer-${correction.id}`}
-              id={correction.id}
-              bubbleRef={correction.bubbleRef}
-              content={correction.content}
-              textSelection={correction.textSelection}
+              {...correction}
             />
           ))}
         </div>

@@ -100,12 +100,13 @@ const server = http.createServer((request, response) => {
 // The last tab closing closes the window; the fixture still has a result to
 // write after that, so the app must not quit on its own.
 app.on("window-all-closed", () => {});
+let manager;
 app.whenReady().then(async () => {
   const origin = await new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve("http://127.0.0.1:" + server.address().port));
   });
   trace("listening " + origin);
-  const manager = new WindowManager({
+  manager = new WindowManager({
     startupHtmlPath: ${JSON.stringify(startupFile)},
     recoveryHtmlPath: ${JSON.stringify(recoveryFile)},
     loadingHtmlPath: ${JSON.stringify(loadingFile)},
@@ -185,7 +186,7 @@ app.whenReady().then(async () => {
       .map((contents) => ({ webContents: contents }));
   // Earlier tabs may stay attached beneath it; only the frontmost page is seen.
   const visibleViews = (win) =>
-    win.contentView.children
+    manager.tabs.viewChildren(win)
       .filter((child) => child.webContents && isOwnedPage(child.webContents))
       .filter((child) => child.getBounds().x === 0 && child.getBounds().y === BREADBOARD_TITLE_BAR.height)
       .slice(-1)
@@ -208,6 +209,11 @@ app.whenReady().then(async () => {
     "the garden tab view",
   );
   await until(() => !gardenView.webContents.isLoading(), "the garden tab to load");
+  // Loading and the deferred background broadcast have independent clocks.
+  // Verify a real push with the new membership before inspecting the page.
+  await until(() => gardenView.webContents.executeJavaScript(
+    "window.__states.some(s => s.tabs.some(t => t.id === " + gardenId + "))"
+  ), "the garden's first tab-state push", 2000);
   const backgroundStaysBehind = {
     active: afterBackgroundOpen.activeId,
     visibleViews: visibleViews(window).length,
@@ -272,7 +278,7 @@ app.whenReady().then(async () => {
   // A new-tab page has its own readiness: while it is cold the previous tab
   // stays on screen with the live strip, and no loading screen covers either.
   const priorHeldDuringColdLoad = visibleViews(window)[0]?.webContents === gardenView.webContents;
-  const loadingFieldAttached = window.contentView.children.some(
+  const loadingFieldAttached = manager.tabs.viewChildren(window).some(
     (child) => child.webContents && child.webContents.getURL().includes("loading.html"),
   );
   const stateSeenInPrior = await stateIn(gardenView.webContents);
@@ -285,7 +291,7 @@ app.whenReady().then(async () => {
     15_000,
   );
   const [contentWidth, contentHeight] = window.getContentSize();
-  const arrivingView = window.contentView.children.find((child) => child.webContents === arriving.webContents);
+  const arrivingView = manager.tabs.viewChildren(window).find((child) => child.webContents === arriving.webContents);
   const fillsTabArea = (bounds) =>
     bounds.x === 0 &&
     bounds.y === BREADBOARD_TITLE_BAR.height &&
@@ -396,10 +402,14 @@ app.whenReady().then(async () => {
   server.close();
   app.quit();
 }).catch((error) => {
-  for (const win of BrowserWindow.getAllWindows()) {
-    trace("views " + JSON.stringify(win.contentView.children.map((child) => ({ url: child.webContents?.getURL(), bounds: child.getBounds() }))));
-  }
   fs.writeFileSync(resultFile, JSON.stringify({ error: error.stack || String(error) }));
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      trace("views " + JSON.stringify(manager?.tabs.viewChildren(win).map((child) => ({ bounds: child.getBounds() }))));
+    }
+  } catch {
+    // A view destroyed during diagnostics must not hide the original error.
+  }
   server.close();
   app.exit(1);
 });

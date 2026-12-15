@@ -26,6 +26,10 @@ const PUBLIC_INGEST_VISION_WARNING =
   "Vision processing was incomplete for this document.";
 const PUBLIC_INGEST_DOCUMENT_WARNING =
   "Some document content or page previews could not be processed.";
+const PUBLIC_INGEST_ARCHIVE_WARNING =
+  "Some files in the ZIP were skipped or only partly read. Check the source note for details.";
+const PUBLIC_INGEST_ARCHIVE_FAILURE =
+  "Garden could not read this ZIP. Try a valid ZIP containing readable PDFs, slides or text files. For scans, turn on OCR and upload again.";
 // Nothing produces this any more: an upload that asked for a map and did not
 // get one now fails instead of saving a source with a stand-in summary. It
 // stays accepted so a job submitted before that change, and finishing after
@@ -40,6 +44,7 @@ const PUBLIC_INGEST_CONCEPT_EXTRACTION_FAILURE =
   "The document was read, but building its summary and concepts failed, so nothing was added to the garden. Resume the upload to try again.";
 const PUBLIC_INGEST_FAILURE_MESSAGES = new Set([
   SANITIZED_RUNTIME_FAILURE_MESSAGE,
+  PUBLIC_INGEST_ARCHIVE_FAILURE,
   PUBLIC_INGEST_MODEL_QUOTA_FAILURE,
   PUBLIC_INGEST_CONCEPT_EXTRACTION_FAILURE,
 ]);
@@ -314,7 +319,8 @@ function parseIngestionResult(value: unknown, model: string | null): Record<stri
     (value.figureCount !== undefined && !safeNonnegativeInteger(value.figureCount)) ||
     (value.visualDescriptions !== undefined && !validVisualDescriptionCoverage(value.visualDescriptions)) ||
     !optionalExactText(value.visionError, PUBLIC_INGEST_VISION_WARNING) ||
-    !optionalExactText(value.screenshotWarning, PUBLIC_INGEST_DOCUMENT_WARNING) ||
+    (!optionalExactText(value.screenshotWarning, PUBLIC_INGEST_DOCUMENT_WARNING) &&
+      !(/\.zip$/iu.test(value.filename) && value.screenshotWarning === PUBLIC_INGEST_ARCHIVE_WARNING)) ||
     !optionalExactText(value.mapGenerationWarning, PUBLIC_INGEST_MAP_WARNING) ||
     !optionalBoundedText(value.hiddenContentWarning) ||
     (value.hiddenContentVerdict !== undefined &&

@@ -1,4 +1,5 @@
 import { selectedModelForUser } from "@/lib/selected-model";
+import { chatTextSelectionQuestionPrompt, normalizeChatTextSelectionReference } from "@/lib/chat-text-selection.ts";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth-options";
@@ -145,6 +146,8 @@ export async function POST(request: Request) {
       return NextResponse.json({prompts:records.map(r=>r.suggestedPrompt).filter(Boolean)},{headers});
     }
     const text = requireString(body.text, "text", 20_000);
+    const selection = normalizeChatTextSelectionReference(body.textSelection);
+    const reply = selection?.wholeMessage && selection.mode === "chat" ? selection : undefined;
     const prepareOnly = body.prepareOnly === true;
     // Same server-owned engine resolution as the terminal: the provider is
     // fixed and unknown model/effort values are rejected with a 400.
@@ -226,6 +229,7 @@ export async function POST(request: Request) {
         clientMessageId,
         text,
         surface: "quartz_ai",
+        textSelection: reply,
         surfaceContext: {
           activeGardenSlug: gardenId,
           activePageSlug: pageSlug,
@@ -342,7 +346,7 @@ export async function POST(request: Request) {
         payload: {
           surface: "quartz_ai",
           pageSlug,
-          hasSelection: Boolean(context.selectedText),
+          hasSelection: Boolean(reply || context.selectedText),
           hasGraph: Boolean(context.graph),
           commands: resolved.invocations,
           modelId: engine.model.modelID,
@@ -358,7 +362,7 @@ export async function POST(request: Request) {
         workspaceKey: session.workspaceKey,
         directory: session.activeDirectory,
         agentName: session.agentName,
-        text: resolved.text,
+        text: reply ? chatTextSelectionQuestionPrompt(resolved.text, reply) : resolved.text,
         // The brokered map is authoritative; a selector may only narrow it.
         tools: mergeSelectedTools(prepared.grant.allowedTools, resolved.tools),
         system: composeHermesSystemPrompt({
@@ -458,7 +462,7 @@ export async function POST(request: Request) {
       payload: {
         surface: "quartz_ai",
         pageSlug,
-        hasSelection: Boolean(context.selectedText),
+        hasSelection: Boolean(reply || context.selectedText),
         hasGraph: Boolean(context.graph),
         commands: resolved.invocations,
         modelId: engine.model.modelID,
@@ -474,7 +478,7 @@ export async function POST(request: Request) {
       workspaceKey: created.workspaceKey,
       directory: created.activeDirectory,
       agentName: created.agentName,
-      text: resolved.text,
+      text: reply ? chatTextSelectionQuestionPrompt(resolved.text, reply) : resolved.text,
       // The brokered map is authoritative; a selector may only narrow it.
       tools: mergeSelectedTools(prepared.grant.allowedTools, resolved.tools),
       system: composeHermesSystemPrompt({

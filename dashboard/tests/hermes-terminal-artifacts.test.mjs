@@ -434,10 +434,16 @@ test("cancelling a session ends its running Terminal command", async (t) => {
   });
   assert.equal(started.running, true);
   assert.equal(await cancelAuthorizedTerminalCommand(runtimeSessionId), true);
-  const collected = await continueAuthorizedTerminalCommand(started.commandId, {
-    ...runtime,
-  });
+  // Cancellation is acknowledged before the shell tree exits. Windows can
+  // take more than one slice to terminate it when the machine is busy.
+  const deadline = Date.now() + 10_000;
+  let collected = started;
+  do {
+    collected = await continueAuthorizedTerminalCommand(collected.commandId, runtime);
+  } while (collected.running && Date.now() < deadline);
   assert.equal(collected.running, false);
+  assert.match(collected.stderr, /cancelled/i);
+  assert.equal(collected.timedOut, false);
   assert.notEqual(collected.exitCode, 0);
   assert.equal(await cancelAuthorizedTerminalCommand(runtimeSessionId), false);
 });

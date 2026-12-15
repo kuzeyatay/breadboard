@@ -14,7 +14,7 @@ import { extractPlacement, paragraphAnchor, withoutPlacementLine } from "./openu
 export { liftComputedState, extractPlacement, paragraphAnchor };
 
 // The user said, in words, that they want text: "no widgets", "dont build anything", "text only".
-const NO_VISUALS = /\b(?:no|without|don'?t|dont|do not)\s+(?:any\s+)?(?:widgets?|cards?|visuals?|ui|interactive|charts?|images?|pictures?|photos?|diagrams?|figures?|drawings?)\b|\b(?:don'?t|dont|do not)\s+(?:build|make|draw|create|show|add)\s+(?:me\s+)?(?:anything|any|a\b)|\b(?:text|words)\s+only\b|\bjust\s+(?:text|words|explain)\b/i;
+const NO_VISUALS = /\b(?:no|without|skip|omit|don['’]?t|do not)\s+(?:(?:include|use|show|add|generate|create)\s+)?(?:(?:any|a|an|the|extra)\s+)?(?:widgets?|cards?|visuals?|ui|interactive|charts?|images?|pictures?|photos?|diagrams?|figures?|drawings?|companions?)\b|\b(?:don['’]?t|do not)\s+(?:build|make|draw|create|show|add)\s+(?:me\s+)?(?:anything|any|a\b)|\b(?:text|words)\s+only\b|\bjust\s+(?:text|words|explain)\b/i;
 
 const SMALL_TALK = /^(?:hi|hey|hello|thanks?|thank you|ok(?:ay)?|cool|nice|great|yes|no|sure|bye|good (?:morning|night|evening))\b[\s!.?]*$/i;
 

@@ -1,0 +1,3054 @@
+{
+  "reports": [
+    {
+      "arm": "defaults",
+      "scenario": "graphics-return",
+      "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "build": {
+        "desktop/.tmp-qa-shell-8n4qwt/main/tab-manager.js": "a211d6e497a9b4b25b085ac6a505e9cf5bf00938baa79c236245d8de715bbae7",
+        "desktop/.tmp-qa-shell-8n4qwt/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+        "desktop/.tmp-qa-shell-8n4qwt/main/runtime-process.js": "a7cdcd96a24a90264785abf7e3439ce2ebc4af74c5fd0893655a0c73ae472da7",
+        "desktop/.tmp-qa-shell-8n4qwt/main/unified-surfaces.js": "26d4d116883193d95dfa7e363742d875e7265905fd9482e07441e5ece1a2d770",
+        "desktop/.tmp-qa-shell-8n4qwt/window-shell/index.js": "1f077117da7cc1bf7d1eeb10b999bfbc427f4042fb9bb224d2a2250e089c223f",
+        "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+        "qa/autonomous/scenarios.json": "2153425141cde5587176f6164d909d45c4e3ad65372bfb25570182f20fa3d67b",
+        "desktop/build-resources/bin/runtime-supervisor.exe": "021d3f89525d74c75ce374bab9bd6c7c906da7c08422e6488e0d8b955b10e47b",
+        "desktop/build-resources/bin/cua-driver/runtime-artifact.json": "699917b42e6d05dd7f10dd17cee4101e99532b397beb614ba660de95fd56b7de",
+        "agency-agents/divisions.json": "d145c4e2ad4fa59340d22f99d312700a8ed8d05f7e3deed26b16bdedeb31ef5c",
+        "hermes-config/system/chat-core.md": "820167fc1cda6fa0096f749ebeb0b389ceb27e179329ad70e1fd86716d0196e1",
+        "scripts/start-voicebox.mjs": "a0cdc90fd3d955d673636331fcac84ccc6d47e7fbf345205de351ee299123a7a",
+        "voicebox/backend/main.py": "ca89d83b78c6249209f91bc63d2d6ef58f332c946f36cadcb91752de381f6b07",
+        "desktop/build-resources/runtime-v2/manifests/services.json": "82ed6b0c3a3ca7394aaa98effcce2a76af338d4311ae3a08d8988e0a79af4ba7",
+        "desktop/build-resources/runtime-v2/manifests/workers.json": "296faefed60138cf441d3121ffde14076bdc7837f3756a2e4d3be6431da30220",
+        "dashboard/.next-desktop/standalone/server.js": "d9d585cf4c66a17cac4003392961dfa68be0316c2908c184f719c418aa9c858d",
+        "dashboard/.next-desktop/breadboard-build-manifest.json": "1c63923bf61c066717ade36290cff4258c99013918ddf02a232fb442687ac349",
+        "dashboard/.next-desktop/BUILD_ID": "6f4d25ca45ea338d2a327e5e1ef06a67c68c97c1d8595fbc32cea003bd949008"
+      },
+      "processors": 16,
+      "display": {
+        "electron": "43.8.10",
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60,
+        "gpu": "enabled",
+        "chromium": "150.0.7871.250",
+        "webgl": "enabled",
+        "rasterization": "enabled"
+      },
+      "count": 26,
+      "pins": true,
+      "population": [
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": true
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "plan",
+          "kept": false
+        },
+        {
+          "role": "settings",
+          "kept": true
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        }
+      ],
+      "samples": [
+        {
+          "phase": "first",
+          "elapsed": 0,
+          "renderers": 10,
+          "gpuProcesses": 1,
+          "rendererMiB": 673.91,
+          "gpuMiB": 651.02,
+          "combinedMiB": 1324.94,
+          "combinedBytes": 1389297664,
+          "combinedPrivateRamMiB": 1163.99,
+          "treeCommitMiB": 5109.75,
+          "treeRamMiB": 3398.9,
+          "dedicatedGpuMiB": 29.22,
+          "sharedGpuMiB": 343.08,
+          "handles": 13932,
+          "freeCommitMiB": 33136,
+          "sampleMs": 393,
+          "retries": 1,
+          "requests": 221,
+          "localSiteRequests": 0,
+          "cpu": null
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 14,
+          "gpuProcesses": 1,
+          "rendererMiB": 1127.08,
+          "gpuMiB": 845.5,
+          "combinedMiB": 1972.58,
+          "combinedBytes": 2068402176,
+          "combinedPrivateRamMiB": 1754.3,
+          "treeCommitMiB": 4977.36,
+          "treeRamMiB": 3398.39,
+          "dedicatedGpuMiB": 27.1,
+          "sharedGpuMiB": 569.08,
+          "handles": 15205,
+          "freeCommitMiB": 32193,
+          "sampleMs": 474,
+          "retries": 0,
+          "requests": 873,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 3330,
+            "cpuSecondsPerMinute": 187.78153153153153,
+            "roleSeconds": {
+              "other": 2.703125,
+              "electron-Browser": 1.65625,
+              "voice": 0.015625,
+              "notification-overlay": 0,
+              "garden": 0.171875,
+              "gpu": 1.96875,
+              "electron-Utility": 0.25,
+              "changed": 2.375,
+              "shell-or-spare": 0.46875,
+              "prepared-home": 0.8125,
+              "dictation": 0
+            },
+            "matched": 44,
+            "entered": 4,
+            "exited": 3
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 19,
+          "gpuProcesses": 1,
+          "rendererMiB": 1717.35,
+          "gpuMiB": 1038.4,
+          "combinedMiB": 2755.75,
+          "combinedBytes": 2889613312,
+          "combinedPrivateRamMiB": 2449.59,
+          "treeCommitMiB": 6537.11,
+          "treeRamMiB": 4701.68,
+          "dedicatedGpuMiB": 36.29,
+          "sharedGpuMiB": 734.83,
+          "handles": 17979,
+          "freeCommitMiB": 31615,
+          "sampleMs": 399,
+          "retries": 0,
+          "requests": 1680,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 4139,
+            "cpuSecondsPerMinute": 156.2877506644117,
+            "roleSeconds": {
+              "other": 2.625,
+              "electron-Browser": 2.28125,
+              "voice": 0.015625,
+              "notification-overlay": 0.015625,
+              "garden": 0.59375,
+              "gpu": 1.8125,
+              "electron-Utility": 0.28125,
+              "shell-or-spare": 0.40625,
+              "prepared-home": 0.375,
+              "changed": 2.375,
+              "dictation": 0
+            },
+            "matched": 46,
+            "entered": 10,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 24,
+          "gpuProcesses": 1,
+          "rendererMiB": 2254.54,
+          "gpuMiB": 1412.22,
+          "combinedMiB": 3666.75,
+          "combinedBytes": 3844870144,
+          "combinedPrivateRamMiB": 3293.9,
+          "treeCommitMiB": 7346.08,
+          "treeRamMiB": 5473.21,
+          "dedicatedGpuMiB": 39.76,
+          "sharedGpuMiB": 1047.39,
+          "handles": 20400,
+          "freeCommitMiB": 30653,
+          "sampleMs": 425,
+          "retries": 0,
+          "requests": 2566,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 6015,
+            "cpuSecondsPerMinute": 126.55860349127182,
+            "roleSeconds": {
+              "other": 2.359375,
+              "pdf": 0.0625,
+              "electron-Browser": 2.40625,
+              "voice": 0.03125,
+              "notification-overlay": 0.015625,
+              "garden": 0.6875,
+              "gpu": 3.5625,
+              "electron-Utility": 0.203125,
+              "shell-or-spare": 0.484375,
+              "changed": 2.609375,
+              "prepared-home": 0.265625,
+              "dictation": 0
+            },
+            "matched": 51,
+            "entered": 10,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 30,
+          "gpuProcesses": 1,
+          "rendererMiB": 2611.36,
+          "gpuMiB": 1720.52,
+          "combinedMiB": 4331.88,
+          "combinedBytes": 4542300160,
+          "combinedPrivateRamMiB": 3866.07,
+          "treeCommitMiB": 8146.28,
+          "treeRamMiB": 6150.2,
+          "dedicatedGpuMiB": 38.57,
+          "sharedGpuMiB": 1383.36,
+          "handles": 23951,
+          "freeCommitMiB": 29811,
+          "sampleMs": 461,
+          "retries": 0,
+          "requests": 2883,
+          "localSiteRequests": 3,
+          "cpu": {
+            "durationMs": 1898,
+            "cpuSecondsPerMinute": 280.0645416227608,
+            "roleSeconds": {
+              "other": 3.078125,
+              "pdf": 0.25,
+              "electron-Browser": 1.53125,
+              "voice": 0,
+              "notification-overlay": 0,
+              "garden": 0.203125,
+              "gpu": 1.0625,
+              "terminal": 0.40625,
+              "electron-Utility": 0.109375,
+              "changed": 1.328125,
+              "shell-or-spare": 0.546875,
+              "prepared-home": 0.328125,
+              "dictation": 0.015625
+            },
+            "matched": 61,
+            "entered": 7,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 35,
+          "gpuProcesses": 1,
+          "rendererMiB": 2792.09,
+          "gpuMiB": 1773.16,
+          "combinedMiB": 4565.25,
+          "combinedBytes": 4787011584,
+          "combinedPrivateRamMiB": 4062.98,
+          "treeCommitMiB": 8386.87,
+          "treeRamMiB": 6354.35,
+          "dedicatedGpuMiB": 39.86,
+          "sharedGpuMiB": 1389.11,
+          "handles": 25633,
+          "freeCommitMiB": 29656,
+          "sampleMs": 427,
+          "retries": 0,
+          "requests": 2896,
+          "localSiteRequests": 8,
+          "cpu": {
+            "durationMs": 1412,
+            "cpuSecondsPerMinute": 118.18342776203966,
+            "roleSeconds": {
+              "other": 0.171875,
+              "pdf": 0,
+              "electron-Browser": 0.90625,
+              "voice": 0,
+              "shell-or-spare": 0.453125,
+              "notification-overlay": 0,
+              "garden": 0.0625,
+              "site": 0.015625,
+              "gpu": 0.375,
+              "terminal": 0,
+              "changed": 0,
+              "browser": 0.34375,
+              "electron-Utility": 0.046875,
+              "settings": 0.0625,
+              "prepared-home": 0.34375,
+              "plan": 0,
+              "dictation": 0
+            },
+            "matched": 68,
+            "entered": 5,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "loaded",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2834.46,
+          "gpuMiB": 1785.02,
+          "combinedMiB": 4619.48,
+          "combinedBytes": 4843880448,
+          "combinedPrivateRamMiB": 4100.42,
+          "treeCommitMiB": 8303.52,
+          "treeRamMiB": 6271.61,
+          "dedicatedGpuMiB": 40.91,
+          "sharedGpuMiB": 1340.36,
+          "handles": 25841,
+          "freeCommitMiB": 29633,
+          "sampleMs": 435,
+          "retries": 0,
+          "requests": 2898,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 749,
+            "cpuSecondsPerMinute": 123.91522029372497,
+            "roleSeconds": {
+              "other": 0.421875,
+              "pdf": 0,
+              "electron-Browser": 0.265625,
+              "voice": 0,
+              "shell-or-spare": 0.1875,
+              "notification-overlay": 0,
+              "site": 0.03125,
+              "garden": 0.109375,
+              "gpu": 0.234375,
+              "terminal": 0.03125,
+              "browser": 0.125,
+              "electron-Utility": 0,
+              "settings": 0.015625,
+              "prepared-home": 0.0625,
+              "plan": 0.015625,
+              "changed": 0.046875,
+              "dictation": 0
+            },
+            "matched": 73,
+            "entered": 1,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 547282944,
+            "shell-or-spare": 198004736,
+            "voice": 66752512,
+            "notification-overlay": 44703744,
+            "site": 297652224,
+            "garden": 1024966656,
+            "terminal": 300920832,
+            "browser": 119545856,
+            "settings": 95670272,
+            "prepared-home": 168947712,
+            "plan": 66822144,
+            "dictation": 40878080
+          }
+        },
+        {
+          "phase": "reading-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2823.42,
+          "gpuMiB": 1784.51,
+          "combinedMiB": 4607.93,
+          "combinedBytes": 4831764480,
+          "combinedPrivateRamMiB": 4087.08,
+          "treeCommitMiB": 7463.03,
+          "treeRamMiB": 5587.51,
+          "dedicatedGpuMiB": 40.91,
+          "sharedGpuMiB": 1340.36,
+          "handles": 24978,
+          "freeCommitMiB": 29762,
+          "sampleMs": 425,
+          "retries": 0,
+          "requests": 2902,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 436,
+            "cpuSecondsPerMinute": 38.70412844036697,
+            "roleSeconds": {
+              "other": 0.078125,
+              "pdf": 0,
+              "electron-Browser": 0.078125,
+              "shell-or-spare": 0.015625,
+              "voice": 0,
+              "notification-overlay": 0,
+              "site": 0,
+              "garden": 0.03125,
+              "gpu": 0.03125,
+              "terminal": 0,
+              "browser": 0,
+              "electron-Utility": 0.03125,
+              "settings": 0.015625,
+              "prepared-home": 0,
+              "plan": 0,
+              "dictation": 0
+            },
+            "matched": 69,
+            "entered": 0,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 60370,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2361.09,
+          "gpuMiB": 956.78,
+          "combinedMiB": 3317.87,
+          "combinedBytes": 3479040000,
+          "combinedPrivateRamMiB": 2810.27,
+          "treeCommitMiB": 6111.87,
+          "treeRamMiB": 4254.89,
+          "dedicatedGpuMiB": 31.8,
+          "sharedGpuMiB": 674.86,
+          "handles": 25113,
+          "freeCommitMiB": 32697,
+          "sampleMs": 354,
+          "retries": 0,
+          "requests": 3255,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60370,
+            "cpuSecondsPerMinute": 23.24726685439788,
+            "roleSeconds": {
+              "other": 6.109375,
+              "pdf": 0.546875,
+              "electron-Browser": 1.421875,
+              "shell-or-spare": 0.28125,
+              "voice": 0.109375,
+              "notification-overlay": 0.078125,
+              "site": 0.140625,
+              "garden": 7.234375,
+              "gpu": 6.25,
+              "terminal": 0.34375,
+              "browser": 0.171875,
+              "electron-Utility": 0.15625,
+              "settings": 0.15625,
+              "prepared-home": 0.265625,
+              "plan": 0.09375,
+              "dictation": 0.03125
+            },
+            "matched": 68,
+            "entered": 2,
+            "exited": 1
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 470851584,
+            "shell-or-spare": 175517696,
+            "voice": 60325888,
+            "notification-overlay": 44380160,
+            "site": 275656704,
+            "garden": 857763840,
+            "terminal": 224739328,
+            "browser": 83628032,
+            "settings": 76038144,
+            "prepared-home": 114536448,
+            "plan": 54120448,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "revisited",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2494.17,
+          "gpuMiB": 1692.7,
+          "combinedMiB": 4186.88,
+          "combinedBytes": 4390256640,
+          "combinedPrivateRamMiB": 3640.45,
+          "treeCommitMiB": 6997.84,
+          "treeRamMiB": 5098.75,
+          "dedicatedGpuMiB": 39.79,
+          "sharedGpuMiB": 1321.86,
+          "handles": 25218,
+          "freeCommitMiB": 31689,
+          "sampleMs": 344,
+          "retries": 0,
+          "requests": 3389,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 2247,
+            "cpuSecondsPerMinute": 186.9158878504673,
+            "roleSeconds": {
+              "other": 0.78125,
+              "pdf": 0.453125,
+              "electron-Browser": 0.71875,
+              "shell-or-spare": 0.453125,
+              "voice": 0.015625,
+              "notification-overlay": 0,
+              "site": 0,
+              "garden": 1.625,
+              "gpu": 1.21875,
+              "terminal": 0.796875,
+              "browser": 0.234375,
+              "electron-Utility": 0.140625,
+              "settings": 0.140625,
+              "prepared-home": 0.328125,
+              "plan": 0.09375,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 485117952,
+            "shell-or-spare": 183631872,
+            "voice": 60555264,
+            "notification-overlay": 44433408,
+            "site": 273469440,
+            "garden": 918581248,
+            "terminal": 250064896,
+            "browser": 98004992,
+            "settings": 80994304,
+            "prepared-home": 125198336,
+            "plan": 57049088,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "switched",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2529.95,
+          "gpuMiB": 1211.36,
+          "combinedMiB": 3741.31,
+          "combinedBytes": 3923046400,
+          "combinedPrivateRamMiB": 3220.3,
+          "treeCommitMiB": 6556.94,
+          "treeRamMiB": 4684.11,
+          "dedicatedGpuMiB": 32.82,
+          "sharedGpuMiB": 808.36,
+          "handles": 25134,
+          "freeCommitMiB": 32120,
+          "sampleMs": 334,
+          "retries": 0,
+          "requests": 3441,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7727,
+            "cpuSecondsPerMinute": 76.5578491005565,
+            "roleSeconds": {
+              "other": 0.84375,
+              "pdf": 0.46875,
+              "electron-Browser": 0.546875,
+              "shell-or-spare": 0.84375,
+              "voice": 0.03125,
+              "notification-overlay": 0.015625,
+              "site": 0,
+              "garden": 4.140625,
+              "gpu": 1.65625,
+              "terminal": 0.765625,
+              "browser": 0.140625,
+              "electron-Utility": 0.03125,
+              "settings": 0.140625,
+              "prepared-home": 0.15625,
+              "plan": 0.078125,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 487145472,
+            "shell-or-spare": 181682176,
+            "voice": 60600320,
+            "notification-overlay": 44687360,
+            "site": 273469440,
+            "garden": 921223168,
+            "terminal": 264458240,
+            "browser": 103981056,
+            "settings": 86077440,
+            "prepared-home": 132616192,
+            "plan": 58675200,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "settled-15",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2481.45,
+          "gpuMiB": 1179.93,
+          "combinedMiB": 3661.38,
+          "combinedBytes": 3839234048,
+          "combinedPrivateRamMiB": 3150.22,
+          "treeCommitMiB": 6490.53,
+          "treeRamMiB": 4617.5,
+          "dedicatedGpuMiB": 29.78,
+          "sharedGpuMiB": 867.11,
+          "handles": 25178,
+          "freeCommitMiB": 32204,
+          "sampleMs": 390,
+          "retries": 0,
+          "requests": 3490,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 15403,
+            "cpuSecondsPerMinute": 25.19801337401805,
+            "roleSeconds": {
+              "other": 1.078125,
+              "pdf": 0.140625,
+              "electron-Browser": 0.109375,
+              "shell-or-spare": 0.046875,
+              "voice": 0,
+              "notification-overlay": 0.015625,
+              "site": 0,
+              "garden": 2.578125,
+              "gpu": 2.171875,
+              "terminal": 0.15625,
+              "browser": 0.046875,
+              "electron-Utility": 0.03125,
+              "settings": 0.015625,
+              "prepared-home": 0.03125,
+              "plan": 0.046875,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 470953984,
+            "shell-or-spare": 181784576,
+            "voice": 60698624,
+            "notification-overlay": 44888064,
+            "site": 272445440,
+            "garden": 912474112,
+            "terminal": 250040320,
+            "browser": 103981056,
+            "settings": 83025920,
+            "prepared-home": 126066688,
+            "plan": 57397248,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "settled-60",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2473.39,
+          "gpuMiB": 1085.73,
+          "combinedMiB": 3559.13,
+          "combinedBytes": 3732013056,
+          "combinedPrivateRamMiB": 3031.64,
+          "treeCommitMiB": 6381.98,
+          "treeRamMiB": 4505.32,
+          "dedicatedGpuMiB": 26.2,
+          "sharedGpuMiB": 786.61,
+          "handles": 25075,
+          "freeCommitMiB": 31817,
+          "sampleMs": 403,
+          "retries": 0,
+          "requests": 3663,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 45028,
+            "cpuSecondsPerMinute": 23.089799680198986,
+            "roleSeconds": {
+              "other": 3.875,
+              "pdf": 0.203125,
+              "electron-Browser": 0.6875,
+              "shell-or-spare": 0.15625,
+              "voice": 0,
+              "notification-overlay": 0.03125,
+              "site": 0,
+              "garden": 6.171875,
+              "gpu": 5.8125,
+              "terminal": 0.09375,
+              "browser": 0.03125,
+              "electron-Utility": 0.140625,
+              "settings": 0.03125,
+              "prepared-home": 0.03125,
+              "plan": 0.0625,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 473546752,
+            "shell-or-spare": 182337536,
+            "voice": 61415424,
+            "notification-overlay": 45748224,
+            "site": 272445440,
+            "garden": 899100672,
+            "terminal": 250056704,
+            "browser": 103948288,
+            "settings": 83038208,
+            "prepared-home": 126197760,
+            "plan": 57479168,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "minimized-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2470.04,
+          "gpuMiB": 1124.09,
+          "combinedMiB": 3594.14,
+          "combinedBytes": 3768725504,
+          "combinedPrivateRamMiB": 3057.09,
+          "treeCommitMiB": 6417.58,
+          "treeRamMiB": 4531.58,
+          "dedicatedGpuMiB": 32.54,
+          "sharedGpuMiB": 806.61,
+          "handles": 25090,
+          "freeCommitMiB": 32318,
+          "sampleMs": 328,
+          "retries": 0,
+          "requests": 3663,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 868,
+            "cpuSecondsPerMinute": 27.00172811059908,
+            "roleSeconds": {
+              "other": 0.078125,
+              "pdf": 0,
+              "electron-Browser": 0.03125,
+              "shell-or-spare": 0.015625,
+              "voice": 0,
+              "notification-overlay": 0,
+              "site": 0,
+              "garden": 0.203125,
+              "gpu": 0.0625,
+              "terminal": 0,
+              "browser": 0,
+              "electron-Utility": 0,
+              "settings": 0,
+              "prepared-home": 0,
+              "plan": 0,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 5346,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2462.79,
+          "gpuMiB": 1118.8,
+          "combinedMiB": 3581.59,
+          "combinedBytes": 3755569152,
+          "combinedPrivateRamMiB": 3048.72,
+          "treeCommitMiB": 6404.39,
+          "treeRamMiB": 4522.52,
+          "dedicatedGpuMiB": 28.2,
+          "sharedGpuMiB": 784.61,
+          "handles": 25071,
+          "freeCommitMiB": 31936,
+          "sampleMs": 336,
+          "retries": 0,
+          "requests": 3676,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 5346,
+            "cpuSecondsPerMinute": 9.995791245791246,
+            "roleSeconds": {
+              "other": 0.5625,
+              "pdf": 0.015625,
+              "electron-Browser": 0.09375,
+              "shell-or-spare": 0.046875,
+              "voice": 0,
+              "notification-overlay": 0.015625,
+              "site": 0,
+              "garden": 0.078125,
+              "gpu": 0.015625,
+              "terminal": 0.015625,
+              "browser": 0,
+              "electron-Utility": 0.03125,
+              "settings": 0,
+              "prepared-home": 0.015625,
+              "plan": 0,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 474152960,
+            "shell-or-spare": 180142080,
+            "voice": 61583360,
+            "notification-overlay": 45244416,
+            "site": 272445440,
+            "garden": 900792320,
+            "terminal": 251121664,
+            "browser": 103948288,
+            "settings": 83206144,
+            "prepared-home": 114057216,
+            "plan": 57495552,
+            "dictation": 38227968
+          }
+        },
+        {
+          "phase": "restored",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2459.06,
+          "gpuMiB": 1185.56,
+          "combinedMiB": 3644.62,
+          "combinedBytes": 3821662208,
+          "combinedPrivateRamMiB": 3110.26,
+          "treeCommitMiB": 6470.07,
+          "treeRamMiB": 4585.99,
+          "dedicatedGpuMiB": 38.69,
+          "sharedGpuMiB": 846.11,
+          "handles": 25120,
+          "freeCommitMiB": 31925,
+          "sampleMs": 389,
+          "retries": 0,
+          "requests": 3685,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 460,
+            "cpuSecondsPerMinute": 128.39673913043478,
+            "roleSeconds": {
+              "other": 0.046875,
+              "pdf": 0.015625,
+              "electron-Browser": 0.09375,
+              "shell-or-spare": 0.046875,
+              "voice": 0,
+              "notification-overlay": 0,
+              "site": 0,
+              "garden": 0.21875,
+              "gpu": 0.453125,
+              "terminal": 0.0625,
+              "browser": 0,
+              "electron-Utility": 0.015625,
+              "settings": 0,
+              "prepared-home": 0.03125,
+              "plan": 0,
+              "dictation": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "pdf": 4,
+            "shell-or-spare": 5,
+            "voice": 1,
+            "notification-overlay": 1,
+            "site": 9,
+            "garden": 9,
+            "terminal": 2,
+            "browser": 1,
+            "settings": 1,
+            "prepared-home": 1,
+            "plan": 1,
+            "dictation": 1
+          },
+          "rendererBytesByRole": {
+            "pdf": 469622784,
+            "shell-or-spare": 178978816,
+            "voice": 61583360,
+            "notification-overlay": 44834816,
+            "site": 272445440,
+            "garden": 907288576,
+            "terminal": 253521920,
+            "browser": 99102720,
+            "settings": 79708160,
+            "prepared-home": 115699712,
+            "plan": 57495552,
+            "dictation": 38227968
+          }
+        }
+      ],
+      "serviceErrors": {
+        "recommendations": 0,
+        "agencyAgents": 0
+      },
+      "startupCompositing": "enabled",
+      "focusEmulation": {
+        "checked": 14,
+        "released": 14
+      },
+      "smallerInterestArea": false,
+      "tileDocuments": 26,
+      "scroll": {
+        "1600": {
+          "firstMatchMs": {
+            "count": 24,
+            "p50": 22.6,
+            "p95": 33.2,
+            "max": 33.5
+          },
+          "outgoingSamples": 0,
+          "otherSamples": 0
+        },
+        "4800": {
+          "firstMatchMs": {
+            "count": 24,
+            "p50": 22.9,
+            "p95": 32.3,
+            "max": 32.8
+          },
+          "outgoingSamples": 0,
+          "otherSamples": 0
+        }
+      },
+      "reading": {
+        "firstMinute": 0,
+        "lastMinute": 1,
+        "durationMs": 60370,
+        "intervals": 1,
+        "intervalsWithChurn": 1,
+        "cpuSecondsPerMinute": 23.247,
+        "cpuSecondsPerMinuteByRole": {
+          "other": 6.072,
+          "pdf": 0.544,
+          "electron-Browser": 1.413,
+          "shell-or-spare": 0.28,
+          "voice": 0.109,
+          "notification-overlay": 0.078,
+          "site": 0.14,
+          "garden": 7.19,
+          "gpu": 6.212,
+          "terminal": 0.342,
+          "browser": 0.171,
+          "electron-Utility": 0.155,
+          "settings": 0.155,
+          "prepared-home": 0.264,
+          "plan": 0.093,
+          "dictation": 0.031
+        },
+        "requests": 353,
+        "localSiteRequests": 0,
+        "handlesChange": 135,
+        "minFreeCommitMiB": 29762
+      },
+      "unlockEvicted": false,
+      "pixels": {
+        "firstMatchMs": {
+          "count": 20,
+          "p50": 29.2,
+          "p95": 32.8,
+          "max": 118.4
+        },
+        "outgoingSamples": 1,
+        "otherSamples": 0,
+        "throughClickMs": {
+          "count": 20,
+          "p50": 34.8,
+          "p95": 39.1,
+          "max": 122.5
+        }
+      },
+      "switchesMs": {
+        "count": 50,
+        "p50": 2.4,
+        "p95": 3.9,
+        "max": 111.3
+      },
+      "firstClicksMs": {
+        "count": 50,
+        "p50": 14.1,
+        "p95": 33.5,
+        "max": 119
+      },
+      "gardenReturnClicksMs": {
+        "resident": {
+          "count": 9,
+          "p50": 121,
+          "p95": 134,
+          "max": 134
+        }
+      },
+      "revisits": [
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 118.5,
+          "ready": 126,
+          "click": 134
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.4,
+          "ready": 114,
+          "click": 121
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 62.6,
+          "ready": 71,
+          "click": 77
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 110.2,
+          "ready": 116,
+          "click": 124
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 109.4,
+          "ready": 118,
+          "click": 125
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 61.8,
+          "ready": 69,
+          "click": 77
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.8,
+          "ready": 114,
+          "click": 121
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 109.6,
+          "ready": 118,
+          "click": 129
+        },
+        {
+          "role": "pdf",
+          "kept": true,
+          "replaced": false,
+          "presentation": 58.6,
+          "ready": 66
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 116.5,
+          "ready": 123
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 116.7,
+          "ready": 124
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 70.4,
+          "ready": 77
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 117.1,
+          "ready": 125
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 114.3,
+          "ready": 122
+        },
+        {
+          "role": "plan",
+          "kept": false,
+          "replaced": false,
+          "presentation": 69.9,
+          "ready": 77
+        },
+        {
+          "role": "settings",
+          "kept": true,
+          "replaced": false,
+          "presentation": 118.5,
+          "ready": 127
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.4,
+          "ready": 7
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.7,
+          "ready": 11
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4,
+          "ready": 12
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3,
+          "ready": 8
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.4,
+          "ready": 7
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.1,
+          "ready": 8
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.6,
+          "ready": 8
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.7,
+          "ready": 9
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.1,
+          "ready": 9
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 28.5,
+          "ready": 38,
+          "click": 44
+        }
+      ]
+    },
+    {
+      "arm": "defaults",
+      "scenario": "graphics-return",
+      "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "build": {
+        "desktop/.tmp-qa-shell-8n4qwt/main/tab-manager.js": "a211d6e497a9b4b25b085ac6a505e9cf5bf00938baa79c236245d8de715bbae7",
+        "desktop/.tmp-qa-shell-8n4qwt/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+        "desktop/.tmp-qa-shell-8n4qwt/main/runtime-process.js": "a7cdcd96a24a90264785abf7e3439ce2ebc4af74c5fd0893655a0c73ae472da7",
+        "desktop/.tmp-qa-shell-8n4qwt/main/unified-surfaces.js": "26d4d116883193d95dfa7e363742d875e7265905fd9482e07441e5ece1a2d770",
+        "desktop/.tmp-qa-shell-8n4qwt/window-shell/index.js": "1f077117da7cc1bf7d1eeb10b999bfbc427f4042fb9bb224d2a2250e089c223f",
+        "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+        "qa/autonomous/scenarios.json": "2153425141cde5587176f6164d909d45c4e3ad65372bfb25570182f20fa3d67b",
+        "desktop/build-resources/bin/runtime-supervisor.exe": "021d3f89525d74c75ce374bab9bd6c7c906da7c08422e6488e0d8b955b10e47b",
+        "desktop/build-resources/bin/cua-driver/runtime-artifact.json": "699917b42e6d05dd7f10dd17cee4101e99532b397beb614ba660de95fd56b7de",
+        "agency-agents/divisions.json": "d145c4e2ad4fa59340d22f99d312700a8ed8d05f7e3deed26b16bdedeb31ef5c",
+        "hermes-config/system/chat-core.md": "820167fc1cda6fa0096f749ebeb0b389ceb27e179329ad70e1fd86716d0196e1",
+        "scripts/start-voicebox.mjs": "a0cdc90fd3d955d673636331fcac84ccc6d47e7fbf345205de351ee299123a7a",
+        "voicebox/backend/main.py": "ca89d83b78c6249209f91bc63d2d6ef58f332c946f36cadcb91752de381f6b07",
+        "desktop/build-resources/runtime-v2/manifests/services.json": "82ed6b0c3a3ca7394aaa98effcce2a76af338d4311ae3a08d8988e0a79af4ba7",
+        "desktop/build-resources/runtime-v2/manifests/workers.json": "296faefed60138cf441d3121ffde14076bdc7837f3756a2e4d3be6431da30220",
+        "dashboard/.next-desktop/standalone/server.js": "d9d585cf4c66a17cac4003392961dfa68be0316c2908c184f719c418aa9c858d",
+        "dashboard/.next-desktop/breadboard-build-manifest.json": "1c63923bf61c066717ade36290cff4258c99013918ddf02a232fb442687ac349",
+        "dashboard/.next-desktop/BUILD_ID": "6f4d25ca45ea338d2a327e5e1ef06a67c68c97c1d8595fbc32cea003bd949008"
+      },
+      "processors": 16,
+      "display": {
+        "electron": "43.8.10",
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60,
+        "gpu": "enabled",
+        "chromium": "150.0.7871.250",
+        "webgl": "enabled",
+        "rasterization": "enabled"
+      },
+      "count": 26,
+      "pins": true,
+      "population": [
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": true
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "plan",
+          "kept": false
+        },
+        {
+          "role": "settings",
+          "kept": true
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        }
+      ],
+      "samples": [
+        {
+          "phase": "first",
+          "elapsed": 0,
+          "renderers": 10,
+          "gpuProcesses": 1,
+          "rendererMiB": 661.62,
+          "gpuMiB": 682.74,
+          "combinedMiB": 1344.36,
+          "combinedBytes": 1409662976,
+          "combinedPrivateRamMiB": 1182,
+          "treeCommitMiB": 4985.78,
+          "treeRamMiB": 3393.89,
+          "dedicatedGpuMiB": 33.95,
+          "sharedGpuMiB": 343.17,
+          "handles": 13828,
+          "freeCommitMiB": 32881,
+          "sampleMs": 386,
+          "retries": 1,
+          "requests": 217,
+          "localSiteRequests": 0,
+          "cpu": null
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 14,
+          "gpuProcesses": 1,
+          "rendererMiB": 1126.51,
+          "gpuMiB": 800.69,
+          "combinedMiB": 1927.2,
+          "combinedBytes": 2020814848,
+          "combinedPrivateRamMiB": 1706.61,
+          "treeCommitMiB": 5767.75,
+          "treeRamMiB": 4026.24,
+          "dedicatedGpuMiB": 37.98,
+          "sharedGpuMiB": 550.7,
+          "handles": 15765,
+          "freeCommitMiB": 32090,
+          "sampleMs": 382,
+          "retries": 0,
+          "requests": 870,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 2817,
+            "cpuSecondsPerMinute": 193.3572949946752,
+            "roleSeconds": {
+              "other": 3.0625,
+              "gpu": 1.46875,
+              "prepared-home": 0.578125,
+              "changed": 1.984375,
+              "shell-or-spare": 0.21875,
+              "electron-Utility": 0.140625,
+              "garden": 0.109375,
+              "voice": 0.015625,
+              "notification-overlay": 0,
+              "electron-Browser": 1.5,
+              "dictation": 0
+            },
+            "matched": 47,
+            "entered": 4,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 19,
+          "gpuProcesses": 1,
+          "rendererMiB": 1726.82,
+          "gpuMiB": 1047.21,
+          "combinedMiB": 2774.03,
+          "combinedBytes": 2908782592,
+          "combinedPrivateRamMiB": 2474.95,
+          "treeCommitMiB": 6409.11,
+          "treeRamMiB": 4660.96,
+          "dedicatedGpuMiB": 34.8,
+          "sharedGpuMiB": 758.45,
+          "handles": 17943,
+          "freeCommitMiB": 31405,
+          "sampleMs": 406,
+          "retries": 0,
+          "requests": 1681,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 3742,
+            "cpuSecondsPerMinute": 152.82602886157136,
+            "roleSeconds": {
+              "other": 2.578125,
+              "gpu": 1.65625,
+              "prepared-home": 0.328125,
+              "garden": 0.34375,
+              "shell-or-spare": 0.328125,
+              "electron-Utility": 0.296875,
+              "voice": 0.015625,
+              "notification-overlay": 0,
+              "electron-Browser": 1.859375,
+              "dictation": 0,
+              "changed": 2.125
+            },
+            "matched": 46,
+            "entered": 10,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 24,
+          "gpuProcesses": 1,
+          "rendererMiB": 2315.8,
+          "gpuMiB": 1489.51,
+          "combinedMiB": 3805.31,
+          "combinedBytes": 3990155264,
+          "combinedPrivateRamMiB": 3428.32,
+          "treeCommitMiB": 6775.61,
+          "treeRamMiB": 5044.95,
+          "dedicatedGpuMiB": 42.25,
+          "sharedGpuMiB": 1123.45,
+          "handles": 19597,
+          "freeCommitMiB": 30663,
+          "sampleMs": 390,
+          "retries": 0,
+          "requests": 2559,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 4735,
+            "cpuSecondsPerMinute": 129.88384371700104,
+            "roleSeconds": {
+              "other": 2.09375,
+              "gpu": 2.296875,
+              "prepared-home": 0.296875,
+              "garden": 1.09375,
+              "shell-or-spare": 0.328125,
+              "changed": 1.6875,
+              "electron-Utility": 0.234375,
+              "voice": 0.15625,
+              "notification-overlay": 0.078125,
+              "electron-Browser": 1.828125,
+              "dictation": 0.078125,
+              "pdf": 0.078125
+            },
+            "matched": 51,
+            "entered": 5,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 30,
+          "gpuProcesses": 1,
+          "rendererMiB": 2658.68,
+          "gpuMiB": 1809.19,
+          "combinedMiB": 4467.87,
+          "combinedBytes": 4684898304,
+          "combinedPrivateRamMiB": 4013.08,
+          "treeCommitMiB": 8354.89,
+          "treeRamMiB": 6351.77,
+          "dedicatedGpuMiB": 41.64,
+          "sharedGpuMiB": 1493.17,
+          "handles": 24180,
+          "freeCommitMiB": 29290,
+          "sampleMs": 493,
+          "retries": 0,
+          "requests": 2879,
+          "localSiteRequests": 3,
+          "cpu": {
+            "durationMs": 1978,
+            "cpuSecondsPerMinute": 220.39307381193123,
+            "roleSeconds": {
+              "other": 1.03125,
+              "gpu": 1.03125,
+              "prepared-home": 0.390625,
+              "garden": 0.390625,
+              "shell-or-spare": 0.640625,
+              "changed": 1.265625,
+              "pdf": 0.15625,
+              "electron-Utility": 0.171875,
+              "voice": 0.015625,
+              "notification-overlay": 0.03125,
+              "electron-Browser": 1.46875,
+              "dictation": 0.03125,
+              "terminal": 0.640625
+            },
+            "matched": 56,
+            "entered": 14,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 35,
+          "gpuProcesses": 1,
+          "rendererMiB": 2816.62,
+          "gpuMiB": 1891.07,
+          "combinedMiB": 4707.69,
+          "combinedBytes": 4936372224,
+          "combinedPrivateRamMiB": 4206.15,
+          "treeCommitMiB": 8411.84,
+          "treeRamMiB": 6502.07,
+          "dedicatedGpuMiB": 43.41,
+          "sharedGpuMiB": 1464.17,
+          "handles": 25639,
+          "freeCommitMiB": 28925,
+          "sampleMs": 416,
+          "retries": 0,
+          "requests": 2896,
+          "localSiteRequests": 8,
+          "cpu": {
+            "durationMs": 1262,
+            "cpuSecondsPerMinute": 222.86053882725832,
+            "roleSeconds": {
+              "other": 0.796875,
+              "gpu": 0.59375,
+              "prepared-home": 0.265625,
+              "garden": 0.703125,
+              "site": 0,
+              "shell-or-spare": 0.46875,
+              "settings": 0,
+              "pdf": 0.265625,
+              "electron-Utility": 0.03125,
+              "voice": 0,
+              "notification-overlay": 0,
+              "browser": 0.4375,
+              "electron-Browser": 0.859375,
+              "dictation": 0,
+              "terminal": 0.171875,
+              "changed": 0.078125,
+              "plan": 0.015625
+            },
+            "matched": 68,
+            "entered": 5,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "loaded",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2836.08,
+          "gpuMiB": 1891.8,
+          "combinedMiB": 4727.88,
+          "combinedBytes": 4957540352,
+          "combinedPrivateRamMiB": 4216.65,
+          "treeCommitMiB": 8592.52,
+          "treeRamMiB": 6529.54,
+          "dedicatedGpuMiB": 42.12,
+          "sharedGpuMiB": 1454.17,
+          "handles": 25866,
+          "freeCommitMiB": 29082,
+          "sampleMs": 413,
+          "retries": 0,
+          "requests": 2900,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 744,
+            "cpuSecondsPerMinute": 201.61290322580646,
+            "roleSeconds": {
+              "other": 0.984375,
+              "gpu": 0.234375,
+              "prepared-home": 0.109375,
+              "garden": 0.234375,
+              "site": 0.03125,
+              "shell-or-spare": 0.25,
+              "settings": 0.03125,
+              "pdf": 0.09375,
+              "changed": 0.015625,
+              "electron-Utility": 0,
+              "voice": 0.03125,
+              "notification-overlay": 0,
+              "browser": 0.125,
+              "electron-Browser": 0.25,
+              "dictation": 0,
+              "terminal": 0.09375,
+              "plan": 0.015625
+            },
+            "matched": 73,
+            "entered": 1,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 164765696,
+            "shell-or-spare": 199716864,
+            "garden": 1009860608,
+            "site": 292655104,
+            "settings": 98508800,
+            "pdf": 566054912,
+            "voice": 67211264,
+            "notification-overlay": 47951872,
+            "browser": 119492608,
+            "dictation": 40845312,
+            "terminal": 300982272,
+            "plan": 65802240
+          }
+        },
+        {
+          "phase": "reading-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2826.21,
+          "gpuMiB": 1888.23,
+          "combinedMiB": 4714.45,
+          "combinedBytes": 4943454208,
+          "combinedPrivateRamMiB": 4213.84,
+          "treeCommitMiB": 8579.1,
+          "treeRamMiB": 6549.18,
+          "dedicatedGpuMiB": 39.83,
+          "sharedGpuMiB": 1382.67,
+          "handles": 25850,
+          "freeCommitMiB": 28951,
+          "sampleMs": 407,
+          "retries": 0,
+          "requests": 2900,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 423,
+            "cpuSecondsPerMinute": 8.865248226950355,
+            "roleSeconds": {
+              "other": 0.015625,
+              "gpu": 0.015625,
+              "prepared-home": 0.015625,
+              "shell-or-spare": 0,
+              "garden": 0.015625,
+              "site": 0,
+              "settings": 0,
+              "pdf": 0,
+              "electron-Utility": 0,
+              "voice": 0,
+              "notification-overlay": 0,
+              "browser": 0,
+              "electron-Browser": 0,
+              "dictation": 0,
+              "terminal": 0,
+              "plan": 0
+            },
+            "matched": 74,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 60380,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2387.87,
+          "gpuMiB": 1114.6,
+          "combinedMiB": 3502.46,
+          "combinedBytes": 3672600576,
+          "combinedPrivateRamMiB": 3009.02,
+          "treeCommitMiB": 6290.52,
+          "treeRamMiB": 4448.6,
+          "dedicatedGpuMiB": 36.7,
+          "sharedGpuMiB": 835.92,
+          "handles": 25105,
+          "freeCommitMiB": 31533,
+          "sampleMs": 365,
+          "retries": 0,
+          "requests": 3254,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60380,
+            "cpuSecondsPerMinute": 24.252649884067573,
+            "roleSeconds": {
+              "other": 6.75,
+              "gpu": 6.25,
+              "prepared-home": 0.125,
+              "shell-or-spare": 0.515625,
+              "garden": 6.703125,
+              "site": 0.109375,
+              "settings": 0.125,
+              "pdf": 0.8125,
+              "electron-Utility": 0.203125,
+              "voice": 0.109375,
+              "notification-overlay": 0.1875,
+              "browser": 0.3125,
+              "electron-Browser": 1.296875,
+              "dictation": 0,
+              "terminal": 0.796875,
+              "plan": 0.109375
+            },
+            "matched": 68,
+            "entered": 2,
+            "exited": 6
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 123224064,
+            "shell-or-spare": 181698560,
+            "garden": 863318016,
+            "site": 273162240,
+            "settings": 77668352,
+            "pdf": 476827648,
+            "voice": 60755968,
+            "notification-overlay": 43876352,
+            "browser": 85016576,
+            "dictation": 39567360,
+            "terminal": 222842880,
+            "plan": 55902208
+          }
+        },
+        {
+          "phase": "revisited",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2515.07,
+          "gpuMiB": 1798.79,
+          "combinedMiB": 4313.86,
+          "combinedBytes": 4523409408,
+          "combinedPrivateRamMiB": 3782.01,
+          "treeCommitMiB": 7141.03,
+          "treeRamMiB": 5241.46,
+          "dedicatedGpuMiB": 52.87,
+          "sharedGpuMiB": 1408.7,
+          "handles": 25201,
+          "freeCommitMiB": 29913,
+          "sampleMs": 408,
+          "retries": 0,
+          "requests": 3394,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 2389,
+            "cpuSecondsPerMinute": 209.1617831728757,
+            "roleSeconds": {
+              "other": 1.015625,
+              "gpu": 1.46875,
+              "prepared-home": 0.484375,
+              "shell-or-spare": 0.671875,
+              "garden": 1.625,
+              "site": 0.09375,
+              "settings": 0.140625,
+              "pdf": 0.40625,
+              "electron-Utility": 0.1875,
+              "voice": 0.03125,
+              "notification-overlay": 0.015625,
+              "browser": 0.46875,
+              "electron-Browser": 0.765625,
+              "dictation": 0,
+              "terminal": 0.8125,
+              "plan": 0.140625
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 125063168,
+            "shell-or-spare": 186388480,
+            "garden": 931135488,
+            "site": 271314944,
+            "settings": 84373504,
+            "pdf": 482324480,
+            "voice": 60772352,
+            "notification-overlay": 43925504,
+            "browser": 99127296,
+            "dictation": 39567360,
+            "terminal": 255877120,
+            "plan": 57376768
+          }
+        },
+        {
+          "phase": "switched",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2544.09,
+          "gpuMiB": 1336.07,
+          "combinedMiB": 3880.16,
+          "combinedBytes": 4068642816,
+          "combinedPrivateRamMiB": 3372.94,
+          "treeCommitMiB": 6708.49,
+          "treeRamMiB": 4842.22,
+          "dedicatedGpuMiB": 40.96,
+          "sharedGpuMiB": 851.45,
+          "handles": 25121,
+          "freeCommitMiB": 30520,
+          "sampleMs": 371,
+          "retries": 0,
+          "requests": 3451,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7991,
+            "cpuSecondsPerMinute": 87.52033537729946,
+            "roleSeconds": {
+              "other": 1.265625,
+              "gpu": 1.671875,
+              "prepared-home": 0.28125,
+              "shell-or-spare": 1.203125,
+              "garden": 4.25,
+              "site": 0,
+              "settings": 0.15625,
+              "pdf": 0.5,
+              "electron-Utility": 0.03125,
+              "voice": 0.03125,
+              "notification-overlay": 0.03125,
+              "browser": 0.25,
+              "electron-Browser": 0.796875,
+              "dictation": 0.015625,
+              "terminal": 0.984375,
+              "plan": 0.1875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 132661248,
+            "shell-or-spare": 186331136,
+            "garden": 928968704,
+            "site": 271314944,
+            "settings": 86650880,
+            "pdf": 488722432,
+            "voice": 60436480,
+            "notification-overlay": 44056576,
+            "browser": 99958784,
+            "dictation": 39567360,
+            "terminal": 270045184,
+            "plan": 58957824
+          }
+        },
+        {
+          "phase": "settled-15",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2504.62,
+          "gpuMiB": 1104.59,
+          "combinedMiB": 3609.21,
+          "combinedBytes": 3784527872,
+          "combinedPrivateRamMiB": 3114.99,
+          "treeCommitMiB": 6435.67,
+          "treeRamMiB": 4586.18,
+          "dedicatedGpuMiB": 45.31,
+          "sharedGpuMiB": 813.2,
+          "handles": 25134,
+          "freeCommitMiB": 30566,
+          "sampleMs": 467,
+          "retries": 0,
+          "requests": 3502,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 15483,
+            "cpuSecondsPerMinute": 24.70451462894788,
+            "roleSeconds": {
+              "other": 1.265625,
+              "gpu": 2.15625,
+              "prepared-home": 0.03125,
+              "shell-or-spare": 0.0625,
+              "garden": 2.234375,
+              "site": 0.015625,
+              "settings": 0,
+              "pdf": 0.109375,
+              "electron-Utility": 0.046875,
+              "voice": 0.015625,
+              "notification-overlay": 0.03125,
+              "browser": 0.015625,
+              "electron-Browser": 0.28125,
+              "dictation": 0,
+              "terminal": 0.0625,
+              "plan": 0.046875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 132661248,
+            "shell-or-spare": 183877632,
+            "garden": 909373440,
+            "site": 270016512,
+            "settings": 86650880,
+            "pdf": 475590656,
+            "voice": 60526592,
+            "notification-overlay": 44412928,
+            "browser": 100204544,
+            "dictation": 39567360,
+            "terminal": 265867264,
+            "plan": 57536512
+          }
+        },
+        {
+          "phase": "settled-60",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2509.13,
+          "gpuMiB": 1104.39,
+          "combinedMiB": 3613.52,
+          "combinedBytes": 3789053952,
+          "combinedPrivateRamMiB": 3094.19,
+          "treeCommitMiB": 6466.86,
+          "treeRamMiB": 4572.24,
+          "dedicatedGpuMiB": 48.31,
+          "sharedGpuMiB": 810.2,
+          "handles": 25066,
+          "freeCommitMiB": 31218,
+          "sampleMs": 391,
+          "retries": 0,
+          "requests": 3674,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 44934,
+            "cpuSecondsPerMinute": 26.643243423688077,
+            "roleSeconds": {
+              "other": 4.609375,
+              "gpu": 6.703125,
+              "prepared-home": 0.078125,
+              "shell-or-spare": 0.21875,
+              "garden": 6.71875,
+              "site": 0,
+              "settings": 0.015625,
+              "pdf": 0.25,
+              "electron-Utility": 0.140625,
+              "voice": 0.0625,
+              "notification-overlay": 0.09375,
+              "browser": 0.046875,
+              "electron-Browser": 0.828125,
+              "dictation": 0.03125,
+              "terminal": 0.109375,
+              "plan": 0.046875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 132661248,
+            "shell-or-spare": 185430016,
+            "garden": 908304384,
+            "site": 270016512,
+            "settings": 86691840,
+            "pdf": 477978624,
+            "voice": 61358080,
+            "notification-overlay": 45277184,
+            "browser": 100204544,
+            "dictation": 39567360,
+            "terminal": 265883648,
+            "plan": 57638912
+          }
+        },
+        {
+          "phase": "minimized-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2513.79,
+          "gpuMiB": 1138.21,
+          "combinedMiB": 3652,
+          "combinedBytes": 3829403648,
+          "combinedPrivateRamMiB": 3128.23,
+          "treeCommitMiB": 6505.33,
+          "treeRamMiB": 4606.8,
+          "dedicatedGpuMiB": 48.85,
+          "sharedGpuMiB": 823.95,
+          "handles": 25081,
+          "freeCommitMiB": 30672,
+          "sampleMs": 420,
+          "retries": 0,
+          "requests": 3676,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 953,
+            "cpuSecondsPerMinute": 25.577124868835256,
+            "roleSeconds": {
+              "other": 0.0625,
+              "gpu": 0.046875,
+              "prepared-home": 0,
+              "shell-or-spare": 0.015625,
+              "garden": 0.21875,
+              "site": 0,
+              "settings": 0,
+              "pdf": 0,
+              "electron-Utility": 0,
+              "voice": 0,
+              "notification-overlay": 0,
+              "browser": 0.015625,
+              "electron-Browser": 0.046875,
+              "dictation": 0,
+              "terminal": 0,
+              "plan": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 5400,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2501.83,
+          "gpuMiB": 1112.18,
+          "combinedMiB": 3614.01,
+          "combinedBytes": 3789561856,
+          "combinedPrivateRamMiB": 3085.83,
+          "treeCommitMiB": 6468.45,
+          "treeRamMiB": 4569.79,
+          "dedicatedGpuMiB": 34.51,
+          "sharedGpuMiB": 811.95,
+          "handles": 25041,
+          "freeCommitMiB": 30279,
+          "sampleMs": 398,
+          "retries": 0,
+          "requests": 3691,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 5400,
+            "cpuSecondsPerMinute": 5.729166666666667,
+            "roleSeconds": {
+              "other": 0.28125,
+              "gpu": 0.078125,
+              "prepared-home": 0,
+              "shell-or-spare": 0,
+              "garden": 0.09375,
+              "site": 0,
+              "settings": 0,
+              "pdf": 0,
+              "electron-Utility": 0.015625,
+              "voice": 0,
+              "notification-overlay": 0,
+              "browser": 0,
+              "electron-Browser": 0.046875,
+              "dictation": 0,
+              "terminal": 0,
+              "plan": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 132665344,
+            "shell-or-spare": 184762368,
+            "garden": 900734976,
+            "site": 270016512,
+            "settings": 86691840,
+            "pdf": 478380032,
+            "voice": 61390848,
+            "notification-overlay": 45334528,
+            "browser": 100204544,
+            "dictation": 39567360,
+            "terminal": 265953280,
+            "plan": 57655296
+          }
+        },
+        {
+          "phase": "restored",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2505.05,
+          "gpuMiB": 1198.11,
+          "combinedMiB": 3703.16,
+          "combinedBytes": 3883044864,
+          "combinedPrivateRamMiB": 3183.53,
+          "treeCommitMiB": 6561.57,
+          "treeRamMiB": 4671.14,
+          "dedicatedGpuMiB": 41.24,
+          "sharedGpuMiB": 877.2,
+          "handles": 25090,
+          "freeCommitMiB": 30801,
+          "sampleMs": 448,
+          "retries": 0,
+          "requests": 3700,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 539,
+            "cpuSecondsPerMinute": 194.80519480519482,
+            "roleSeconds": {
+              "other": 0.4375,
+              "gpu": 0.40625,
+              "prepared-home": 0.03125,
+              "shell-or-spare": 0.09375,
+              "garden": 0.53125,
+              "site": 0,
+              "settings": 0,
+              "pdf": 0.015625,
+              "electron-Utility": 0,
+              "voice": 0,
+              "notification-overlay": 0,
+              "browser": 0.03125,
+              "electron-Browser": 0.1875,
+              "dictation": 0,
+              "terminal": 0.015625,
+              "plan": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "prepared-home": 1,
+            "shell-or-spare": 5,
+            "garden": 9,
+            "site": 9,
+            "settings": 1,
+            "pdf": 4,
+            "voice": 1,
+            "notification-overlay": 1,
+            "browser": 1,
+            "dictation": 1,
+            "terminal": 2,
+            "plan": 1
+          },
+          "rendererBytesByRole": {
+            "prepared-home": 132665344,
+            "shell-or-spare": 182013952,
+            "garden": 911032320,
+            "site": 270016512,
+            "settings": 86691840,
+            "pdf": 473165824,
+            "voice": 61390848,
+            "notification-overlay": 45789184,
+            "browser": 100204544,
+            "dictation": 39567360,
+            "terminal": 266018816,
+            "plan": 58179584
+          }
+        }
+      ],
+      "serviceErrors": {
+        "recommendations": 0,
+        "agencyAgents": 0
+      },
+      "startupCompositing": "enabled",
+      "focusEmulation": {
+        "checked": 14,
+        "released": 14
+      },
+      "smallerInterestArea": true,
+      "tileDocuments": 26,
+      "scroll": {
+        "1600": {
+          "firstMatchMs": {
+            "count": 24,
+            "p50": 22.6,
+            "p95": 35,
+            "max": 36.8
+          },
+          "outgoingSamples": 0,
+          "otherSamples": 0
+        },
+        "4800": {
+          "firstMatchMs": {
+            "count": 24,
+            "p50": 21.6,
+            "p95": 26.6,
+            "max": 34.4
+          },
+          "outgoingSamples": 0,
+          "otherSamples": 0
+        }
+      },
+      "reading": {
+        "firstMinute": 0,
+        "lastMinute": 1,
+        "durationMs": 60380,
+        "intervals": 1,
+        "intervalsWithChurn": 1,
+        "cpuSecondsPerMinute": 24.253,
+        "cpuSecondsPerMinuteByRole": {
+          "other": 6.708,
+          "gpu": 6.211,
+          "prepared-home": 0.124,
+          "shell-or-spare": 0.512,
+          "garden": 6.661,
+          "site": 0.109,
+          "settings": 0.124,
+          "pdf": 0.807,
+          "electron-Utility": 0.202,
+          "voice": 0.109,
+          "notification-overlay": 0.186,
+          "browser": 0.311,
+          "electron-Browser": 1.289,
+          "dictation": 0,
+          "terminal": 0.792,
+          "plan": 0.109
+        },
+        "requests": 354,
+        "localSiteRequests": 0,
+        "handlesChange": -745,
+        "minFreeCommitMiB": 28951
+      },
+      "unlockEvicted": false,
+      "pixels": {
+        "firstMatchMs": {
+          "count": 20,
+          "p50": 31.2,
+          "p95": 37.3,
+          "max": 117
+        },
+        "outgoingSamples": 1,
+        "otherSamples": 0,
+        "throughClickMs": {
+          "count": 20,
+          "p50": 36.4,
+          "p95": 43.7,
+          "max": 121.9
+        }
+      },
+      "switchesMs": {
+        "count": 50,
+        "p50": 2.6,
+        "p95": 3.2,
+        "max": 171.5
+      },
+      "firstClicksMs": {
+        "count": 50,
+        "p50": 14.9,
+        "p95": 25.7,
+        "max": 179.3
+      },
+      "gardenReturnClicksMs": {
+        "resident": {
+          "count": 9,
+          "p50": 120,
+          "p95": 136,
+          "max": 136
+        }
+      },
+      "revisits": [
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 103.8,
+          "ready": 114,
+          "click": 122
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 117.3,
+          "ready": 129,
+          "click": 136
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 61.5,
+          "ready": 70,
+          "click": 81
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 104,
+          "ready": 111,
+          "click": 119
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 108.3,
+          "ready": 114,
+          "click": 125
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 59.4,
+          "ready": 68,
+          "click": 75
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.4,
+          "ready": 113,
+          "click": 120
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 111,
+          "ready": 118,
+          "click": 127
+        },
+        {
+          "role": "pdf",
+          "kept": true,
+          "replaced": false,
+          "presentation": 58.6,
+          "ready": 67
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 115.5,
+          "ready": 122
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 115.6,
+          "ready": 123
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 68.3,
+          "ready": 77
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 113.6,
+          "ready": 120
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 117.3,
+          "ready": 126
+        },
+        {
+          "role": "plan",
+          "kept": false,
+          "replaced": false,
+          "presentation": 68.3,
+          "ready": 76
+        },
+        {
+          "role": "settings",
+          "kept": true,
+          "replaced": false,
+          "presentation": 115.5,
+          "ready": 125
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3,
+          "ready": 8
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4,
+          "ready": 13
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 15.4,
+          "ready": 25
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 13.9,
+          "ready": 20
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.8,
+          "ready": 13
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.8,
+          "ready": 13
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.7,
+          "ready": 14
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.3,
+          "ready": 11
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 5.9,
+          "ready": 18
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 46.1,
+          "ready": 61,
+          "click": 72
+        }
+      ]
+    }
+  ],
+  "comparison": [
+    {
+      "phase": "loaded",
+      "combinedSavedMiB": -108.4,
+      "gpuSavedMiB": -106.78,
+      "combinedSavingsPct": -2.35,
+      "rendererSavedMiB": -1.62,
+      "treeSavedMiB": -289
+    },
+    {
+      "phase": "reading",
+      "combinedSavedMiB": -184.59,
+      "gpuSavedMiB": -157.82,
+      "combinedSavingsPct": -5.56,
+      "rendererSavedMiB": -26.78,
+      "treeSavedMiB": -178.65
+    },
+    {
+      "phase": "revisited",
+      "combinedSavedMiB": -126.98,
+      "gpuSavedMiB": -106.09,
+      "combinedSavingsPct": -3.03,
+      "rendererSavedMiB": -20.9,
+      "treeSavedMiB": -143.19
+    },
+    {
+      "phase": "switched",
+      "combinedSavedMiB": -138.85,
+      "gpuSavedMiB": -124.71,
+      "combinedSavingsPct": -3.71,
+      "rendererSavedMiB": -14.14,
+      "treeSavedMiB": -151.55
+    },
+    {
+      "phase": "settled-15",
+      "combinedSavedMiB": 52.17,
+      "gpuSavedMiB": 75.34,
+      "combinedSavingsPct": 1.42,
+      "rendererSavedMiB": -23.17,
+      "treeSavedMiB": 54.86
+    },
+    {
+      "phase": "settled-60",
+      "combinedSavedMiB": -54.39,
+      "gpuSavedMiB": -18.66,
+      "combinedSavingsPct": -1.53,
+      "rendererSavedMiB": -35.74,
+      "treeSavedMiB": -84.88
+    },
+    {
+      "phase": "minimized",
+      "combinedSavedMiB": -32.42,
+      "gpuSavedMiB": 6.62,
+      "combinedSavingsPct": -0.91,
+      "rendererSavedMiB": -39.04,
+      "treeSavedMiB": -64.06
+    },
+    {
+      "phase": "restored",
+      "combinedSavedMiB": -58.54,
+      "gpuSavedMiB": -12.55,
+      "combinedSavingsPct": -1.61,
+      "rendererSavedMiB": -45.99,
+      "treeSavedMiB": -91.5
+    }
+  ],
+  "timings": {
+    "rows": [
+      {
+        "metric": "alternatingPresentation",
+        "controlMs": {
+          "count": 50,
+          "p50": 2.4,
+          "p95": 3.9,
+          "max": 111.3
+        },
+        "trialMs": {
+          "count": 50,
+          "p50": 2.6,
+          "p95": 3.2,
+          "max": 171.5
+        },
+        "slower": [
+          "p50"
+        ]
+      },
+      {
+        "metric": "alternatingFirstClick",
+        "controlMs": {
+          "count": 50,
+          "p50": 14.1,
+          "p95": 33.5,
+          "max": 119
+        },
+        "trialMs": {
+          "count": 50,
+          "p50": 14.9,
+          "p95": 25.7,
+          "max": 179.3
+        },
+        "slower": [
+          "p50"
+        ]
+      },
+      {
+        "metric": "firstCompositedMarker",
+        "controlMs": {
+          "count": 20,
+          "p50": 29.2,
+          "p95": 32.8,
+          "max": 118.4
+        },
+        "trialMs": {
+          "count": 20,
+          "p50": 31.2,
+          "p95": 37.3,
+          "max": 117
+        },
+        "slower": [
+          "p50",
+          "p95"
+        ]
+      },
+      {
+        "metric": "throughMarkerAndClick",
+        "controlMs": {
+          "count": 20,
+          "p50": 34.8,
+          "p95": 39.1,
+          "max": 122.5
+        },
+        "trialMs": {
+          "count": 20,
+          "p50": 36.4,
+          "p95": 43.7,
+          "max": 121.9
+        },
+        "slower": [
+          "p50",
+          "p95"
+        ]
+      },
+      {
+        "metric": "scroll1600",
+        "controlMs": {
+          "count": 24,
+          "p50": 22.6,
+          "p95": 33.2,
+          "max": 33.5
+        },
+        "trialMs": {
+          "count": 24,
+          "p50": 22.6,
+          "p95": 35,
+          "max": 36.8
+        },
+        "slower": [
+          "p95"
+        ]
+      },
+      {
+        "metric": "scroll4800",
+        "controlMs": {
+          "count": 24,
+          "p50": 22.9,
+          "p95": 32.3,
+          "max": 32.8
+        },
+        "trialMs": {
+          "count": 24,
+          "p50": 21.6,
+          "p95": 26.6,
+          "max": 34.4
+        },
+        "slower": []
+      },
+      {
+        "metric": "garden.ready",
+        "controlMs": {
+          "count": 9,
+          "p50": 114,
+          "p95": 126,
+          "max": 126
+        },
+        "trialMs": {
+          "count": 9,
+          "p50": 113,
+          "p95": 129,
+          "max": 129
+        },
+        "slower": [
+          "p95"
+        ]
+      },
+      {
+        "metric": "garden.click",
+        "controlMs": {
+          "count": 9,
+          "p50": 121,
+          "p95": 134,
+          "max": 134
+        },
+        "trialMs": {
+          "count": 9,
+          "p50": 120,
+          "p95": 136,
+          "max": 136
+        },
+        "slower": [
+          "p95"
+        ]
+      },
+      {
+        "metric": "pdf.ready",
+        "controlMs": {
+          "count": 4,
+          "p50": 77,
+          "p95": 124,
+          "max": 124
+        },
+        "trialMs": {
+          "count": 4,
+          "p50": 77,
+          "p95": 123,
+          "max": 123
+        },
+        "slower": []
+      },
+      {
+        "metric": "terminal.ready",
+        "controlMs": {
+          "count": 2,
+          "p50": 122,
+          "p95": 125,
+          "max": 125
+        },
+        "trialMs": {
+          "count": 2,
+          "p50": 120,
+          "p95": 126,
+          "max": 126
+        },
+        "slower": [
+          "p95"
+        ]
+      },
+      {
+        "metric": "plan.ready",
+        "controlMs": {
+          "count": 1,
+          "p50": 77,
+          "p95": 77,
+          "max": 77
+        },
+        "trialMs": {
+          "count": 1,
+          "p50": 76,
+          "p95": 76,
+          "max": 76
+        },
+        "slower": []
+      },
+      {
+        "metric": "settings.ready",
+        "controlMs": {
+          "count": 1,
+          "p50": 127,
+          "p95": 127,
+          "max": 127
+        },
+        "trialMs": {
+          "count": 1,
+          "p50": 125,
+          "p95": 125,
+          "max": 125
+        },
+        "slower": []
+      },
+      {
+        "metric": "site.ready",
+        "controlMs": {
+          "count": 9,
+          "p50": 8,
+          "p95": 12,
+          "max": 12
+        },
+        "trialMs": {
+          "count": 9,
+          "p50": 13,
+          "p95": 25,
+          "max": 25
+        },
+        "slower": [
+          "p50",
+          "p95"
+        ]
+      }
+    ],
+    "extraReloads": 0
+  },
+  "clickBudget": {
+    "points": [
+      {
+        "point": "reading",
+        "reductionPct": -5.564,
+        "meets40Pct": false
+      },
+      {
+        "point": "revisited",
+        "reductionPct": -3.033,
+        "meets40Pct": false
+      },
+      {
+        "point": "settled-60",
+        "reductionPct": -1.528,
+        "meets40Pct": false
+      }
+    ],
+    "allowDouble": false,
+    "controlMs": 33.5,
+    "trialMs": 25.7,
+    "limitMs": 33.5,
+    "withinBudget": true
+  }
+}

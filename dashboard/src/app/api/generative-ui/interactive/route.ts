@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import db from "@/lib/db";
 import { requireUserId, routeErrorResponse } from "@/lib/server-auth";
 import { normalizeGenerativeUiResources } from "@/lib/generative-ui/contracts";
+import { COMPANION_WAIT_MS } from "@/lib/generative-ui/turn-flow";
+import { parseChatTimestamp } from "@/lib/chat-time-separators";
 import { ensureGadgetRendered, interactiveProgress } from "@/lib/generative-ui/interactive-answers";
 import { getArtifactById, presentArtifact } from "@/lib/hermes/artifact-store";
 
@@ -39,9 +41,9 @@ export async function GET(request: Request) {
   if (!conversation) return NextResponse.json({ status: "unknown" });
 
   const message = db.prepare(`
-    SELECT metadata FROM conversation_message_reads
+    SELECT metadata, updated_at FROM conversation_message_reads
     WHERE conversation_id = ? AND client_message_id = ? AND role = 'assistant'
-  `).get(conversation.id, clientMessageId) as { metadata: string | null } | undefined;
+  `).get(conversation.id, clientMessageId) as { metadata: string | null; updated_at: string } | undefined;
   let metadata: Record<string, unknown> = {};
   try {
     metadata = message?.metadata ? JSON.parse(message.metadata) : {};
@@ -50,9 +52,10 @@ export async function GET(request: Request) {
   }
   const stored = metadata.interactiveAnswer as { status?: string; kind?: string; resourceId?: string; artifactId?: string } | undefined;
   const live = interactiveProgress(conversation.id, clientMessageId);
-  // Progress lives in this server process. A saved in-flight status with no
-  // live record was interrupted by a restart and will not finish.
-  const interrupted = !live && (stored?.status === "routing" || stored?.status === "waiting" || stored?.status === "generating");
+  // The text commit can precede the scheduler import, and other workers have
+  // their own progress map. Use the durable phase until its deadline.
+  const interrupted = !live && (stored?.status === "routing" || stored?.status === "waiting" || stored?.status === "generating")
+    && Date.now() - (parseChatTimestamp(message?.updated_at) ?? 0) >= COMPANION_WAIT_MS;
   const status = live?.status ?? (interrupted ? "failed" : stored?.status) ?? "unknown";
   const kind = live?.kind ?? stored?.kind;
   const resourceId = live?.resourceId ?? stored?.resourceId;
@@ -76,7 +79,6 @@ export async function GET(request: Request) {
       status,
       ...(kind ? { kind } : {}),
       ...(status === "generating" && live?.partial ? { partial: live.partial } : {}),
-      ...(live?.quiet && (status === "generating" || status === "waiting") ? { quiet: true } : {}),
       ...(resource ? { resource } : {}),
       ...(artifactId ? { artifactId } : {}),
       ...(artifact ? { artifact } : {}),

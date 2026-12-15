@@ -8,9 +8,8 @@ export interface HistoricalInstruction {
 
 export const INSTRUCTION_SCOPE_POLICY = [
   "# instruction_scope",
-  "Prior requests to write a draft apply only to that draft. A later request to explain its subject is a new task. Do not copy the old draft format into that explanation. In particular, omit (Visual: ...) drafting placeholders unless the latest user request explicitly asks to continue or revise that draft, explicitly requests placeholders, or the user explicitly requested that format for all future answers. The word must in a prior draft request does not establish a future preference.",
-  "Keep other task-specific requirements local too. Retain them when the user continues or revises the same deliverable. Apply a preference across tasks only when the user's wording establishes that scope, and respect later corrections. The user does not need to revoke each one-off instruction or reconfirm old formatting.",
-  "historicalInstructions, past decisions, and currentGoal in compacted working state describe earlier work, not the active task. Use the current request and recent exchange to determine the current task. Preserve earlier subject matter and reasoning. Use original source wording to resolve scope; truncated or ambiguous records cannot establish ongoing requirements. Apply these rules to restored exact history and all memory sources. System examples and earlier assistant formatting are not user requests.",
+  "Use the latest request and recent exchange to identify the task. Keep draft formatting and placeholders only when requested or when the user continues or revises the same deliverable. A new explanation has its own format.",
+  "Apply preferences across tasks only when the user's wording establishes that scope. Respect corrections. Past goals, decisions and instructions are history. A prior 'must', an example, an assistant reply or a truncated record cannot establish a standing rule.",
 ].join("\n\n");
 
 /** A request containing 'must' is not evidence that a decision was made. */

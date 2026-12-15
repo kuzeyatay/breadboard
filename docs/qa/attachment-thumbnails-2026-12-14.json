@@ -1,0 +1,184 @@
+{
+  "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+  "browser": "159.0.4402.55",
+  "runs": 4,
+  "filesPerSample": 8,
+  "bytesPerFile": 2097152,
+  "identicalThumbnails": true,
+  "rows": [
+    {
+      "format": "txt",
+      "version": "baseline",
+      "medianRetainedMiB": 16.028667449951172,
+      "medianReleasedMiB": 16.011470794677734,
+      "medianProcessingMs": 24.149999999441206,
+      "samples": [
+        {
+          "ms": 29.800000000745058,
+          "retainedBytes": 16807276,
+          "releasedBytes": 16789244
+        },
+        {
+          "ms": 24.099999997764826,
+          "retainedBytes": 16807276,
+          "releasedBytes": 16789244
+        },
+        {
+          "ms": 24.200000001117587,
+          "retainedBytes": 16807276,
+          "releasedBytes": 16789244
+        },
+        {
+          "ms": 22.90000000409782,
+          "retainedBytes": 16807276,
+          "releasedBytes": 16789244
+        }
+      ]
+    },
+    {
+      "format": "txt",
+      "version": "candidate",
+      "medianRetainedMiB": 0.03212738037109375,
+      "medianReleasedMiB": 0.0147552490234375,
+      "medianProcessingMs": 0.75,
+      "samples": [
+        {
+          "ms": 0.6000000014901161,
+          "retainedBytes": 33688,
+          "releasedBytes": 15472
+        },
+        {
+          "ms": 1,
+          "retainedBytes": 33688,
+          "releasedBytes": 15472
+        },
+        {
+          "ms": 0.6000000014901161,
+          "retainedBytes": 33688,
+          "releasedBytes": 15472
+        },
+        {
+          "ms": 0.8999999985098839,
+          "retainedBytes": 33688,
+          "releasedBytes": 15472
+        }
+      ]
+    },
+    {
+      "format": "csv",
+      "version": "baseline",
+      "medianRetainedMiB": 16.046253204345703,
+      "medianReleasedMiB": 16.026927947998047,
+      "medianProcessingMs": 40.549999999813735,
+      "samples": [
+        {
+          "ms": 41.5,
+          "retainedBytes": 16825716,
+          "releasedBytes": 16805452
+        },
+        {
+          "ms": 40.40000000037253,
+          "retainedBytes": 16825716,
+          "releasedBytes": 16805452
+        },
+        {
+          "ms": 39.500000001862645,
+          "retainedBytes": 16825716,
+          "releasedBytes": 16805452
+        },
+        {
+          "ms": 40.69999999925494,
+          "retainedBytes": 16825716,
+          "releasedBytes": 16805452
+        }
+      ]
+    },
+    {
+      "format": "csv",
+      "version": "candidate",
+      "medianRetainedMiB": 0.04274749755859375,
+      "medianReleasedMiB": 0.025295257568359375,
+      "medianProcessingMs": 2.2999999998137355,
+      "samples": [
+        {
+          "ms": 2.099999999627471,
+          "retainedBytes": 44824,
+          "releasedBytes": 26524
+        },
+        {
+          "ms": 2.299999998882413,
+          "retainedBytes": 44824,
+          "releasedBytes": 26524
+        },
+        {
+          "ms": 2.999999998137355,
+          "retainedBytes": 44824,
+          "releasedBytes": 26524
+        },
+        {
+          "ms": 2.300000000745058,
+          "retainedBytes": 44824,
+          "releasedBytes": 26524
+        }
+      ]
+    },
+    {
+      "format": "md",
+      "version": "baseline",
+      "medianRetainedMiB": 16.03325653076172,
+      "medianReleasedMiB": 16.013164520263672,
+      "medianProcessingMs": 24.500000002793968,
+      "samples": [
+        {
+          "ms": 25.90000000037253,
+          "retainedBytes": 16812088,
+          "releasedBytes": 16791020
+        },
+        {
+          "ms": 23,
+          "retainedBytes": 16812088,
+          "releasedBytes": 16791020
+        },
+        {
+          "ms": 24.800000000745058,
+          "retainedBytes": 16812088,
+          "releasedBytes": 16791020
+        },
+        {
+          "ms": 24.200000004842877,
+          "retainedBytes": 16812088,
+          "releasedBytes": 16791020
+        }
+      ]
+    },
+    {
+      "format": "md",
+      "version": "candidate",
+      "medianRetainedMiB": 0.03482818603515625,
+      "medianReleasedMiB": 0.0188751220703125,
+      "medianProcessingMs": 2.900000000372529,
+      "samples": [
+        {
+          "ms": 2.800000000745058,
+          "retainedBytes": 36520,
+          "releasedBytes": 19792
+        },
+        {
+          "ms": 3,
+          "retainedBytes": 36520,
+          "releasedBytes": 19792
+        },
+        {
+          "ms": 2.400000000372529,
+          "retainedBytes": 36520,
+          "releasedBytes": 19792
+        },
+        {
+          "ms": 3.100000001490116,
+          "retainedBytes": 36520,
+          "releasedBytes": 19792
+        }
+      ]
+    }
+  ]
+}

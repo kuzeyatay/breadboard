@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { browserAddressDisplayValue } from "../src/app/browser/browser-address-display.ts";
 
 const client = fs.readFileSync(
-  new URL("../src/app/browser/browser-client.tsx", import.meta.url),
+  new URL("../src/app/browser/browser-navigation.tsx", import.meta.url),
   "utf8",
 );
 

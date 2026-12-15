@@ -1,0 +1,411 @@
+{
+  "runsPerVariant": 6,
+  "discardedLazyList": [
+    {
+      "panes": 1,
+      "visits": 5000,
+      "chromium": "159.0.4402.55",
+      "baseline": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "variants": [
+        {
+          "variant": "baseline",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.93,
+            "maximum": 1.93
+          },
+          "openedMiB": {
+            "median": 2.92,
+            "maximum": 2.92
+          },
+          "domNodes": {
+            "median": 1536,
+            "maximum": 1536
+          },
+          "commitMs": {
+            "median": 4.2,
+            "maximum": 5.5
+          },
+          "layoutMs": {
+            "median": 20.4,
+            "maximum": 25.4
+          },
+          "nextFrameMs": {
+            "median": 30.6,
+            "maximum": 32.6
+          }
+        },
+        {
+          "variant": "shared",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.9,
+            "maximum": 1.9
+          },
+          "openedMiB": {
+            "median": 2.9,
+            "maximum": 2.9
+          },
+          "domNodes": {
+            "median": 1536,
+            "maximum": 1536
+          },
+          "commitMs": {
+            "median": 4.15,
+            "maximum": 5
+          },
+          "layoutMs": {
+            "median": 19.95,
+            "maximum": 22.6
+          },
+          "nextFrameMs": {
+            "median": 30.25,
+            "maximum": 31.4
+          }
+        },
+        {
+          "variant": "current",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.39,
+            "maximum": 1.39
+          },
+          "openedMiB": {
+            "median": 2.49,
+            "maximum": 2.49
+          },
+          "domNodes": {
+            "median": 3,
+            "maximum": 3
+          },
+          "commitMs": {
+            "median": 15.3,
+            "maximum": 17.4
+          },
+          "layoutMs": {
+            "median": 31.7,
+            "maximum": 39.2
+          },
+          "nextFrameMs": {
+            "median": 38.5,
+            "maximum": 49.3
+          }
+        }
+      ]
+    },
+    {
+      "panes": 12,
+      "visits": 5000,
+      "chromium": "159.0.4402.55",
+      "baseline": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "variants": [
+        {
+          "variant": "baseline",
+          "reads": {
+            "median": 12,
+            "maximum": 12
+          },
+          "closedMiB": {
+            "median": 13.35,
+            "maximum": 13.35
+          },
+          "openedMiB": {
+            "median": 16.64,
+            "maximum": 16.64
+          },
+          "domNodes": {
+            "median": 18399,
+            "maximum": 18399
+          },
+          "commitMs": {
+            "median": 18.4,
+            "maximum": 20.4
+          },
+          "layoutMs": {
+            "median": 34,
+            "maximum": 38
+          },
+          "nextFrameMs": {
+            "median": 41.4,
+            "maximum": 44
+          }
+        },
+        {
+          "variant": "shared",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 4.77,
+            "maximum": 4.77
+          },
+          "openedMiB": {
+            "median": 8.04,
+            "maximum": 8.05
+          },
+          "domNodes": {
+            "median": 18399,
+            "maximum": 18399
+          },
+          "commitMs": {
+            "median": 18.5,
+            "maximum": 22.5
+          },
+          "layoutMs": {
+            "median": 36.05,
+            "maximum": 38.1
+          },
+          "nextFrameMs": {
+            "median": 43.15,
+            "maximum": 45.4
+          }
+        },
+        {
+          "variant": "current",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.5,
+            "maximum": 1.5
+          },
+          "openedMiB": {
+            "median": 2.6,
+            "maximum": 2.6
+          },
+          "domNodes": {
+            "median": 3,
+            "maximum": 3
+          },
+          "commitMs": {
+            "median": 15.55,
+            "maximum": 16.1
+          },
+          "layoutMs": {
+            "median": 32.15,
+            "maximum": 34.2
+          },
+          "nextFrameMs": {
+            "median": 38.55,
+            "maximum": 41.1
+          }
+        }
+      ]
+    }
+  ],
+  "preparedList": [
+    {
+      "panes": 1,
+      "visits": 5000,
+      "chromium": "159.0.4402.55",
+      "baseline": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "variants": [
+        {
+          "variant": "baseline",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.93,
+            "maximum": 1.93
+          },
+          "openedMiB": {
+            "median": 2.92,
+            "maximum": 2.92
+          },
+          "domNodes": {
+            "median": 1536,
+            "maximum": 1536
+          },
+          "commitMs": {
+            "median": 4.95,
+            "maximum": 5.5
+          },
+          "layoutMs": {
+            "median": 21.75,
+            "maximum": 24.9
+          },
+          "nextFrameMs": {
+            "median": 30.4,
+            "maximum": 32.4
+          }
+        },
+        {
+          "variant": "shared",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.9,
+            "maximum": 1.9
+          },
+          "openedMiB": {
+            "median": 2.9,
+            "maximum": 2.9
+          },
+          "domNodes": {
+            "median": 1536,
+            "maximum": 1536
+          },
+          "commitMs": {
+            "median": 3.8,
+            "maximum": 4.7
+          },
+          "layoutMs": {
+            "median": 20.15,
+            "maximum": 23.8
+          },
+          "nextFrameMs": {
+            "median": 30.45,
+            "maximum": 31.8
+          }
+        },
+        {
+          "variant": "current",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 1.91,
+            "maximum": 1.91
+          },
+          "openedMiB": {
+            "median": 2.64,
+            "maximum": 2.64
+          },
+          "domNodes": {
+            "median": 1536,
+            "maximum": 1536
+          },
+          "commitMs": {
+            "median": 2.65,
+            "maximum": 3.2
+          },
+          "layoutMs": {
+            "median": 19.6,
+            "maximum": 20.5
+          },
+          "nextFrameMs": {
+            "median": 30.25,
+            "maximum": 30.5
+          }
+        }
+      ]
+    },
+    {
+      "panes": 12,
+      "visits": 5000,
+      "chromium": "159.0.4402.55",
+      "baseline": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "variants": [
+        {
+          "variant": "baseline",
+          "reads": {
+            "median": 12,
+            "maximum": 12
+          },
+          "closedMiB": {
+            "median": 13.35,
+            "maximum": 13.35
+          },
+          "openedMiB": {
+            "median": 16.64,
+            "maximum": 16.64
+          },
+          "domNodes": {
+            "median": 18399,
+            "maximum": 18399
+          },
+          "commitMs": {
+            "median": 18.9,
+            "maximum": 21.7
+          },
+          "layoutMs": {
+            "median": 36,
+            "maximum": 39.9
+          },
+          "nextFrameMs": {
+            "median": 42.2,
+            "maximum": 47
+          }
+        },
+        {
+          "variant": "shared",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 4.77,
+            "maximum": 4.77
+          },
+          "openedMiB": {
+            "median": 8.04,
+            "maximum": 8.05
+          },
+          "domNodes": {
+            "median": 18399,
+            "maximum": 18399
+          },
+          "commitMs": {
+            "median": 17.2,
+            "maximum": 20.6
+          },
+          "layoutMs": {
+            "median": 32.7,
+            "maximum": 38.3
+          },
+          "nextFrameMs": {
+            "median": 39.9,
+            "maximum": 45.3
+          }
+        },
+        {
+          "variant": "current",
+          "reads": {
+            "median": 1,
+            "maximum": 1
+          },
+          "closedMiB": {
+            "median": 4.78,
+            "maximum": 4.78
+          },
+          "openedMiB": {
+            "median": 5.68,
+            "maximum": 5.68
+          },
+          "domNodes": {
+            "median": 18399,
+            "maximum": 18399
+          },
+          "commitMs": {
+            "median": 3.3,
+            "maximum": 4.2
+          },
+          "layoutMs": {
+            "median": 21.15,
+            "maximum": 26.2
+          },
+          "nextFrameMs": {
+            "median": 29.95,
+            "maximum": 36.1
+          }
+        }
+      ]
+    }
+  ]
+}

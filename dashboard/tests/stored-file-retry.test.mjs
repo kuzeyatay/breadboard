@@ -12,7 +12,9 @@ test('a retried turn reads stored files of every format back from their bytes', 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stored-file-retry-'));
   const previous = process.env.BREADBOARD_DATA_DIR;
   process.env.BREADBOARD_DATA_DIR = dataDir;
+  let database;
   try {
+    database = (await import('../src/lib/db.ts')).default;
     const store = await import('../src/lib/conversations/stored-file-blob-store.ts');
     const { resolveDocumentAttachments } = await import('../src/lib/document-attachments-server.ts');
 
@@ -48,6 +50,7 @@ test('a retried turn reads stored files of every format back from their bytes', 
     const [foreign] = resolveDocumentAttachments(8, [pointer('erlangc-2.m', script)]);
     assert.equal(foreign.text, '');
   } finally {
+    database?.close();
     if (previous === undefined) delete process.env.BREADBOARD_DATA_DIR;
     else process.env.BREADBOARD_DATA_DIR = previous;
     fs.rmSync(dataDir, { recursive: true, force: true });

@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const previewImage = 'data:image/webp;base64,' + fs.readFileSync(path.join(root, 'public/browser-wallpapers/thumbnails/alpine-dawn.webp')).toString('base64');
 
 test('Ask here retains drafts, image-only questions, image preview, stop/retry and overflow deletion in both themes', {timeout:90_000}, async t => {
-  const bundle = await build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
+  const bundle = await build({bundle:true,write:false,outfile:'inline-answer-fixture.js',platform:'browser',format:'iife',jsx:'automatic',loader:{'.css':'empty'},
     alias:{'@':path.join(root,'src')},logLevel:'silent',stdin:{resolveDir:root,loader:'tsx',contents:`
       import React,{useState} from 'react';import{createRoot}from'react-dom/client';
       import{InlineSelectionAnswerPopover}from'./src/app/components/chat-text-selection-ui';
@@ -116,21 +116,15 @@ test('Ask here retains drafts, image-only questions, image preview, stop/retry a
   }
 });
 
-test('web Ask Here and Reply open above every earlier popup', async t => {
+test('web Ask Here selects a passage beside an existing full reply and opens above earlier cards', async t => {
   const bundle = await build({
-    bundle: true, write: false, platform: 'browser', jsx: 'automatic',
+    bundle: true, write: false, outfile: 'inline-answer-fixture.js', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
     alias: { '@': path.join(root, 'src') },
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client';
       import BrowserInlineAnswer from '@/app/browser/inline-answer/inline-answer';
       createRoot(document.getElementById('root')).render(<BrowserInlineAnswer />);
     ` },
-    plugins: [{ name: 'no-artifacts', setup(builder) {
-      builder.onResolve({ filter: /inline-artifact-cards$/ }, () => ({ path: 'cards', namespace: 'fixture' }));
-      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-        contents: 'export const InlineArtifactCardsProvider = ({children}) => children; export default () => null;',
-      }));
-    } }],
   });
   const stylesheet = path.join(root, 'src/app/globals.css');
   const css = await postcss([tailwindcss({ base: root })]).process(fs.readFileSync(stylesheet, 'utf8'), { from: stylesheet });
@@ -146,15 +140,22 @@ test('web Ask Here and Reply open above every earlier popup', async t => {
   await page.goto('http://localhost:53166/');
   await page.evaluate(() => {
     const selection = { id: 'root-mark', mode: 'inline', sourceMessageId: 'web:lesson', start: 0, end: 5, quote: 'Flux.' };
+    const answer = 'Magnetism affects the field.';
+    const reply = { ...selection, id: 'reply', sourceMessageId: 'first-answer', wholeMessage: true, quote: answer, end: answer.length };
     const content = {
-      question: 'What is flux?', answer: 'Magnetism', answerMessageId: 'first-answer',
+      question: 'What is flux?', answer, answerMessageId: 'first-answer',
+      annotations: { 'first-answer': [{ ...reply, kind: 'answer' }] },
       canAsk: true, ownerReady: true, pending: false, nested: [{
-        selection: { ...selection, id: 'reply', sourceMessageId: 'first-answer', wholeMessage: true, quote: 'Magnetism', end: 9 },
+        selection: reply,
         question: 'Tell me more', answer: 'Induction', answerMessageId: 'second-answer', pending: false,
       }],
     };
     window.breadboardDesktop = {
-      getTabsState: async () => null, onTabsState: () => () => {}, tabs: async () => true,
+      getTabsState: async () => null, onTabsState: () => () => {},
+      tabs: async command => {
+        if (command.type === 'browser-answer-action') window.sent = command.action;
+        return true;
+      },
       onBrowserInlineAnswerState(receive) {
         receive({ requestId: 'request', selectionId: selection.id, selection, content,
           conversationId: 'chat', viewport: { width: innerWidth, height: innerHeight } });
@@ -180,15 +181,30 @@ test('web Ask Here and Reply open above every earlier popup', async t => {
     })).toEqual(order);
   }
   async function askHere(word) {
-    await cards.last().getByText(word, { exact: true }).dblclick({ position: { x: 8, y: 10 } });
+    await cards.last().getByText(word).dblclick({ position: { x: 8, y: 10 } });
     await page.getByRole('button', { name: 'Ask here', exact: true }).click();
   }
 
   await askHere('Magnetism');
   await checkStack([1, 0]);
+  const editor = cards.last().getByRole('textbox');
+  await expect(editor).toBeFocused();
+  await editor.fill('Why does this matter?');
+  await editor.press('Enter');
+  const sent = await page.evaluate(() => window.sent);
+  assert.equal(sent.action, 'ask');
+  assert.equal(sent.question, 'Why does this matter?');
+  assert.equal(sent.selection.sourceMessageId, 'first-answer');
+  assert.equal(sent.selection.mode, 'inline');
+  assert.equal(sent.selection.quote, 'Magnetism');
+  assert.equal(sent.selection.start, 0);
+  assert.equal(sent.selection.end, 9);
+  assert.equal(sent.selection.wholeMessage, undefined);
+  assert.notEqual(sent.selection.id, 'reply');
   await cards.last().getByRole('button', { name: 'Close answer' }).click();
   await cards.first().getByRole('button', { name: /^Reply to message/ }).click();
   await checkStack([1, 0]);
+  await expect(cards.last().getByText('Induction')).toBeVisible();
   await askHere('Induction');
   await checkStack([2, 1, 0]);
   await cards.last().getByRole('button', { name: 'Close answer' }).click();

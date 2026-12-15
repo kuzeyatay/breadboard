@@ -103,6 +103,7 @@ export async function probePenecho(
       cache: "no-store",
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
     });
+    void response.body?.cancel().catch(() => undefined);
     return response.ok;
   } catch {
     return false;
@@ -113,12 +114,13 @@ export async function probePenecho(
 async function unlock(baseUrl: string): Promise<void> {
   const origin = new URL(baseUrl).origin;
   try {
-    await fetch(new URL("/api/local-access/open", baseUrl), {
+    const response = await fetch(new URL("/api/local-access/open", baseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin },
       body: JSON.stringify({ acknowledgeRisk: true }),
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
     });
+    void response.body?.cancel().catch(() => undefined);
   } catch {
     // The server's access page remains the truthful fallback.
   }
@@ -140,8 +142,8 @@ export async function ensurePenechoService(): Promise<PenechoService> {
     return { baseUrl, managed: false, startedAt: Date.now() };
   }
 
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + READY_TIMEOUT_MS;
+  while (performance.now() < deadline) {
     if (await probePenecho(baseUrl)) {
       await unlock(baseUrl);
       return { baseUrl, managed: true, startedAt: Date.now() };

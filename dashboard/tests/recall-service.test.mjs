@@ -8,6 +8,8 @@ const key = "__recallServiceTest";
 const state = () => globalThis[key];
 const prelude = `const state = () => globalThis[${JSON.stringify(key)}];`;
 const stubs = {
+  "activity-memory.ts": `${prelude}
+    export const scheduleActivityMemory = userId => state().scheduled.push(userId);`,
   "stored-screen-history.ts": "export const searchStoredScreenHistory = () => null;",
   "settings.ts": `${prelude}
     export const getRecallSettings = () => state().settings;
@@ -46,7 +48,7 @@ const service = await import(`data:text/javascript;base64,${Buffer.from(bundle.o
 function reset(overrides = {}) {
   globalThis[key] = {
     settings: {...DEFAULT_RECALL_SETTINGS}, patch: applyRecallSettingsPatch,
-    installed: false, progress: null, installs: 0, reconciles: [],
+    installed: false, progress: null, installs: 0, reconciles: [], scheduled: [],
     runtime: {desiredState: "stopped", ownedByRequester: true, serviceState: "stopped"},
     ...overrides,
   };
@@ -71,6 +73,7 @@ test("a quarantined database is repaired before any start, and not again within 
 test("first launch installs once, waits, then starts with the current settings", async () => {
   reset();
   assert.equal((await startup()).outcome, "installing");
+  assert.deepEqual(state().scheduled, [7]);
   assert.equal((await startup()).outcome, "installing");
   assert.equal(state().installs, 1);
   assert.equal(state().reconciles.length, 0);
@@ -109,6 +112,7 @@ test("saved opt-outs do not install or start anything", async () => {
   for (const setting of ["captureEnabled", "autoStartCapture"]) {
     reset({settings: {...DEFAULT_RECALL_SETTINGS, [setting]: false}});
     await startup();
+    if (setting === "captureEnabled") assert.deepEqual(state().scheduled, []);
     assert.equal(state().installs, 0);
     assert.equal(state().reconciles.length, 0);
   }
@@ -175,4 +179,28 @@ test("agent search applies access, time range, exclusions, and text limits", asy
   assert.deepEqual(result.hits.map(hit => hit.text), ["visible"]);
   state().settings.agentAccess = false;
   await assert.rejects(service.searchRecall(7, {}, {forAgent: true, client}), error => error.code === "agent_access_disabled");
+});
+
+test("Recall status, activity, meeting and frame tools use the configured client and respect access changes", async () => {
+  reset({ installed: true, settings: { ...DEFAULT_RECALL_SETTINGS, excludedWindows: ["Bank"], maxResults: 2 } });
+  const client = {
+    health: async () => ({ status: "healthy" }),
+    activitySummary: async ({ appName }) => ({ appName, minutes: 12 }),
+    meetings: async ({ limit }) => [{ id: 11, limit }],
+    meeting: async id => ({ id }),
+    meetingTranscript: async () => [{ text: "Discussed circuits." }],
+    frameContext: async id => ({ id, app_name: id === 1 ? "Notes" : "Bank" }),
+  };
+  const opts = { forAgent: true, client };
+  assert.equal((await service.getRecallStatus(7, opts)).reachable, true);
+  const activity = () => service.recallActivitySummary(7, { appName: "Notes" }, opts);
+  assert.deepEqual((await activity()).summary, { appName: "Notes", minutes: 12 });
+  assert.deepEqual((await service.recallMeetings(7, { limit: 50 }, opts)).meetings, [{ id: 11, limit: 2 }]);
+  const meeting = () => service.recallMeetings(7, { meetingId: 11, includeTranscript: true }, opts);
+  assert.deepEqual(await meeting(), { meetings: [{ id: 11 }], transcript: [{ text: "Discussed circuits." }] });
+  const frame = () => service.recallFrameContext(7, 1, opts);
+  assert.equal((await frame()).app_name, "Notes");
+  await assert.rejects(service.recallFrameContext(7, 2, opts), { code: "invalid_input" });
+  state().settings.agentAccess = false;
+  for (const read of [activity, meeting, frame]) await assert.rejects(read(), { code: "agent_access_disabled" });
 });

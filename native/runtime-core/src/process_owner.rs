@@ -2274,6 +2274,13 @@ impl RunningProcessOwner {
             if guard.core_service {
                 command.arg("--core-service");
             }
+            // Only the supervisor sees this switch. The target's allowlisted
+            // environment and arguments stay unchanged.
+            if crate::service_environment::runtime_optimization_enabled(std::env::var_os(
+                "BREADBOARD_RUNTIME_FAST_COMMIT",
+            )) {
+                command.arg("--fast-commit-probe");
+            }
         }
         for (name, _) in &environment {
             command.arg("--inherit-env").arg(name);

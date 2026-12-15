@@ -1,0 +1,1559 @@
+{
+  "AA": {
+    "node": "v24.14.1",
+    "controlOnly": true,
+    "rows": 4096,
+    "simultaneousPolls": 26,
+    "pairs": [
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 286.12,
+            "cpuMs": 281,
+            "before": {
+              "rss": 87920640,
+              "heapUsed": 11641432,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88375296,
+              "heapUsed": 12010688,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88875008,
+              "heapUsed": 11808200,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 9.22,
+            "cpuMs": 15,
+            "before": {
+              "rss": 88739840,
+              "heapUsed": 11641200,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89530368,
+              "heapUsed": 15582856,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89292800,
+              "heapUsed": 11668584,
+              "external": 11262403,
+              "arrayBuffers": 550809
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 288.34,
+            "cpuMs": 282,
+            "before": {
+              "rss": 88039424,
+              "heapUsed": 11645496,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88428544,
+              "heapUsed": 12014616,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88981504,
+              "heapUsed": 11810912,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 6.94,
+            "cpuMs": 16,
+            "before": {
+              "rss": 88842240,
+              "heapUsed": 11643776,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 91119616,
+              "heapUsed": 16205432,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89960448,
+              "heapUsed": 11721480,
+              "external": 11262403,
+              "arrayBuffers": 550809
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 253.91,
+            "cpuMs": 218,
+            "before": {
+              "rss": 89276416,
+              "heapUsed": 11702200,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89276416,
+              "heapUsed": 12067304,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88788992,
+              "heapUsed": 11875880,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 7.06,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88657920,
+              "heapUsed": 11709080,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89587712,
+              "heapUsed": 15640320,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89600000,
+              "heapUsed": 11741200,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 227.61,
+            "cpuMs": 219,
+            "before": {
+              "rss": 88924160,
+              "heapUsed": 11717416,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88924160,
+              "heapUsed": 12083840,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88784896,
+              "heapUsed": 11885008,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 4.92,
+            "cpuMs": 16,
+            "before": {
+              "rss": 88645632,
+              "heapUsed": 11717872,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89640960,
+              "heapUsed": 15651024,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89300992,
+              "heapUsed": 11750152,
+              "external": 11262403,
+              "arrayBuffers": 484393
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 225.53,
+            "cpuMs": 234,
+            "before": {
+              "rss": 88137728,
+              "heapUsed": 11723352,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88182784,
+              "heapUsed": 12089424,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88821760,
+              "heapUsed": 11890808,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 4.85,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88686592,
+              "heapUsed": 11724008,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89550848,
+              "heapUsed": 15649864,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89550848,
+              "heapUsed": 11749824,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 319.88,
+            "cpuMs": 313,
+            "before": {
+              "rss": 88457216,
+              "heapUsed": 11725552,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88457216,
+              "heapUsed": 12091624,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88805376,
+              "heapUsed": 11893008,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 10.03,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88670208,
+              "heapUsed": 11726208,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89542656,
+              "heapUsed": 15652176,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89542656,
+              "heapUsed": 11752024,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 330.83,
+            "cpuMs": 297,
+            "before": {
+              "rss": 89542656,
+              "heapUsed": 11727808,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89542656,
+              "heapUsed": 12093880,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 89190400,
+              "heapUsed": 11895264,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 10.32,
+            "cpuMs": 16,
+            "before": {
+              "rss": 89059328,
+              "heapUsed": 11728464,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89927680,
+              "heapUsed": 15655072,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89931776,
+              "heapUsed": 11754960,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 352.3,
+            "cpuMs": 405,
+            "before": {
+              "rss": 89997312,
+              "heapUsed": 12267328,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89997312,
+              "heapUsed": 12267328,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 89329664,
+              "heapUsed": 11907608,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 11.57,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89194496,
+              "heapUsed": 11740808,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89899008,
+              "heapUsed": 15671112,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89612288,
+              "heapUsed": 11771152,
+              "external": 11262403,
+              "arrayBuffers": 177219
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 346.38,
+            "cpuMs": 328,
+            "before": {
+              "rss": 88289280,
+              "heapUsed": 11747072,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 88600576,
+              "heapUsed": 12116000,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88969216,
+              "heapUsed": 11917288,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 7.85,
+            "cpuMs": 48,
+            "before": {
+              "rss": 88846336,
+              "heapUsed": 11750488,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89878528,
+              "heapUsed": 15677048,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89878528,
+              "heapUsed": 11776896,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 303.57,
+            "cpuMs": 297,
+            "before": {
+              "rss": 89878528,
+              "heapUsed": 11751088,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89878528,
+              "heapUsed": 12117160,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "after": {
+              "rss": 88297472,
+              "heapUsed": 11918640,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 10.63,
+            "cpuMs": 15,
+            "before": {
+              "rss": 88227840,
+              "heapUsed": 11751840,
+              "external": 10183143,
+              "arrayBuffers": 27783
+            },
+            "peak": {
+              "rss": 89477120,
+              "heapUsed": 15677656,
+              "external": 11262403,
+              "arrayBuffers": 1107043
+            },
+            "after": {
+              "rss": 89481216,
+              "heapUsed": 11776528,
+              "external": 11262403,
+              "arrayBuffers": 27783
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      }
+    ],
+    "databaseBytes": 33763328
+  },
+  "AB": {
+    "node": "v24.14.1",
+    "controlOnly": false,
+    "rows": 4096,
+    "simultaneousPolls": 26,
+    "pairs": [
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 1570.79,
+            "cpuMs": 375,
+            "before": {
+              "rss": 89042944,
+              "heapUsed": 11647824,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89042944,
+              "heapUsed": 12016920,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88678400,
+              "heapUsed": 11814464,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 70.35,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88539136,
+              "heapUsed": 11647432,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89317376,
+              "heapUsed": 12470848,
+              "external": 10606655,
+              "arrayBuffers": 235443
+            },
+            "after": {
+              "rss": 89333760,
+              "heapUsed": 11694184,
+              "external": 10390803,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 145.98,
+            "cpuMs": 95,
+            "before": {
+              "rss": 89333760,
+              "heapUsed": 11670976,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89333760,
+              "heapUsed": 12040096,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89604096,
+              "heapUsed": 11836056,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 2.19,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89464832,
+              "heapUsed": 11669256,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89464832,
+              "heapUsed": 11984232,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 89481216,
+              "heapUsed": 11689720,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 193.11,
+            "cpuMs": 78,
+            "before": {
+              "rss": 89481216,
+              "heapUsed": 11669952,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89481216,
+              "heapUsed": 12035992,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89014272,
+              "heapUsed": 11845880,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 3.54,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88879104,
+              "heapUsed": 11679080,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88879104,
+              "heapUsed": 11994112,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 88879104,
+              "heapUsed": 11700056,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 557.59,
+            "cpuMs": 407,
+            "before": {
+              "rss": 88879104,
+              "heapUsed": 11682768,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88879104,
+              "heapUsed": 12049528,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88915968,
+              "heapUsed": 11852560,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 39.91,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88776704,
+              "heapUsed": 11685760,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89202688,
+              "heapUsed": 13171176,
+              "external": 10606655,
+              "arrayBuffers": 451295
+            },
+            "after": {
+              "rss": 89243648,
+              "heapUsed": 11714488,
+              "external": 10606655,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 788.58,
+            "cpuMs": 530,
+            "before": {
+              "rss": 89243648,
+              "heapUsed": 11690248,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89243648,
+              "heapUsed": 12056320,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89161728,
+              "heapUsed": 11857704,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 16.19,
+            "cpuMs": 31,
+            "before": {
+              "rss": 89022464,
+              "heapUsed": 11690904,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89411584,
+              "heapUsed": 12523568,
+              "external": 10606655,
+              "arrayBuffers": 235443
+            },
+            "after": {
+              "rss": 89477120,
+              "heapUsed": 11775200,
+              "external": 10390803,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 44.64,
+            "cpuMs": 94,
+            "before": {
+              "rss": 89481216,
+              "heapUsed": 11746112,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89604096,
+              "heapUsed": 12112184,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89849856,
+              "heapUsed": 11913568,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.92,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89714688,
+              "heapUsed": 11746768,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89714688,
+              "heapUsed": 12061008,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 89780224,
+              "heapUsed": 11767304,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 59.87,
+            "cpuMs": 16,
+            "before": {
+              "rss": 89780224,
+              "heapUsed": 11747288,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89780224,
+              "heapUsed": 12113360,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89526272,
+              "heapUsed": 11914744,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.65,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89387008,
+              "heapUsed": 11747944,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89387008,
+              "heapUsed": 12062520,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 89391104,
+              "heapUsed": 11768528,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 414.72,
+            "cpuMs": 421,
+            "before": {
+              "rss": 89391104,
+              "heapUsed": 11752304,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89391104,
+              "heapUsed": 12123992,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89210880,
+              "heapUsed": 11925376,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 15.08,
+            "cpuMs": 16,
+            "before": {
+              "rss": 89088000,
+              "heapUsed": 11758576,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 90480640,
+              "heapUsed": 13382288,
+              "external": 10822507,
+              "arrayBuffers": 451295
+            },
+            "after": {
+              "rss": 89657344,
+              "heapUsed": 11788240,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 348.09,
+            "cpuMs": 344,
+            "before": {
+              "rss": 89657344,
+              "heapUsed": 11764040,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 90148864,
+              "heapUsed": 12132968,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 90202112,
+              "heapUsed": 11934256,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 9.23,
+            "cpuMs": 16,
+            "before": {
+              "rss": 90066944,
+              "heapUsed": 11767456,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 90406912,
+              "heapUsed": 13370248,
+              "external": 10822507,
+              "arrayBuffers": 451295
+            },
+            "after": {
+              "rss": 90431488,
+              "heapUsed": 11799928,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 38.21,
+            "cpuMs": 109,
+            "before": {
+              "rss": 90431488,
+              "heapUsed": 11772944,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 90431488,
+              "heapUsed": 12139016,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 90525696,
+              "heapUsed": 11940496,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.83,
+            "cpuMs": 15,
+            "before": {
+              "rss": 90402816,
+              "heapUsed": 11773696,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 90406912,
+              "heapUsed": 12087744,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 90411008,
+              "heapUsed": 11806848,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      }
+    ],
+    "databaseBytes": 33763328
+  },
+  "AB-repeat": {
+    "node": "v24.14.1",
+    "controlOnly": false,
+    "rows": 4096,
+    "simultaneousPolls": 26,
+    "pairs": [
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 327.67,
+            "cpuMs": 313,
+            "before": {
+              "rss": 87056384,
+              "heapUsed": 11648640,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 87056384,
+              "heapUsed": 12017736,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 86880256,
+              "heapUsed": 11815072,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 7.32,
+            "cpuMs": 0,
+            "before": {
+              "rss": 86773760,
+              "heapUsed": 11648040,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89456640,
+              "heapUsed": 15699576,
+              "external": 11254211,
+              "arrayBuffers": 1098851
+            },
+            "after": {
+              "rss": 89473024,
+              "heapUsed": 11694672,
+              "external": 11254211,
+              "arrayBuffers": 476201
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 29.01,
+            "cpuMs": 94,
+            "before": {
+              "rss": 88473600,
+              "heapUsed": 11671584,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88539136,
+              "heapUsed": 12040704,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88899584,
+              "heapUsed": 11837000,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.06,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88768512,
+              "heapUsed": 11669880,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88768512,
+              "heapUsed": 11984856,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 88784896,
+              "heapUsed": 11694720,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 29.79,
+            "cpuMs": 32,
+            "before": {
+              "rss": 88854528,
+              "heapUsed": 11670560,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88854528,
+              "heapUsed": 12036600,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88625152,
+              "heapUsed": 11846488,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 0.99,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88506368,
+              "heapUsed": 11679688,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88506368,
+              "heapUsed": 11994720,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 88555520,
+              "heapUsed": 11702960,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 276.59,
+            "cpuMs": 265,
+            "before": {
+              "rss": 88563712,
+              "heapUsed": 11683376,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88563712,
+              "heapUsed": 12050136,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88756224,
+              "heapUsed": 11853168,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 6.01,
+            "cpuMs": 16,
+            "before": {
+              "rss": 88629248,
+              "heapUsed": 11686368,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89509888,
+              "heapUsed": 15718264,
+              "external": 11254211,
+              "arrayBuffers": 1098851
+            },
+            "after": {
+              "rss": 89526272,
+              "heapUsed": 11714976,
+              "external": 11254211,
+              "arrayBuffers": 476201
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 263.92,
+            "cpuMs": 266,
+            "before": {
+              "rss": 88526848,
+              "heapUsed": 11690856,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88526848,
+              "heapUsed": 12056928,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88854528,
+              "heapUsed": 11858312,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 16.47,
+            "cpuMs": 15,
+            "before": {
+              "rss": 88715264,
+              "heapUsed": 11691512,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89903104,
+              "heapUsed": 15782056,
+              "external": 11254211,
+              "arrayBuffers": 1098851
+            },
+            "after": {
+              "rss": 89419776,
+              "heapUsed": 11775688,
+              "external": 11254211,
+              "arrayBuffers": 849791
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 44.78,
+            "cpuMs": 47,
+            "before": {
+              "rss": 88600576,
+              "heapUsed": 11746720,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88600576,
+              "heapUsed": 12112792,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89251840,
+              "heapUsed": 11914176,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.37,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89124864,
+              "heapUsed": 11747376,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89124864,
+              "heapUsed": 12061616,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 89141248,
+              "heapUsed": 11767912,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      },
+      {
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 42.36,
+            "cpuMs": 32,
+            "before": {
+              "rss": 89141248,
+              "heapUsed": 11747896,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89141248,
+              "heapUsed": 12113968,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88875008,
+              "heapUsed": 11915352,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.23,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88739840,
+              "heapUsed": 11748552,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88739840,
+              "heapUsed": 12063128,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 88764416,
+              "heapUsed": 11769136,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        },
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 348.12,
+            "cpuMs": 328,
+            "before": {
+              "rss": 88768512,
+              "heapUsed": 11749896,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88768512,
+              "heapUsed": 12124600,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88879104,
+              "heapUsed": 11925984,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 16.67,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88752128,
+              "heapUsed": 11759184,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89833472,
+              "heapUsed": 15768880,
+              "external": 11254211,
+              "arrayBuffers": 1098851
+            },
+            "after": {
+              "rss": 89575424,
+              "heapUsed": 11788728,
+              "external": 11254211,
+              "arrayBuffers": 476201
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        }
+      },
+      {
+        "baseline": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 323.2,
+            "cpuMs": 298,
+            "before": {
+              "rss": 88866816,
+              "heapUsed": 11764648,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88866816,
+              "heapUsed": 12133576,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 88961024,
+              "heapUsed": 11934864,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 8.13,
+            "cpuMs": 0,
+            "before": {
+              "rss": 88825856,
+              "heapUsed": 11768064,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89772032,
+              "heapUsed": 15750064,
+              "external": 11254211,
+              "arrayBuffers": 1098851
+            },
+            "after": {
+              "rss": 88834048,
+              "heapUsed": 11800416,
+              "external": 11254211,
+              "arrayBuffers": 19591
+            },
+            "requests": 130,
+            "bytes": 1079260
+          }
+        },
+        "candidate": {
+          "history": {
+            "digest": "f369da13f6b1c81531157c3a06e46566d26a3af7df0ec054395b9354cc8bec4b",
+            "elapsedMs": 35.92,
+            "cpuMs": 31,
+            "before": {
+              "rss": 88911872,
+              "heapUsed": 11773552,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 88911872,
+              "heapUsed": 12139624,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "after": {
+              "rss": 89440256,
+              "heapUsed": 11941104,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            }
+          },
+          "health": {
+            "digest": "4a40abf57d5a650033e834c665805c511637b0f600e0f392abf317a756eb8e6c",
+            "elapsedMs": 1.5,
+            "cpuMs": 0,
+            "before": {
+              "rss": 89305088,
+              "heapUsed": 11774304,
+              "external": 10174951,
+              "arrayBuffers": 19591
+            },
+            "peak": {
+              "rss": 89317376,
+              "heapUsed": 12088352,
+              "external": 10216461,
+              "arrayBuffers": 61101
+            },
+            "after": {
+              "rss": 89362432,
+              "heapUsed": 11794840,
+              "external": 10216461,
+              "arrayBuffers": 19591
+            },
+            "requests": 5,
+            "bytes": 41510
+          }
+        }
+      }
+    ],
+    "databaseBytes": 33763328
+  }
+}

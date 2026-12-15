@@ -1139,14 +1139,13 @@ def _clear_backend_probe_cache() -> None:
     _BACKEND_PROBE_CACHE.clear()
 
 
-def build_environment_hints() -> str:
+def build_environment_hints(*, native_terminal: bool = True) -> str:
     """Return environment-specific guidance for the system prompt.
 
     Always emits a factual block describing the execution environment:
     - For **local** terminal backends: the host OS, user home, current
       working directory (plus a Windows-only note about hostname != user
-      and a Windows-only note that `terminal` shells out to bash, not
-      PowerShell).
+      and, for Hermes's native terminal only, its Windows shell).
     - For **remote / sandbox** terminal backends (docker, singularity,
       modal, daytona, ssh): host info is **suppressed**
       because the agent's tools can't touch the host — only the backend
@@ -1193,7 +1192,7 @@ def build_environment_hints() -> str:
 
         # Windows-local terminal runs bash, not PowerShell — the model must
         # know this or it will issue PowerShell syntax and fail.
-        if sys.platform == "win32" and not is_wsl():
+        if native_terminal and sys.platform == "win32" and not is_wsl():
             hints.append(_WINDOWS_BASH_SHELL_HINT)
     else:
         # --- Remote backend block (host info suppressed) ---

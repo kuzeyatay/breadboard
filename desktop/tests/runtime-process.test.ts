@@ -14,6 +14,7 @@ import {
   RuntimeProcessError,
   type RuntimeChildProcess,
   type RuntimeProcessDependencies,
+  type RuntimeProcessOptions,
   type RuntimeServiceStatus,
   type RuntimeSpawnOptions,
 } from "../src/main/runtime-process";
@@ -69,6 +70,8 @@ function createHarness(
   hostEnvironment?: NodeJS.ProcessEnv,
   bulkRoot?: string,
   startupTimeoutMs = 1_000,
+  onCrash?: RuntimeProcessOptions["onCrash"],
+  onFailureEvidence?: RuntimeProcessOptions["onFailureEvidence"],
 ): {
   readonly runtime: RuntimeProcess;
   readonly child: FakeRuntimeChild;
@@ -115,6 +118,8 @@ function createHarness(
       controlRequestTimeoutMs: 100,
       gracefulShutdownTimeoutMs: 100,
       forcedShutdownTimeoutMs: 100,
+      onCrash,
+      onFailureEvidence,
       ...(onLog ? { onLog } : {}),
     },
     dependencies,
@@ -212,6 +217,20 @@ test("bulk authority is private bootstrap only and ambient storage overrides are
   assert.equal(bootstrap.dataRoot, path.resolve("runtime-process-test", "data"));
   assert.equal(harness.spawnCalls[0]?.options.env.BREADBOARD_BULK_DATA_DIR, undefined);
   assert.throws(() => createHarness(undefined, undefined, undefined, "relative-bulk"), /absolute/u);
+});
+
+test("runtime policy overrides accept only explicit enable and rollback values", async () => {
+  for (const value of ["1", "0", "true", "", undefined]) {
+    const harness = createHarness(undefined, undefined, {
+      BREADBOARD_RUNTIME_FAST_COMMIT: value, BREADBOARD_RUNTIME_BATCH_STATUS: value,
+    });
+    const started = harness.runtime.start();
+    sendReady(harness.child);
+    await started;
+    const expected = value === "0" || value === "1" ? value : undefined;
+    assert.equal(harness.spawnCalls[0]?.options.env.BREADBOARD_RUNTIME_FAST_COMMIT, expected);
+    assert.equal(harness.spawnCalls[0]?.options.env.BREADBOARD_RUNTIME_BATCH_STATUS, expected);
+  }
 });
 
 test("forwards the exact native-gated product vocabulary and no arbitrary environment", async () => {
@@ -355,7 +374,13 @@ test("rejects duplicate starts instead of spawning a second owner or legacy fall
 
 test("preserves a native startup exit code when stdout closes before the exit event", async () => {
   const lines: string[] = [];
-  const harness = createHarness(undefined, (_source, line) => lines.push(line));
+  const crashes: unknown[] = [];
+  const categories: string[] = [];
+  const harness = createHarness(undefined, (_source, line) => lines.push(line), undefined, undefined, 1_000,
+    (pid, phase, exit) => {
+      crashes.push({ pid, phase, code: exit.code });
+      throw new Error("unwritable crash directory");
+    }, category => categories.push(category));
   const started = harness.runtime.start();
   harness.child.stderr.write("private-startup-secret\n");
   harness.child.stdout.end();
@@ -368,8 +393,11 @@ test("preserves a native startup exit code when stdout closes before the exit ev
     /exited before readiness \(exit code 70\)/.test(error.message),
   );
   assert.equal(harness.runtime.state, "failed");
+  harness.child.stderr.write("memory allocation of 1048284 bytes failed\nprivate-post-exit-secret\n");
+  assert.deepEqual(categories, ["Memory allocation failed for 1048284 bytes"]);
   assert.deepEqual(harness.child.killSignals, []);
   assert.deepEqual(lines, [], "pre-ready output must remain private");
+  assert.deepEqual(crashes, [{ pid: RUNTIME_PID, phase: "starting", code: 70 }]);
 });
 
 test("releases ownership when the executable disappears after the preflight check", async (t) => {

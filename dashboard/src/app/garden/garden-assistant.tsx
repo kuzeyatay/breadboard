@@ -6,6 +6,9 @@ import { IMPLEMENT_PLAN_COMMAND } from '@/lib/proposed-plan';
 import { useStarredMessageJump, type StarredMessageTarget } from '@/app/components/use-starred-message-jump';
 import { publicPageTurn, restorePublishedChat, type PublishedPage } from '@/lib/published-page-chat';
 import { useAssistantMap } from './use-assistant-map';
+import { useGardenPdfView } from './garden-pdf-view';
+import { resolveGardenPdfAttachments, withGardenPdfView } from '@/lib/garden-pdf-view';
+import { reusablePdfTurnAttachments } from '@/lib/pdf-sent-view';
 import AssistantPanelHeader, { AssistantEmptyState } from '@/app/components/chat/assistant-panel-header';
 import StarredMessagesPanel from '@/app/components/hermes/starred-messages-panel';
 import { starredMessageHref, type StarredMessage } from '@/lib/starred-messages-types';
@@ -69,7 +72,7 @@ import { useAssistantIntelligence } from '@/app/components/use-assistant-intelli
 import { isSuperAgentEnabled } from '@/app/components/use-agent-mode';
 import { isYoloModeEnabled } from '@/app/components/use-yolo-mode';
 import ActivityPanel, { ClarificationCard } from '@/app/components/hermes/activity-panel';
-import InlineProgressNotes, { IntermediateTurn, isLiveConnection } from '@/app/components/hermes/inline-progress-notes';
+import { IntermediateTurn, isLiveConnection } from '@/app/components/hermes/inline-progress-notes';
 import { applyAutoHumanizeOutcome, useAutoHumanize, type NaturalRewriteActivity } from '@/app/components/humanizer/use-auto-humanize';
 import { UserMessageText } from '@/app/components/hermes/command-text';
 import CollapsibleUserMessage from '@/app/components/chat/collapsible-user-message';
@@ -84,6 +87,7 @@ import { MessageEditReview, TurnEditReviewsProvider } from '@/app/components/her
 import InlineProposalCards, { InlineProposalCardsProvider } from '@/app/components/hermes/inline-proposal-cards';
 import { normalizeGenerativeUiResources, type GenerativeUiResource } from '@/lib/generative-ui/contracts';
 import { uiResourcesForUserRequest } from '@/lib/generative-ui/request-policy';
+import { answerSaved } from '@/lib/generative-ui/turn-flow';
 import { useSmoothStreamText } from '@/app/components/chat/use-smooth-stream-text';
 import { useAssistantModels } from '@/app/components/use-assistant-models';
 import { useChatModelChanges } from '@/app/components/use-chat-model-changes';
@@ -103,7 +107,7 @@ import { distillAttachments } from '@/lib/document-skills/client';
 import { useAttachmentPreparation } from '@/app/components/use-attachment-preparation';
 import { type ChatTokenUsage, normalizeChatTokenUsage } from '@/lib/chat-token-usage';
 import { chatTimeSeparatorLabels } from '@/lib/chat-time-separators';
-import { isClarificationAnswerMessage } from '@/lib/steered-response';
+import { indexCourseCorrections, isClarificationAnswerMessage, unansweredPrompt, type CourseCorrectionBoundary } from '@/lib/steered-response';
 import { useSteerOnSend } from '@/app/components/hermes/use-steer-on-send';
 import { trimVerificationForTransport, type VerificationSummary } from '@/lib/hermes/evidence';
 import { applyGardenStableTextEvent } from '@/lib/hermes/garden-stable-stream';
@@ -134,8 +138,12 @@ interface ChatMessage {
   clientMessageId?: string;
   branchGroupId?: string;
   clarificationAnswer?: boolean;
+  internalAgentContinuation?: boolean;
   /** A steer drawn at once that the runtime has not taken yet. */
-  steerPending?: boolean;
+  courseCorrectionPending?: boolean;
+  courseCorrection?: boolean;
+  courseCorrectionTargetClientMessageId?: string;
+  courseCorrectionNoteIndex?: number;
   role: 'user' | 'assistant';
   content: string;
   createdAt?: string;
@@ -179,8 +187,8 @@ interface ChatSession {
 }
 
 function withRecoveredAssistant(messages: ChatMessage[], active: boolean): ChatMessage[] {
-  const last = messages.at(-1);
-  if (!active || last?.role !== 'user') return messages;
+  const last = active ? unansweredPrompt(messages) : undefined;
+  if (!last) return messages;
   return [
     ...messages,
     {
@@ -221,6 +229,9 @@ function visibleGardenChatMessages(messages: ChatMessage[]): ChatMessage[] {
       continue;
     }
 
+    // Recovery reuses the original question internally. Keep its answer and
+    // any deliberate repeat from the reader, even when the text is identical.
+    if (message.role === 'user' && message.internalAgentContinuation === true) continue;
     visibleMessages.push(message);
   }
 
@@ -272,7 +283,7 @@ function permissionRequestFromMessages(messages: ChatMessage[]): PermissionReque
       : ['read'],
     originalText: user.content,
     history: messages.slice(0, userIndex),
-    attachments: reusableChatAttachments(user.attachments),
+    attachments: reusablePdfTurnAttachments(user.attachments),
     selectedText: user.selectedText,
     textSelection: user.textSelection,
   };
@@ -595,6 +606,7 @@ function gardenSelectionMessageId(message: ChatMessage, index: number): string {
 }
 
 type TranscriptRowProps = {
+  corrections?: readonly CourseCorrectionBoundary[];
   message: ChatMessage;
   userRequest: string;
   naturalRewrite?: NaturalRewriteActivity;
@@ -629,6 +641,7 @@ type TranscriptRowProps = {
   annotations: readonly ChatTextAnnotation[];
   onTextSelection: (selection: ChatTextSelectionCandidate) => void;
   onOpenAnnotation: (id: string, anchor: FloatingAnchorRect) => void;
+  onReply: (sourceMessageId: string) => void;
 };
 
 /** Wrapped so the list's `(item, index)` call cannot land on the options bag. */
@@ -646,6 +659,7 @@ const estimateAssistantRowHeight = (message: ChatMessage) => estimateChatRowHeig
  * every token — the messages above it have no reason to follow along.
  */
 const TranscriptRow = memo(function TranscriptRow({
+  corrections,
   message,
   userRequest,
   naturalRewrite,
@@ -675,8 +689,10 @@ const TranscriptRow = memo(function TranscriptRow({
   annotations,
   onTextSelection,
   onOpenAnnotation,
+  onReply,
 }: TranscriptRowProps) {
   const visibleAssistantContent = gardenAssistantVisibleContent(message);
+  const quote = message.textSelection ?? (message.selectedText ? { quote: message.selectedText } : undefined);
   const [editingAssistant, setEditingAssistant] = useState(false);
   const uiResources = uiResourcesForUserRequest(message.uiResources, userRequest);
   return (
@@ -692,9 +708,7 @@ const TranscriptRow = memo(function TranscriptRow({
             <ChatVideoLinkEmbeds text={message.content} attachments={message.attachments} />
           </>
         ) : null}
-        {message.role === 'user' && message.selectedText ? (
-          <QuotedChatSelection selection={{ quote: message.selectedText }} />
-        ) : null}
+        {message.role === 'user' && quote ? <QuotedChatSelection selection={quote} /> : null}
         {message.role === 'user' ? (
           <UserMessageControls
             content={message.content}
@@ -715,6 +729,7 @@ const TranscriptRow = memo(function TranscriptRow({
               <IntermediateTurn
                 live={isLiveConnection(connection)}
                 notes={message.progressNotes}
+                corrections={corrections}
                 answer={visibleAssistantContent}
                 renderPanel={(hideNotes, notesOnly) => (
               <ActivityPanel
@@ -754,7 +769,8 @@ const TranscriptRow = memo(function TranscriptRow({
             </div>
         )}
         {message.role === 'assistant' && showActions && (visibleAssistantContent || uiResources.length) ? (
-          <MessageActionsSlot conversationId={conversationId} messageId={message.clientMessageId ?? message.id} canStar={canStar}>
+          <MessageActionsSlot conversationId={conversationId} messageId={message.clientMessageId ?? message.id} canStar={canStar}
+            onReply={visibleAssistantContent.trim() ? () => onReply(sourceMessageId) : undefined}>
           <AssistantMessageActions
             content={visibleAssistantContent || 'Response unavailable'}
             humanizerReview={messageRewriteReview(message)}
@@ -772,10 +788,6 @@ const TranscriptRow = memo(function TranscriptRow({
           </MessageActionsSlot>
         ) : null}
       </div>
-      {/* A steer the turn has not taken yet reads as waiting, never as refused. */}
-      {message.role === 'user' && message.steerPending ? (
-        <InlineProgressNotes timeline={[]} live waiting />
-      ) : null}
     </div>
   );
 });
@@ -809,11 +821,15 @@ export default function GardenAssistant({
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [chatOpen, setChatOpen] = useState(initialOpen);
   const map = useAssistantMap(chatOpen, quartzIframeRef, quartzOrigin, parentOrigin);
+  const pdfView = useGardenPdfView();
   const [chatQuestionTarget, setChatQuestionTarget] = useState<StarredMessageTarget | null>(null);
   const [input, setInput] = useState('');
   const [selectedTextContext, setSelectedTextContext] = useState<QuartzAssistantSelectionRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const visibleMessages = useMemo(() => visibleGardenChatMessages(messages), [messages]);
+  const correctionIndex = useMemo(() => indexCourseCorrections(messages), [messages]);
+  const visibleMessages = useMemo(() => visibleGardenChatMessages(
+    messages.filter((_, index) => !correctionIndex.hiddenMessageIndices.has(index)),
+  ), [messages, correctionIndex]);
   const timeSeparators = useMemo(() => chatTimeSeparatorLabels(visibleMessages), [visibleMessages]);
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
@@ -908,7 +924,8 @@ export default function GardenAssistant({
     starMessageId: message.clientMessageId ?? message.id,
     content: message.role === 'assistant' ? gardenAssistantVisibleContent(message) : message.content,
     progressNotes: delegatedThinkingUpdates(message),
-  })).filter(message => !isClarificationAnswerMessage(message)), [messages]);
+  })).filter(message => !isClarificationAnswerMessage(message) &&
+    !(message.role === 'user' && message.internalAgentContinuation === true)), [messages]);
   // A follow-up may begin inside a page answer while the panel is closed; the
   // question is typed in the composer, so bring it up.
   const beginResponseQuestion = useCallback(() => {
@@ -1002,24 +1019,26 @@ export default function GardenAssistant({
   // of being dropped; each can steer the active response, and whatever is
   // still queued when the turn settles is sent as an ordinary follow-up.
   const steerOnSend = useSteerOnSend();
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader } = useQueuedFollowUps({
+  const { queueFollowUp, headerContent: queuedFollowUpsHeader, pendingSteers } = useQueuedFollowUps({
     conversationKey: activeChatId === null ? null : String(activeChatId),
     runInFlight: chatIsStreaming,
     steerableRunActive: Boolean(agentActivity.activeRunId) && activeChat?.isOwn !== false,
-    // While this view streams the turn, a steer is drawn in the transcript
-    // the moment it goes out, so its queued row steps aside.
-    steerHolds: isStreaming,
+    messages,
     onSteer: steerActiveResponse,
     onRestoreDraft: (text, attachments, selection) => {
       restoreQueuedFollowUpDraft(text, setInput, composerTextareaRef);
-      setChatAttachments([...attachments]);
+      setChatAttachments(attachments.filter(item => item.context !== 'pdf'));
       if (selection) textSelection.restoreComposerSelection(selection);
       else textSelection.clearComposerSelection();
     },
     onSendQueued: async (text, attachments, selection) => {
-      await sendMessage(text, undefined, attachments, undefined, undefined, selection);
+      const sent = await sendMessage(text, undefined, attachments, undefined, undefined, selection);
+      if (sent === false) throw new Error('The Garden chat could not start this turn.');
     },
   });
+  const turnCorrections = useMemo(() => pendingSteers.length
+    ? indexCourseCorrections(messages, pendingSteers) : correctionIndex,
+  [messages, pendingSteers, correctionIndex]);
   const [isResizing, setIsResizing] = useState(false);
   const [panelWidth, setPanelWidth] = useState(DEFAULT_PANEL_WIDTH);
   const { models, modelsLoading, loadModels } = useAssistantModels();
@@ -1118,6 +1137,10 @@ export default function GardenAssistant({
       return;
     }
     setSelectedTextContext(selectedTextRequest);
+    if (selectedTextRequest.attachments?.length) {
+      const files = selectedTextRequest.attachments;
+      setChatAttachments(current => [...current, ...files]);
+    }
     if (selectedTextRequest.question) setInput(selectedTextRequest.question);
    
     setChatOpen(true);
@@ -1610,12 +1633,12 @@ export default function GardenAssistant({
     };
     publishPage({ role: 'assistant', content: '', pending: true });
     try {
-      const session = await ensureTurnSession();
+      const [session, preparedAttachments] = await Promise.all([ensureTurnSession(), resolveGardenPdfAttachments(attachments)]);
       if (!session) throw new Error('Chat history could not be created. Please try again.');
       run.sessionId = session.id;
       await runGardenInlineQuestion({
         sessionId: session.id, clusterSlug, clientMessageId: run.clientMessageId,
-        question, selection, quartzSelection, attachments, model, reasoningEffort, ...voice,
+        question, selection, quartzSelection, attachments: preparedAttachments, model, reasoningEffort, ...voice,
         activeMarkdown: activeMarkdownContext,
         superAgent: isSuperAgentEnabled(), yoloMode: isYoloModeEnabled(),
         adhdMode: isDirectModeEnabled(), personalize: isPersonalizeEnabled(),
@@ -1658,7 +1681,7 @@ export default function GardenAssistant({
           setMessages(retainFailure);
           setAttachmentStatus(failure);
           setInput(current => current || question);
-          setChatAttachments(current => current.length ? current : [...attachments]);
+          setChatAttachments(current => current.length ? current : attachments.filter(item => item.context !== 'pdf'));
           if (quartzSelection) setSelectedTextContext(current => current ?? quartzSelection);
           else textSelection.restoreComposerSelection(selection);
         }
@@ -1859,63 +1882,67 @@ export default function GardenAssistant({
     // The queue's identity for this steer; a retry after a reload reuses it.
     requestId?: string,
   ): Promise<boolean> {
-    const correction = text.trim() || attachmentOnlyMessageText(attachments);
+    const correction = text.trim() || attachmentOnlyMessageText(attachments.filter(item => item.context !== 'pdf'));
     const context = activeSteerContextRef.current;
     if (!correction) return false;
-    if (agentActivity.pendingClarification && attachments.length === 0 && !selection) {
+    if (agentActivity.pendingClarification && attachments.every(item => item.context === 'pdf') && !selection) {
       return agentActivity.respondToClarification(correction);
     }
 
-    // While this view streams the turn, the steer is drawn at once and reads
-    // as waiting until the runtime takes it; one that is not applied is
-    // withdrawn, and the queue sends it as the next turn instead.
-    const correctionMessage: ChatMessage | null = context
-      ? {
-          role: 'user',
-          content: correction,
-          steerPending: true,
-          ...(selection ? { textSelection: selection } : {}),
-          createdAt: new Date().toISOString(),
-          ...(attachments.length > 0
-            ? {
-                attachmentNames: attachments.map((attachment) => attachment.name),
-                attachments: chatMessageAttachments(attachments),
-              }
-            : {}),
-        }
-      : null;
-    if (context && correctionMessage) {
+    const steerRequestId = requestId?.trim() || crypto.randomUUID();
+    const clientMessageId = `steer:${steerRequestId}`;
+    const assistant = messages.findLast(message =>
+      message.role === 'assistant' && message.textSelection?.mode !== 'inline' && !message.inlineSelection);
+    const noteIndex = (assistant?.progressNotes ?? []).filter(note => note.trim()).length
+      + (assistant?.content.trim() ? 1 : 0);
+    const correctionMessage: ChatMessage = {
+      role: 'user',
+      clientMessageId,
+      content: correction,
+      courseCorrection: true,
+      courseCorrectionPending: true,
+      courseCorrectionTargetClientMessageId: assistant?.clientMessageId,
+      courseCorrectionNoteIndex: noteIndex,
+      ...(selection ? { textSelection: selection } : {}),
+      createdAt: new Date().toISOString(),
+      ...(attachments.length ? {
+        attachmentNames: attachments.map(attachment => attachment.name),
+        attachments: chatMessageAttachments(attachments),
+      } : {}),
+    };
+    const insert = (current: ChatMessage[], message: ChatMessage) => {
+      if (current.some(row => row.clientMessageId === clientMessageId)) return current;
+      const index = assistant ? current.findLastIndex(row =>
+        row.role === 'assistant' && row.clientMessageId === assistant.clientMessageId) : -1;
+      return index < 0 ? [...current, message]
+        : [...current.slice(0, index), message, ...current.slice(index)];
+    };
+    if (context) {
       markMessageSent(correctionMessage);
       context.messages.push(correctionMessage);
-      setMessages((current) => {
-        if (current.includes(correctionMessage)) return current;
-        let pendingAssistantIndex = current.length - 1;
-        while (pendingAssistantIndex >= 0 && current[pendingAssistantIndex]?.role !== 'assistant') {
-          pendingAssistantIndex -= 1;
-        }
-        if (pendingAssistantIndex < 0) return [...current, correctionMessage];
-        return [...current.slice(0, pendingAssistantIndex), correctionMessage, ...current.slice(pendingAssistantIndex)];
-      });
+      setMessages(current => insert(current, correctionMessage));
     }
-    const settleSteerMessage = (accepted: boolean) => {
-      if (!context || !correctionMessage) return;
-      const taken: ChatMessage = { ...correctionMessage };
-      delete taken.steerPending;
-      const index = context.messages.indexOf(correctionMessage);
-      if (index >= 0) context.messages.splice(index, 1, ...(accepted ? [taken] : []));
-      setMessages((current) => current.flatMap((message) =>
-        message === correctionMessage ? (accepted ? [taken] : []) : [message]));
-    };
 
     let accepted = false;
     try {
-      accepted = await agentActivity.steer(correction, attachments, selection, requestId);
+      const files = attachments.some(item => item.context === 'pdf')
+        ? await resolveGardenPdfAttachments(attachments, pdfView) : attachments;
+      accepted = await agentActivity.steer(correction, files, selection, steerRequestId, noteIndex);
     } catch {
       // Not an error for the person: the message stays queued.
     }
-    settleSteerMessage(accepted);
-    // Without a local stream the server persists the correction and the
-    // history poll brings it in.
+    const taken = { ...correctionMessage };
+    delete taken.courseCorrectionPending;
+    if (context) {
+      const index = context.messages.indexOf(correctionMessage);
+      if (index >= 0) context.messages.splice(index, 1, ...(accepted ? [taken] : []));
+      setMessages(current => current.flatMap(message =>
+        message === correctionMessage ? (accepted ? [taken] : []) : [message]));
+    } else if (accepted && activeChatIdRef.current === activeChatId) {
+      // A reopened turn has no local stream. Keep the acknowledged bubble
+      // visible until the history poll brings back its durable copy.
+      setMessages(current => insert(current, taken));
+    }
     return accepted;
   }
 
@@ -1939,15 +1966,16 @@ export default function GardenAssistant({
         sourceResponse: selectionMessages.find(message => message.id === responseSelection.sourceMessageId)?.content,
       } : selectionContextOverride ?? (textOverride === undefined ? (selectedTextContext ?? undefined) : undefined);
     const selectedText = (selectedTextOverride ?? selectionContext?.text)?.slice(0, 4_000);
-    const pendingAttachments: ChatAttachment[] = attachmentOverride
+    const suppliedAttachments: ChatAttachment[] = attachmentOverride
       ? [...attachmentOverride]
       : textOverride === undefined
         ? chatAttachments
         : [];
-    if (text && agentActivity.pendingClarification && !responseSelection && pendingAttachments.length === 0) {
+    const userAttachments = suppliedAttachments.filter(item => item.context !== 'pdf');
+    if (text && agentActivity.pendingClarification && !responseSelection && userAttachments.length === 0) {
       const answered = await agentActivity.respondToClarification(text);
       if (answered && textOverride === undefined) setInput(current => current.trim() === text ? '' : current);
-      return;
+      return answered;
     }
     const superAgentEnabled = isSuperAgentEnabled();
     const yoloModeEnabled = isYoloModeEnabled();
@@ -1964,10 +1992,13 @@ export default function GardenAssistant({
         textSelection.clearComposerSelection();
         setSelectedTextContext(null);
       }
-      await sendInlineQuestion(text, selection, pendingAttachments, responseSelection ? undefined : selectionContext, voice);
+      await sendInlineQuestion(text, selection, withGardenPdfView(pdfView, suppliedAttachments), responseSelection ? undefined : selectionContext, voice);
       return;
     }
-    if ((!text && pendingAttachments.length === 0) || chatIsStreaming || messageMutationPendingRef.current || !hasActiveCluster) return;
+    if ((!text && userAttachments.length === 0) || chatIsStreaming || messageMutationPendingRef.current || !hasActiveCluster) return false;
+
+    const pendingAttachments = withGardenPdfView(pdfView, suppliedAttachments);
+    const sentPdf = pendingAttachments.some(item => item.context === 'pdf' && item.pdfPage);
 
     const history = historyOverride ?? messages;
     const branchSourceIndex = branchSource ? messages.indexOf(branchSource) : -1;
@@ -1981,7 +2012,7 @@ export default function GardenAssistant({
     }) : null;
     if (branch) saveBranchGroups({ ...branchGroups, [branch.groupId]: branch.group });
     const attachmentNames = pendingAttachments.map((attachment) => attachment.name);
-    const displayText = text || attachmentOnlyMessageText(pendingAttachments);
+    const displayText = text || attachmentOnlyMessageText(userAttachments);
     const turnCreatedAt = new Date().toISOString();
     const clientMessageId = crypto.randomUUID();
     const chatSelection = responseSelection ?? (selectionContext?.mode === 'chat' ? {
@@ -2002,7 +2033,7 @@ export default function GardenAssistant({
       // The open page, shown like the PDF assistant's page chip. Its text
       // already reaches the model as the active page context.
       attachments: [
-        ...(activeMarkdown?.title ? [{ type: 'file' as const, name: 'Current page', context: 'web' as const, webPage: {
+        ...(!sentPdf && activeMarkdown?.title ? [{ type: 'file' as const, name: 'Current page', context: 'web' as const, webPage: {
           title: activeMarkdown.title,
           // The card reopens this Quartz page in a popup from any chat surface.
           ...(currentPageGarden && activeMarkdown.slug
@@ -2036,13 +2067,15 @@ export default function GardenAssistant({
     // trip to the server. The message goes up first: what was typed appears
     // the moment it is sent, not when the server has somewhere to keep it.
     localTurnRef.current = true;
-    setInput('');
-    if (textOverride === undefined) textSelection.clearComposerSelection();
-    if (textOverride === undefined && selectedTextContext) {
+    // A queued follow-up or retry owns its own payload. The composer may
+    // already contain the user's next message and uploads.
+    if (textOverride === undefined) {
+      setInput('');
+      textSelection.clearComposerSelection();
       setSelectedTextContext(null);
+      setChatAttachments([]);
+      setAttachmentStatus('');
     }
-    setChatAttachments([]);
-    setAttachmentStatus('');
     setIsStreaming(true);
     setMessages(current => preserveInlineQuestionMessages([...nextMessages, assistantMessage], current));
     // Thinking belongs to the turn, not to the request that answers it, so it
@@ -2051,7 +2084,7 @@ export default function GardenAssistant({
     let activityStarted = true;
 
     let session = activeChat;
-    let sessionTitle: string | undefined = knowledge && !history.length ? displayText.slice(0, 90) : undefined;
+    const sessionTitle = knowledge && !history.length ? displayText.slice(0, 90) : undefined;
     if (!session || session.isOwn === false) {
       session = await ensureTurnSession();
       if (!session) {
@@ -2077,7 +2110,7 @@ export default function GardenAssistant({
 
     // Bind before checkpoint I/O so the newly selected chat cannot mistake
     // its own first local turn for a stale stream from a different chat.
-    if (!knowledge) agentActivity.bindSession(session.conversationId ?? session.id);
+    if (!knowledge) agentActivity.bindSession(session.conversationId ?? session.id, turnSignal);
     updateSessionMessages(session.id, [...nextMessages, assistantMessage], sessionTitle);
 
     // Reserve the question and its pending answer atomically. This happens
@@ -2087,7 +2120,7 @@ export default function GardenAssistant({
     if (!knowledge) {
       try {
         const checkpoint = await reserveGardenTurnCheckpoint(session.id, clientMessageId, userMessage);
-        agentActivity.bindSession(checkpoint.conversationId ?? session.conversationId ?? null);
+        agentActivity.bindSession(checkpoint.conversationId ?? session.conversationId ?? null, turnSignal);
         userMessage.id = checkpoint.userMessageId;
         assistantMessage.id = checkpoint.assistantMessageId;
         if (chatSelection?.sourceMessageId.startsWith('quartz:') && (quartzOrigin || parentOrigin)) {
@@ -2108,9 +2141,11 @@ export default function GardenAssistant({
         saveBranchGroups(branchGroups);
         updateSessionMessages(session.id, messages);
       }
-      setInput(text);
-      if (responseSelection) textSelection.restoreComposerSelection(responseSelection);
-      setChatAttachments(pendingAttachments);
+      if (textOverride === undefined) {
+        setInput(text);
+        if (responseSelection) textSelection.restoreComposerSelection(responseSelection);
+        setChatAttachments(userAttachments);
+      }
       agentActivity.finish(true, turnSignal);
       activityStarted = false;
       setIsStreaming(false);
@@ -2118,7 +2153,7 @@ export default function GardenAssistant({
       if (activeSteerContextRef.current === steerContext) {
         activeSteerContextRef.current = null;
       }
-      return;
+      return false;
     }
 
     const mapTurn = map.begin(text);
@@ -2215,7 +2250,7 @@ export default function GardenAssistant({
           viewerAbort.abort();
         },
       };
-      const evidence = await mapTurn.evidence;
+      const [evidence, preparedAttachments] = await Promise.all([mapTurn.evidence, resolveGardenPdfAttachments(pendingAttachments)]);
       signal.throwIfAborted();
       if (knowledge && evidence.answer && !pendingAttachments.length &&
           /^(find connections|show strongest connections|explain this connection|summarize this map)\s*[?.!]?$/i.test(text.replace(/ (?:across Gardens|to this node)$/i, ''))) {
@@ -2245,13 +2280,13 @@ export default function GardenAssistant({
           browserAccess: voice?.browserAccess,
           voice: voice?.voice,
           voiceOpener: voice?.voiceOpener,
-          attachments: [...(voice?.attachments ?? []), ...pendingAttachments,
+          attachments: [...(voice?.attachments ?? []), ...preparedAttachments,
             ...(evidence.context ? [{ type: 'text', name: 'Current knowledge map', text: evidence.context }] : []),
-            ...(knowledge && selectedText ? [{ type: 'text', name: 'Selected passage', text: selectedText }] : [])],
+            ...(knowledge && selectedText && !responseSelection?.wholeMessage ? [{ type: 'text', name: 'Selected passage', text: selectedText }] : [])],
           ...(knowledge ? { scope: knowledge.scope, organization: knowledge.organization, temporary: temporaryChat, pageTitle: knowledge.title } : {}),
           activeMarkdown: activeMarkdownContext,
           selectedText,
-          selectedTextContext: selectionContext,
+          ...(responseSelection?.wholeMessage ? { textSelection: responseSelection } : { selectedTextContext: selectionContext }),
           superAgent: superAgentEnabled,
           yoloMode: yoloModeEnabled,
           adhdMode: isDirectModeEnabled(),
@@ -2581,7 +2616,7 @@ export default function GardenAssistant({
     void sendMessage(
       previousUser.content,
       messages.slice(0, userIndex),
-      reusableChatAttachments(previousUser.attachments),
+      reusablePdfTurnAttachments(previousUser.attachments),
       previousUser.selectedText,
       previousUser.inlineSelection && previousUser.selectedText
         ? { ...previousUser.inlineSelection, requestId: crypto.randomUUID(), mode: 'inline', text: previousUser.selectedText }
@@ -2633,7 +2668,7 @@ export default function GardenAssistant({
   function editUserMessage(message: ChatMessage, text: string) {
     const index = messages.indexOf(message);
     if (chatIsStreaming || activeChat?.isOwn === false || index < 0 || message.role !== 'user') return;
-    void sendMessage(text, messages.slice(0, index), reusableChatAttachments(message.attachments),
+    void sendMessage(text, messages.slice(0, index), reusablePdfTurnAttachments(message.attachments),
       message.selectedText, undefined, message.textSelection, message);
   }
 
@@ -2716,6 +2751,7 @@ export default function GardenAssistant({
       return (
         <>
         <TranscriptRow
+          corrections={turnCorrections.byAssistantIndex.get(storedIndex)}
           naturalRewrite={naturalRewriteFor(message)}
           message={paced ? { ...message, content: revealedAssistantContent } : message}
           userRequest={messages.slice(0, storedIndex).findLast(item => item.role === 'user')?.content ?? ''}
@@ -2726,12 +2762,13 @@ export default function GardenAssistant({
           annotations={textSelection.annotations.get(gardenSelectionMessageId(message, storedIndex)) ?? NO_TEXT_ANNOTATIONS}
           onTextSelection={textSelection.receiveSelection}
           onOpenAnnotation={textSelection.openAnnotation}
+          onReply={textSelection.replyToMessage}
           onSend={sendWidgetMessage}
           onImplementPlan={isNewest && !chatIsStreaming && activeChat?.isOwn !== false ? implementPlan : undefined}
           messageKey={chatRowKey(message, index)}
           separatorLabel={timeSeparators[index] ?? null}
           activities={isNewest ? agentActivity.activities : NO_ACTIVITIES}
-          connection={isNewest ? visibleAgentConnection : 'idle'}
+          connection={isNewest && chatIsStreaming && !answerSaved(message) ? visibleAgentConnection : 'idle'}
           pendingPermission={isNewest ? agentActivity.pendingPermission : null}
           onPermissionDecision={handlePermissionDecision}
           pendingClarification={isNewest ? agentActivity.pendingClarification : null}
@@ -2767,6 +2804,7 @@ export default function GardenAssistant({
       regenerating,
       modelChangesFor,
       visibleMessages.length,
+      turnCorrections,
       naturalRewriteFor,
       activeChatId,
       activeChat?.isOwn,
@@ -2790,6 +2828,7 @@ export default function GardenAssistant({
       textSelection.annotations,
       textSelection.receiveSelection,
       textSelection.openAnnotation,
+      textSelection.replyToMessage,
     ],
   );
 
@@ -3048,7 +3087,7 @@ export default function GardenAssistant({
             conversationId={activeChat?.isOwn !== false ? viewingConversationId : null}
             gardenSlug={activeChat?.isOwn !== false && viewingConversationId ? activeClusterSlug : null}
             refreshKey={`${chatIsStreaming}:${messages.length}`}
-            onRequestRevision={prompt => queueFollowUp(prompt, [])}
+            onRequestRevision={prompt => queueFollowUp(prompt, withGardenPdfView(pdfView, []))}
           >
           {visibleMessages.length > 0 && (
             <VirtualizedMessageList
@@ -3141,13 +3180,15 @@ export default function GardenAssistant({
           onChange={handleAttachmentInput}
           className="hidden"
         />
-        {activeMarkdown && activeMarkdown.cluster === activeClusterSlug ? (
+        {pdfView || (activeMarkdown && activeMarkdown.cluster === activeClusterSlug) ? (
           <div
             className="mb-1 flex min-w-0 items-baseline gap-1 px-3 text-[11px] leading-5 text-[#6B7971]"
-            title={activeMarkdown.slug}
+            title={pdfView ? `${pdfView.title} — Page ${pdfView.pageNumber} of ${pdfView.pageCount}` : activeMarkdown?.slug}
           >
             <span className="shrink-0">Viewing</span>
-            <span className="min-w-0 [overflow-wrap:anywhere]">{markdownFileLabel(activeMarkdown)}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {pdfView ? `${pdfView.title} · page ${pdfView.pageNumber}` : markdownFileLabel(activeMarkdown!)}
+            </span>
           </div>
         ) : null}
         <AssistantComposer
@@ -3177,8 +3218,16 @@ export default function GardenAssistant({
                   : 'running'
           }
           onQueueSteer={(text, attachments) => {
-            queueFollowUp(text, attachments, textSelection.composerSelection ?? undefined, { steer: steerOnSend });
+            const selection = textSelection.composerSelection ?? (selectedTextContext?.mode === 'chat' ? {
+              id: selectedTextContext.requestId, mode: 'chat' as const,
+              sourceMessageId: `quartz:${selectedTextContext.highlightId}`,
+              sourcePageSlug: selectedTextContext.pageSlug,
+              start: 0, end: selectedTextContext.text.length, quote: selectedTextContext.text,
+              prefix: selectedTextContext.prefix, suffix: selectedTextContext.suffix,
+            } : undefined);
+            queueFollowUp(text, withGardenPdfView(pdfView, attachments), selection, { steer: steerOnSend });
             textSelection.clearComposerSelection();
+            setSelectedTextContext(null);
           }}
           headerContent={queuedFollowUpsHeader || textSelection.composerSelection ? (
             <>

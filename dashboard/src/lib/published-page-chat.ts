@@ -37,9 +37,11 @@ export async function* publicPageTurn(page: PublishedPage, localId: number, init
   if (!previous && !temporary) {
     try { previous = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { /* Start a fresh page session. */ }
   }
+  const reply = body.textSelection?.wholeMessage && body.textSelection.mode === 'chat' ? body.textSelection : undefined;
   const turn = { ...previous, text: body.messages.at(-1).content, clientMessageId: body.clientMessageId,
     model: body.model, reasoningEffort: body.reasoningEffort, temporary,
-    context: { ...page, selectedText: body.selectedText } };
+    textSelection: reply,
+    context: { ...page, selectedText: reply ? undefined : body.selectedText } };
   const send = async (data: object) => {
     const response = await fetch('/api/quartz-ai/chat', { ...init, body: JSON.stringify(data) });
     const result = await response.json();

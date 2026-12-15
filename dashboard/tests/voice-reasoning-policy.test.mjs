@@ -29,7 +29,8 @@ test('API defaults use the same policy while every explicit effort, including no
   const input={voice,reasoningEffort:explicit,conversation:{user_id:1}};
   const scope={input,db:{},readVoiceAssistantPreferences:()=>({voiceThinking:'fast'}),voiceReasoningEffort};
   const voicePreferences=extract('src/lib/conversations/turn-service.ts','voicePreferences',scope,{variable:true});
-  const actual=extract('src/lib/conversations/turn-service.ts','reasoningEffort',{...scope,voicePreferences},{variable:true});
+  const botEffort=extract('src/lib/conversations/turn-service.ts','botEffort',{...scope,voicePreferences,turnRespondent:()=>null},{variable:true});
+  const actual=extract('src/lib/conversations/turn-service.ts','reasoningEffort',{...scope,voicePreferences,botEffort},{variable:true});
   assert.equal(actual,voice&&explicit===undefined?'low':explicit);
  }
 });

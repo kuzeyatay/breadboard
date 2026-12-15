@@ -71,6 +71,23 @@ export const REVEAL_FRAME_PROBE = `new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 })`;
 
+// Only injected into the local Terminal. Its toolbar lives in the document,
+// and its wallpaper clock is stopped while covered. Keep the outgoing page
+// in front for the paint between the seek and the acknowledgement.
+const TERMINAL_FRAME_PROBE = `new Promise(resolve => {
+  const until = performance.now() + 350;
+  const prepare = () => {
+    const home = document.querySelector("[data-combined-home]");
+    if (home && !home.querySelector("[data-page-refresh]")?.getClientRects().length &&
+        performance.now() < until) return requestAnimationFrame(prepare);
+    // Let capture update the palette and clock before the canvas paints
+    // on the way back up, independent of React's effect registration order.
+    document.documentElement.dispatchEvent(new Event("breadboard:prepare-terminal", { bubbles: true }));
+    requestAnimationFrame(resolve);
+  };
+  requestAnimationFrame(prepare);
+})`;
+
 /** The parser can paint while the main HTML response is still open. */
 export async function waitForDocumentFrame(contents: WebContents, signal: AbortSignal): Promise<boolean> {
   if (contents.isDestroyed() || signal.aborted) return false;
@@ -123,15 +140,32 @@ export interface DocumentProbeTarget extends PaintProbeTarget {
   readonly mainFrame?: DocumentFrame | null;
   getBackgroundThrottling?(): boolean;
   setBackgroundThrottling?(allowed: boolean): void;
+  getType?(): string;
 }
 
 const frameLeases = new WeakMap<DocumentProbeTarget, { count: number; throttled: boolean }>();
+
+/** Update the underlying policy without revoking a presentation's temporary lease. */
+export function setIdleThrottling(contents: DocumentProbeTarget, throttled: boolean): boolean | undefined {
+  if (contents.isDestroyed() || !contents.getBackgroundThrottling || !contents.setBackgroundThrottling ||
+      contents.getType?.() === "webview") return undefined;
+  const lease = frameLeases.get(contents);
+  const previous = lease?.throttled ?? contents.getBackgroundThrottling();
+  if (lease) lease.throttled = throttled;
+  else if (previous !== throttled) contents.setBackgroundThrottling(throttled);
+  return previous;
+}
 
 /** Chromium can classify even an attached, parked view as hidden and stop rAF.
  * Share this lease with startup preparation so one completed wait cannot put a
  * still-pending foreground renderer back to sleep. */
 export function allowBackgroundFrames(contents: DocumentProbeTarget): () => void {
   if (contents.isDestroyed() || !contents.getBackgroundThrottling || !contents.setBackgroundThrottling) return () => {};
+  // A guest of the window shell draws whenever its element is shown and in the
+  // shell's viewport (parked guests keep a pixel in it). Electron's throttling
+  // switch force-shows a widget behind its frame's back, and a guest left in
+  // that state stops taking resizes; it never needs the lease anyway.
+  if (contents.getType?.() === "webview") return () => {};
   let lease = frameLeases.get(contents);
   if (!lease) {
     lease = { count: 0, throttled: contents.getBackgroundThrottling() };
@@ -230,6 +264,7 @@ export async function waitForRevealFrame(
   contents: DocumentProbeTarget | WebContents,
   maxWaitMs: number | null = REVEAL_FRAME_MAX_WAIT_MS,
   signal?: AbortSignal,
+  prepareTerminal = false,
 ): Promise<boolean> {
   if (contents.isDestroyed() || signal?.aborted) return false;
   return new Promise<boolean>(resolve => {
@@ -248,7 +283,7 @@ export async function waitForRevealFrame(
     signal?.addEventListener("abort", cancel, { once: true });
     if (maxWaitMs !== null) ceiling = setTimeout(cancel, maxWaitMs);
     try {
-      void runInDocument(contents, REVEAL_FRAME_PROBE).then(
+      void runInDocument(contents, prepareTerminal ? TERMINAL_FRAME_PROBE : REVEAL_FRAME_PROBE).then(
         () => finish(!contents.isDestroyed() && !signal?.aborted),
         cancel,
       );

@@ -13,12 +13,20 @@ const bundle = await build({
   bundle: true, write: false, platform: "browser", format: "iife",
 });
 
+// Edge can spend longer than a board's whole readiness budget shutting down
+// its Windows processes. Keep that cleanup separate from each page's deadline.
+let browser;
+test.before(async () => {
+  const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, chromium.executablePath(), "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(p => p && fs.existsSync(p));
+  browser = await chromium.launch({ executablePath, headless: true });
+});
+test.after(async () => { await browser?.close(); }, { timeout: 90_000 });
+
 for (const navigated of [false, true]) {
   test(`whiteboards use the assigned dashboard port ${navigated ? "after navigation within Quartz" : "when first embedded"}`, { timeout: 30_000 }, async () => {
-    const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, chromium.executablePath(), "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(p => p && fs.existsSync(p));
-    const browser = await chromium.launch({ executablePath, headless: true });
+    const context = await browser.newContext();
     try {
-      const page = await browser.newPage();
+      const page = await context.newPage();
       await page.clock.install();
       const requests = [], errors = [];
       page.on("pageerror", error => errors.push(error.message));
@@ -62,7 +70,7 @@ for (const navigated of [false, true]) {
       assert.ok(requests.every(request => request.origin === dashboard));
       assert.deepEqual(errors, []);
     } finally {
-      await browser.close();
+      await context.close();
     }
   });
 }

@@ -1,3 +1,5 @@
+import { isLocalPathInput } from "../../lib/local-path-input.ts";
+
 const ADDRESS_PATTERN =
   /^(?:https?:\/\/|localhost(?::\d+)?(?:\/|$)|[^\s/]+\.[a-z]{2,}(?:\/|$))/iu;
 
@@ -19,6 +21,7 @@ export function searchSuggestions(
   google: readonly string[],
 ): SearchSuggestion[] {
   const value = query.trim();
+  if (isLocalPathInput(value)) return [];
   const normalized = value.toLocaleLowerCase();
   const remembered: SearchSuggestion[] = recentSearches
     .filter((entry) => entry.toLocaleLowerCase().includes(normalized))
@@ -33,7 +36,7 @@ export function searchSuggestions(
   return [...remembered, ...predictions]
     .filter((entry) => {
       const key = entry.value.toLocaleLowerCase();
-      if (seen.has(key)) return false;
+      if (seen.has(key) || isLocalPathInput(entry.value)) return false;
       if (entry.source === "history") {
         if (historyCount === 4) return false;
         historyCount += 1;
@@ -47,11 +50,12 @@ export function searchSuggestions(
 /** Return only a term that Breadboard actually sent to search. */
 export function recentSearchFromInput(input: string): string | null {
   const clean = input.trim().slice(0, 300);
-  if (!clean) return null;
+  if (!clean || isLocalPathInput(clean)) return null;
   try {
     const url = new URL(clean);
     if (/^(?:www\.)?google\./iu.test(url.hostname) && url.pathname === "/search") {
-      return url.searchParams.get("q")?.trim().slice(0, 300) || null;
+      const query = url.searchParams.get("q")?.trim().slice(0, 300);
+      return query && !isLocalPathInput(query) ? query : null;
     }
     return null;
   } catch {

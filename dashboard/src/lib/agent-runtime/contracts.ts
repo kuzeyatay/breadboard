@@ -33,6 +33,8 @@ export interface RuntimeModel {
 
 export interface RuntimeCapabilities {
   tools: string[];
+  /** Namespaced tools actually advertised by servers, excluding built-ins with a matching prefix. */
+  mcpTools?: string[];
   mcp: Record<string, RuntimeMcpStatus>;
 }
 

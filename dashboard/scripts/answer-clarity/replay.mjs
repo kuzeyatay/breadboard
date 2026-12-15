@@ -44,7 +44,7 @@ export const CONTRACT = candidate('contract.txt');
 const TEACHER = candidate('teacher.txt');
 const TEACHER2 = candidate('teacher2.txt');
 const TEACHER3 = candidate('teacher3.txt');
-const { EXPLANATION_TURN_POLICY, isExplanationRequest } = await import('../../src/lib/hermes/explanation-turn.ts');
+const { EXPLANATION_TURN_POLICY, isExplanationRequest, replyDepthPolicy } = await import('../../src/lib/hermes/explanation-turn.ts');
 const WRITING_STYLE_TEACHER = candidate('writing-style-teacher.md');
 const REPLY_DEFAULTS_TEACHER = candidate('reply-defaults-teacher.txt');
 const WRITING_STYLE = candidate('writing-style.md');
@@ -196,10 +196,10 @@ export function buildRequest(turn, armName, draft) {
   // months of chats (standalone, linear story, arising from need, every step),
   // as the writing section, beside the question, and with the brevity defaults
   // that contradict it removed.
-  // gated: what Breadboard now does. Today's prompt, plus the teaching
-  // standard beside the message only when the message asks why or how.
-  if (armName === 'gated' && isExplanationRequest(turn.question)) {
-    lastUser.content += `\n\n<turn_context>\n${EXPLANATION_TURN_POLICY}\n</turn_context>`;
+  // gated: isolate the production cue from the rest of the recorded request.
+  if (armName === 'gated') {
+    const cue = replyDepthPolicy(turn.question);
+    if (cue && !lastUser.content.includes(cue)) lastUser.content += `\n\n<turn_context>\n${cue}\n</turn_context>`;
   }
   // lean: the "blind" first answer. Only the sections that say who Bread is
   // and how to write and cite stay in the system prompt; of the turn context

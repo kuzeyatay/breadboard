@@ -44,6 +44,41 @@ const ask = (db, query, extra = {}) => recall.recallHistory({
   userId: 7, conversationId: 9, query, surface: "dashboard_terminal", now: new Date("2023-05-30T12:00:00Z"), ...extra,
 }, { database: db });
 
+test("ordinary explanations avoid automatic history, while personal and explicit queries retain it", async () => {
+  const db = fixture();
+  const input = { userId: 7, conversationId: 9, surface: "dashboard_terminal" };
+  let calls = 0;
+  const run = query => recall.recallConversationHistory({ ...input, query }, {
+    database: db, vectors: false, expand: async () => { calls++; return ["mixer"]; },
+  });
+  assert.equal(await run("Can you explain this to me?"), "");
+  assert.equal(await run("How can I integrate a polynomial?"), "");
+  assert.match(await run("What is my stand mixer?"), /stand mixer/);
+  assert.equal(calls, 0);
+  assert.match(await run("Which kitchen appliance is mine?"), /stand mixer/);
+  assert.equal(calls, 1, "an ambiguous missed lookup still gets a synonym search");
+  assert.equal(recall.automaticHistoryMode("How many tents have I bought in total?"), "broad");
+  assert.equal(recall.automaticHistoryMode("What did we decide about the campsite?"), "broad");
+  assert.equal(recall.automaticHistoryMode("Write me a short story about being alive for one day."), "none");
+  assert.equal(recall.automaticHistoryMode("Could you draft me a thank-you note?"), "none");
+  assert.equal(recall.automaticHistoryMode("Write me a story based on our previous chat."), "broad");
+  assert.notEqual(recall.automaticHistoryMode("Write me a verse about my dog."), "none");
+  db.close();
+});
+
+test("updates and negations survive deduplication and same-chat date changes stay visible", async () => {
+  const db = fixture();
+  const add = db.prepare("INSERT INTO conversation_messages(conversation_id, role, content, status, order_index, created_at) VALUES (2, 'user', ?, 'complete', ?, ?)");
+  add.run("The retreat budget is 100 euros.", 2, "2023-05-21 08:00:00");
+  add.run("The retreat budget is 180 euros.", 4, "2023-05-25 08:00:00");
+  const { rounds } = await ask(db, "What is my retreat budget?");
+  const text = recall.renderHistoryRecall(rounds, new Date("2023-05-30"));
+  assert.match(text, /2023-05-21[\s\S]*100 euros[\s\S]*2023-05-25[\s\S]*180 euros/);
+  assert.equal(recall.repeats("I want reminders", "I do not want reminders"), false);
+  assert.equal(recall.repeats("Call John next week", "Call Anne next week"), false);
+  db.close();
+});
+
 test("an aside at the end of a long message about something else is found and kept in the excerpt", async () => {
   const db = fixture();
   const { rounds } = await ask(db, "When did I buy my stand mixer?");
@@ -107,6 +142,39 @@ test("dated notes are written from new messages, searched, and point recall at t
   // A temporary chat is never noted.
   assert.equal(await notes.updateHistoryNotes(3, { database: db, complete }), 0);
   assert.equal(calls.length, 1);
+});
+
+test("search_memory keeps dated notes, screen summaries and their source messages within the requested days", async t => {
+  const { runMemoryTool } = await import("../src/lib/conversations/memory-tools.ts");
+  const { ensureActivityMemorySchema } = await import("../src/lib/recall/activity-memory.ts");
+  const db = fixture();
+  t.after(() => db.close());
+  const complete = async () => JSON.stringify({ summary: "Camping", notes: [
+    { date: "2023-04-30", text: "User packed the tent.", source: 1 },
+    { date: "2023-05-01", text: "User bought the tent.", source: 1 },
+  ] });
+  await notes.updateHistoryNotes(1, { database: db, complete });
+  ensureActivityMemorySchema(db);
+  db.exec(`
+    UPDATE conversation_messages SET created_at = '2023-05-02 00:00:00'
+      WHERE conversation_id = 1 AND role = 'assistant';
+    INSERT INTO activity_memory_notes (user_id, day, content) VALUES
+      (7, '2023-04-30', 'Read a tent review.'),
+      (7, '2023-05-01', 'Watched a tent video.');
+    INSERT INTO activity_memory_notes_fts (rowid, content) SELECT id, content FROM activity_memory_notes;
+  `);
+  const lookup = (day) => runMemoryTool("search_memory", { query: "tent", after: day, before: day },
+    { userId: 7, conversationId: 9, surface: "dashboard_terminal", query: "" }, { database: db, vectors: false });
+  const earlier = await lookup("2023-04-30");
+  assert.match(earlier, /packed the tent/);
+  assert.match(earlier, /tent review/);
+  assert.doesNotMatch(earlier, /bought the tent|tent video|lightweight tent/);
+  const later = await lookup("2023-05-01");
+  assert.match(later, /bought the tent/);
+  assert.match(later, /tent video/);
+  assert.match(later, /lightweight tent/);
+  assert.doesNotMatch(later, /packed the tent|tent review|Big Agnes/);
+  assert.match(await lookup("2023-04-28"), /Nothing in memory/);
 });
 
 test("clearing a chat's notes keeps them from being rebuilt from the same messages", async () => {

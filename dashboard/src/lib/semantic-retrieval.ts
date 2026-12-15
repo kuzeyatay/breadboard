@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import db from './db.ts';
 import { dashboardReadWorker } from './dashboard-read-worker.ts';
 import { withSqliteWrite } from './sqlite-concurrency.ts';
-import { readLexicalCandidates, readLexicalWeights, type LexicalQuery } from './semantic-lexical.ts';
+import { readLexicalCandidates, readLexicalWeights, type LexicalQuery, type TermCounts } from './semantic-lexical.ts';
 import type { SemanticJob, VectorFillJob } from './semantic-lexical-worker.ts';
 import { readMissingVectors } from './semantic-fill-reads.ts';
 import { stageGardenIndex, indexChunkBatches, type GardenIndexJob, type IndexChunk } from './semantic-index-store.ts';
@@ -870,6 +870,8 @@ export async function retrieveGraphRag(input: {
   embeddingProvider?: EmbeddingProvider | null;
   /** Interactive tools use existing vectors; bulk embedding belongs off the request path. */
   indexEmbeddings?: boolean;
+  /** Cross-Garden search reuses these counts instead of querying the same index again. */
+  onTermCounts?: (counts: TermCounts) => void;
   embeddingTimeoutMs?: number;
   maxChunks?: number;
   contextBudget?: number;
@@ -911,9 +913,10 @@ export async function retrieveGraphRag(input: {
   }
 
   const query = { match: ftsQuery([input.query, ...expansionTerms].join(' ')), gardens: gardenSlugs, terms: lexicalTerms(input.query) };
-  const { rows: lexicalRows, weights } = database.memory || database.inTransaction || !query.match || !gardenSlugs.length
+  const { rows: lexicalRows, weights, counts } = database.memory || database.inTransaction || !query.match || !gardenSlugs.length
     ? readLexicalCandidates(database, query)
     : await semanticWorker({ file: database.name, query }, input.signal);
+  input.onTermCounts?.(counts);
 
   let semanticRows: ChunkRow[] = [];
   let semanticUsed = false;

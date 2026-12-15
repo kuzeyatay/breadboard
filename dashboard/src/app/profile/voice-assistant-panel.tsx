@@ -10,15 +10,19 @@ export default function VoiceAssistantPanel() {
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [issue, setIssue] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     const channel = new BroadcastChannel(VOICE_ASSISTANT_CHANNEL);
-    const refresh = () => { void fetch('/api/profile/voice-assistant', { cache: 'no-store', signal: controller.signal }).then(async response => {
+    const refresh = () => { void fetch('/api/profile/voice-assistant', {
+      cache: 'no-store', signal: controller.signal, headers: { 'X-Breadboard-Preferences-Only': '1' },
+    }).then(async response => {
       const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Voice settings could not load.');
       const preferences = parseVoiceAssistantPreferences(body.preferences);
       if (!preferences) throw new Error('Voice settings could not load.');
-      setPreferences(preferences); setLoaded(true);
+      if (controller.signal.aborted) return;
+      setPreferences(preferences); setLoaded(true); setIssue('');
     }).catch(error => { if (!controller.signal.aborted) setIssue(error.message); }); };
     channel.onmessage = event => {
       if (event.data.type === 'preferences') refresh();
@@ -26,7 +30,7 @@ export default function VoiceAssistantPanel() {
     };
     refresh(); channel.postMessage({ type: 'status-request' });
     return () => { controller.abort(); channel.close(); };
-  }, []);
+  }, [attempt]);
   async function save(key: keyof VoiceAssistantPreferences, value: boolean | string) {
     setSaving(true); setIssue('');
     try {
@@ -76,6 +80,9 @@ export default function VoiceAssistantPanel() {
       </div>)}
     </div>
     {(preferences.startVoiceOnStartup || preferences.alwaysOnVoiceAssistant || preferences.readAloudNotifications) && status && <p className="mt-4 text-xs text-gray-400" role="status">{status}</p>}
-    {issue && <p className="mt-4 text-xs text-red-400" role="alert">{issue}</p>}
+    {issue && <p className="mt-4 text-xs text-red-400" role="alert">{issue}
+      {!loaded && <button type="button" className="ml-2 underline"
+        onClick={() => { setIssue(''); setAttempt(value => value + 1); }}>Retry</button>}
+    </p>}
   </section>;
 }

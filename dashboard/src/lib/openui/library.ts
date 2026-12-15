@@ -5,7 +5,9 @@ import { library as intelligentUiLibrary } from "@openuidev/intelligent-ui-libra
 import { actions } from "./actions";
 import "./components/theme.css";
 import "./components/components.css";
+import "./components/controls.css";
 import "./components/map/map.css";
+import { PrecisionSlider, Segments } from "./components/controls";
 import { MapMarker, MapView } from "./components/map/map";
 import { Plot, PlotCircle, PlotCurve, PlotLine, PlotPoint, PlotSegment, PlotVector } from "./components/plot";
 import { Figure } from "./components/figure";
@@ -13,7 +15,14 @@ import { SearchImage } from "./components/search-image";
 import { mathFunctions } from "./math-functions";
 
 export const openUiLibrary = intelligentUiLibrary.extend({
-  components: { add: [SearchImage, Figure, MapView, MapMarker, Plot, PlotLine, PlotSegment, PlotVector, PlotPoint, PlotCircle, PlotCurve] },
+  components: {
+    add: [SearchImage, Figure, MapView, MapMarker, Plot, PlotLine, PlotSegment, PlotVector, PlotPoint, PlotCircle, PlotCurve],
+    // Keep the installed library's schemas, bindings and descriptions for saved answers.
+    override: [
+      { ...intelligentUiLibrary.components.Slider, component: PrecisionSlider },
+      { ...intelligentUiLibrary.components.SegmentedControl, component: Segments },
+    ],
+  },
   functions: { add: mathFunctions },
   actions: { add: actions },
 });

@@ -50,6 +50,7 @@ import DocumentIngestionTokenUsage from "@/app/components/document-ingestion-tok
 import DocumentIngestionVisionError from "@/app/components/document-ingestion-vision-error";
 import OverflowMarquee from "@/app/components/overflow-marquee";
 import {
+  HANDWRITING_FILE_RE,
   VLM_PARSE_FILE_RE,
   VlmParseOption,
   useVlmOcrAvailability,
@@ -84,7 +85,7 @@ import PageAppearance from "@/app/components/page-appearance";
 import DashboardNotifications from "@/app/components/dashboard-notifications";
 import SpotifyAmbientBackground from "@/app/components/spotify-ambient-background";
 import AmbientCanvas, { BootWallpaperRelease } from "@/app/components/ambient-canvas";
-import { TerminalGlass, TerminalGlassProvider, TerminalGlassTabs } from "@/app/new-tab/terminal-glass";
+import { TerminalGlass, TerminalGlassButton, TerminalGlassProvider, TerminalGlassTabs } from "@/app/new-tab/terminal-glass";
 import AsciiArtwork from "@/app/components/ascii-artwork";
 import RainBackground from "@/app/components/rain-background";
 import { SpotifyAmbientProvider } from "@/app/components/spotify-ambient-context";
@@ -117,7 +118,6 @@ interface Props {
 
 const ACCEPTED =
   ".pdf,.jpg,.jpeg,.png,.webp,.txt,.md,.csv,.docx,.pptx,.xlsx,.zip";
-const HANDWRITING_FILE_RE = /\.(pdf|jpg|jpeg|png|webp)$/i;
 const DEFAULT_BORDER_COLOR = "#a9c1b1";
 const CLUSTER_BORDER_COLORS = [
   DEFAULT_BORDER_COLOR,
@@ -243,9 +243,6 @@ export default function DashboardClient({
   const [isCreatingGarden, setIsCreatingGarden] = useState(false);
   const creatingGardenRef = useRef(false);
   const [clusterView, setClusterView] = useState<ClusterView>("mine");
-  // Set by the Gardens tabs: only then do new cards wait for their glass
-  // (combined-home.module.css). On load they are shown as rendered.
-  const [gardenViewSwitched, setGardenViewSwitched] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [myClusters, setMyClusters] = useState(initialClusters);
   const [publicClusters, setPublicClusters] = useState(initialPublicClusters);
@@ -498,13 +495,13 @@ export default function DashboardClient({
     setOrganizationClusters(initialOrganizationClusters);
   }, [initialOrganizationClusters]);
 
-  const activeClusters =
+  const activeClusters = useMemo(() =>
     clusterView === "mine"
       // A Garden shared with an organization lives under the Organization tab.
       ? myClusters.filter((cluster) => cluster.visibility !== "organization")
       : clusterView === "organization"
         ? organizationClusters
-        : publicClusters;
+        : publicClusters, [clusterView, myClusters, organizationClusters, publicClusters]);
   const filteredClusters = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return activeClusters;
@@ -2424,7 +2421,7 @@ export default function DashboardClient({
           </div>}
 
           <div className={home ? homeStyles.gardenControls : "flex flex-col gap-3 sm:flex-row sm:items-center"}>
-            {glassOn ? <TerminalGlassTabs label="Gardens" dark={appearance.theme === "dark"} value={clusterView} onValueChange={(view) => { setGardenViewSwitched(true); setClusterView(view); }}
+            {glassOn ? <TerminalGlassTabs label="Gardens" dark={appearance.theme === "dark"} value={clusterView} onValueChange={setClusterView}
               options={[{ value: "mine", label: "My gardens" }, { value: "public", label: "Public gardens" },
                 ...(organizations.length > 0 ? [{ value: "organization" as const, label: "Organization" }] : [])]} /> :
             <div className="neu-segmented flex rounded-lg border border-gray-800 bg-gray-900/60 p-1">
@@ -2472,11 +2469,10 @@ export default function DashboardClient({
             </div>}
 
             {home && <LinkContextMenu href="/garden?view=private" label="Explore all gardens">
-              <Link href="/garden?view=private" prefetch={false} onNavigate={(event) => { event.preventDefault(); window.location.assign("/garden?view=private"); }} data-solid-pill={glassOn || undefined}
-                className={glassOn
-                  // A solid pill like the gardens switch's track, beside it.
-                  ? `inline-flex h-10 items-center rounded-full px-5 text-[13px] font-semibold transition-colors ${appearance.theme === "dark" ? "bg-neutral-900 text-neutral-300 hover:text-white" : "bg-neutral-200 text-neutral-600 hover:text-neutral-900"}`
-                  : "neu-button px-4 py-2 text-sm font-medium text-gray-300 border border-gray-700 rounded-lg hover:border-gray-500 hover:text-white transition-colors"}>Explore All</Link>
+              {/* The kit's GlassButton as a pill link, like the gardens actions below. */}
+              <TerminalGlassButton asChild size="md" icon={<ExploreIcon />} iconPosition="start">
+                <Link href="/garden?view=private" prefetch={false} onNavigate={(event) => { event.preventDefault(); window.location.assign("/garden?view=private"); }}>Explore All</Link>
+              </TerminalGlassButton>
             </LinkContextMenu>}
             {!home && <div className="relative min-w-0 flex-1">
               <svg
@@ -2530,7 +2526,13 @@ export default function DashboardClient({
           </div>
         </div>
 
-        <div className="mb-3 flex items-center gap-2">
+        {home ? <div className="mb-3 flex items-center gap-2">
+          {/* The main screen's actions are the kit's liquid-glass buttons: they wobble under the pointer. */}
+          <TerminalGlassButton size="md" onClick={() => openModal(null)} icon={<PlusIcon />} iconPosition="start">New garden</TerminalGlassButton>
+          {clusterView === "mine" && <TerminalGlassButton size="md" onClick={() => openClusterFolderModal(null)} icon={<FolderPlusIcon />} iconPosition="start">New cluster</TerminalGlassButton>}
+          <TerminalGlassButton size="md" onClick={() => openImportPicker(null)} disabled={transferBusy !== null} title="Import a .garden or .cluster file"
+            icon={transferBusy === "import" ? <Spinner className="h-4 w-4" /> : <ImportIcon />} iconPosition="start">Import</TerminalGlassButton>
+        </div> : <div className="mb-3 flex items-center gap-2">
           <button
             type="button"
             onClick={() => openModal(null)}
@@ -2598,7 +2600,7 @@ export default function DashboardClient({
             )}
             Import
           </button>
-        </div>
+        </div>}
 
         {clusterSections.length === 0 ? (
           <div className={`${styles.wallpaperText} flex flex-col items-center justify-center py-32 text-gray-600`}>
@@ -2693,7 +2695,7 @@ export default function DashboardClient({
                   {section.cards.length > 0 && (
                     <div
                       className="mt-2 grid"
-                      data-garden-grid={gardenViewSwitched ? "switched" : ""}
+                      data-garden-grid=""
                       style={{
                         gridTemplateColumns: `repeat(auto-fill, ${CARD_GRID_UNIT}px)`,
                         gridAutoRows: `${CARD_GRID_UNIT}px`,
@@ -2973,7 +2975,7 @@ export default function DashboardClient({
                                       data-card-action="true"
                                       href={`/garden/${cluster.slug}`}
                                       prefetch={false}
-                                      className="bb-garden-card-action block w-full rounded-lg py-2 text-center text-sm font-medium"
+                                      className="bb-garden-card-action relative block w-full rounded-lg py-2 text-center text-sm font-medium"
                                     >
                                       Explore
                                     </Link>
@@ -2986,7 +2988,7 @@ export default function DashboardClient({
                                       data-card-action="true"
                                       href={`/gardens/${cluster.slug}`}
                                       prefetch={false}
-                                      className="bb-garden-card-action block w-full rounded-lg py-2 text-center text-sm font-medium"
+                                      className="bb-garden-card-action relative block w-full rounded-lg py-2 text-center text-sm font-medium"
                                     >
                                       Workspace
                                     </Link>
@@ -3001,7 +3003,7 @@ export default function DashboardClient({
                                     data-card-action="true"
                                     href={`/garden/${cluster.slug}`}
                                     prefetch={false}
-                                    className="bb-garden-card-action block w-full rounded-lg py-2 text-center text-sm font-medium"
+                                    className="bb-garden-card-action relative block w-full rounded-lg py-2 text-center text-sm font-medium"
                                   >
                                     Explore
                                   </Link>
@@ -3578,6 +3580,7 @@ export default function DashboardClient({
 
               {hasVlmCompatibleFile && !allDoneOrError(uploadCluster) && (
                 <VlmParseOption
+                  includesZip={uploadFiles.some((file) => /\.zip$/i.test(file.name))}
                   onInstalled={refreshVlmStatus}
                   checked={parseWithVlm}
                   onChange={(next) => {
@@ -3616,7 +3619,7 @@ export default function DashboardClient({
                       <span className="block text-[11px] text-gray-600 mt-0.5">
                         {vlmUploadEnabled
                           ? "Not used while Parse using VLM is on — the VLM already reads the pages."
-                          : "The model OCRs every page or image instead of using the file's own text. Use it for handwriting, scans, or text that copies out wrong."}
+                          : "The model reads PDF pages and images, including those inside ZIPs. Use it for handwriting, scans, or text that copies incorrectly."}
                       </span>
                     </span>
                   </label>
@@ -3714,4 +3717,21 @@ export default function DashboardClient({
     </TerminalGlassProvider>
     </SpotifyAmbientProvider>
   );
+}
+
+// The home's glass buttons' icons (the same paths the plain buttons draw).
+function PlusIcon() {
+  return <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v12m6-6H6" /></svg>;
+}
+
+function FolderPlusIcon() {
+  return <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M12 10.5v6m3-3h-6M3.75 9.776c.112-.017.227-.026.344-.026h15.812c.117 0 .232.009.344.026m-16.5 0a2.25 2.25 0 0 0-1.883 2.542l.857 6a2.25 2.25 0 0 0 2.227 1.932H19.05a2.25 2.25 0 0 0 2.227-1.932l.857-6a2.25 2.25 0 0 0-1.883-2.542m-16.5 0V6A2.25 2.25 0 0 1 6 3.75h3.879a1.5 1.5 0 0 1 1.06.44l2.122 2.12a1.5 1.5 0 0 0 1.061.44H18A2.25 2.25 0 0 1 20.25 9v.776" /></svg>;
+}
+
+function ImportIcon() {
+  return <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 7.5 12 3m0 0L7.5 7.5M12 3v13.5" /></svg>;
+}
+
+function ExploreIcon() {
+  return <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6} aria-hidden><path strokeLinecap="round" strokeLinejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498 4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 0 0-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0Z" /></svg>;
 }

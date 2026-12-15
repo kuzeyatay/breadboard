@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { desktopTabsBridge } from '@/lib/desktop-browser-tabs';
+import { listenToTabState } from '@/lib/desktop-tab-events';
 
 /** The desktop shell, where one exists: it paints the window's own chrome. */
 interface DesktopWindowBridge {
@@ -43,7 +44,7 @@ export function useVoiceStageChrome(active: boolean, closeOnTabChange: boolean, 
     // A standalone page can first load in a background tab. Wait for its own
     // activation before changing the window's native controls to voice colors.
     let receivedTabState = false;
-    const unsubscribe = tabs?.onTabsState(state => { receivedTabState = true; syncTab(state); });
+    const unsubscribe = listenToTabState(tabs, state => { receivedTabState = true; syncTab(state); });
     if (!closeOnTabChange && tabs) void tabs.getTabsState().then(state => {
       if (!receivedTabState) syncTab(state);
     }).catch(() => {});

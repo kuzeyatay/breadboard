@@ -89,11 +89,12 @@ async function pollOnce(): Promise<void> {
     ]);
     await deliverPrimaryTurn(db, owner, "whatsapp", (recipient, text) => bridge.sendMessage(recipient, text));
     const { queueMessagingNotifications } = await import("../messaging-notifications/instance.ts");
-    queueMessagingNotifications(owner, "whatsapp", async (chatId, _text, notice) => {
+    queueMessagingNotifications(owner, "whatsapp", async (chatId, _text, notice, stillNeeded) => {
       const { noticeNote } = await import("../telegram/notices.ts");
       const { primaryPhoneTarget } = await import("../messaging/primary-target.ts");
       const note = noticeNote(notice);
       if (primaryPhoneTarget(owner, "whatsapp") !== chatId) {
+        if (!stillNeeded()) return "skipped";
         await bridge.sendMessage(chatId, note.fallback);
         return;
       }
@@ -101,6 +102,7 @@ async function pollOnce(): Promise<void> {
         import("../telegram/owner-thread.ts"), import("../hermes/messaging-service.ts"),
       ]);
       const { text } = await writeForOwner(owner, note);
+      if (!stillNeeded()) return "skipped";
       await sendOwnerText({ channel: "whatsapp", userId: owner, text, kind: "notification", metadata: {
         phoneEventKey: `notice:${notice.id}`,
         noticeChatTitle: notice.sourceChatTitle || notice.chatTitle,

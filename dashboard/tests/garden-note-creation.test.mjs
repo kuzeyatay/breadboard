@@ -27,12 +27,15 @@ async function fixture() {
     export const routeErrorResponse=e=>Response.json({error:e.message},{status:e.status||500});`,
     "./knowledge.ts": `export const slugify=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
       export const normalizeTopicTags=tags=>tags;export const refreshClusterIndex=()=>{};export const walkClusterMarkdown=()=>[];`,
-    "@/lib/knowledge": "export const listClusterFolders=()=>[];export const scanClusterKnowledge=()=>({nodes:[],edges:[],stats:{}});",
+    "@/lib/knowledge": "export const listClusterFolders=()=>[];export const scanClusterKnowledgeCooperatively=async()=>({nodes:[],edges:[],stats:{}});",
     "./quartz-publish.ts": `export async function publishQuartzAfterMutation(){
       const state=globalThis.__noteFixture;assertReleased();state.publications++;
       if(state.failPublication) throw Error('Static build failed');return new Promise(()=>{});
     } function assertReleased(){if(globalThis.__noteFixture.leased)throw Error('Publish holds the lease');}`,
-    "./garden-mutation-lease.ts": `export async function withGardenMutationLease(dir,operation,action){
+    "./garden-mutation-lease.ts": `export function assertGardenMutationWritePaths(){
+      if(!globalThis.__noteFixture.leased)throw Error('Missing fixture lease');
+    }
+    export async function withGardenMutationLease(dir,operation,action){
       const state=globalThis.__noteFixture;if(state.busy)throw Object.assign(Error('Garden busy'),{status:409});
       state.leased=true;try{return await action()}finally{state.leased=false}
     }`,

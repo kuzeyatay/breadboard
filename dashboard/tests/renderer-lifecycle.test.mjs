@@ -95,12 +95,9 @@ test("Terminal and Garden history polls clean up timers and global listeners", (
     "src/app/components/hermes/garden-agent-chat.tsx",
   ]) {
     const component = source(relativePath);
-    assert.match(component, /setInterval\(\(\) => refreshHistory\(true\), 10_000\)/);
-    assert.match(component, /window\.clearInterval\(timer\);/);
-    assert.match(
-      component,
-      /document\.removeEventListener\("visibilitychange", onVisibilityChange\);/,
-    );
+    assert.match(component, /const poll = presentedInterval\(.*refreshHistory\(true\).*10_000\)/);
+    assert.match(component, /historyController\.abort\(\);\s*poll\.stop\(\);/);
+    assert.match(source("src/lib/presented-work.ts"), /document\.removeEventListener\("visibilitychange", check\)/);
     assert.match(
       component,
       /window\.removeEventListener\(\s*HERMES_SESSIONS_CHANGED_EVENT,\s*onSessionsChanged,\s*\);/,

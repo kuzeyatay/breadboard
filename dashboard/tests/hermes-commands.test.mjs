@@ -45,6 +45,19 @@ test("MCP selection changes only real MCP namespaces", () => {
   assert.deepEqual(selection.tools, { alpha_lookup: true, beta_write: false });
 });
 
+test("a calendar connection only selects tools supplied by its server", () => {
+  const discovery = {
+    tools: ["calendar_agenda", "calendar_search_events", "calendar_lookup", "other_list"],
+    mcpTools: ["calendar_lookup", "other_list"],
+    mcp: { calendar: { status: "connected" }, other: { status: "connected" } },
+  };
+  assert.deepEqual(mcpToolSelection(discovery, "calendar"), {
+    selected: ["calendar_lookup"],
+    tools: { calendar_lookup: true, other_list: false },
+  });
+  assert.deepEqual(mcpToolSelection({ ...discovery, mcpTools: [] }, "calendar").selected, []);
+});
+
 test("plain messages pass through unchanged", async () => {
   const result = await resolveCommandMessage(1, "inspect the repository");
   assert.equal(result.text, "inspect the repository");

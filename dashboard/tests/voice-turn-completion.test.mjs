@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
-import {taskRecoveryCheckpoint} from '../src/lib/hermes/task-recovery-policy.ts';
+import {taskRecoveryCheckpoint, taskNeedsCompletionAudit} from '../src/lib/hermes/task-recovery-policy.ts';
 import {voiceReasoningEffort} from '../src/lib/speech/assistant-preferences.ts';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -58,7 +58,7 @@ test('only persisted completed answers suppress an intermediate lookup-error rer
     db:{prepare:()=>({get:(session,id)=>{assert.equal(session,17);assert.equal(id,'turn');return delivered?{1:1}:undefined;}})},
     taskRecoveryCheckpoint:input=>{decision=input;return taskRecoveryCheckpoint(input);},
     sourceRepairOutcome:(_id,state)=>state,saveState:()=>{},recordAuditEvent:()=>{},
-    isUsageLimitFailure,planUsageLimitWait,
+    isUsageLimitFailure,planUsageLimitWait,taskNeedsCompletionAudit,
   });
   const run=()=>record({runId:'run',status:failure?'failed':'idle',failure,tools:[failedTool,alternative]});
   assert.equal(run().pending,false);assert.equal(decision.completedVoiceAnswer,true);

@@ -17,6 +17,10 @@ test("restored uploads poll through outages, settle, and ignore replies from an 
         const [garden, setGarden] = useState('telecom-1');
         const [settled, setSettled] = useState(0);
         const {recoveries, refresh} = useGardenUploadRecoveries(garden, () => setSettled(n => n + 1));
+        React.useLayoutEffect(() => {
+          window.commits = (window.commits ?? 0) + 1;
+          window.refreshUploads = refresh;
+        });
         return <><output>{JSON.stringify({garden, settled, recoveries})}</output>
           <button onClick={() => void refresh()}>Refresh</button>
           <button onClick={() => setGarden('other')}>Switch garden</button></>;
@@ -62,8 +66,20 @@ test("restored uploads poll through outages, settle, and ignore replies from an 
   await page.clock.fastForward(30_000);
   assert.equal(requests, stoppedAt, "settled uploads stop polling");
 
+  const commits = await page.evaluate(() => window.commits);
+  await page.evaluate(async () => {
+    for (let i = 0; i < 50; i++) {
+      window.dispatchEvent(new Event("focus"));
+      // Join this focus read so the next switch gets its own request.
+      await window.refreshUploads();
+    }
+  });
+  await page.clock.fastForward(100);
+  assert.equal(requests, stoppedAt + 50, "every focus still checks for recoverable work");
+  assert.equal(await page.evaluate(() => window.commits), commits, "empty focus reads need no React commit");
+
   records = [record];
-  await page.getByText("Refresh", { exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForFunction(() => JSON.parse(document.querySelector('output').textContent).recoveries.length === 1);
   records = [{ ...record, resumedJobId: null, resumedState: null }];
   await page.clock.fastForward(3_100);

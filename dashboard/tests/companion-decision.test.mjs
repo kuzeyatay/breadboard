@@ -108,8 +108,8 @@ b = Card([Text("Four clicks make one epoch.")])`;
 const LOAN = `root = Col([title, slider, total])
 title = Title("Loan calculator")
 $amount = 1000
-slider = Slider("Amount", $amount, 100, 5000, 100)
-total = Text("Total: " + $amount)`;
+slider = Slider($amount, 100, 5000, 100, "Amount")
+total = Text("Monthly cost: " + @Format($amount / 12, "number", 2))`;
 const BOUNDARY = `root = Col([title, control, picture])
 $b = 0.5
 title = Title("Move the boundary")
@@ -131,6 +131,47 @@ test("shapes that add nothing are recognised without a model", () => {
   // A quiz is all choices and text, and that is what was asked for.
   assert.equal(decision.viewUselessness(QUIZ, "practice"), null);
   assert.equal(decision.viewUselessness(QUIZ, "explore"), "text_switcher");
+});
+
+test("a control must drive a visible result, directly or through a named expression", () => {
+  const cost = LOAN.replace("$amount / 12", "monthly") + "\nmonthly = principal / 12\nprincipal = $amount";
+  assert.equal(decision.viewUselessness(cost, "explore"), null);
+  const disconnected = cost.replace("principal = $amount", "principal = 1000");
+  assert.equal(decision.viewUselessness(disconnected, "explore"), "no_effect");
+  assert.equal(decision.viewUselessness(disconnected + "\nignored = Text($amount / 12)", "explore"), "no_effect");
+  assert.equal(decision.viewUselessness(LOAN.replace("$amount / 12", "$amount"), "explore"), "no_effect");
+  assert.equal(decision.viewUselessness(LOAN.replace("Slider($amount", "Slider(1000"), "explore"), "invalid_binding");
+  assert.equal(decision.viewUselessness(LOAN.replace("100, 5000", "100, 100"), "explore"), "invalid_binding");
+  const deadField = LOAN.replace("slider, total", "slider, Slider($rate, 0, 10), total") + "\n$rate = 3";
+  assert.equal(decision.viewUselessness(deadField, "explore"), "unused_input");
+  assert.equal(decision.viewUselessness(deadField.replace("$amount / 12", "$amount * (1 + $rate / 100) / 12"), "explore"), null);
+  const submit = 'root = Col([Input($v), Button("Add", @Set($sum, $sum + $v)), Text($sum / 12)])\n$v = 0\n$sum = 0';
+  assert.equal(decision.viewUselessness(submit, "explore"), null);
+  assert.equal(decision.viewUselessness('root = Col([Text("Slider($x) and Plot($x)")])', "explore"), "static_text");
+  assert.equal(decision.viewUselessness('root = Col([Flashcard("Question", "Answer")])', "practice"), null);
+  assert.equal(decision.viewUselessness(QUIZ.replace(/result = .*/, 'result = Text("Choose one")'), "practice"), "no_effect");
+});
+
+test("a generated chart or mechanism must change with a real selection", () => {
+  const series = `root = Col([SegmentedControl($view, ["A", "B"]), chart])
+$view = "A"
+chart = Chart("bar", [{t: 1, A: 10, B: 12}, {t: 2, A: 14, B: 18}], "t", [$view])`;
+  assert.equal(decision.viewUselessness(series, "data"), null);
+  assert.equal(decision.viewUselessness(series.replace("[$view]", '["A"]'), "data"), "no_effect");
+  assert.equal(decision.viewUselessness(series.replace('SegmentedControl($view, ["A", "B"]), ', ""), "data"), "no_interaction");
+  const fixed = BOUNDARY.replace("PlotLine(1, 1, $b)", "PlotLine(1, 1, 0)").replace("control, picture", "control, Text($b * 2), picture");
+  assert.equal(decision.viewUselessness(fixed, "mechanism"), "static_drawing");
+});
+
+test("larger sets of found images wrap to new rows and preserve every caption", () => {
+  for (const [count, columns] of [[3, 3], [4, 2], [5, 3], [6, 3]]) {
+    const pictures = Array.from({ length: count }, (_, n) => ({ name: `Caption ${n}`, url: `/course/assets/${n}.png`, from: "garden" }));
+    const program = decision.photosProgram(pictures);
+    assert.ok(program.includes(`strip = Grid([${pictures.map((_, n) => `p${n}`).join(", ")}], ${columns}, 170)`));
+    assert.doesNotMatch(program, /Carousel/);
+    for (const { name } of pictures) assert.ok(program.includes(name));
+    assert.deepEqual(validateOpenUiProgram(program).errors, []);
+  }
 });
 
 test("a photo strip is a valid program of found pictures, placed under the opening paragraph", () => {
@@ -188,6 +229,27 @@ test("a Garden figure is offered only when its own caption or description carrie
   assert.equal(photos.gardenFigureMatch(gardenFigure({ availability: "missing_or_not_local" }), "magnetic field lines"), 0);
   assert.equal(photos.gardenFigureMatch(gardenFigure({ imagePath: "https://elsewhere.example/x.png" }), "magnetic field lines"), 0);
   assert.equal(photos.gardenFigureMatch(gardenFigure({ imagePath: "/other-garden/assets/x.png" }), "magnetic field lines"), 0);
+});
+
+test("Garden matches retain short circuit names, source labels and unique images before web lookup", async () => {
+  const subject = "RC filter response";
+  assert.deepEqual(decision.figureSubjects([subject, "RL filter response"], "RC filter response", ""), [subject]);
+  const figure = gardenFigure({ caption: "Figure 3", sourceCaption: "RC filter", sourceVisibleText: "frequency response", description: "" });
+  assert.ok(photos.gardenFigureMatch(figure, subject) > 0);
+  assert.equal(photos.gardenFigureMatch(figure, "RL filter response"), 0);
+  assert.ok(photos.gardenFigureMatch(gardenFigure({ caption: "Gellért Hill" }), "Gellert Hill") > 0);
+  const requested = [];
+  const found = await photos.findPhotos({
+    figures: [subject], names: ["RC filter"],
+    gardenSearch: async () => ["plot A", "plot%20A", "plot B", "plot C"].map(name => ({
+      ...figure, imagePath: `/electromagnetism-1/assets/${name}.png`,
+    })),
+    fetchLead: async name => { requested.push(name); return null; },
+    webSearch: async name => { requested.push(name); return []; },
+  });
+  assert.deepEqual(requested, []);
+  assert.equal(found.length, 3);
+  assert.ok(found.every(item => item.from === "garden" && item.detail.includes("frequency response")));
 });
 
 test("pictures come from the reader's documents first, then Wikipedia, then the web", async () => {
@@ -321,6 +383,8 @@ test("words that ask for text are honoured, and a derivation gets no figure", as
     "What are the seven layers of the OSI model? One line per layer, text only, no images.",
     "explain the margin again but without any diagrams please",
     "just explain it, do not draw anything",
+    "I don’t want any extra output. Don’t include an interactive component.",
+    "How does the engine work? Skip the visuals this time.",
   ]) {
     assert.equal(questionGate(question).reason, "user_declined", question);
     assert.equal(interactiveGate(question, "x".repeat(200)).reason, "user_declined", question);
@@ -337,6 +401,15 @@ test("words that ask for text are honoured, and a derivation gets no figure", as
   assert.equal(decision.settleDecision(routed, { question: proof, answer: "The perceptron convergence theorem bounds the number of updates." }).kind, "none");
   // Asked to be shown, a derivation may still get a view.
   assert.equal(decision.viewRuledOut("derive the range formula and show me how it changes with the angle"), null);
+});
+
+test("mentioning a control in source code or selected text does not request a companion", () => {
+  const edit = "Fix my React slider so it updates the chart without refreshing the page.";
+  assert.equal(decision.asksToSee(edit), false);
+  assert.equal(decision.settleDecision(view("explore"), { question: edit }).reason, "code_task");
+  const passage = "Is that right?\n\n(Asked about this highlighted passage: drag this slider to move the diagram.)";
+  assert.equal(decision.asksToSee(passage), false);
+  assert.equal(decision.viewRuledOut(passage), "short_followup");
 });
 
 test("a writing task that opens with a linking word is still a writing task", () => {

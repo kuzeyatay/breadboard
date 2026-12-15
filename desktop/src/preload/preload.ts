@@ -8,6 +8,7 @@ import type {
   BrowserHistorySnapshot,
   BrowserDownloadCommand,
   BrowserDownloadsSnapshot,
+  MemorySaverState,
   DownloadSettingsState,
   DownloadSettingsResult,
   ChatgptWebTabRequest,
@@ -28,6 +29,7 @@ export const PRELOAD_IPC_CHANNELS = {
   getStartupState: "breadboard:get-startup-state",
   retryService: "breadboard:retry-service",
   openLogs: "breadboard:open-logs",
+  openCrashReports: "breadboard:open-crash-reports",
   copyDiagnostics: "breadboard:copy-diagnostics",
   exportDiagnostics: "breadboard:export-diagnostics",
   quit: "breadboard:quit",
@@ -79,6 +81,8 @@ export const PRELOAD_IPC_CHANNELS = {
   getBrowserDownloads: "breadboard:get-browser-downloads",
   browserDownloadCommand: "breadboard:browser-download-command",
   savePdfDownload: "breadboard:save-pdf-download",
+  getMemorySaver: "breadboard:get-memory-saver",
+  setMemorySaver: "breadboard:set-memory-saver",
   getDownloadSettings: "breadboard:get-download-settings",
   setDownloadPrompt: "breadboard:set-download-prompt",
   chooseDownloadDirectory: "breadboard:choose-download-directory",
@@ -116,6 +120,16 @@ export interface IpcRendererLike {
 }
 
 export function createDesktopApi(ipcRenderer: IpcRendererLike) {
+  // Only a value the user actually edited in a path field can be handed to
+  // the document picker. Page scripts cannot request a file by assigning .value.
+  let pathField: HTMLInputElement | undefined;
+  let pathValue = "";
+  if (typeof window !== "undefined") window.addEventListener("input", event => {
+    if (event.isTrusted && event.target instanceof HTMLInputElement && event.target.hasAttribute("data-local-path-input")) {
+      pathField = event.target;
+      pathValue = pathField.value.trim();
+    }
+  }, true);
   const startupListeners = new Set<(state: StartupStateView) => void>();
   ipcRenderer.on(PRELOAD_IPC_CHANNELS.startupState, (_event, state) => {
     for (const listener of startupListeners) listener(state as StartupStateView);
@@ -133,15 +147,20 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
     const tabs = state as TabsState;
     if (typeof document !== "undefined") {
       const apply = () => {
-        document.documentElement.dataset.persistentWindowShell = String(tabs.persistentShell === true);
-        const activeGroup = tabs.groups?.find(group => group.split && !group.collapsed && tabs.tabs.find(tab => tab.id === tabs.activeId)?.groupId === group.id);
+        const { dataset } = document.documentElement;
+        const shell = String(tabs.persistentShell === true);
+        if (dataset.persistentWindowShell !== shell) dataset.persistentWindowShell = shell;
+        const activeGroupId = tabs.tabs.find(tab => tab.id === tabs.activeId)?.groupId;
+        const activeGroup = activeGroupId && tabs.groups?.find(group => group.split && !group.collapsed && activeGroupId === group.id);
         // Only managed tabs can be background tabs. Window-owned renderers
         // (notifications and shared controls) have no selfId: pausing them
         // freezes toast entrances at opacity zero while their native view
         // continues intercepting clicks on the page underneath.
         const foreground = tabs.selfId === null || tabs.selfId === tabs.activeId || tabs.selfId === tabs.presentedId ||
           Boolean(activeGroup && tabs.tabs.some(tab => tab.id === tabs.selfId && tab.groupId === activeGroup.id));
-        document.documentElement.dataset.desktopTabActive = String(foreground);
+        // This attribute controls animation-play-state on the entire tree.
+        // Do not touch it on unrelated tab, progress or notification updates.
+        if (dataset.desktopTabActive !== String(foreground)) dataset.desktopTabActive = String(foreground);
         if (!document.getElementById("breadboard-window-shell-style")) {
           const style = document.createElement("style");
           style.id = "breadboard-window-shell-style";
@@ -188,6 +207,8 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.retryService, serviceId) as Promise<boolean>,
     openLogsFolder: (): Promise<void> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.openLogs) as Promise<void>,
+    openCrashReports: (): Promise<boolean> =>
+      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.openCrashReports) as Promise<boolean>,
     copyDiagnostics: (): Promise<void> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.copyDiagnostics) as Promise<void>,
     /**
@@ -309,8 +330,13 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
       inlineActionListeners.add(listener); return () => inlineActionListeners.delete(listener);
     },
     /** Resolves false when the window could not do what was asked. */
-    tabs: (command: TabsCommand): Promise<boolean> =>
-      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.tabsCommand, command) as Promise<boolean>,
+    tabs: (command: TabsCommand): Promise<boolean> => {
+      if (command.type === "open-local-document" &&
+          (!pathField?.isConnected || pathValue !== command.input || pathField.value.trim() !== command.input)) {
+        return Promise.resolve(false);
+      }
+      return ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.tabsCommand, command) as Promise<boolean>;
+    },
     /** Send a page-local notice to the window-level host above every tab. */
     publishNotificationToast: (notice: DesktopNotificationToast): Promise<boolean> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.tabsCommand, {
@@ -389,6 +415,10 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.browserDownloadCommand, command) as Promise<{ ok: boolean; error?: string }>,
     savePdfDownload: (request: SavePdfDownloadRequest): Promise<SavePdfDownloadResult> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.savePdfDownload, request) as Promise<SavePdfDownloadResult>,
+    getMemorySaver: (): Promise<MemorySaverState> =>
+      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getMemorySaver) as Promise<MemorySaverState>,
+    setMemorySaver: (enabled: boolean): Promise<MemorySaverState> =>
+      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.setMemorySaver, enabled) as Promise<MemorySaverState>,
     getDownloadSettings: (): Promise<DownloadSettingsState> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getDownloadSettings) as Promise<DownloadSettingsState>,
     setDownloadPrompt: (enabled: boolean): Promise<DownloadSettingsResult> =>
@@ -440,9 +470,10 @@ export function installBackgroundReadPriority(): void {
  * Keep this self-contained: it runs in the renderer's isolated preload world.
  * It advertises only the canvas, never the surrounding chat or parameter UI.
  */
-export function installCadNavigationHint(): () => void {
+export function installCadNavigationHint(onDemand = false): () => void {
   const prefix = "Breadboard CAD | ";
   let point: { x: number; y: number } | null = null;
+  let timer: number | undefined;
   let original = "";
   let published: string | null = null;
   const release = () => {
@@ -469,20 +500,31 @@ export function installCadNavigationHint(): () => void {
   const move = (event: PointerEvent) => {
     if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
     point = { x: event.clientX, y: event.clientY };
+    // Keep checking under a stationary pointer as the viewer changes. Once
+    // the point is cleared no timer tick can publish a hint until input.
+    timer ??= window.setInterval(update, 100);
     update();
   };
-  const leave = () => { point = null; release(); };
-  document.addEventListener("pointermove", move, true);
-  document.addEventListener("pointerdown", move, true);
+  const leave = () => {
+    point = null;
+    if (onDemand && timer !== undefined) {
+      window.clearInterval(timer);
+      timer = undefined;
+    }
+    release();
+  };
+  const capture = { capture: true };
+  document.addEventListener("pointermove", move, capture);
+  document.addEventListener("pointerdown", move, capture);
   document.addEventListener("focusin", update);
   document.addEventListener("visibilitychange", leave);
   document.documentElement.addEventListener("pointerleave", leave);
   window.addEventListener("blur", leave);
-  const timer = window.setInterval(update, 100);
+  if (!onDemand) timer = window.setInterval(update, 100);
   return () => {
-    window.clearInterval(timer);
-    document.removeEventListener("pointermove", move, true);
-    document.removeEventListener("pointerdown", move, true);
+    if (timer !== undefined) window.clearInterval(timer);
+    document.removeEventListener("pointermove", move, capture);
+    document.removeEventListener("pointerdown", move, capture);
     document.removeEventListener("focusin", update);
     document.removeEventListener("visibilitychange", leave);
     document.documentElement.removeEventListener("pointerleave", leave);
@@ -503,7 +545,11 @@ if (typeof process !== "undefined" && typeof process.versions.electron === "stri
   void electron.webFrame.executeJavaScript(`(${installBackgroundReadPriority.toString()})()`)
     .catch(() => { /* A document replaced during preload needs no installation. */ });
   const installCadHint = () => {
-    const dispose = installCadNavigationHint();
+    // Parked spare guests have no viewer to hit-test. Real navigation gets
+    // its own preload. If a blank document is populated without navigating,
+    // the first mouse or pen event still checks the canvas immediately.
+    const policy = process.env?.BREADBOARD_CAD_HINT_ON_DEMAND;
+    const dispose = installCadNavigationHint(policy === "1" || (policy !== "0" && location.href === "about:blank"));
     window.addEventListener("pagehide", dispose, { once: true });
   };
   if (document.documentElement) installCadHint();

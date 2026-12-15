@@ -2,6 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { devElectronBinary } from "./dev-electron-binary.mjs";
@@ -45,6 +46,15 @@ export function desktopDevEnvironment(env = process.env, dashboardMode = "hot") 
   return electronEnv;
 }
 
+export function desktopDevUserData(args, env = process.env, platform = process.platform) {
+  const override = args.find(arg => arg.startsWith("--breadboard-user-data-dir="));
+  if (override) return override.slice("--breadboard-user-data-dir=".length);
+  const base = platform === "win32" ? env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")
+    : platform === "darwin" ? path.join(os.homedir(), "Library", "Application Support")
+    : env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  return path.join(base, "breadboard-desktop");
+}
+
 export async function runDesktopDev({
   repoRoot = defaultRepoRoot,
   env = process.env,
@@ -54,11 +64,13 @@ export async function runDesktopDev({
   const require = createRequire(import.meta.url);
   const electronEnv = desktopDevEnvironment(env, dashboardMode);
   const desktopRoot = path.join(repoRoot, "desktop");
+  const { MemorySaver } = require(path.join(desktopRoot, "dist/main/memory-saver.js"));
+  const args = new MemorySaver(desktopDevUserData(electronArgs, env), [".", "--breadboard-dev", ...electronArgs]).launchArgs();
   if (dashboardMode === "standalone") {
     // A build still copying static assets beside server.js would be served
     // with every stylesheet and script answering 404.
     await waitForCompleteStandaloneBuild(
-      path.join(repoRoot, "dashboard", ".next-desktop", "standalone", "server.js"),
+      path.join(repoRoot, "dashboard", process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim() || ".next-desktop", "standalone", "server.js"),
       { log: (line) => process.stderr.write(`[desktop] ${line}\n`) },
     );
   }
@@ -66,7 +78,7 @@ export async function runDesktopDev({
   // not as "Electron" nested inside the terminal that launched it.
   if (process.platform === "win32" && env.BREADBOARD_DEV_PLAIN_ELECTRON !== "1") {
     const binary = await devElectronBinary(require("electron"), { desktopRoot });
-    const launched = await launchOutsideTree(binary, [".", "--breadboard-dev", ...electronArgs], {
+    const launched = await launchOutsideTree(binary, args, {
       cwd: desktopRoot, env: electronEnv,
     });
     if (launched) {
@@ -80,7 +92,7 @@ export async function runDesktopDev({
   const electronBinary = require("electron");
   const electronChild = spawn(
     electronBinary,
-    [".", "--breadboard-dev", ...electronArgs],
+    args,
     {
       cwd: path.join(repoRoot, "desktop"),
       env: electronEnv,

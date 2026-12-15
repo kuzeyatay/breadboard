@@ -18,6 +18,21 @@ function shouldGround(request, options = {}) {
   });
 }
 
+test("imagined conversations skip incidental Garden matches and the bridge, with sources still available", async () => {
+  const priorRequests = ["If you were human for a day, what would you do?"];
+  for (const request of [priorRequests[0], "Why a pear?", "What music would you want to hear?", "Write me a short story about that day."]) {
+    const result = await retrieveTerminalGardenGrounding({
+      userId: 1, request, priorRequests, personalize: true, bridge: true,
+      plan: planTask({ request, authenticated: true }),
+    });
+    assert.deepEqual(result, { attempted: false, sources: [], context: "" });
+  }
+  assert.equal(shouldGround("Why a pear?", { priorRequests, activeGardenSlug: "plants" }), true);
+  assert.equal(shouldGround("Why a pear?", { priorRequests, selection: "A fruit tree" }), true);
+  assert.equal(shouldGround("Why does ice float?", { priorRequests }), true);
+  assert.equal(shouldGround("Write a story using my notes", { priorRequests }), true);
+});
+
 test("academic Terminal synthesis automatically consults authorized Gardens", () => {
   assert.equal(
     shouldGround(
@@ -91,7 +106,7 @@ test("active Garden grounding carries actual passages and directed topology with
   // and topology code without loading Next's runtime inside a Node unit test.
   const authorization = registerHooks({ resolve(specifier, context, nextResolve) {
     if (specifier === "./session-service.ts" && context.parentURL?.endsWith("/terminal-garden-grounding.ts")) {
-      const gardens = [slug, other].map(value => ({ slug: value, name: value, isOwner: true }));
+      const gardens = [slug, other].map((value, index) => ({ id: inserted[index], slug: value, name: value, isOwner: true }));
       const source = `export function listAuthorizedGardens() { return ${JSON.stringify(gardens)}; }`;
       return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
@@ -135,6 +150,9 @@ test("active Garden grounding carries actual passages and directed topology with
     assert.match(result.context, /edge:prerequisite/);
     assert.match(result.context, /target-to-source/);
     assert.match(result.context, /revision-before-reading/);
+    assert.match(result.context, /Aster memory depends on Bits/);
+    assert.ok(result.context.length < 1_100, `one passage and one edge should stay compact, got ${result.context.length} characters`);
+    assert.doesNotMatch(result.context, /Source references:|"traversal"|"nodes"/);
     assert.doesNotMatch(result.context, /UNRELATED_GARDEN_CONTENT/);
     assert.match(result.sources[0].location, /notes%2Faster/);
     assert.equal(fs.readFileSync(topologyPath, "utf8"), topologyText, "retrieval must not rebuild or mutate topology");
@@ -145,6 +163,26 @@ test("active Garden grounding carries actual passages and directed topology with
     const noGraph = await retrieveTerminalGardenGrounding(input);
     assert.match(noGraph.context, /Aster memory stores a bit/);
     assert.doesNotMatch(noGraph.context, /edge:prerequisite/);
+
+    const { lazyRetrievalGarden } = await import("../src/lib/hermes/garden-reader.ts");
+    const { indexRetrievalGarden } = await import("../src/lib/semantic-retrieval.ts");
+    const garden = await lazyRetrievalGarden(root, { slug: other, name: other });
+    await indexRetrievalGarden({ garden, embeddingProvider: null });
+    const lookup = { ...input, request: "Explain aster memory" };
+    const open = await retrieveTerminalGardenGrounding(lookup);
+    assert.match(open.context, /UNRELATED_GARDEN_CONTENT/, "an indexed, named subject can come from another Garden");
+    const privateTurn = await retrieveTerminalGardenGrounding({ ...lookup, personalize: false });
+    assert.match(privateTurn.context, /Aster memory stores a bit/);
+    assert.doesNotMatch(privateTurn.context, /UNRELATED_GARDEN_CONTENT/);
+    const requested = await retrieveTerminalGardenGrounding({ ...lookup, personalize: false, request: "Find aster memory in my gardens" });
+    assert.match(requested.context, /UNRELATED_GARDEN_CONTENT/, "an explicit lookup remains available with personalization off");
+    for (const id of inserted) {
+      db.prepare("UPDATE clusters SET memory_scope = 'garden_only' WHERE id = ?").run(id);
+      const isolated = await retrieveTerminalGardenGrounding({ ...lookup, bridge: true, personalize: true });
+      assert.match(isolated.context, /Aster memory stores a bit/);
+      assert.doesNotMatch(isolated.context, /UNRELATED_GARDEN_CONTENT/, "isolation works in both directions");
+      db.prepare("UPDATE clusters SET memory_scope = 'default' WHERE id = ?").run(id);
+    }
   } finally {
     authorization.deregister();
     for (const id of inserted) db.prepare("DELETE FROM clusters WHERE id = ?").run(id);

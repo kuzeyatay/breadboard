@@ -49,23 +49,19 @@ test("both chat surfaces use the shared turn flow, not their own copies", () => 
   assert.match(source("app/components/hermes/interactive-answer-watcher.tsx"), /building: Boolean\(activity\) \}/);
 });
 
-test("a companion that was not announced does not hold the thinking row open", () => {
+test("the second routing pass keeps the turn open without promising a view", () => {
   const at = "2026-11-30T10:00:00.000Z";
-  // Being made without a kind: it may be withheld, so nothing is said to be coming.
-  assert.equal(flow.interactiveAnswerActivity({ status: "generating" }, true, at), null);
-  assert.equal(flow.interactiveAnswerActivity({ status: "waiting" }, true, at), null);
+  assert.equal(flow.interactiveAnswerActivity({ status: "generating" }, true, at)?.label, "Thinking");
+  assert.equal(flow.interactiveAnswerActivity({ status: "waiting" }, true, at)?.label, "Thinking");
   assert.equal(flow.interactiveAnswerActivity({ status: "generating", kind: "view" }, true, at)?.label, "Building an interactive view");
 });
 
-test("a view that may still be withheld keeps the status line working and shows no card", async () => {
+test("generating a view keeps the status line working until the final decision", async () => {
   const { interactiveAnswerActivity } = await import("../src/lib/generative-ui/turn-flow.ts");
-  const building = { status: "generating", kind: "view", quiet: true };
+  const building = { status: "generating", kind: "view" };
   // The answer is in, the view is not: the row says so instead of collapsing to "Thought".
   assert.equal(interactiveAnswerActivity(building, true, "2026-12-01T07:00:00.000Z")?.label, "Building an interactive view");
   // Withheld or shown, the row is released.
   assert.equal(interactiveAnswerActivity({ status: "none" }, true, undefined), null);
   assert.equal(interactiveAnswerActivity({ status: "ready", kind: "view" }, true, undefined), null);
-  // The card itself is decided by the watcher: it reads the same flag.
-  const watcher = (await import("node:fs")).readFileSync(new URL("../src/app/components/hermes/interactive-answer-watcher.tsx", import.meta.url), "utf8");
-  assert.match(watcher, /!snapshot\.quiet &&/);
 });

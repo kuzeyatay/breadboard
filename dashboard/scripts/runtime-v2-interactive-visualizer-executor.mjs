@@ -14,11 +14,12 @@ export const TREE_KILLER_TIMEOUT_MS = 4_000;
 export const TREE_CLOSE_TIMEOUT_MS = 5_000;
 const NATURAL_BROWSER_CLOSE_GRACE_MS = 1_500;
 export const PROCESS_SNAPSHOT_TIMEOUT_MS = 5_000;
-// A full Windows process snapshot can consume its entire deadline under load.
-// Keep the stable wrapper identity resident until that first ownership proof
-// has had time to finish; otherwise a fast headless capture can exit during
-// the snapshot and turn a valid render into an unprovable natural-exit race.
-export const BROWSER_WRAPPER_EXIT_HOLD_MS = PROCESS_SNAPSHOT_TIMEOUT_MS + 1_000;
+// Cold-starting Edge and PowerShell together can take longer than a steady
+// state snapshot. Only the interactive worker's initial snapshot gets extra
+// time. A later census must never substitute for this first ownership proof.
+const INTERACTIVE_STARTUP_SNAPSHOT_MS = 8_000;
+export const BROWSER_WRAPPER_EXIT_HOLD_MS =
+  (process.platform === "win32" ? INTERACTIVE_STARTUP_SNAPSHOT_MS : PROCESS_SNAPSHOT_TIMEOUT_MS) + 1_000;
 const PROCESS_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 // Edge can leave a short-lived sync/network utility descendant behind after a
 // successful headless DOM capture.  Eight seconds proved too narrow under a
@@ -142,11 +143,15 @@ function boundedSnapshotRow(value) {
   return { pid, parentPid, creationMs, name, executable };
 }
 
-export async function windowsProcessSnapshot(
+export function windowsProcessSnapshot(
   env,
   powershell,
   timeoutMs = PROCESS_SNAPSHOT_TIMEOUT_MS,
 ) {
+  return readWindowsProcessSnapshot(env, powershell, Math.min(PROCESS_SNAPSHOT_TIMEOUT_MS, timeoutMs));
+}
+
+async function readWindowsProcessSnapshot(env, powershell, timeoutMs) {
   const script = [
     "$ErrorActionPreference='Stop'",
     "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)",
@@ -190,7 +195,7 @@ export async function windowsProcessSnapshot(
         // The bounded snapshot helper may already have exited.
       }
       finish(null);
-    }, Math.max(1, Math.min(PROCESS_SNAPSHOT_TIMEOUT_MS, timeoutMs)));
+    }, Math.max(1, timeoutMs));
     child.stdout?.on("data", (chunk) => {
       if (overflow) return;
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -281,6 +286,8 @@ async function confirmWindowsLineageQuiescence({
   env,
   powershell,
   taskkill,
+  processSnapshot = windowsProcessSnapshot,
+  treeKiller = runTreeKiller,
 }) {
   const root = initialRows.find((row) => row.pid === rootPid);
   if (!root) return false;
@@ -292,12 +299,18 @@ async function confirmWindowsLineageQuiescence({
   while (Date.now() < deadline) {
     const remainingBeforeSnapshot = deadline - Date.now();
     if (remainingBeforeSnapshot <= 0) return false;
-    const rows = await windowsProcessSnapshot(
+    const rows = await processSnapshot(
       env,
       powershell,
       remainingBeforeSnapshot,
     );
-    if (!rows) return false;
+    if (!rows) {
+      // A missed scan is never proof of exit. Retry within the existing
+      // deadline and demand two fresh, consecutive empty scans afterwards.
+      emptyScans = 0;
+      await delay(100);
+      continue;
+    }
     const survivors = liveOwnedLineage(known, rows);
     if (survivors.length === 0) {
       emptyScans += 1;
@@ -311,7 +324,7 @@ async function confirmWindowsLineageQuiescence({
     for (const survivor of roots) {
       const remainingBeforeKill = deadline - Date.now();
       if (remainingBeforeKill <= 0) return false;
-      await runTreeKiller(
+      await treeKiller(
         taskkill,
         survivor.pid,
         env,
@@ -435,6 +448,8 @@ export async function terminateOwnedBrowserTree(
           env,
           powershell,
           taskkill,
+          processSnapshot,
+          treeKiller,
         })
       : false;
     const confirmed = lineageConfirmed === true;
@@ -506,6 +521,8 @@ export async function confirmNaturalBrowserClose(
           env,
           powershell,
           taskkill,
+          processSnapshot: ownership.processSnapshot,
+          treeKiller: ownership.treeKiller,
         })
       : false;
     return {
@@ -609,18 +626,28 @@ export function findInteractiveVisualizerBrowser(
  * authority. Callers that do not supply a direct executable get no wrapper and
  * must retain their ordinary spawn-error path.
  */
-export function ownedBrowserWrapperInvocation(executable, args) {
+export function ownedBrowserWrapperInvocation(executable, args, platform = process.platform) {
   if (
     !isDirectFile(executable) ||
     !Array.isArray(args) ||
     args.some((entry) => typeof entry !== "string")
   ) return null;
+  // Edge on Windows can exit successfully after handing the command to a
+  // detached compatibility relaunch. That process loses our DOM output pipes
+  // and keeps the disposable profile open after the wrapper has exited.
+  // Start with the switch Edge adds on relaunch so the original child owns
+  // the headless run, its output, and its lifetime.
+  const edgeRelaunchFlag = "--edge-skip-compat-layer-relaunch";
+  const headlessEdge = platform === "win32" &&
+    path.basename(executable).toLowerCase() === "msedge.exe" &&
+    args.some((arg) => arg === "--headless" || arg.startsWith("--headless="));
   return {
     executable: process.execPath,
     args: [
       EXECUTOR_PATH,
       BROWSER_WRAPPER_ARGUMENT,
       executable,
+      ...(headlessEdge && !args.includes(edgeRelaunchFlag) ? [edgeRelaunchFlag] : []),
       ...args,
     ],
   };
@@ -662,7 +689,7 @@ export async function runInteractiveVisualizerBrowserProcess({
   // before Node observes `close`; under contention the root may disappear by
   // the time cleanup starts, so post-exit PID absence alone is never proof.
   const initialRowsPromise = platform === "win32"
-    ? windowsProcessSnapshot(env, powershell)
+    ? readWindowsProcessSnapshot(env, powershell, Math.min(timeoutMs, INTERACTIVE_STARTUP_SNAPSHOT_MS))
     : Promise.resolve(null);
   let stdout = "";
   let stderr = "";
@@ -716,8 +743,6 @@ export async function runInteractiveVisualizerBrowserProcess({
   const timeoutPromise = new Promise((resolve) => {
     timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
   });
-  const initialRows = await initialRowsPromise;
-  const ownership = { powershell, initialRows };
   const terminal = await Promise.race([
     closePromise,
     errorPromise,
@@ -727,6 +752,8 @@ export async function runInteractiveVisualizerBrowserProcess({
   ]);
   clearTimeout(timeoutHandle);
   signal?.removeEventListener("abort", onAbort);
+  const initialRows = await initialRowsPromise;
+  const ownership = { powershell, initialRows };
   if (terminal.kind === "close") {
     const cleanup = await confirmNaturalBrowserClose(
       child,
@@ -735,9 +762,8 @@ export async function runInteractiveVisualizerBrowserProcess({
       taskkill,
       ownership,
     );
-    // A cancellation can settle while the early lineage snapshot is in flight,
-    // leaving both close and abort promises ready when the race is observed.
-    // Cleanup remains mandatory whichever ready promise wins iteration order.
+    // A cancellation can settle while the early lineage snapshot is in flight.
+    // Cleanup remains mandatory whichever terminal event arrived first.
     if (signal?.aborted) {
       throwInteractiveVisualizerCancellation(signal, cleanup.confirmed);
     }
@@ -896,6 +922,9 @@ async function runIsolatedBrowser({
   try {
     const wrapper = ownedBrowserWrapperInvocation(executable, [
       `--user-data-dir=${profilePath}`,
+      // Only local, self-contained files are mounted. Some Chromium builds
+      // still start account services with background networking disabled.
+      "--host-resolver-rules=MAP * ~NOTFOUND",
       "--disable-background-mode",
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",

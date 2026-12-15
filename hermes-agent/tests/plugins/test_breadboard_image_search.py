@@ -100,6 +100,29 @@ def test_empty_search_stays_text_without_a_fake_screenshot(transport):
     assert "screenshot" not in answer
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_claude_mcp_preserves_native_images_and_text_results(transport, anyio_backend):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from plugins.breadboard.claude_code_mcp import build_server
+
+    server = build_server("image-session")
+    async with create_connected_server_and_client_session(server) as client:
+        args = {"query": "portrait", "count": 1}
+        answer = await client.call_tool("image_search", args)
+        assert not answer.isError
+        text, image = answer.content
+        assert "Portrait 0" in text.text
+        assert DATA_URL not in text.text
+        assert image.mimeType == "image/jpeg"
+        assert base64.b64decode(image.data) == PIXELS
+
+        transport["response"] = result(0)
+        empty = await client.call_tool("image_search", args)
+        assert not empty.isError
+        assert json.loads(empty.content[0].text)["itemsReturned"] == 0
+
+
 @pytest.mark.parametrize("bad", [{"itemsReturned": 3}, {"display": None}, {"display": {"items": "oops"}}])
 def test_malformed_provider_shapes_are_rejected(transport, bad):
     transport["response"].update(bad)

@@ -51,6 +51,8 @@ test("ambient motion follows both presented panes and sleeps in retained and pre
     assert.equal(store.isAmbientTabPresented(), false);
     push({ ...tabs, visibleIds: [1], preparingNewTab: true });
     assert.equal(store.isAmbientTabPresented(), false);
+    push({ ...tabs, activeId: 1, visibleIds: [1], tabs: [{ id: 1, browser: { terminalOrigin: true } }] });
+    assert.equal(store.isAmbientTabPresented(), false, "the covered home sleeps while the website is visible");
     push({ ...tabs, activeId: 1, visibleId: null });
     assert.equal(store.isAmbientTabPresented(), false);
     push({ ...tabs, visibleId: 1 });

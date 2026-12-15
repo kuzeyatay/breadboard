@@ -21,6 +21,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const MAX_BODY_BYTES = 256;
+const BODY_TIMEOUT_MS = 10_000;
 const VIEW_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -52,14 +53,16 @@ function assertAllowedOrigin(origin: string | null): void {
 async function readBoundedBody(request: Request): Promise<string> {
   const declared = request.headers.get("content-length");
   if (declared !== null) {
-    const bytes = Number.parseInt(declared, 10);
-    if (!Number.isSafeInteger(bytes) || bytes < 0) {
+    const bytes = Number(declared);
+    if (!/^\d+$/.test(declared) || !Number.isSafeInteger(bytes)) {
+      void request.body?.cancel().catch(() => undefined);
       throw new PenechoRouteError(
         400,
         "A valid whiteboard view request is required.",
       );
     }
     if (bytes > MAX_BODY_BYTES) {
+      void request.body?.cancel().catch(() => undefined);
       throw new PenechoRouteError(
         413,
         "The whiteboard view request is too large.",
@@ -69,34 +72,36 @@ async function readBoundedBody(request: Request): Promise<string> {
 
   if (!request.body) return "";
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(BODY_TIMEOUT_MS)]);
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  if (signal.aborted) cancel();
+  else signal.addEventListener("abort", cancel, { once: true });
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (signal.aborted) {
+        throw new PenechoRouteError(408, "The whiteboard view request was interrupted.");
+      }
       if (done) break;
-      total += value.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
+      if (total + value.byteLength > MAX_BODY_BYTES) {
+        cancel();
         throw new PenechoRouteError(
           413,
           "The whiteboard view request is too large.",
         );
       }
-      chunks.push(value);
+      bytes.set(value, total);
+      total += value.byteLength;
     }
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, total));
   } catch {
     throw new PenechoRouteError(
       400,
@@ -197,7 +202,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     assertAllowedOrigin(origin);
     const viewId = await readViewId(request, { allowLegacyEmptyObject: true });
-    const hold = await renewPenechoViewLease(origin ?? "local", viewId);
+    const hold = await renewPenechoViewLease(origin ?? "local", viewId, undefined, request.signal);
     return NextResponse.json(
       {
         running: true,

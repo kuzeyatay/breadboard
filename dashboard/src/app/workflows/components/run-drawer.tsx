@@ -3,9 +3,9 @@
 // Bottom drawer: run input prompt, Run button (POST .../execute), result
 // output, and per-block logs. Opens automatically when a run starts.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { spacesEditHref } from "@/lib/office/types";
-import { readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_DESCRIPTION, SPACES_ROOT_NAME as ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
+import { createSpacesRoot, isSpacesWorkspace, readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_NAME as ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
 import { useRunStore } from "../stores/run-store";
 import { useWorkflowStore } from "../stores/workflow-store";
 
@@ -30,13 +30,9 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
   const [workspaceLoadFailed, setWorkspaceLoadFailed] = useState(false);
   const [workspaceLoadAttempt, setWorkspaceLoadAttempt] = useState(0);
   const [workspace, setWorkspace] = useState("");
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(() => `${workflowName || "Workflow"} result`);
+  const saving = useRef(false);
   const [state, setState] = useState<{ status: "idle" | "saving" | "saved" | "error"; error?: string; file?: SavedFile & { gardenName: string } }>({ status: "idle" });
-
-  useEffect(() => {
-    setState({ status: "idle" });
-    setTitle(`${workflowName || "Workflow"} result`);
-  }, [runId, workflowName]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -47,10 +43,9 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
         if (!response.ok) throw new Error("The workspace list could not be loaded.");
         return response.json();
       })
-      .then((body: { clusters?: Array<{ slug?: unknown; name?: unknown }> }) => {
-        if (!Array.isArray(body?.clusters)) throw new Error("The workspace list could not be loaded.");
-        const list = body.clusters.flatMap((garden) =>
-          typeof garden.slug === "string" && typeof garden.name === "string" ? [{ slug: garden.slug, name: garden.name }] : []);
+      .then((body: { clusters?: unknown[] }) => {
+        const list = body?.clusters;
+        if (!Array.isArray(list) || !list.every(isSpacesWorkspace)) throw new Error("The workspace list could not be loaded.");
         if (controller.signal.aborted) return;
         setWorkspaces(list);
         setWorkspace(resolveSpacesDestination(list, readSpacesDestination(readStorage(SPACES_WORKSPACE_KEY))));
@@ -65,33 +60,30 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
     if (selected) return selected;
     const root = workspaces?.find((garden) => garden.name === ROOT_NAME);
     if (root) return root;
-    const response = await fetch("/api/clusters", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: ROOT_NAME, description: SPACES_ROOT_DESCRIPTION }),
-    });
-    const body = (await response.json().catch(() => ({}))) as { slug?: string; error?: string };
-    if (!response.ok || !body.slug) throw new Error(body.error || "The workspace could not be created.");
-    const created = { slug: body.slug, name: ROOT_NAME };
+    const created = await createSpacesRoot();
     setWorkspaces((current) => [...(current ?? []), created]);
     return created;
   }
 
   async function save() {
-    if (state.status === "saving" || workspaces === null) return;
+    if (saving.current || workspaces === null) return;
+    saving.current = true;
     setState({ status: "saving" });
     try {
       const { slug: gardenId, name: gardenName } = await targetWorkspace();
       const response = await fetch(`/api/workflows/${encodeURIComponent(workflowId)}/save-output`, {
         method: "POST",
+        signal: AbortSignal.timeout(120_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ runId, gardenId, title: title.trim() }),
       });
       const body = (await response.json().catch(() => ({}))) as { file?: SavedFile; error?: string };
-      if (!response.ok || !body.file) throw new Error(body.error || "The result could not be saved.");
+      if (!response.ok || !body?.file?.id || body.file.gardenId !== gardenId) throw new Error(body?.error || "The result could not be saved.");
       setState({ status: "saved", file: { ...body.file, gardenName } });
     } catch (cause) {
       setState({ status: "error", error: cause instanceof Error ? cause.message : "The result could not be saved." });
+    } finally {
+      saving.current = false;
     }
   }
 
@@ -113,6 +105,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
         <div className="flex flex-wrap items-center gap-2">
           <input
             value={title}
+            disabled={state.status === "saving"}
             onChange={(event) => setTitle(event.target.value)}
             aria-label="File name"
             placeholder="File name"
@@ -123,7 +116,7 @@ function SaveToWorkspace({ workflowId, runId }: { workflowId: string; runId: str
             value={workspace}
             onChange={(event) => choose(event.target.value)}
             aria-label="Workspace"
-            disabled={workspaces === null}
+            disabled={workspaces === null || state.status === "saving"}
             className="rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] px-2 py-1.5 text-xs text-[var(--ink)] outline-none"
           >
             <option value="">No workspace</option>
@@ -266,7 +259,7 @@ export function RunDrawer({ workflowId }: { workflowId: string }) {
           </div>
         ) : null}
         {status === "success" && runId && output !== null && output !== undefined ? (
-          <SaveToWorkspace workflowId={workflowId} runId={runId} />
+          <SaveToWorkspace key={runId} workflowId={workflowId} runId={runId} />
         ) : null}
         {logs.length ? (
           <div>

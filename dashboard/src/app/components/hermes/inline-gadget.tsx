@@ -1,6 +1,6 @@
 "use client";
 
-import { loadingIconMotion } from "../loading-icon-motion";
+import CompanionPlaceholder from "./companion-placeholder";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useYoloMode } from "@/app/components/use-yolo-mode";
@@ -10,6 +10,7 @@ import { useClippedScrollGuard } from "./use-clipped-scroll-guard";
 
 interface Props {
   artifact: PresentedArtifact;
+  onMounted?: (id: string) => void;
 }
 
 const CHANNEL = "breadboard-gadget";
@@ -40,9 +41,13 @@ interface BridgeMessage {
 // rows below do not jump when the frame reports its size again.
 const gadgetHeights = new Map<string, number>();
 
-export default function InlineGadget({ artifact }: Props) {
+export default function InlineGadget({ artifact, onMounted }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const heightKey = `${artifact.id}:${artifact.version}`;
+  const [loaded, setLoaded] = useState("");
+  useEffect(() => {
+    if (loaded === heightKey) onMounted?.(artifact.id);
+  }, [loaded, heightKey, onMounted, artifact.id]);
   const [height, setHeight] = useState(() => gadgetHeights.get(heightKey) ?? 420);
   const [actions, setActions] = useState<GadgetAction[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -88,6 +93,7 @@ export default function InlineGadget({ artifact }: Props) {
       }
 
       if (data.kind === "ready") {
+        setLoaded(heightKey);
         const next = Number(data.height);
         if (Number.isFinite(next)) {
           const clamped = Math.max(200, Math.min(900, next));
@@ -173,16 +179,11 @@ export default function InlineGadget({ artifact }: Props) {
   }, [busy, decide, nextPendingActionId, yoloMode]);
 
   if (artifact.status !== "ready") {
-    return (
+    return artifact.status === "failed" ? (
       <div className="mt-3 flex items-center gap-2 py-2 text-xs text-[var(--ink-muted)]" role="status">
-        <span {...loadingIconMotion} aria-hidden="true" className="inline-flex">
-          <span className="h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-[var(--botanical)]" />
-        </span>
-        {artifact.status === "failed"
-          ? `${artifact.title} could not be built.`
-          : `Building ${artifact.title}.`}
+        {artifact.title} could not be built.
       </div>
-    );
+    ) : <CompanionPlaceholder kind="gadget" />;
   }
 
   // Saves the gadget makes to its own storage apply on their own; listing each
@@ -194,7 +195,9 @@ export default function InlineGadget({ artifact }: Props) {
   return (
     <article className="relative mt-3 min-w-0" data-inline-gadget aria-label={`${artifact.title} gadget`}>
       <iframe
+        key={heightKey}
         ref={frameRef}
+        onLoad={() => setLoaded(heightKey)}
         title={`${artifact.title} gadget`}
         sandbox="allow-scripts"
         allow=""
@@ -203,6 +206,7 @@ export default function InlineGadget({ artifact }: Props) {
         style={{ height }}
         className="block w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)]"
       />
+      {loaded !== heightKey && <div className="absolute inset-x-0 top-0" style={{ height }}><CompanionPlaceholder kind="gadget" fill /></div>}
 
       {pending.length > 0 ? (
         <section

@@ -14,6 +14,10 @@
 /** The user-visible milestones the plan tracks (BASE-03). */
 export const INTERACTION_FEATURES = [
   "tab-input-to-visible",
+  // Document-local work only. Keep these out of physical tab switch latency.
+  "document-restore",
+  "document-sleep",
+  "document-wake",
   "settings-input-to-controls",
   "settings-input-to-data",
   "pdf-input-to-first-page",

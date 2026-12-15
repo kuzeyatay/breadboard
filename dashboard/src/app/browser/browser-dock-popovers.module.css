@@ -35,6 +35,12 @@
   box-shadow: 0 28px 70px rgb(0 0 0 / 38%), 0 7px 22px rgb(0 0 0 / 24%), inset 0 1px 0 rgb(255 255 255 / 10%);
 }
 
+/* On the Terminal the panel is the search field's glass (terminal-glass.tsx). */
+.popover[data-glass-ready] { border-color: transparent; background: transparent; box-shadow: none; }
+/* The glass keeps the widgets' pale colour, not plain white or black. */
+.popover { --glass-tint: #f6f7f9; }
+:global(html[data-theme="dark"]) .popover { --glass-tint: #2b3430; }
+
 .popover button, .popover input { font: inherit; }
 .popover button { cursor: pointer; }
 .popover button:disabled { cursor: default; opacity: 0.6; }
@@ -82,8 +88,20 @@
 .cityName small { margin-top: 2px; }
 .cityTime { font-size: 24px; font-weight: 380; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 
-.weatherRow { display: flex; align-items: center; min-height: 85px; padding: 0; border: 1px solid rgb(255 255 255 / 15%); border-radius: 18px; background: linear-gradient(135deg, #303f5b, #65758d); color: #fff; }
-.weatherRow[data-day="true"] { background: linear-gradient(135deg, #366184, #7d94b0); }
+.weatherRow {
+  --row-sky-start: #303f5b;
+  --row-sky-end: #65758d;
+  --row-sky: linear-gradient(135deg, var(--row-sky-start), var(--row-sky-end));
+  --glass-anchor-tint: color-mix(in srgb, var(--row-sky-start), var(--row-sky-end));
+  position: relative; isolation: isolate; display: flex; align-items: center; min-height: 85px; padding: 0; border: 1px solid rgb(255 255 255 / 15%); border-radius: 18px; background: var(--row-sky); color: #fff;
+}
+.weatherRow[data-day="true"] { --row-sky-start: #366184; --row-sky-end: #7d94b0; }
+/* On the Terminal the row is glass (GlassRadixAnchor, its canvas at z-index -1): the sky is
+   drawn inside the rim, over the glass, so the row keeps its colour as it wobbles. */
+.weatherSky { display: none; }
+/* The forecast panel keeps its dark glass as it opens from the row. */
+.weatherRow[data-glass-host] { border-color: transparent; background: transparent; --glass-tint: #000; }
+.weatherRow[data-glass-host] > .weatherSky { display: block; position: absolute; z-index: -1; inset: 4px; border-radius: 14px; background: var(--row-sky); pointer-events: none; }
 .weatherRow[data-selected="true"] { box-shadow: 0 0 0 2px var(--accent); }
 .weatherLocation { display: flex; align-items: center; align-self: stretch; flex: 1; gap: 10px; min-width: 0; padding: 13px 8px 13px 16px; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: left; }
 .weatherLocation:only-child { padding-right: 16px; }
@@ -95,7 +113,13 @@
 .weatherTemperature { min-width: 49px; font-size: 32px; font-weight: 330; letter-spacing: -0.05em; text-align: right; font-variant-numeric: tabular-nums; }
 .weatherRow .removeCity { margin-right: 8px; color: rgb(255 255 255 / 75%); }
 
-.forecastPopover { z-index: 1201; width: min(390px, calc(100vw - 32px)); max-height: min(600px, calc(100dvh - 64px)); }
+.forecastPopover {
+  z-index: 1201;
+  width: min(390px, calc(100vw - 32px));
+  /* When the forecast opens below a city, fit the gap from that row to the
+     viewport edge so the panel stays inside its glass and the days scroll. */
+  max-height: min(600px, calc(100dvh - 64px), var(--radix-popover-content-available-height, 100dvh));
+}
 .forecastDays { display: grid; margin: 0; padding: 0; list-style: none; }
 .forecastDay { display: grid; grid-template-columns: 53px 29px minmax(0, 1fr) auto; align-items: center; gap: 11px; min-height: 61px; padding: 9px 0; box-sizing: border-box; border-bottom: 1px solid var(--line); }
 .forecastDay:first-child { padding-top: 0; }
@@ -167,7 +191,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .popover[data-motion="true"][data-state="open"] { animation: arrive 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+  /* Without WebGL the glass cannot grow out of the widget: the panel arrives on its own. */
+  .popover:not([data-glass-popup])[data-motion="true"][data-state="open"],
+  .popover[data-glass-off][data-motion="true"][data-state="open"] { animation: arrive 180ms cubic-bezier(0.23, 1, 0.32, 1); }
   @keyframes arrive { from { opacity: 0; transform: translateY(7px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
 }
 
@@ -185,3 +211,11 @@
 @media (prefers-contrast: more) {
   .popover { --line: var(--ink); --muted: var(--ink); }
 }
+
+/* No scrollbars in the widget popovers (clocks, weather, calendar): they still scroll. */
+.popover, .popover * { scrollbar-width: none; }
+
+/* Header and body together: the part of the panel that fades in with its glass. */
+.content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+/* The glass is the panel: its own fill, line and shadow give way to it. */
+.popover[data-glass-popup]:not([data-glass-off]) { border-color: transparent; background: transparent; box-shadow: none; }

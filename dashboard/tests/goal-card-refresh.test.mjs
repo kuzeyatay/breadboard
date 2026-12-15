@@ -7,13 +7,14 @@ import { transform } from "esbuild";
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL("../src/app/components/hermes/goal-card.tsx", import.meta.url), "utf8");
 const { code } = await transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
+const { code: pollCode } = await transform(fs.readFileSync(new URL("../src/lib/presented-work.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" });
 const base = { goalId: "lab-goal", objective: "Complete the lab", status: "blocked",
   turnsUsed: 1, tokensUsed: 0, timeUsedSeconds: 5, createdAt: new Date().toISOString() };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // Execute the component's real effects and event handlers with deterministic
 // request completion order. No browser or live server is involved.
-function mount() {
+function mount(initialRunning = true) {
   const hooks = [], requests = [], timers = new Map(), listeners = new Map();
   let cursor = 0, nextTimer = 0, effects = [], tree;
   const React = {
@@ -23,7 +24,11 @@ function mount() {
       return [hooks[index], value => { hooks[index] = typeof value === "function" ? value(hooks[index]) : value; }];
     },
     useRef(value) { const index = cursor++; return hooks[index] ??= { current: value }; },
-    useCallback(callback) { cursor++; return callback; },
+    useCallback(callback, deps) {
+      const index = cursor++, previous = hooks[index];
+      if (!previous || deps.some((dep, i) => !Object.is(dep, previous.deps[i]))) hooks[index] = { callback, deps };
+      return hooks[index].callback;
+    },
     useEffect(effect, deps) {
       const index = cursor++, previous = hooks[index];
       if (!previous || deps.some((dep, i) => !Object.is(dep, previous.deps[i]))) {
@@ -44,14 +49,19 @@ function mount() {
   }));
   const exports = {};
   const mod = { exports };
+  const poll = { exports: {} };
+  new Function("require", "module", "exports", "window", "document", pollCode)(
+    () => ({ getDesktopTabsSnapshot: () => null, subscribeDesktopTabs: () => () => {} }),
+    poll, poll.exports, window, window,
+  );
   new Function("require", "module", "exports", "window", "fetch", code)(
-    name => name === "react" ? React : name === "@/lib/chat-token-usage"
+    name => name === "react" ? React : name === "@/lib/presented-work" ? poll.exports : name === "@/lib/chat-token-usage"
       ? require("../src/lib/chat-token-usage.ts") : name === "@/lib/goal-turn-activity"
       ? { GOAL_TURN_EVENT: "breadboard:goal-turn" } : require(name), mod, exports, window, fetch,
   );
-  const render = (sessionId = "lab-chat") => {
+  const render = (sessionId = "lab-chat", running = initialRunning) => {
     cursor = 0; effects = [];
-    tree = mod.exports.default({ sessionId, running: true });
+    tree = mod.exports.default({ sessionId, running });
     effects.forEach(effect => effect());
     return tree;
   };
@@ -65,9 +75,42 @@ function mount() {
   return { requests, render, find, button: label => find(node => node.props?.["aria-label"] === label), goal: () => hooks[0],
     poll() { [...timers.values()].filter(timer => timer.ms === 5000).forEach(timer => timer.fn()); },
     focus() { listeners.get("focus")?.(); },
+    hide() { window.hidden = true; listeners.get("visibilitychange")?.(); },
     unmount() { hooks.forEach(hook => hook?.cleanup?.()); }, timers, listeners,
   };
 }
+
+test("a resume acknowledged while hidden restarts the goal poll before the next GET", async () => {
+  const view = mount(false);
+  view.requests[0].finish(base); await tick(); view.render();
+  view.button("Resume this goal").props.onClick();
+  assert.equal(view.requests[1].init.method, "PATCH");
+  view.hide();
+  assert.equal(view.timers.size, 0);
+  view.requests[1].finish({ ...base, status: "active" }); await tick();
+  view.poll();
+  assert.equal(view.requests.length, 3);
+  view.requests[2].finish({ ...base, status: "complete" }); await tick();
+  assert.equal(view.timers.size, 0);
+  view.unmount();
+});
+
+test("a hidden GET and run transitions resynchronize exactly one poll", async () => {
+  const view = mount(false);
+  view.hide();
+  assert.equal(view.timers.size, 0);
+  view.requests[0].finish({ ...base, status: "active" }); await tick();
+  view.render();
+  view.poll();
+  assert.equal(view.requests.length, 2);
+  view.requests[1].finish(base); await tick();
+  assert.equal(view.timers.size, 0);
+  view.render("lab-chat", true);
+  assert.equal(view.timers.size, 1);
+  view.render("lab-chat", false);
+  assert.equal(view.timers.size, 0);
+  view.unmount();
+});
 
 test("an external goal resume refreshes a blocked card without a run-state change", async () => {
   const view = mount();

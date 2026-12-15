@@ -140,7 +140,7 @@ app.whenReady().then(async () => {
     let page;
     await until(() => {
       page = webContents.getAllWebContents().find(c => c.getURL() === external);
-      return page && !page.isLoading() && window.contentView.children.some(view => view.webContents === page);
+      return page && !page.isLoading() && manager.viewChildren(window).some(view => view.webContents === page);
     }, 'browser page');
     for (const selector of ['#address', '#editor']) {
       clipboard.writeText('Right-click paste ✓');

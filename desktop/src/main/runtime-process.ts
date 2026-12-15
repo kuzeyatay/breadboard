@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { MAX_RUNTIME_STARTUP_TIMEOUT_MS } from "./runtime-startup-timeout";
+import { runtimeFailureEvidence } from "./crash-reports";
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RUNTIME_EXECUTABLE_NAME = "breadboard-runtime.exe";
@@ -17,6 +18,12 @@ export const MAX_RUNTIME_PROTOCOL_LINE_BYTES = 64 * 1024;
  */
 export const RUNTIME_PRODUCT_ENVIRONMENT_NAMES = [
   "CHATMOCK_MODEL",
+  "BREADBOARD_CHATMOCK_SINGLE_BLAS",
+  "BREADBOARD_CHATMOCK_IDLE_MODELS",
+  "BREADBOARD_RECALL_INDEX_FIRST",
+  "BREADBOARD_RECALL_SHARE_HEALTH",
+  "BREADBOARD_GARDEN_INDEXED_REVISIONS",
+  "BREADBOARD_RESOURCE_TRACE",
   "SKILLS_CATALOG_DB",
   "SKILLS_CATALOG_SYNC_INTERVAL_MINUTES",
   "BREADBOARD_CALDAV_SYNC_INTERVAL_MS",
@@ -395,6 +402,9 @@ export interface RuntimeProcessOptions {
   readonly forcedShutdownTimeoutMs?: number;
   readonly onLog?: (source: "stdout" | "stderr", line: string) => void;
   readonly onUnexpectedExit?: (exit: RuntimeExitInfo) => void;
+  /** Includes startup deaths. Unlike the retry hook, never initiates recovery. */
+  readonly onCrash?: (pid: number, phase: RuntimeProcessState, exit: RuntimeExitInfo) => void;
+  readonly onFailureEvidence?: (category: string) => void;
 }
 
 export interface RuntimeSpawnOptions {
@@ -515,6 +525,8 @@ export class RuntimeProcess {
   readonly #timeouts: RuntimeTimeouts;
   readonly #onLog: RuntimeProcessOptions["onLog"];
   readonly #onUnexpectedExit: RuntimeProcessOptions["onUnexpectedExit"];
+  readonly #onCrash: RuntimeProcessOptions["onCrash"];
+  readonly #onFailureEvidence: RuntimeProcessOptions["onFailureEvidence"];
   readonly #dependencies: RuntimeProcessDependencies;
 
   #state: RuntimeProcessState = "idle";
@@ -570,6 +582,8 @@ export class RuntimeProcess {
     });
     this.#onLog = options.onLog;
     this.#onUnexpectedExit = options.onUnexpectedExit;
+    this.#onCrash = options.onCrash;
+    this.#onFailureEvidence = options.onFailureEvidence;
     this.#dependencies = Object.freeze({
       spawnRuntime: dependencies.spawnRuntime ?? DEFAULT_DEPENDENCIES.spawnRuntime,
       binaryExists: dependencies.binaryExists ?? DEFAULT_DEPENDENCIES.binaryExists,
@@ -1015,6 +1029,10 @@ export class RuntimeProcess {
         this.#clearControlAuthority();
         this.#state = expected && previousState !== "failed" ? "stopped" : "failed";
         resolve(exit);
+        if (!expected && child.pid && !isCleanExit(exit)) {
+          try { this.#onCrash?.(child.pid, previousState, exit); }
+          catch { /* Optional evidence cannot interrupt recovery. */ }
+        }
         if (
           !expected &&
           (previousState === "ready" || previousState === "stopping") &&
@@ -1086,13 +1104,25 @@ export class RuntimeProcess {
     initial: Buffer = Buffer.alloc(0),
   ): void {
     stream.on("error", () => undefined);
-    if (!this.#onLog) {
+    if (!this.#onLog && !this.#onFailureEvidence) {
       stream.resume();
       return;
     }
 
     let pending = "";
     const accept = (chunk: Buffer): void => {
+      // The OS exit notification can beat the last stderr chunk. Recognize
+      // only fixed failure categories, even before readiness or after exit.
+      // No raw startup or post-exit text crosses the logging boundary.
+      if (source === "stderr" && this.#onFailureEvidence) {
+        const tail = chunk.subarray(-4096).toString("utf8");
+        for (const line of tail.split(/\r?\n/)) {
+          const failure = runtimeFailureEvidence(line);
+          if (failure) {
+            try { this.#onFailureEvidence(failure); } catch { /* Optional evidence. */ }
+          }
+        }
+      }
       // Do not retain a partial pre-ready line and emit it after the control
       // token becomes available. Startup output is intentionally discarded as
       // a whole lifecycle phase; retaining only its unterminated tail would
@@ -1562,6 +1592,12 @@ function selectRuntimeEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
         break;
       }
     }
+  }
+  // Runtime-only policy overrides, including explicit rollback. Do not
+  // expose these control switches to product service environments.
+  for (const name of ["BREADBOARD_RUNTIME_FAST_COMMIT", "BREADBOARD_RUNTIME_BATCH_STATUS"] as const) {
+    const value = source[name];
+    if (value === "0" || value === "1") target[name] = value;
   }
   for (const name of RUNTIME_PRODUCT_ENVIRONMENT_NAMES) {
     const value = source[name];

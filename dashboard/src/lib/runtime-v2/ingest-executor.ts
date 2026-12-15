@@ -17,6 +17,9 @@ import { mlxText } from "@/lib/document-structure/mlx";
 import {
   cleanGeneratedText,
   attachPresentationSourcePreview,
+  archiveSourceInfo,
+  refreshArchiveSource,
+  refreshClusterIndex,
   extractDocumentKnowledge,
   normalizeSourceFileIdentity,
   scanClusterKnowledge,
@@ -75,6 +78,7 @@ import { toBreadboardMarkdown } from "@/lib/vlm-ocr/quartz-safe";
 import { enrichGardenSourceVisuals } from "@/lib/garden-visual-enrichment";
 import type { IngestUploadFile } from "@/lib/ingest-upload";
 import { renderPresentationPdf } from "@/lib/office/presentation-pdf";
+import { readGardenArchive, type ArchiveReading } from "./ingest-archive.ts";
 
 interface PdfScreenshotPage {
   pageNumber: number;
@@ -1464,7 +1468,7 @@ function saveUploadedDocumentAsset({
   buffer: Buffer;
   createdFilePaths?: string[];
   knowledgeWriteTransaction?: KnowledgeWriteTransaction;
-  extension?: "pdf" | "pptx" | "docx";
+  extension?: "pdf" | "pptx" | "docx" | "zip";
 }): { filePath: string; relativePath: string } {
   const assetDir = path.join(contentPath, clusterSlug.trim(), "assets");
   ensureTrackedIngestionDirectory(assetDir, knowledgeWriteTransaction);
@@ -1716,12 +1720,14 @@ async function transcribePageImage({
   dataUrl,
   label,
   isHandwriting,
+  signal,
 }: {
   client: OpenAI;
   model: string;
   dataUrl: string;
   label: string;
   isHandwriting: boolean;
+  signal?: AbortSignal;
 }): Promise<string> {
   const response = await client.chat.completions.create(
     withCouncil(
@@ -1744,6 +1750,7 @@ async function transcribePageImage({
       },
       { taskType: "ocr" },
     ),
+    { signal },
   );
 
   return response.choices[0]?.message?.content?.trim() ?? "";
@@ -1751,7 +1758,12 @@ async function transcribePageImage({
 
 async function getPdfScreenshotPages(
   buffer: Buffer,
-  options?: { maxPages?: number; desiredWidth?: number },
+  options?: {
+    maxPages?: number;
+    desiredWidth?: number;
+    signal?: AbortSignal;
+    onBatch?: (batch: PdfScreenshotPage[], total: number) => Promise<void>;
+  },
 ): Promise<PdfScreenshotPage[]> {
   const parser = new PDFParse({ data: buffer });
   try {
@@ -1763,6 +1775,7 @@ async function getPdfScreenshotPages(
     const desiredWidth = options?.desiredWidth ?? 1200;
 
     for (let first = 1; first <= maxPage; first += 4) {
+      throwIfRequestAborted(options?.signal);
       const last = Math.min(first + 3, maxPage);
       const screenshots = await parser.getScreenshot({
         first,
@@ -1772,16 +1785,11 @@ async function getPdfScreenshotPages(
         imageDataUrl: true,
       });
 
-      pages.push(
-        ...screenshots.pages
-          .map((page) => ({
-            pageNumber: page.pageNumber,
-            dataUrl: page.dataUrl,
-          }))
-          .filter(
-            (page) => Number.isFinite(page.pageNumber) && Boolean(page.dataUrl),
-          ),
-      );
+      const batch = screenshots.pages
+        .map(page => ({ pageNumber: page.pageNumber, dataUrl: page.dataUrl }))
+        .filter(page => Number.isFinite(page.pageNumber) && Boolean(page.dataUrl));
+      if (options?.onBatch) await options.onBatch(batch, maxPage);
+      else pages.push(...batch);
     }
 
     return pages.sort((a, b) => a.pageNumber - b.pageNumber);
@@ -1911,6 +1919,7 @@ async function parsePdfPagesWithVlm({
 
 async function getPdfTextPages(
   buffer: Buffer,
+  signal?: AbortSignal,
 ): Promise<{ text: string; pages: DocumentPage[]; warning: string }> {
   const parser = new PDFParse({ data: buffer });
   try {
@@ -1919,6 +1928,7 @@ async function getPdfTextPages(
     const warnings: string[] = [];
 
     const readRange = async (first: number, last: number): Promise<void> => {
+      throwIfRequestAborted(signal);
       try {
         const result = await parser.getText({
           first,
@@ -2006,6 +2016,7 @@ async function transcribePdfPages(
             dataUrl: page.dataUrl,
             label,
             isHandwriting: true,
+            signal,
           }),
         };
         completed += 1;
@@ -2361,41 +2372,91 @@ function extractXlsxText(buffer: Buffer): string {
   return rows.join("\n");
 }
 
-function extractZipText(buffer: Buffer): string {
-  const zip = new AdmZip(buffer);
-  const textExts = new Set([
-    ".txt",
-    ".md",
-    ".csv",
-    ".json",
-    ".xml",
-    ".html",
-    ".js",
-    ".ts",
-    ".py",
-    ".java",
-    ".c",
-    ".cpp",
-    ".h",
-    ".css",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".ini",
-    ".sql",
-    ".sh",
-    ".bat",
-  ]);
-  const parts: string[] = [];
-  for (const entry of zip.getEntries()) {
-    if (entry.isDirectory) continue;
-    if (textExts.has(path.extname(entry.entryName).toLowerCase())) {
-      parts.push(
-        `=== ${entry.entryName} ===\n${entry.getData().toString("utf8")}`,
-      );
-    }
+function fatalArchiveError(error: unknown): boolean {
+  return isAbortError(error) || isVlmSetupError(error) || isUsageLimitError(error);
+}
+
+// Archive entries share a source and a map. Read them without creating a
+// separate upload, viewer, checkpoint or subject tree for every member.
+async function readArchiveDocument(
+  bytes: Buffer,
+  ext: string,
+  options: {
+    client?: OpenAI;
+    model: string;
+    isHandwriting: boolean;
+    parseWithVlm: boolean;
+    vlmTask: VlmOcrTask;
+    signal: AbortSignal;
+    emit: (step: string) => void;
+  },
+): Promise<ArchiveReading> {
+  const { client, model, isHandwriting, parseWithVlm, vlmTask, signal, emit } = options;
+  if (ext === "docx") return { pages: [{ label: "", text: extractDocxText(bytes) }] };
+  if (ext === "xlsx") return { pages: [{ label: "", text: extractXlsxText(bytes) }] };
+  if (ext !== "pdf" && !isImageExt(ext)) {
+    // Legacy PowerPoint and OpenDocument decks use the installed Office reader.
+    const result = await convertWithAnydoc({ bytes, ext, onProgress: emit });
+    return { pages: result.sections };
   }
-  return parts.join("\n\n") || "(No readable text files found in archive)";
+
+  const pdf = ext === "pdf";
+  const native = pdf ? await getPdfTextPages(bytes, signal) : null;
+  const pages = native?.pages ?? [{ label: "Image", text: "" }];
+  for (const page of pages) {
+    if (page.text.startsWith("[PDF text extraction failed for ")) page.text = "";
+  }
+  if (!parseWithVlm && !isHandwriting) {
+    const warning = pages.some(page => !page.text.trim())
+      ? "Some pages had no readable text. Enable OCR to include scans." : "";
+    return { pages, warning };
+  }
+  const config = parseWithVlm ? getVlmOcrConfig() : null;
+  let incomplete = false;
+  const readBatch = async (batch: PdfScreenshotPage[], total: number) => {
+    throwIfRequestAborted(signal);
+    if (config) {
+      const result = await parsePagesWithVlm({
+        config, task: vlmTask, signal, onProgress: emit,
+        pages: batch.map(page => ({ ...page, label: pdf ? `Page ${page.pageNumber}` : "Image" })),
+        progressOffset: (batch[0]?.pageNumber ?? 1) - 1, progressTotal: total,
+      });
+      if (result.warnings.length) incomplete = true;
+      for (const page of result.pages) {
+        if (!page.failed && page.text.trim()) pages[page.pageNumber - 1].text = page.text;
+        else incomplete = true;
+      }
+    } else if (client) {
+      const result = await transcribePdfPages(client, model, batch, signal, emit);
+      if (result.usageLimitReason) throw new ChatmockVisionError(result.warning);
+      if (result.warning) incomplete = true;
+      result.pages.forEach((page, index) => {
+        if (page.text.trim() && !page.text.startsWith("[OCR failed for ")) {
+          pages[batch[index].pageNumber - 1].text = page.text;
+        } else incomplete = true;
+      });
+    } else {
+      incomplete = true;
+    }
+  };
+  try {
+    if (pdf) {
+      if (config?.maxPages && pages.length > config.maxPages) incomplete = true;
+      await getPdfScreenshotPages(bytes, {
+        maxPages: config?.maxPages, desiredWidth: config?.pageImageWidth ?? 900,
+        signal, onBatch: readBatch,
+      });
+    } else {
+      await readBatch([{ pageNumber: 1, dataUrl: mimeToBase64Prefix("", ext) + bytes.toString("base64") }], 1);
+    }
+  } catch (error) {
+    if (fatalArchiveError(error)) throw error;
+    incomplete = true;
+  }
+  return {
+    pages,
+    warning: incomplete ? "OCR was incomplete. Embedded text was kept where available." : "",
+  };
 }
 
 // Runs the full ingest pipeline, reporting each phase through `emit` so the
@@ -2469,7 +2530,17 @@ export async function runIngest({
     normalizedClusterSlug,
     filename,
   );
-  if (existingSource) {
+  const archiveReader = parseWithVlm ? "vlm" : isHandwriting ? "model" : "embedded";
+  const previousArchive = ext === "zip" && existingSource?.sourceType === "zip" && knowledgeWriteTransaction
+    ? archiveSourceInfo(existingSource.content) : null;
+  const archiveDigest = async () => createHash("sha256").update(await fileBytes()).digest("hex");
+  // The legacy importer did not keep the ZIP. Once stored, only a deliberate
+  // OCR upgrade of the same bytes may pass the filename duplicate check.
+  const refreshArchive = previousArchive && (!previousArchive.path || (
+    previousArchive.reader === "embedded" && archiveReader !== "embedded" &&
+    previousArchive.digest === await archiveDigest()
+  ));
+  if (existingSource && !refreshArchive) {
     // Older PPTX ingestion kept only text. Re-upload once to attach the missing
     // viewer to the same source; its lessons, flags, slug and chat stay intact.
     if (ext === "pptx" && !existingSource.sourcePdf && knowledgeWriteTransaction) {
@@ -2516,6 +2587,9 @@ export async function runIngest({
   let visionError = "";
   let sourcePdfPath: string | undefined;
   let sourcePresentationPath: string | undefined, sourceWordPath: string | undefined;
+  let sourceArchivePath: string | undefined;
+  let legacyArchiveText = "";
+  let safetyReport: DocumentSafetyReport | undefined;
   // OCR text-layer twin of the upload; the viewer opens it in place of the original.
   let searchablePdfPath: string | undefined;
   let skipKnowledgeExtraction = false;
@@ -2527,7 +2601,7 @@ export async function runIngest({
 
   // The VLM reads pixels, so it only applies to formats that rasterize.
   const useVlm = parseWithVlm && (isImageExt(ext) || ext === "pdf");
-  if (parseWithVlm && !useVlm) {
+  if (parseWithVlm && !useVlm && ext !== "zip") {
     screenshotWarning = joinWarnings(
       screenshotWarning,
       `${filename} is not a page-based file, so it was read directly instead of with the VLM.`,
@@ -3209,9 +3283,25 @@ export async function runIngest({
     pages = [{ label: "Excel Data", text: plainText }];
   } else if (ext === "zip") {
     const buffer = await fileBytes();
-    plainText = extractZipText(buffer);
-    markdownText = plainText;
-    pages = [{ label: "Archive Contents", text: plainText }];
+    const archive = await readGardenArchive({
+      bytes: buffer, filename, signal: request.signal, emit, ocr: parseWithVlm || isHandwriting,
+      legacy: Boolean(previousArchive && !previousArchive.path),
+      readDocument: (bytes, entryExt) => readArchiveDocument(bytes, entryExt, {
+        client, model, isHandwriting, parseWithVlm, vlmTask, signal: request.signal, emit,
+      }),
+      isFatal: fatalArchiveError,
+    });
+    throwIfRequestAborted(request.signal);
+    sourceArchivePath = previousArchive?.path || saveUploadedDocumentAsset({
+      contentPath, clusterSlug: normalizedClusterSlug, baseName: nameWithoutExt,
+      buffer, extension: "zip", createdFilePaths, knowledgeWriteTransaction,
+    }).relativePath;
+    pages = archive.pages;
+    legacyArchiveText = archive.legacyText;
+    safetyReport = archive.safetyReport;
+    screenshotWarning = archive.warning;
+    plainText = pagePlainText(pages);
+    markdownText = `[Download original ZIP](${sourceArchivePath})\n\n${pageMarkdown(pages)}${archive.notes}`;
   } else if (ext === "mlx") {
     const buffer = await fileBytes();
     markdownText = mlxText(buffer);
@@ -3267,9 +3357,8 @@ export async function runIngest({
 
   throwIfRequestAborted(request.signal);
   emit("Checking for hidden text and prompt injection.");
-  let safetyReport: DocumentSafetyReport | undefined;
   try {
-    safetyReport = scanDocumentForHiddenContent({
+    safetyReport ??= scanDocumentForHiddenContent({
       bytes: STRUCTURALLY_SCANNABLE.has(ext) ? await fileBytes() : undefined,
       ext,
       // Both forms are scanned because a carrier can survive into one and not
@@ -3298,6 +3387,33 @@ export async function runIngest({
   }
 
   // ── Knowledge extraction (optional) ──────────────────────────────────────
+
+  const archiveMetadata = sourceArchivePath ? {
+    source_archive: sourceArchivePath,
+    archive_sha256: await archiveDigest(),
+    archive_reader: archiveReader,
+    ...(archiveReader === "vlm" ? {
+      extraction_method: "hunyuan-ocr-gguf", parse_mode: "vlm", vlm_task: vlmTask,
+    } : archiveReader === "model" ? {
+      extraction_method: "chatmock-vision-ocr", source_mode: "handwritten-or-scanned",
+    } : {}),
+  } : undefined;
+  if (refreshArchive && existingSource && archiveMetadata && knowledgeWriteTransaction) {
+    throwIfRequestAborted(request.signal);
+    emit("Updating the existing ZIP source.");
+    refreshArchiveSource(
+      path.join(contentPath, normalizedClusterSlug, existingSource.relPath), markdownText, legacyArchiveText,
+      { ...archiveMetadata, ...(safetyReport ? safetyFrontmatter(safetyReport) : {}) },
+      knowledgeWriteTransaction,
+    );
+    refreshClusterIndex(contentPath, normalizedClusterSlug, { transaction: knowledgeWriteTransaction });
+    return {
+      success: true, filename, slug: existingSource.slug, sourceRelPath: existingSource.relPath,
+      wordCount: plainText.trim().split(/\s+/).length, topicCount: 0, imageCount: 0, mapGenerated: false,
+      screenshotWarning: screenshotWarning || undefined,
+      hiddenContentWarning: safetyReport?.message || undefined, hiddenContentVerdict: safetyReport?.verdict,
+    };
+  }
 
   let extraction: KnowledgeExtraction;
   throwIfRequestAborted(request.signal);
@@ -3385,6 +3501,7 @@ export async function runIngest({
       ...(safetyReport ? safetyFrontmatter(safetyReport) : {}),
       ...(searchablePdfPath ? { searchable_pdf: searchablePdfPath } : {}),
       ...(sourcePresentationPath ? { source_presentation: sourcePresentationPath } : {}),
+      ...archiveMetadata,
       ...(sourceWordPath ? { source_document: sourceWordPath } : {}),
     },
     abortSignal: request.signal,

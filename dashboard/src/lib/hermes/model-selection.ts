@@ -20,6 +20,7 @@ export const HERMES_CHATMOCK_PROVIDER_ID = "chatmock";
 export const HERMES_MODEL_IDS: readonly string[] = DEFAULT_ASSISTANT_MODELS;
 
 const MAX_REASONING_MODELS = new Set([
+  "gpt-6.3-astra",
   "gpt-6.2-astra",
   "gpt-6.2-sol",
   "gpt-6.1-sol",

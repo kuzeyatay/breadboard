@@ -16,8 +16,14 @@ test("authorized Garden tools search, read returned paths, and paginate without 
     if (specifier === "server-only") return { url: "data:text/javascript,export {}", shortCircuit: true };
     // This round trip verifies authorization, validation and durable writes;
     // derived renderer jobs have their own integration tests and outlive this DB.
-    if (specifier === "./quartz-publish.ts" && context.parentURL?.endsWith("/garden-documents.ts")) {
+    if (specifier === "./quartz-publish.ts" && /\/garden-(documents|filesystem)\.ts$/.test(context.parentURL ?? "")) {
       return { url: "data:text/javascript,export async function publishQuartzAfterMutation() {}", shortCircuit: true };
+    }
+    if (specifier === "../office/quartz-mirror.ts") {
+      return { url: "data:text/javascript,export function scheduleOfficeMirrors() {}", shortCircuit: true };
+    }
+    if (specifier === "../spaces/local-file-links.ts") {
+      return { url: "data:text/javascript,export function mirrorSpacesFileToLocal() {}", shortCircuit: true };
     }
     if (specifier.startsWith("@/")) {
       const candidate = new URL(`../src/${specifier.slice(2)}${path.extname(specifier) ? "" : ".ts"}`, import.meta.url);
@@ -39,7 +45,7 @@ test("authorized Garden tools search, read returned paths, and paginate without 
   const { issueCapabilityToken } = await import("../src/lib/hermes/capability-token.ts");
   t.after(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const userId = Number(db.prepare("INSERT INTO users (username,email,password_hash) VALUES (?,?,?)").run("reader", "reader@example.test", "unused").lastInsertRowid);
-  db.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (?,?,?)").run(userId, "Course", "course");
+  const clusterId = Number(db.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (?,?,?)").run(userId, "Course", "course").lastInsertRowid);
   const garden = path.join(root, "content/course");
   fs.mkdirSync(path.join(garden, "sources"), { recursive: true });
   fs.mkdirSync(path.join(garden, "empty-destination"));
@@ -203,16 +209,97 @@ test("authorized Garden tools search, read returned paths, and paginate without 
 
   // An approval in chat reaches the same real writer as the review button.
   fs.writeFileSync(path.join(garden, 'sources/guide.md'), original);
-  const conversationId = Number(db.prepare("INSERT INTO conversations(public_id,user_id,title,surface) VALUES ('conv-proposal-approval',?,'Review','garden_chat')").run(userId).lastInsertRowid);
+  const conversationId = Number(db.prepare("INSERT INTO conversations(public_id,user_id,title,surface,default_garden_id) VALUES ('conv-proposal-approval',?,'Review','garden_chat',?)").run(userId, clusterId).lastInsertRowid);
   const messageId = Number(db.prepare("INSERT INTO conversation_messages(conversation_id,client_message_id,role,surface,content,status,order_index) VALUES (?,'proposed','assistant','garden_chat','Review this revision','complete',0)").run(conversationId).lastInsertRowid);
   db.prepare("UPDATE hermes_proposals SET assistant_message_id=? WHERE id=?").run(messageId, valid.proposalId);
   const approvalToken = issueCapabilityToken({ userId, conversationId, gardenId: "course", surface: "garden_chat", hermesSessionId: "approve-test", allowedTools: ["garden_get_recent_events", "garden_decide_proposals"] });
   const events = await executeGardenTool({ rawToken: approvalToken, tool: "garden_get_recent_events", args: {} });
-  assert.ok(events.data.events.some(event => event.id === valid.proposalId));
+  assert.deepEqual(events.data.events.map(event => event.id), [valid.proposalId], "only proposals from this chat can be decided");
   const approval = await executeGardenTool({ rawToken: approvalToken, tool: "garden_decide_proposals", args: { proposalIds: [valid.proposalId], decision: "apply" } });
   assert.equal(approval.ok, true, JSON.stringify(approval));
   assert.equal(approval.data.complete, true, JSON.stringify(approval));
   assert.equal(fs.readFileSync(path.join(garden, 'sources/guide.md'), 'utf8'),
     markPageEdit(original, original.replace(originalText, patchOrReplacement), "ai"));
   assert.equal(db.prepare("SELECT status FROM hermes_proposals WHERE id=?").get(valid.proposalId).status, "applied");
+
+  const { GARDEN_TOOLS } = await import("../src/lib/hermes/tool-scopes.ts");
+  const owner = issueCapabilityToken({ userId, conversationId, gardenId: "course", surface: "garden_chat", hermesSessionId: "owner-test", allowedTools: GARDEN_TOOLS });
+  async function call(tool, args = {}) {
+    const result = await executeGardenTool({ rawToken: owner, tool, args });
+    assert.equal(result.ok, true, `${tool}: ${result.error}`);
+    return result.data;
+  }
+
+  await t.test("the Learning Spine lists current and legacy lessons in reading order and its paths work in other tools", async () => {
+    for (const [file, type, extra] of [
+      ["learning/10-practice", "learning-page", ""], ["learning/2-theory", "textbook-page", ""],
+      ["learning/hidden", "learning-page", "internal: true"], ["learning/unfinished", "learning-page", "draft: true"],
+      ["Concepts/source-derived", "learning-page", ""],
+    ]) {
+      fs.mkdirSync(path.join(garden, path.dirname(file)), { recursive: true });
+      fs.writeFileSync(path.join(garden, `${file}.md`), `---\nknowledge_type: "${type}"\n${extra}\n---\nSee [[guide]].\n`);
+    }
+    const { spine } = await call("garden_get_learning_spine");
+    assert.deepEqual(spine.map(page => page.relPath), ["learning/2-theory.md", "learning/10-practice.md"]);
+    const slug = `course/${spine[0].relPath}`;
+    const inventory = await call("garden_get_content_inventory");
+    assert.ok(inventory.documents.some(doc => doc.source === "Study guide"));
+    const context = await call("garden_get_page_context", { slug });
+    assert.ok(context.neighbors.some(n => n.related === "guide"));
+    const graph = await call("garden_get_graph_neighbors", { slug });
+    assert.deepEqual(graph.neighbors, context.neighbors);
+    for (const pageSlug of [slug, "learning/2-theory", "2-theory"]) {
+      const validation = await call("garden_run_proposal_validation", { pageSlug });
+      assert.equal(validation.pageExists, true, pageSlug);
+      assert.equal(validation.relPath, spine[0].relPath);
+    }
+    const missing = await call("garden_run_proposal_validation", { pageSlug: "missing" });
+    assert.equal(missing.pageExists, false);
+  });
+
+  await t.test("create, move, rename and delete work on a saved note in the fixture Garden", async () => {
+    const { folder } = await call("garden_create_folder", { folder: "practice" });
+    const moved = await call("garden_move_page", { slug: saved.data.relPath, toFolder: folder });
+    assert.equal(moved.previousRelPath, saved.data.relPath);
+    assert.equal(moved.folder, folder);
+    const { newFolder } = await call("garden_rename_folder", { folder, name: "practice-renamed" });
+    const note = await call("garden_get_page", { slug: `${newFolder}/${moved.slug}` });
+    assert.match(note.content, /A complete explanation/);
+    const removed = await call("garden_delete_folder", { folder: newFolder });
+    assert.ok(removed.deletedSlugs.includes(moved.slug));
+    assert.ok(!fs.existsSync(path.join(garden, newFolder)));
+  });
+
+  await t.test("artifacts save to the file library and replacement creates a new version", async () => {
+    const { createArtifact } = await import("../src/lib/hermes/artifact-store.ts");
+    const { gardenFiles } = await import("../src/lib/garden-files/repository.ts");
+    const save = async (content, fileId) => {
+      const artifact = createArtifact({ userId, conversationId, clusterId, surface: "garden_chat", runtimeSessionId: sessionId,
+        hermesSessionId: "owner-test", runId: run.id, assistantMessageId: messageId,
+        kind: "text", rendererId: "text", title: "Solution", filename: "solution.txt", content });
+      return call("garden_save_file", { artifactId: artifact.id, fileId });
+    };
+    const file = await save("First version");
+    assert.equal(file.replaced, false);
+    const updated = await save("Second version", file.fileId);
+    assert.equal(updated.replaced, true);
+    assert.equal(updated.version, 2);
+    const scope = { userId, ownerId: userId, clusterId, gardenId: "course" };
+    for (const [version, text] of [[1, "First version"], [2, "Second version"]]) {
+      assert.equal(fs.readFileSync(gardenFiles().content(scope, file.fileId, version).path, "utf8"), text);
+    }
+  });
+
+  await t.test("discovery returns a provider result and proposals stay pending until reviewed", async t => {
+    t.mock.method(globalThis, "fetch", async () => new Response('<a class="result__a" href="https://example.test/guide">Assessment guide</a>'));
+    const { results } = await call("garden_discover_sources", { query: "assessment", kinds: ["link"] });
+    assert.equal(results[0].importUrl, "https://example.test/guide");
+    for (const [tool, kind, args] of [
+      ["garden_create_note_proposal", "note", { title: "Review", content: "Proposed content." }],
+      ["garden_propose_visualization", "visualization", { pageSlug: "sources/guide", description: "Diagram", spec: { type: "chart" } }],
+    ]) {
+      const { proposalId } = await call(tool, args);
+      assert.deepEqual(db.prepare("SELECT kind, status FROM hermes_proposals WHERE id=?").get(proposalId), { kind, status: "pending" });
+    }
+  });
 });

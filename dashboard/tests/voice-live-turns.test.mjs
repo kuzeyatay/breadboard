@@ -13,8 +13,8 @@ import {
 import { voiceFrames } from "../src/lib/speech/voice-screen-context.ts";
 
 test("a backchannel or a cough resumes the paused reply; real words do not", () => {
-  for (const text of ["", "mm-hmm", "Yeah.", "uh huh", "okay okay", "ja", "tamam", "*cough*"]) assert.ok(isBackchannel(text), text);
-  for (const text of ["wait, stop", "what about Tuesday", "no that is wrong", "yeah but the other one"]) assert.ok(!isBackchannel(text), text);
+  for (const text of ["", "mm-hmm", "Yeah.", "uh huh", "uhh", "ummm", "okay okay", "ja", "tamam", "*cough*"]) assert.ok(isBackchannel(text), text);
+  for (const text of ["wait, stop", "uhh wait", "what about Tuesday", "no that is wrong", "yeah but the other one"]) assert.ok(!isBackchannel(text), text);
 });
 
 test("a spoken permission answer maps to once, always or reject, and refusal wins", () => {

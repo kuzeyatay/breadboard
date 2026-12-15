@@ -4,7 +4,7 @@ import path from 'node:path';
 import esbuild from 'esbuild';
 import {chromium,expect} from '@playwright/test';
 
-test('navbar sway and shooting stars survive idle, pause offscreen and resume on presentation',{timeout:60_000},async()=>{
+test('navbar sway and shooting stars survive idle and keep their phase across tab switches',{timeout:60_000},async()=>{
  const root=path.resolve(import.meta.dirname,'..');
  const bundle=await esbuild.build({stdin:{resolveDir:root,loader:'tsx',contents:`
  import React from 'react';import{createRoot}from'react-dom/client';
@@ -39,26 +39,14 @@ test('navbar sway and shooting stars survive idle, pause offscreen and resume on
   // Exercise the actual comet keyframes at their visible phase without a long wait.
   const meteor=await comets.first().evaluate(e=>{const a=e.getAnimations()[0];a.pause();a.currentTime=Number(a.effect.getTiming().duration)*2.79+Number(a.effect.getTiming().delay);const c=getComputedStyle(e);return {opacity:Number(c.opacity),transform:c.transform}});
   assert(meteor.opacity>0,'shooting-star streak becomes visible');assert.notEqual(meteor.transform,'none');
-  // An outgoing page continues moving until its replacement is actually shown.
-  await page.evaluate(()=>window.updateTabs({activeId:2,visibleId:1,presentationStatus:'pending'}));
+  // Switching away, prewarming or hiding never restarts the gust: a returning
+  // tab's first frame must already be in phase (a hidden page does not draw).
+  const animation=()=>plants.first().evaluate(e=>{const a=e.getAnimations()[0];return a&&{name:a.animationName,delay:a.effect.getTiming().delay}});
+  const before=await animation();assert(before,'plant animates');
+  for(const patch of [{activeId:2,visibleId:2,presentedId:2},{activeId:1,visibleId:1,presentedId:1,preparingNewTab:true},{preparingNewTab:false}])await page.evaluate(p=>window.updateTabs(p),patch);
+  await page.evaluate(()=>window.setHidden(true));await page.evaluate(()=>window.setHidden(false));
   await expect(wind).toHaveAttribute('data-animation-ready','true');
-  await page.evaluate(()=>window.updateTabs({visibleId:2,presentedId:2,presentationStatus:'presented'}));
-  await expect(wind).not.toHaveAttribute('data-animation-ready','true');
-  await expect.poll(()=>page.evaluate(()=>document.getAnimations().length)).toBe(0);
-  // A prewarmed renderer is quiet even if Chromium calls it visible.
-  await page.evaluate(()=>window.updateTabs({activeId:1,visibleId:1,presentedId:1,preparingNewTab:true}));
-  await expect(wind).not.toHaveAttribute('data-animation-ready','true');
-  await page.evaluate(()=>window.updateTabs({preparingNewTab:false}));
-  await expect(wind).toHaveAttribute('data-animation-ready','true');
-  await expect.poll(()=>plants.first().evaluate(e=>e.getAnimations().length)).toBe(1);
-  await page.evaluate(()=>window.setHidden(true));
-  await expect.poll(()=>page.evaluate(()=>document.getAnimations().length)).toBe(0);
-  await page.evaluate(()=>window.setHidden(false));
-  await expect(wind).toHaveAttribute('data-animation-ready','true');
-  const resumed=await matrix();await expect.poll(matrix).not.toBe(resumed);
-  // Both panes of a visible split can animate; unrelated retained pages cannot.
-  await page.evaluate(()=>window.updateTabs({activeId:2,visibleId:2,groups:[{id:'split',split:true}],tabs:window.state.tabs.map(t=>({...t,groupId:'split'}))}));
-  await expect(wind).toHaveAttribute('data-animation-ready','true');
+  assert.deepEqual(await animation(),before,'the same animation keeps running across switches');
   await page.emulateMedia({reducedMotion:'reduce'});
   await expect.poll(()=>page.evaluate(()=>document.getAnimations().length)).toBe(0);
   assert.equal(await comets.first().evaluate(e=>getComputedStyle(e).display),'none');

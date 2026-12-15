@@ -1,8 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { useDesktopTabs } from "./use-desktop-tabs";
-import { desktopTabsBridge } from "@/lib/desktop-browser-tabs";
+import { useEffect, useState, type CSSProperties } from "react";
 import styles from "./navbar-flower-wind.module.css";
 
 type PlantVariant = "grassShort" | "grassTall" | "flowerLow" | "flowerTall";
@@ -355,47 +353,24 @@ function PlantSprite({
   return <GrassShortSprite />;
 }
 
-function subscribeVisibility(changed: () => void) {
-  document.addEventListener("visibilitychange", changed);
-  return () => document.removeEventListener("visibilitychange", changed);
-}
-const pageVisible = () => document.visibilityState !== "hidden";
-const serverVisible = () => false;
-
 export default function NavbarFlowerWind({
   showFlowers = true,
 }: {
   showFlowers?: boolean;
 }) {
-  const tabs = useDesktopTabs();
-  const visible = useSyncExternalStore(subscribeVisibility, pageVisible, serverVisible);
-  const presentedId = tabs?.visibleId ?? tabs?.presentedId ?? tabs?.activeId;
-  const ownGroup = tabs?.tabs.find(tab => tab.id === tabs.selfId)?.groupId;
-  const splitVisible = Boolean(ownGroup && tabs?.groups?.some(group => group.id === ownGroup && group.split)
-    && tabs?.tabs.some(tab => tab.id === presentedId && tab.groupId === ownGroup));
-  // A visible navbar keeps moving while reading or using another monitor.
-  // Retained/background renderers and offscreen prewarmed tabs stay paused.
-  const active = visible && (tabs
-    ? !tabs.preparingNewTab && tabs.selfId != null && (tabs.selfId === presentedId || splitVisible)
-    : !desktopTabsBridge());
   const [animationClockMs, setAnimationClockMs] = useState<number | null>(null);
 
+  // Keep the server and first client render identical, then sample the shared
+  // wall clock once and never pause. Pausing a background tab made its first
+  // frames on return show the plants at rest before snapping back into the
+  // gust; a hidden page does not draw, so running costs nothing there.
   useEffect(() => {
-    if (!active) {
-      setAnimationClockMs(null);
-      return;
-    }
-    // Keep the server and first client render identical, then sample the shared
-    // wall clock before starting the paused animations. The plant/star layout
-    // itself stays seeded and identical in every document.
-    const frame = window.requestAnimationFrame(() => {
-      setAnimationClockMs(Date.now());
-    });
+    // A timer, not a frame: a prewarmed tab draws no frames until shown.
+    const timer = window.setTimeout(() => setAnimationClockMs(Date.now()), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-    return () => window.cancelAnimationFrame(frame);
-  }, [active]);
-
-  const animationReady = active && animationClockMs !== null ? "true" : undefined;
+  const animationReady = animationClockMs !== null ? "true" : undefined;
 
   return (
     <>

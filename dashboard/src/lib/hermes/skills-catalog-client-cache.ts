@@ -1,23 +1,14 @@
 "use client";
 
 import type { HermesSurface } from "@/lib/hermes/config.ts";
+import { catalogResponses } from "./catalog-response-cache.ts";
 
 export const SKILLS_CATALOG_CACHE_TTL_MS = 5 * 60_000;
 export const SKILLS_CATALOG_CACHE_MAX_ENTRIES = 32;
 
-const responses = new Map<string, { expiresAt: number; value: unknown }>();
+const responses = catalogResponses(SKILLS_CATALOG_CACHE_MAX_ENTRIES);
 const requests = new Map<string, Promise<unknown>>();
 let cacheGeneration = 0;
-
-function cacheResponse(url: string, value: unknown, expiresAt: number): void {
-  responses.delete(url);
-  responses.set(url, { expiresAt, value });
-  while (responses.size > SKILLS_CATALOG_CACHE_MAX_ENTRIES) {
-    const oldest = responses.keys().next().value;
-    if (typeof oldest !== "string") break;
-    responses.delete(oldest);
-  }
-}
 
 export function skillsCatalogUrl({
   surface,
@@ -92,7 +83,7 @@ export async function loadCachedSkillsCatalog<T>(
         throw new Error(message);
       }
       if (requestGeneration === cacheGeneration) {
-        cacheResponse(url, value, Date.now() + maxAgeMs);
+        responses.set(url, value, Date.now() + maxAgeMs);
       }
       return value as T;
     })

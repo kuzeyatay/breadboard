@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { releaseCanvasPixels } from "./canvas-resource";
 import AttachmentPreviewDialog, {
   type AttachmentPreviewSource,
 } from "@/app/components/attachment-preview-dialog";
@@ -225,13 +226,19 @@ async function pdfThumbnail(href: string): Promise<Thumbnail> {
     ),
   );
   pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
-  const task = pdfjs.getDocument({ url: href, withCredentials: true, disableAutoFetch: true });
-  const pdf = await task.promise;
+  // Only page one is needed. PDF.js keeps streaming the entire response
+  // despite disableAutoFetch unless streaming is disabled too. Without
+  // range support PDF.js falls back to the full response automatically.
+  const task = pdfjs.getDocument({
+    url: href, withCredentials: true, disableAutoFetch: true, disableStream: true,
+  });
+  let canvas: HTMLCanvasElement | null = null;
   try {
+    const pdf = await task.promise;
     const page = await pdf.getPage(1);
     const base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: THUMB_PIXEL_WIDTH / base.width });
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(Math.min(viewport.height, viewport.width * 1.5));
     const context = canvas.getContext("2d");
@@ -241,8 +248,37 @@ async function pdfThumbnail(href: string): Promise<Thumbnail> {
     await page.render({ canvas, canvasContext: context, viewport }).promise;
     return { kind: "image", src: canvas.toDataURL("image/png") };
   } finally {
-    void pdf.destroy();
+    releaseCanvasPixels(canvas);
+    // The loading task owns the worker even if the PDF never finishes opening.
+    void task.destroy().catch(() => undefined);
   }
+}
+
+// A 120px tile displays at most three wrapped lines per paragraph or one
+// clipped line per cell. A minified file can otherwise fill a single field
+// with megabytes of text. Leave generous room for narrow glyphs and zoom.
+function thumbnailText(value: string, limit: number, preformatted = false): string {
+  if (value.length <= limit) return value;
+  // Match CSS whitespace collapsing so even a heavily indented paragraph
+  // retains its first visible words. Code preserves the original whitespace.
+  let text = "";
+  if (preformatted) {
+    text = value.slice(0, limit);
+  } else {
+    // Stop as soon as the miniature is full instead of rebuilding a large
+    // paragraph (and every word in it) just to throw the rest away.
+    let space = false;
+    for (let i = 0; i < value.length && text.length < limit; i++) {
+      const code = value.charCodeAt(i);
+      const collapsible = code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+      if (!collapsible || !space) text += collapsible ? " " : value[i];
+      space = collapsible;
+    }
+  }
+  const last = text.charCodeAt(limit - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
+  // The shortened string must not retain the original value through a slice.
+  return structuredClone(text.slice(0, end));
 }
 
 function sheetThumbnail(sheets: XlsxViewSheet[]): Thumbnail {
@@ -258,7 +294,7 @@ function sheetThumbnail(sheets: XlsxViewSheet[]): Thumbnail {
     const rowNumeric = Array.from({ length: columns }, () => false);
     for (const cell of row.cells) {
       if (cell.c >= columns) continue;
-      values[cell.c] = cell.v;
+      values[cell.c] = thumbnailText(cell.v, 512);
       rowBold[cell.c] = Boolean(cell.b);
       rowNumeric[cell.c] = Boolean(cell.n);
     }
@@ -269,26 +305,45 @@ function sheetThumbnail(sheets: XlsxViewSheet[]): Thumbnail {
   return rows.length ? { kind: "sheet", rows, bold, numeric } : { kind: "none" };
 }
 
+// Stop scanning when the card is full. Splitting a large file first allocates
+// an array and a substring for every line, even in a 30-line miniature.
+function* previewLines(text: string) {
+  let start = 0;
+  for (;;) {
+    const end = text.indexOf("\n", start);
+    if (end === -1) { yield text.slice(start); return; }
+    yield text.slice(start, end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end);
+    start = end + 1;
+  }
+}
+
+// V8 may keep an entire multi-megabyte string alive behind a 20-character
+// slice. Copy only the final miniature when the input is large.
+function independentThumbnail(text: string, thumbnail: Thumbnail): Thumbnail {
+  return text.length >= 32 * 1024 ? structuredClone(thumbnail) : thumbnail;
+}
+
 function delimitedThumbnail(text: string, separator: string): Thumbnail {
-  const rows = text
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .slice(0, 18)
-    .map((line) => line.split(separator).slice(0, 6).map((cell) => cell.replace(/^"|"$/g, "")));
+  const rows: string[][] = [];
+  for (const line of previewLines(text)) {
+    if (!line.trim()) continue;
+    rows.push(line.split(separator, 6).map(cell => cell.replace(/^"|"$/g, "")));
+    if (rows.length === 18) break;
+  }
   if (!rows.length) return { kind: "none" };
   const width = Math.max(...rows.map((row) => row.length));
   const padded = rows.map((row) => [...row, ...Array.from({ length: width - row.length }, () => "")]);
-  return {
+  return independentThumbnail(text, {
     kind: "sheet",
-    rows: padded,
+    rows: padded.map(row => row.map(cell => thumbnailText(cell, 512))),
     bold: padded.map((row, index) => row.map(() => index === 0)),
     numeric: padded.map((row) => row.map((cell) => /^-?[\d.,]+%?$/.test(cell.trim()))),
-  };
+  });
 }
 
 function markdownLines(markdown: string): Thumbnail {
   const lines: { text: string; heading: boolean }[] = [];
-  for (const raw of markdown.split(/\r?\n/)) {
+  for (const raw of previewLines(markdown)) {
     const line = raw.trim();
     if (!line || /^[-|:\s]+$/.test(line) || line.startsWith("<!--")) continue;
     const heading = /^#{1,6}\s/.test(line) || /^\*\*[^*]+\*\*$/.test(line);
@@ -300,10 +355,10 @@ function markdownLines(markdown: string): Thumbnail {
       .replace(/^\s*[-+]\s+/, "• ")
       .replace(/\|/g, "  ")
       .trim();
-    if (text) lines.push({ text, heading });
+    if (text) lines.push({ text: thumbnailText(text, 2048), heading });
     if (lines.length >= 30) break;
   }
-  return lines.length ? { kind: "lines", lines, mono: false } : { kind: "none" };
+  return lines.length ? independentThumbnail(markdown, { kind: "lines", lines, mono: false }) : { kind: "none" };
 }
 
 async function readJson(href: string): Promise<Record<string, unknown>> {
@@ -328,11 +383,11 @@ async function buildThumbnail(source: AttachmentPreviewSource): Promise<Thumbnai
     if (format === "csv") return delimitedThumbnail(data.text, ",");
     if (format === "tsv") return delimitedThumbnail(data.text, "\t");
     if (format === "md" || format === "markdown") return markdownLines(data.text);
+    const mono = format !== "txt";
     const lines = data.text
-      .split(/\r?\n/)
-      .slice(0, 30)
-      .map((text) => ({ text: text.replace(/\t/g, "  "), heading: false }));
-    return { kind: "lines", lines, mono: format !== "txt" };
+      .split(/\r?\n/, 30)
+      .map((text) => ({ text: thumbnailText(text.replace(/\t/g, "  "), 2048, mono), heading: false }));
+    return independentThumbnail(data.text, { kind: "lines", lines, mono });
   }
   return { kind: "none" };
 }

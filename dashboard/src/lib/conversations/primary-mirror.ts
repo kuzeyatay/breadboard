@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { typedByOwner } from "../initiative/gate.ts";
 import { primaryPhoneTarget } from "../messaging/primary-target.ts";
+import { isAttending } from "../messaging-notifications/presence.ts";
 
 type Channel = "telegram" | "whatsapp";
 
@@ -31,7 +32,9 @@ export async function deliverPrimaryTurn(db: Database.Database, userId: number, 
     { message_id: number; recipient: string; retry_at: number; attempts: number; role: string; content: string; status: string } | undefined;
   if (!next || next.retry_at > Date.now() || next.status === "pending") return;
   const remove = db.prepare("DELETE FROM primary_phone_messages WHERE channel = ? AND message_id = ?");
-  if (next.status !== "complete" || !next.content.trim() || next.attempts >= 3 ||
+  // Decide per completed message. A turn begun at the desktop can finish
+  // after the owner has left, even if its prompt and acknowledgment were seen.
+  if (next.status !== "complete" || !next.content.trim() || next.attempts >= 3 || isAttending(db, userId) ||
       primaryPhoneTarget(userId, channel, db) !== next.recipient) {
     remove.run(channel, next.message_id);
     return;

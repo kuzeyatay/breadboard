@@ -1,5 +1,6 @@
 import { cleanRecommendationText, type RecommendationEvidence } from './types.ts';
 import { bookingMentionsEventDate, mentionsEvent, planningCalendarOrder } from './planning-context.ts';
+import { evidenceConnections } from './connections.ts';
 
 /** Independent bounded reads: one disconnected service cannot discard the rest. */
 export async function collectRecommendationEvidence(readers: Array<() => Promise<RecommendationEvidence[]>>, timeoutMs = 10_000) {
@@ -17,7 +18,7 @@ export async function collectRecommendationEvidence(readers: Array<() => Promise
     const title = cleanRecommendationText(item.title, 180);
     if (!title || !item.id || seen.has(item.id)) return [];
     // Login and account-recovery material has no place on a home-screen card.
-    if (/\b(verification code|one[- ]time (?:code|password)|password reset|security code|sign[- ]in code)\b/i.test(title)) return [];
+    if (/\b(verification code|one[- ]time (?:code|password|passcode)|password reset|security code|sign[- ]in code)\b/i.test(title + ' ' + item.summary)) return [];
     seen.add(item.id);
     return [{ ...item, title, summary: cleanRecommendationText(item.summary, 800) }];
   });
@@ -37,6 +38,16 @@ export async function collectRecommendationEvidence(readers: Array<() => Promise
     for (const source of ['gmail', 'outlook']) {
       groups.get(source)?.sort((a, b) => Number(linked.has(b)) - Number(linked.has(a)));
     }
+  }
+  // Give the pieces of the same decision a chance to survive the cut together.
+  // A record near the bottom of one feed can explain a change at the top of another.
+  const priority = new Map<string, number>();
+  for (const link of evidenceConnections([...groups.values()].flat())) {
+    for (const id of link.sourceIds) if (!priority.has(id)) priority.set(id, link.weight);
+  }
+  for (const group of groups.values()) {
+    const rank = (item: RecommendationEvidence) => item.calendar?.kind === 'overlap' ? 10 : priority.get(item.id) ?? 0;
+    group.sort((a,b) => rank(b) - rank(a));
   }
   const mixed: RecommendationEvidence[] = [];
   for (let index = 0; mixed.length < 28; index++) {

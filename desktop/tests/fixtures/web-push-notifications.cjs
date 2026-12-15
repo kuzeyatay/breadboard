@@ -189,7 +189,7 @@ app.whenReady().then(async()=>{
   for(const route of ['/garden','/browser/settings']){
     await base.loadURL(origin+route);await deliver('Push on '+route);
     assert.equal(host.activeId,host.base.id,'push does not steal focus');
-    assert.equal(window.contentView.children.at(-1),host.notificationOverlay.view,'global notification above current page');
+    assert.equal(manager.viewChildren(window).at(-1),host.notificationOverlay.view,'global notification above current page');
   }
   await deliver('Legacy encrypted push','aesgcm');
   await deliver('Worker delegates to the closed page','aes128gcm',true);

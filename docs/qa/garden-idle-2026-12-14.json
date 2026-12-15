@@ -1,0 +1,208 @@
+{
+  "arm": "defaults",
+  "scenario": "return",
+  "complete": false,
+  "stoppedBecause": "No Garden document was reloaded",
+  "display": {
+    "electron": "43.8.10",
+    "scale": 1.25,
+    "size": {
+      "width": 1536,
+      "height": 960
+    },
+    "refresh": 60,
+    "gpu": "enabled"
+  },
+  "count": 5,
+  "pins": false,
+  "build": {
+    "desktop/dist/main/tab-manager.js": "2200d970314a353cfb9bafd17833b5ba23ed1f2f1ba9f09f15b363f39548e38b",
+    "desktop/dist/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+    "desktop/dist/main/runtime-process.js": "f3d52e73d0a81e7d1671d38375f0d71afe571ea94b6d2a7b0ffb307c4304bc35",
+    "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+    "dashboard/.next-desktop/breadboard-build-manifest.json": "81e2e7aeb5420b8b021adbeb8b12ce8610d6f89964df54ef83d153c21edc1957",
+    "dashboard/.next-desktop/BUILD_ID": "e255882a4b010f26388ff664467eb695effd5f7bff040e0f07cc32db62a4f0d8"
+  },
+  "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+  "opens": [
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 0,
+      "ready": 4
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 1473.1,
+      "ready": 1988
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 803.5,
+      "ready": 1362
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 835,
+      "ready": 1260
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 888.5,
+      "ready": 1487
+    }
+  ],
+  "samples": [
+    {
+      "phase": "first",
+      "elapsed": 0,
+      "combinedMiB": 1376.35,
+      "renderersAndGpu": 11,
+      "treeCommitMiB": 3581.98
+    },
+    {
+      "phase": "opening",
+      "elapsed": 0,
+      "combinedMiB": 2122.27,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 4132.17
+    },
+    {
+      "phase": "reading-start",
+      "elapsed": 0,
+      "combinedMiB": 2129.73,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 4185.85
+    },
+    {
+      "phase": "reading",
+      "elapsed": 60878,
+      "combinedMiB": 1419.29,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 2507.93
+    },
+    {
+      "phase": "reading",
+      "elapsed": 120360,
+      "combinedMiB": 1419.97,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 2997.02
+    },
+    {
+      "phase": "reading",
+      "elapsed": 187093,
+      "combinedMiB": 1422.18,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3813.54
+    },
+    {
+      "phase": "reading",
+      "elapsed": 240373,
+      "combinedMiB": 1413.7,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3791.7
+    },
+    {
+      "phase": "reading",
+      "elapsed": 300370,
+      "combinedMiB": 1416.7,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3765.75
+    },
+    {
+      "phase": "reading",
+      "elapsed": 360332,
+      "combinedMiB": 1418.83,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3765.48
+    },
+    {
+      "phase": "reading",
+      "elapsed": 420367,
+      "combinedMiB": 1420.53,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3766.12
+    },
+    {
+      "phase": "reading",
+      "elapsed": 480323,
+      "combinedMiB": 1422,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3770.83
+    },
+    {
+      "phase": "reading",
+      "elapsed": 540390,
+      "combinedMiB": 1424.15,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3773.89
+    },
+    {
+      "phase": "reading",
+      "elapsed": 600331,
+      "combinedMiB": 1428.97,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3863.03
+    },
+    {
+      "phase": "reading",
+      "elapsed": 660348,
+      "combinedMiB": 1431.43,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3781.86
+    },
+    {
+      "phase": "revisited",
+      "elapsed": 0,
+      "combinedMiB": 1539.71,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3895.69
+    }
+  ],
+  "revisits": [
+    {
+      "role": "garden",
+      "kept": false,
+      "replaced": false,
+      "presentation": 19.8,
+      "ready": 32,
+      "click": 48
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "replaced": false,
+      "presentation": 3.1,
+      "ready": 30,
+      "click": 40
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "replaced": false,
+      "presentation": 2.1,
+      "ready": 29,
+      "click": 44
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "replaced": false,
+      "presentation": 3.2,
+      "ready": 29,
+      "click": 43
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "replaced": false,
+      "presentation": 16.2,
+      "ready": 23,
+      "click": 37
+    }
+  ]
+}

@@ -73,7 +73,8 @@ export function isCheckinPrompt(prompt: string): boolean {
 function checkinInstruction(prompt: string): string {
   const focus = prompt.trimStart().slice(CHECKIN_PREFIX.length).trim();
   return `Scheduled proactive check-in. Look at what is going on: today's calendar, the inbox and messages, permission requests waiting on the user, scheduled routines that ran or failed since the last check-in, your memories, and the other bots' recent work.${focus ? ` The user asked these check-ins to focus on: ${focus}` : ""}
-If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), write ONE short message and mark it met. If not, mark it pending and nothing is shown.`;
+If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), write ONE short message and mark it met. If not, mark it pending and nothing is shown.
+Choose the one thing that would change their plans. Name it in words they use and explain the practical consequence. If you can save them work, offer one specific next step. Skip generic invitations to help.`;
 }
 
 export function scheduledObjectiveEvaluationPrompt(prompt: string): string {
@@ -83,8 +84,11 @@ export function scheduledObjectiveEvaluationPrompt(prompt: string): string {
 [Background schedule decision]
 Perform the requested check now. Then decide whether the real-world condition
 the user is waiting for is actually satisfied now. Mark it met only when this
-run found concrete evidence that it is; otherwise mark it pending. End your
-response with exactly one of these markers:
+run found concrete evidence that it is; otherwise mark it pending.
+When met, write to the person in their language. Lead with what changed
+and name the thing they were waiting for. Include the timing or condition
+that affects their choice. Keep any important uncertainty clear.
+End your response with exactly one of these markers:
 ${SCHEDULE_OBJECTIVE_MET_MARKER}
 ${SCHEDULE_OBJECTIVE_PENDING_MARKER}`;
 }

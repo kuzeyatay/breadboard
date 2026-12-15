@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isCodeDockAction, isCodeDockPage } from "../shared/code-dock";
 import { writeDiagnosticBundle } from "./diagnostic-bundle";
 import { readDashboardCrashHistory } from "./crash-history";
+import { CrashReports, runtimeFingerprint } from "./crash-reports";
 import { openStartupStorage } from "./startup-storage";
 import {
   app,
@@ -10,6 +11,7 @@ import {
   crashReporter,
   dialog,
   ipcMain,
+  type IpcMainInvokeEvent,
   Menu,
   powerSaveBlocker,
   session,
@@ -64,6 +66,7 @@ import {
 import { BROWSER_SESSION_PARTITION, BROWSER_TAB_PATH } from "./tab-manager";
 import { BrowserDownloads } from "./browser-downloads";
 import { DownloadSettings, registerDownloadSettingsHandlers } from "./download-settings";
+import { MemorySaver, registerMemorySaverHandlers } from "./memory-saver";
 import { registerPdfDownloadHandler } from "./pdf-download";
 import { BreadboardUseBridge } from "./breadboard-use";
 import {
@@ -140,6 +143,7 @@ import {
 } from "./browser-agent-session";
 import {
   RuntimeProcess,
+  RUNTIME_EXECUTABLE_NAME,
   type RuntimeLaunchMode,
   type RuntimeProcessOptions,
   type RuntimeReadySnapshot,
@@ -290,9 +294,11 @@ export class AppLifecycle {
   private paths!: ResolvedPaths;
   private persistentConfig!: PersistentDesktopConfig;
   private logs!: LogManager;
+  private crashReports?: CrashReports;
   private windows!: WindowManager;
   private browserDownloads!: BrowserDownloads;
   private downloadSettings!: DownloadSettings;
+  private memorySaver!: MemorySaver;
   private runtime: RuntimeProcess | null = null;
   private managedRuntimeEnabled = false;
   private desktopStartupInFlight: Promise<boolean> | null = null;
@@ -354,6 +360,7 @@ export class AppLifecycle {
       (listener) => process.on("unhandledRejection", listener),
       {
         writeDiagnostic: (line) => {
+          this.crashReports?.record({ process: "desktop", reason: "unhandledRejection", pid: process.pid, stack: line });
           if (this.logs) {
             // The LogManager applies the existing per-install secret redactor.
             this.logs.forService("desktop").write(line);
@@ -371,11 +378,48 @@ export class AppLifecycle {
     );
   }
 
+  recordStartupFailure(error: unknown): void {
+    try {
+      this.crashReports?.record({ process: "desktop", reason: "startup-failed", pid: process.pid,
+        stack: error instanceof Error ? error.stack : undefined });
+    } catch { /* Do not mask the startup error. */ }
+  }
+
   async run(): Promise<void> {
     if (!app.requestSingleInstanceLock()) {
       app.quit();
       return;
     }
+    this.memorySaver = new MemorySaver(app.getPath("userData"), process.argv.slice(1));
+    if (!this.qaMode && this.memorySaver.needsBootstrap()) {
+      // A direct launch needs the switches before Chromium initialization.
+      // No windows or services have started, and the marker prevents loops.
+      app.relaunch({ args: this.memorySaver.launchArgs() });
+      app.exit(0);
+      return;
+    }
+    // Install before any awaited startup work. A damaged crash database must
+    // not prevent opening Breadboard or writing a JS failure report.
+    try {
+      this.crashReports = new CrashReports({
+        root: app.getPath("crashDumps"),
+        version: app.getVersion(),
+        windowsDumps: process.platform === "win32" && process.env.LOCALAPPDATA
+          ? path.join(process.env.LOCALAPPDATA, "CrashDumps") : undefined,
+      });
+      this.crashReports.scheduleRefresh();
+      app.on("web-contents-created", (_event, contents) => {
+        this.crashReports?.observeRenderer(contents, () => this.runtimeDashboardUrl);
+      });
+      crashReporter.start({
+        productName: "Breadboard", uploadToServer: false, compress: true,
+        globalExtra: { breadboard_version: app.getVersion(), electron_version: process.versions.electron },
+      });
+    } catch { console.warn("[breadboard-desktop] Local crash collection unavailable"); }
+    process.on("uncaughtExceptionMonitor", (error, origin) => {
+      try { this.crashReports?.record({ process: "desktop", reason: origin, pid: process.pid, stack: error.stack }); }
+      catch { /* Keep the original exception. */ }
+    });
     this.browserAgentDebuggingPort = configureBrowserAgentDebugging(
       app.commandLine,
       app.getPath("userData"),
@@ -399,9 +443,6 @@ export class AppLifecycle {
     // of tabs starved every other request (pages, PDFs, notifications) for
     // minutes while the server sat idle.
     app.commandLine.appendSwitch("ignore-connections-limit", "127.0.0.1,localhost");
-    // Native crashes leave minidumps under app.getPath("crashDumps") for the
-    // diagnostic bundle. Nothing is uploaded anywhere.
-    crashReporter.start({ productName: "Breadboard", uploadToServer: false, compress: true });
     app.on("second-instance", () => {
       const window = this.windows?.window;
       if (window) {
@@ -480,11 +521,17 @@ export class AppLifecycle {
     // leaving an unexplained clean shutdown in the persistent log.
     app.on("render-process-gone", (_event, contents, details) => {
       try {
+        if (details.reason !== "clean-exit" && !(this.quitting && details.reason === "killed")) {
+          this.crashReports?.recordRenderer(contents, details.reason, details.exitCode);
+        }
         supervisorLog.write(`[desktop] renderer gone: contents=${contents.id} reason=${details.reason} exitCode=${details.exitCode}`);
       } catch { /* Diagnostics must not interrupt recovery. */ }
     });
     app.on("child-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
+      if (!(this.quitting && details.reason === "killed")) {
+        this.crashReports?.record({ process: "child", reason: details.reason, exitCode: details.exitCode, childType: details.type });
+      }
       try { supervisorLog.write(`[desktop] child gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`); }
       catch { /* The child can exit during shutdown. */ }
     });
@@ -794,6 +841,8 @@ export class AppLifecycle {
     launchMode: RuntimeLaunchMode,
   ): Omit<RuntimeProcessOptions, "startupTimeoutMs"> {
     const supervisorLog = this.logs.forService("desktop");
+    const evidence: string[] = [];
+    const fingerprint = runtimeFingerprint(path.join(this.paths.binDir, RUNTIME_EXECUTABLE_NAME));
     return {
       binDir: this.paths.binDir,
       bootstrap: {
@@ -805,8 +854,15 @@ export class AppLifecycle {
         configRoot: this.paths.configDir,
       },
       ...DESKTOP_RUNTIME_EXIT_TIMEOUTS,
-      onLog: (source, line) =>
-        supervisorLog.write(`[runtime:${source}] ${line}`),
+      onLog: (source, line) => supervisorLog.write(`[runtime:${source}] ${line}`),
+      onFailureEvidence: failure => {
+        if (evidence.length === 8) evidence.shift();
+        evidence.push(failure);
+      },
+      onCrash: (pid, phase, exit) => this.crashReports?.record({
+        process: "runtime", pid, phase, reason: "abnormal-exit", exitCode: exit.code, signal: exit.signal,
+        evidence,
+      }, fingerprint),
       onUnexpectedExit: (exit) => this.handleUnexpectedRuntimeExit(exit),
     };
   }
@@ -1317,6 +1373,12 @@ export class AppLifecycle {
     ipcMain.handle(IPC_CHANNELS.openLogs, async () => {
       await shell.openPath(this.logs.directory);
     });
+    ipcMain.handle(IPC_CHANNELS.openCrashReports, (event) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+          !this.windowForSender(event.sender) || !this.runtimeDashboardUrl ||
+          new URL(event.senderFrame.url).origin !== new URL(this.runtimeDashboardUrl).origin) return false;
+      return this.openCrashReports();
+    });
     ipcMain.handle(IPC_CHANNELS.copyDiagnostics, () => {
       clipboard.writeText(
         JSON.stringify(runtimeProductCopy(this.diagnosticsReport()), null, 2),
@@ -1327,11 +1389,12 @@ export class AppLifecycle {
       if (!window || window.isDestroyed()) return null;
       const stamp = new Date().toISOString().slice(0, 19).replace(/:/gu, "-");
       const result = await dialog.showSaveDialog(window, {
-        title: "Save Breadboard diagnostic bundle",
+        title: "Save Breadboard diagnostics including private crash dumps",
         defaultPath: path.join(app.getPath("downloads"), `Breadboard-diagnostics-${stamp}.zip`),
         filters: [{ name: "Zip archive", extensions: ["zip"] }],
       });
       if (result.canceled || !result.filePath) return null;
+      await this.crashReports?.refresh();
       const bundle = await writeDiagnosticBundle({
         destination: result.filePath,
         report: runtimeProductCopy(this.diagnosticsReport()),
@@ -1571,6 +1634,10 @@ export class AppLifecycle {
     });
     ipcMain.handle(IPC_CHANNELS.tabsCommand, (event, command: unknown) => {
       if (!isTabsCommand(command)) return false;
+      if (command.type === "open-local-document" || command.type === "local-document-ready") {
+        if (event.senderFrame !== event.sender.mainFrame || !this.runtimeDashboardUrl ||
+            new URL(event.senderFrame.url).origin !== new URL(this.runtimeDashboardUrl).origin) return false;
+      }
       if (command.type === 'voice-open') {
         if (event.senderFrame !== event.sender.mainFrame || !this.windows.tabs.stateFor(event.sender)?.selfId) return false;
         const url = event.sender.getURL();
@@ -1708,15 +1775,17 @@ export class AppLifecycle {
       }
       return this.browserDownloads.snapshot();
     });
+    const trustedSettingsSender = (event: IpcMainInvokeEvent) => {
+      try {
+        return Boolean(this.windowForSender(event.sender) && this.runtimeDashboardUrl &&
+          event.senderFrame === event.sender.mainFrame && event.senderFrame &&
+          new URL(event.senderFrame.url).origin === new URL(this.runtimeDashboardUrl).origin);
+      } catch { return false; }
+    };
+    registerMemorySaverHandlers(ipcMain, this.memorySaver, trustedSettingsSender);
     registerDownloadSettingsHandlers(ipcMain, {
       settings: this.downloadSettings,
-      trusted: event => {
-        try {
-          return Boolean(this.windowForSender(event.sender) && this.runtimeDashboardUrl &&
-            event.senderFrame === event.sender.mainFrame && event.senderFrame &&
-            new URL(event.senderFrame.url).origin === new URL(this.runtimeDashboardUrl).origin);
-        } catch { return false; }
-      },
+      trusted: trustedSettingsSender,
       chooseDirectory: async (event, current) => {
         const result = await dialog.showOpenDialog(this.windowForSender(event.sender)!, {
           title: "Download folder", defaultPath: current, properties: ["openDirectory", "createDirectory"],
@@ -1837,15 +1906,20 @@ export class AppLifecycle {
     return BrowserWindow.fromWebContents(sender) ?? this.windows.tabs.windowFor(sender);
   }
 
-  /**
-   * Relaunch the whole product, not just the current page. Development has one
-   * extra promise: source changes must be compiled before the old process
-   * leaves, while a failed build keeps the still-working app open.
-   */
+  private async openCrashReports(): Promise<boolean> {
+    try {
+      await this.crashReports?.refresh();
+      const directory = this.crashReports?.directory;
+      if (!directory || !fs.lstatSync(directory).isDirectory()) return false;
+      return await shell.openPath(directory) === "";
+    } catch { return false; }
+  }
+
   /** The redacted state behind "Copy diagnostics" and the diagnostic bundle. */
   private diagnosticsReport() {
     return {
       dashboardCrashHistory: readDashboardCrashHistory(this.logs.directory),
+      recentCrashReports: this.crashReports?.recent() ?? [],
       app: app.getVersion(),
       electron: process.versions.electron,
       mode: this.paths.mode,
@@ -1856,6 +1930,7 @@ export class AppLifecycle {
     };
   }
 
+  /** Development compiles changes before closing the current application. */
   private restartApplication(): Promise<boolean> {
     if (this.appRestartInFlight) return this.appRestartInFlight;
 
@@ -1879,7 +1954,7 @@ export class AppLifecycle {
       this.logs
         .forService("desktop")
         .write("[desktop restart] relaunching Breadboard");
-      app.relaunch();
+      app.relaunch({ args: this.memorySaver.launchArgs() });
       app.quit();
       return true;
     })().catch((error) => {
@@ -1949,6 +2024,10 @@ export class AppLifecycle {
       {
         label: "&Help",
         submenu: [
+          {
+            label: "Open crash reports folder",
+            click: () => void this.openCrashReports(),
+          },
           {
             label: `Breadboard ${app.getVersion()} (local, offline-first)`,
             enabled: false,

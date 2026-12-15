@@ -14,6 +14,9 @@
 // round. Nothing here ever fails or delays the answer itself.
 
 import db from "../db.ts";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { Root, RootContent } from "mdast";
+import { parseImageResults } from "../hermes/image-results.ts";
 import {
   DIAGRAM_IN_CHAT_SKILL,
   INTERACTIVE_VISUALIZER_IN_CHAT_SKILL,
@@ -30,6 +33,7 @@ import {
   parseDecision,
   parseUsefulness,
   asksToSee,
+  saysConfused,
   figureSubjects,
   photoNames,
   photosProgram,
@@ -57,7 +61,7 @@ import {
 } from "./companion-photos.ts";
 import { gardenFigures } from "./garden-figure-index.ts";
 import { firstParagraphAnchor } from "./openui-placement.ts";
-import { extractJson, extractPlacement, extractProgram, interactiveGate, openUiProgramRenders, paragraphAnchor, programTitle, questionGate, validateOpenUiProgram } from "./openui-program.ts";
+import { extractJson, extractPlacement, extractProgram, interactiveGate, paragraphAnchor, programTitle, questionGate, validateOpenUiProgram } from "./openui-program.ts";
 import {
   normalizeGenerativeUiResources,
   type GenerativeUiResource,
@@ -72,14 +76,6 @@ export interface InteractiveProgress {
   kind?: InteractiveKind;
   /** The program streamed so far (views only). */
   partial?: string;
-  /**
-   * A view is being built but may still be withheld by its checks: the chat
-   * keeps the turn's status line working ("Building an interactive view")
-   * and shows no card in the answer. The user, 2026-12-01: a card must never
-   * appear and then vanish into nothing, and the answer must not look
-   * finished while a view is still being built.
-   */
-  quiet?: boolean;
   resourceId?: string;
   artifactId?: string;
   reason?: string;
@@ -92,15 +88,6 @@ export interface InteractiveProgress {
    */
   timings?: Record<string, number>;
   updatedAt: number;
-}
-
-interface MessageRow {
-  id: number;
-  conversation_id: number;
-  client_message_id: string | null;
-  content: string;
-  status: string;
-  metadata: string | null;
 }
 
 interface ConversationRow {
@@ -145,9 +132,17 @@ function progressKey(conversationId: number, clientMessageId: string): string {
 }
 
 function setProgress(key: string, next: Omit<InteractiveProgress, "updatedAt">): void {
+  const previous = state.progress.get(key);
   state.progress.set(key, { ...next, updatedAt: Date.now() });
+  // Persist phase changes for inbox polls and tabs served by another worker.
+  // Never write on every token. Final states are saved with the resource.
+  const job = jobs.get(key);
+  if (job?.messageId && (next.status === "waiting" || next.status === "generating" || next.status === "routing") &&
+      (previous?.status !== next.status || previous.kind !== next.kind)) {
+    try { patchMetadata(job.messageId, { interactiveAnswer: storedStatus(next) }); } catch { /* live progress remains available */ }
+  }
   const cutoff = Date.now() - PROGRESS_TTL_MS;
-  for (const [entry, value] of state.progress) if (value.updatedAt < cutoff) state.progress.delete(entry);
+  for (const [entry, value] of state.progress) if (value.updatedAt < cutoff && !jobs.has(entry)) state.progress.delete(entry);
 }
 
 export function interactiveProgress(conversationId: number, clientMessageId: string): InteractiveProgress | undefined {
@@ -249,7 +244,10 @@ async function complete(input: {
 export const VIEW_ADDENDUM = `
 
 ## Breadboard companion views
-You are building the interactive companion for an answer Breadboard already gave as text. The text stays directly above your page, so do not restate it: build what text cannot do — inputs that recompute, charts, side-by-side comparisons, steps to tick, a quiz, a game.
+You are building one useful interaction inside an existing chat answer. The answer already covers the explanation. If there is no worthwhile interaction for this brief, return only NONE. A requested textbook figure may stand alone.
+- Give the reader an immediately useful starting state. Put a short descriptive title above the main result or drawing. Keep its controls close, labelled with units. Use a single column or a responsive Grid on narrow screens. Avoid nested cards, ornament, repeated headings, and horizontal scrolling.
+- For a calculator, show the live result prominently with its units. Make comparison with the answer's starting case easy, for example a signed difference and a Reset button using @Reset. Handle empty inputs, zero divisors and bounds. A label that repeats a slider's value is never a result.
+- For data, let the reader filter or compare the actual observations and show the selected result. For practice, let them answer before revealing specific feedback and a way to try again. Never invent filler controls, progress indicators or quiz questions.
 - Continue the answer's own example. If the answer splits each feature into ten bins, the page uses ten bins and the same numbers; if it works a case with w = (1, 1), the page opens on that case. A new example, however good, makes the reader translate between two explanations.
 - Use only facts, figures, names and places from the conversation and the answer. Never invent prices, statistics, ratings, URLs or coordinates. When a needed number is missing, make it an input with a sensible default the user can change.
 - Use MapView only with coordinates stated in the conversation; otherwise leave the map out.
@@ -257,11 +255,11 @@ You are building the interactive companion for an answer Breadboard already gave
 - Keep it compact and fast: one clear Title, at most about 60 statements.
 - When the answer describes something to picture (a box or region in a space, a number line, points, a curve, a layout, a mechanism), draw it: an Svg whose shapes are sized and placed from the same values the controls change, so the picture moves with them, or a Chart for a curve or trend. Numbers alone do not show the picture the answer talks about.
 - Pictures depend on what the page is about, so decide that first:
-  - Concrete things with a look (places to visit, dishes, products, animals, people, artworks, devices): show each one with SearchImage("<the exact thing in 2 to 4 words>") beside its name, as the kit's examples do. A trip, a recipe or a product comparison needs these photos; a drawing does not replace them.
+  - For a task that needs photos to identify or distinguish concrete things, use SearchImage("<the exact thing in 2 to 4 words>") beside its name. Omit photos already shown in the answer and any that do not help with the task. Use a wrapping Grid for multiple photos.
   - An idea (math, physics, statistics, a proof, an algorithm, a method, how something abstract works): exactly one picture, and you draw it: the single thing the user is stuck on. No SearchImage at all on such a page, and never the words diagram, figure, chart, graph, plot or illustration in a search: searched figures use other notation and other examples and confuse the reader. No second figure, no gallery, no decoration.
 - Drawing an idea: for anything that lives in a plane (a line or boundary, vectors, points, a distance, a region) use Plot, which does the geometry for you; use a Chart for a curve or trend, and Svg only for what neither can show (a mechanism, a layout, a number line). Never sketch three dimensions in perspective by hand: show the two-dimensional slice that matters on a Plot and name the third coordinate in a label or a line of text. Label the drawing with the answer's own symbols, names and numbers (if the answer calls the vector u = (w₁, w₂, b), the drawing says u = (w₁, w₂, b)) and draw nothing the answer does not talk about.
 - A drawing is computed, never schematic. On a Plot, state the mathematics and let it draw: PlotLine($w1, $w2, $b) is the line w₁x₁ + w₂x₂ + b = 0 for every value of the controls, with no slope or endpoint arithmetic to get wrong. In an Svg, every shape that stands for something gets its position from the values as plain statements, checked against one case by hand. Every control must visibly change the drawing or a number on the page; leave out a control that changes nothing, and leave out a shape you cannot compute.
-- When the brief lists PICTURES and one of them is exactly what the user asks about (a frame of the video they linked, an image already in the answer), show that one with Image("<that exact url>", "<what it shows>", 1.78, "lg", "contain"). Never use any other URL in Image.
+- Use Image("<that exact url>", "<what it shows>", 1.78, "lg", "contain") only for a URL listed under PICTURES that helps the user complete the task, such as a frame from a linked video. Never repeat an image already in the answer.
 - Title, Text, labels and SvgText show their text as written: no LaTeX there (no \\( \\), $…$, \\frac, \\cdot, \\mathbb, x_1), write u = (w₁, w₂, b), ‖u‖ = 1, w · u, ℝ³ in plain Unicode. For a formula on its own line use Math("w_1 x_1 + w_2 x_2 + b = 0").
 - A rate the reader sets as a percentage (3.9) stays a percentage where the kit expects one: @Payment(principal, $rate / 12, months) and @Format(value, "percent") both take 3.9, not 0.039. A formula you write out yourself needs the fraction ($rate / 100). Check every result once by hand against a number the answer states, and fix it until the page shows that number at the default settings.
 - Values computed from a control are plain statements: \`share = $amount / 12\`, never \`$share = …\`. A $variable holds only what a control changes, with a literal default.
@@ -313,7 +311,7 @@ function patchMetadata(messageId: number, patch: Record<string, unknown>): void 
   db.transaction(() => {
     db.prepare(`
       UPDATE conversation_messages
-      SET metadata = json_patch(COALESCE((SELECT metadata FROM conversation_message_reads WHERE id = conversation_messages.id), '{}'), ?)
+      SET metadata = json_patch(json_remove(COALESCE((SELECT metadata FROM conversation_message_reads WHERE id = conversation_messages.id), '{}'), '$.interactiveAnswer'), ?)
       WHERE id = ?
     `).run(json, messageId);
     if ("uiResources" in patch) {
@@ -434,29 +432,58 @@ const YOUTUBE_ID = /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s
 const MARKDOWN_IMAGE = /!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g;
 const IMAGE_URL = /^https:\/\/\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$/i;
 
+/** Match what the Markdown renderer shows, including linked Garden images
+ * and search galleries. Examples in inline or fenced code aren't pictures. */
+function answerImageUrls(answer: string): Set<string> {
+  const shown = new Set<string>();
+  if (!/!\[|image-results/i.test(answer)) return shown;
+  const references = new Set<string>();
+  const definitions = new Map<string, string>();
+  const seen = new Set<string>();
+  const visit = (node: Root | RootContent): void => {
+    if (node.type === "image" && node.url) shown.add(node.url);
+    if (node.type === "imageReference") references.add(node.identifier);
+    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    if (node.type === "code" && node.lang?.toLowerCase() === "image-results") {
+      for (const item of parseImageResults(node.value, seen)?.items ?? []) {
+        shown.add(item.image);
+        if (item.thumb) shown.add(item.thumb);
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(fromMarkdown(answer));
+  for (const id of references) {
+    const url = definitions.get(id);
+    if (url) shown.add(url);
+  }
+  return shown;
+}
+
+export function answerShowsImages(answer: string): boolean {
+  return answerImageUrls(answer).size > 0;
+}
+
 /**
  * Real pictures the conversation already points at, for the view to show
- * beside its explanation: a frame of a video the user linked, images in the
- * answer, image sources. The model may use only these URLs (or searched ones),
- * so a picture is never invented.
+ * beside its explanation. An image in the answer stays there, even when the
+ * transcript or a source lists it again.
  */
-export function picturesFor(question: string, transcript: string, answer: string, sources: string[]): string[] {
+export function picturesFor(question: string, transcript: string, answer: string, sources: string[], shown = answerImageUrls(answer)): string[] {
   const pictures: string[] = [];
   const add = (url: string, label: string) => {
+    if (shown.has(url)) return;
     if (pictures.length < 6 && !pictures.some((line) => line.startsWith(`${url} `))) pictures.push(`${url} — ${label}`);
   };
   for (const [text, whose] of [[question, "the video the user is asking about"], [transcript, "a video from earlier in the chat"], [answer, "a video the answer cites"]] as const) {
     for (const match of text.matchAll(YOUTUBE_ID)) add(`https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`, `a frame of ${whose}`);
   }
-  for (const text of [answer, transcript]) {
-    for (const match of text.matchAll(MARKDOWN_IMAGE)) add(match[2], match[1].trim() || "an image from the conversation");
-  }
+  for (const match of transcript.matchAll(MARKDOWN_IMAGE)) add(match[2], match[1].trim() || "an image from the conversation");
   for (const source of sources) if (IMAGE_URL.test(source.trim())) add(source.trim(), "an image source the answer used");
   return pictures;
 }
 
-export function briefFor(transcript: string, question: string, answer: string, sources: string[], purpose?: { value?: ViewValue; does?: string }): string {
-  const pictures = picturesFor(question, transcript, answer, sources);
+export function briefFor(transcript: string, question: string, answer: string, sources: string[], purpose?: { value?: ViewValue; does?: string }, pictures = picturesFor(question, transcript, answer, sources)): string {
   return [
     // The review grades against this: something nobody asked for has to earn its place.
     asksToSee(question)
@@ -597,7 +624,7 @@ It passes only if all of this holds:
 - Every label, sign, number and sentence agrees with the ANSWER and with the rest of the page in that same state (a state called "adjacent" must show the adjacent case, a + must sit where the answer puts a +).
 - The picture is about what the user asked, in the answer's own symbols, and adds nothing the answer does not talk about. A page that explains an idea has no SearchImage: remove any. A page about concrete things (places, dishes, products) keeps its photos.
 - The page continues the answer's own example and numbers. A page that explains the same idea with a different example or different quantities than the answer is CONFUSING, however correct it is: correct it to the answer's example, or class it so.
-- Every control changes something the reader can see.
+- For each control, compare two realistic settings. The result, drawing, filtered data or practice feedback must change meaningfully. Treat a repeated input, a cosmetic change, repackaged prose or an unrelated picture as DECORATIVE. Verify the default result, empty and zero inputs, and that Reset actually restores the starting case when present.
 - With each control at its lowest and at its highest value, everything drawn is still inside the plot: work out the moving points at both ends and compare them with the plot's range. A point that leaves the plot at one end of a slider makes the page CONFUSING; the fix is a range taken from those extremes.
 - When the brief says the user did not ask for a companion, the page cannot be ESSENTIAL, and it is held to this: it shows the specific point this question is about, in this answer's own numbers and symbols, not the general topic. A fixed figure of the topic (one case, nothing to change, no part of it tied to what was asked) is DECORATIVE. A follow-up question about one detail does not need a figure of the whole subject.
 
@@ -608,7 +635,7 @@ Reply in two parts. First line: USEFUL: and the one class of the page as the rea
 export type ViewReview = { program: string; usefulness?: Usefulness } | { dropped: string; usefulness?: Usefulness };
 
 /** What a review reply means: keep the program, use a corrected one, or show no view. */
-export function reviewOutcome(reply: string, program: string, pictureUrls: string[]): ViewReview {
+export function reviewOutcome(reply: string, program: string, pictureUrls: string[], value?: ViewValue): ViewReview {
   const parsed = parseUsefulness(reply.trim());
   // A verdict written as a page (root = Col(…Text("USEFUL: HELPFUL")…)) is
   // still a verdict and never a corrected program.
@@ -631,11 +658,18 @@ export function reviewOutcome(reply: string, program: string, pictureUrls: strin
   const corrected = extractProgram(text);
   // The first program was judged wrong, so an unusable correction leaves nothing to show.
   const problems = [...validateOpenUiProgram(corrected).errors, ...viewProblems(corrected, pictureUrls)];
+  const useless = problems.length ? null : viewUselessness(corrected, value);
+  if (useless) return { dropped: `not useful: ${useless}`, usefulness: "DECORATIVE" };
   return problems.length === 0 ? { program: corrected, ...graded } : { dropped: `the corrected program was not usable: ${problems[0].slice(0, 200)}`, ...graded };
 }
 
 /** What the model is told when its page has one of the shapes that add nothing. */
 const USELESS_SHAPES: Record<string, string> = {
+  invalid_binding: "Bind each input directly to a declared $variable as its first argument. Set a literal default, a positive slider step and a maximum above the minimum.",
+  unused_input: "At least one field never changes a result. Remove it or wire it to a visible calculation, drawing or specific feedback.",
+  no_interaction: "This view has no interaction. Give the reader a useful choice that changes the result or drawing, or return NONE.",
+  no_effect: "No control changes a computed result. Use the bound $variable in the actual calculation, drawing or feedback. Echoing or formatting an input adds nothing. If no real task needs a control, return NONE.",
+  static_drawing: "Connect a visible control to the drawing itself. Compute the marks or series from the bound variable so two realistic settings show different cases.",
   static_text: "The page is only text, cards or a table: it restates the answer above it. Build what the brief says it is for (an input that recomputes, a chart of the answer's numbers, a computed drawing), or it will not be shown.",
   static_sketch: "The drawing is a fixed hand-placed Svg with nothing to change. Use a Plot or Chart computed from values, with a control that moves it, or it will not be shown.",
   text_switcher: "The controls only switch between pieces of the answer's text (tabs, a selector, buttons). That hides the answer instead of adding to it. Give the reader an input that recomputes a result, a chart, or a computed drawing, or it will not be shown.",
@@ -659,7 +693,7 @@ export function reviewSystemPrompt(): string {
   return `You review a companion view before a reader sees it. You reply in the plain-text format the request gives, never as a page. The language reference below is only for reading the program and, when asked, writing a corrected one; where it says the whole response must be openui-lang, that applies to the program you were given, not to your reply.\n\nLANGUAGE REFERENCE\n${viewSystemPrompt()}`;
 }
 
-async function reviewView(input: { model: string; brief: string; program: string; pictureUrls: string[] }): Promise<ViewReview> {
+async function reviewView(input: { model: string; brief: string; program: string; pictureUrls: string[]; value?: ViewValue }): Promise<ViewReview> {
   let reply: string;
   try {
     reply = await complete({
@@ -674,7 +708,7 @@ async function reviewView(input: { model: string; brief: string; program: string
   } catch {
     return { dropped: "the review could not run" };
   }
-  return reviewOutcome(reply, input.program, input.pictureUrls);
+  return reviewOutcome(reply, input.program, input.pictureUrls, input.value);
 }
 
 /** What a reader grading a finished companion is told. Shared with the QA judge, so both mean the same thing. */
@@ -744,8 +778,6 @@ export async function generateView(input: {
   pictureUrls: string[];
   /** What the router said the view is for; a quiz may be all choices and text. */
   value?: ViewValue;
-  /** Whether the chat shows that a view is being built. Only for a view the user asked to see: an unasked one simply appears if it passes. */
-  announce?: boolean;
   /**
    * For a view nobody asked for: the question and answer, so a second reader
    * can grade the finished page on its own. The view is shown only if that
@@ -776,7 +808,6 @@ export async function generateView(input: {
     { role: "system", content: viewSystemPrompt() },
     { role: "user", content: input.brief },
   ];
-  let last = "";
   let placeAfter: string | undefined;
   const checker = input.checkModel ?? input.model;
   // Two tries to get a valid program, and one more when a valid one was
@@ -796,9 +827,10 @@ export async function generateView(input: {
       // The draft is not shown while it is written: it has not been checked
       // yet, and a picture that flashes up wrong and is then replaced is the
       // confusion the review exists to prevent. The placeholder holds its place.
-      onDelta: () => { if (!input.superseded?.()) setProgress(input.key, input.announce === false ? { status: "generating", kind: "view", quiet: true } : { status: "generating", kind: "view" }); },
+      onDelta: () => { if (!input.superseded?.()) setProgress(input.key, { status: "generating", kind: "view" }); },
     });
     input.onStep?.("built");
+    if (/^NONE[.!]?$/i.test(raw.trim())) return { dropped: "not useful: no interaction" };
     const program = extractProgram(raw);
     const parsed = validateOpenUiProgram(program);
     const useless = parsed.errors.length === 0 ? viewUselessness(program, input.value) : null;
@@ -846,7 +878,7 @@ export async function generateView(input: {
       const alongside = input.askedReader && !input.secondOpinion
         ? gradeAsReader({ model: checker, ...input.askedReader, program }).catch(() => null)
         : null;
-      let reviewed = await reviewView({ model: checker, brief: input.brief, program, pictureUrls: input.pictureUrls });
+      let reviewed = await reviewView({ model: checker, brief: input.brief, program, pictureUrls: input.pictureUrls, value: input.value });
       input.onStep?.("checked");
       // A page the review rewrote has been read by nobody: the dipole drawing
       // shown in the app with its field arrow pointing the wrong way was such
@@ -879,21 +911,15 @@ export async function generateView(input: {
       );
       continue;
     }
-    last = program;
     invalid += 1;
-    if (invalid >= 2) break;
+    // The renderer silently drops invalid nodes. Losing a control or its
+    // output can turn a valid-looking partial page into a dead interaction.
+    if (invalid >= 2) return useless ? { dropped: `not useful: ${useless}` } : null;
     messages.push(
       { role: "assistant", content: raw },
       { role: "user", content: `The program has problems:\n- ${errors.join("\n- ")}\n\nWrite the whole corrected program. Output only openui-lang.` },
     );
   }
-  // A program that still parses to a root renders; its bad nodes are dropped.
-  // A program that still breaks a view rule is not shown: no view beats a confusing one.
-  if (!last || !openUiProgramRenders(last) || viewProblems(last, input.pictureUrls).length > 0) return null;
-  const useless = viewUselessness(last, input.value);
-  if (useless) return { dropped: `not useful: ${useless}` };
-  const reviewed = await reviewView({ model: checker, brief: input.brief, program: last, pictureUrls: input.pictureUrls });
-  return "program" in reviewed ? secondLook({ ...reviewed, placeAfter }, input) : reviewed;
 }
 
 async function generateGadget(input: {
@@ -1006,6 +1032,8 @@ export async function ensureGadgetRendered(artifactId: string): Promise<void> {
 }
 
 interface Job {
+  messageId?: number;
+  done?: Promise<void>;
   answered: boolean;
   resolveAnswer: () => void;
   answer: Promise<void>;
@@ -1171,7 +1199,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
 
   // Reading a Garden's figures takes a while the first time, so it starts now,
   // while the answer is still being written, and is ready when it is needed.
-  void gardenSearchFor(conversation, question)?.().catch(() => []);
+  const searchContext = `${question}\n${transcript}`;
+  void gardenSearchFor(conversation, searchContext)?.().catch(() => []);
 
   let decision: CompanionDecision;
   // Whether the router has read the answer yet (it names photos from it).
@@ -1229,10 +1258,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
 
   // Views and photo strips are made from the answer's facts, so they wait for it.
   let kind: InteractiveKind = decision.kind === "photos" ? "photos" : "view";
-  // The chat shows "building" only for a view the user asked to see. Anything
-  // else may be withheld by its checks, and a placeholder that leads to
-  // nothing is a broken promise: an unasked companion simply appears if it
-  // passes, and photos take seconds.
+  // Only announce a requested view to the main agent before the text lands.
+  // Once generation starts, the chat shows progress for every kind.
   const announce = kind === "view" && asksToSee(question);
   if (!job.answered) setProgress(key, announce ? { status: "waiting", kind } : { status: "waiting" });
   const answered = await Promise.race([job.answer.then(() => true), delay(15 * 60_000).then(() => false)]);
@@ -1246,9 +1273,16 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // The answer already carries its own cards (products, a playlist, search
   // results): they are its companion. A photo strip of the same products
   // under three product cards was one more thing to scroll past.
-  if (normalizeGenerativeUiResources(readMetadata(message.id).uiResources).some((item) => item.kind !== "openui-answer")) {
+  if (normalizeGenerativeUiResources(readMetadata(message.id).uiResources).length) {
     return finish("none", { reason: "answer_has_cards" });
   }
+  // Both the photo route and an automatic view's document fallback can pick
+  // the exact image the agent already embedded. Leave the original in place.
+  const shownImages = answerImageUrls(message.content);
+  if (shownImages.size && (decision.kind === "photos" || !announce)) {
+    return finish("none", { reason: "answer_has_images" });
+  }
+  const imageContext = `${question}\n${message.content}\n${message.sources ?? ""}\n${transcript}`;
   const attach = (program: string, placeAfter: string | undefined, extra: Partial<InteractiveProgress> = {}) => {
     const resource: OpenUiAnswerResource = {
       schemaVersion: 1,
@@ -1265,14 +1299,10 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     setProgress(key, { status: "ready", kind, resourceId: resource.id, ...extra });
   };
 
-  // A figure drawn because no existing picture was found: not announced, since it may well be withheld.
+  // A figure drawn because no existing picture was found.
   let drawnFallback = false;
   if (decision.kind === "photos") {
-    // The answer already shows pictures (the agent searched for them itself).
-    if (/!\[[^\]]*\]\(/.test(message.content)) return finish("none", { reason: "answer_has_images" });
-    // A figure lookup alone is not announced: most find nothing, and a
-    // placeholder that appears and vanishes is worse than a strip that arrives.
-    setProgress(key, { status: "generating" });
+    setProgress(key, { status: "generating", kind: "photos" });
     try {
       // Subjects chosen from the question alone are checked against the answer;
       // the router names them from the answer itself once it can read it.
@@ -1288,7 +1318,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
       if (!names.length && !figures.length) return finish("none", { reason: "no_photo_subjects" });
       const candidates = await findPhotos({
         names, figures,
-        gardenSearch: gardenSearchFor(conversation, `${question}\n${message.content}\n${message.sources ?? ""}`),
+        gardenSearch: gardenSearchFor(conversation, imageContext),
         webSearch: photoSearchFor(conversation),
       });
       mark("pictures_found");
@@ -1302,7 +1332,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
       // No existing picture shows it. When the subject is something a
       // textbook draws, one drawn figure can still help, and it goes through
       // the same review as any view: shown only if it is judged useful.
-      if (names.length || !figures.length) return finish("none", { reason: candidates.length ? "photos_not_relevant" : "no_photos_found" });
+      const wantsDrawing = asksToSee(question) || saysConfused(question) || /\blook(?:s)? like\b/i.test(question);
+      if (names.length || !figures.length || !wantsDrawing) return finish("none", { reason: candidates.length ? "photos_not_relevant" : "no_photos_found" });
       decision = { kind: "view", value: "figure", does: `see this drawn: ${figures.join("; ")}` };
       kind = "view";
       drawnFallback = true;
@@ -1326,7 +1357,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   if (decision.kind === "view" && !drawnFallback && !announce && (decision.figures ?? []).length) {
     try {
       const subjects = figureSubjects(decision.figures ?? [], question, message.content);
-      const gardenSearch = gardenSearchFor(conversation, `${question}\n${message.content}\n${message.sources ?? ""}`);
+      const gardenSearch = gardenSearchFor(conversation, imageContext);
       if (subjects.length && gardenSearch) {
         const candidates = await findPhotos({ names: [], figures: subjects, gardenSearch });
         mark("figures_found");
@@ -1347,15 +1378,15 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   } catch {
     // Sources are a nicety for the brief, never a reason to stop.
   }
-  // No card unless the view was asked for; the status line works either way.
-  setProgress(key, drawnFallback || !announce ? { status: "generating", kind: "view", quiet: true } : { status: "generating", kind: "view", partial: "" });
+  setProgress(key, { status: "generating", kind: "view" });
   try {
-    const brief = briefFor(transcript, question, message.content, sources, decision);
-    const pictureUrls = picturesFor(question, transcript, message.content, sources).map((line) => line.split(" — ")[0]);
+    const pictures = picturesFor(question, transcript, message.content, sources, shownImages);
+    const brief = briefFor(transcript, question, message.content, sources, decision, pictures);
+    const pictureUrls = pictures.map((line) => line.split(" — ")[0]);
     mark("build_started");
     let figureChosen = false;
     const building = withGenerationSlot(() => generateView({
-      key, model: builderFor(decision.value, asksToSee(question), model, checkModel), checkModel, brief, pictureUrls, value: decision.value, announce: announce && !drawnFallback, onStep: mark, superseded: () => figureChosen,
+      key, model: builderFor(decision.value, asksToSee(question), model, checkModel), checkModel, brief, pictureUrls, value: decision.value, onStep: mark, superseded: () => figureChosen,
       ...(asksToSee(question) ? { askedReader: { question, answer: message.content } } : { secondOpinion: { question, answer: message.content } }),
     }));
     if (documentFigure) {
@@ -1430,6 +1461,7 @@ export async function relevantPhotos(model: string, question: string, answer: st
 }
 
 const GARDEN_LINK = /\/gardens?\/([a-z0-9][a-z0-9-]{0,80})(?=[/?#)\s"']|$)/gi;
+const GARDEN_ASSET = /\/([a-z0-9][a-z0-9-]{0,80})\/assets\//gi;
 
 /**
  * The Gardens whose documents may illustrate this turn: the Garden the chat
@@ -1445,10 +1477,13 @@ export function gardensInScope(conversation: ConversationRow, text: string): Arr
       WHERE c.user_id = ?
          OR (c.visibility = 'organization' AND c.organization_id IN (SELECT organization_id FROM organization_members WHERE user_id = ?))
     `).all(conversation.user_id, conversation.user_id) as Array<{ id: number; slug: string; name: string }>;
-    const linked = new Set([...text.matchAll(GARDEN_LINK)].map((match) => match[1].toLowerCase()));
+    const linked = new Set([...text.matchAll(GARDEN_LINK), ...text.matchAll(GARDEN_ASSET)]
+      .sort((a, b) => a.index - b.index).map((match) => match[1].toLowerCase()));
+    const priority = [...linked];
     return readable
       .filter((garden) => garden.id === conversation.default_garden_id || linked.has(garden.slug.toLowerCase()))
-      .sort((a, b) => Number(b.id === conversation.default_garden_id) - Number(a.id === conversation.default_garden_id))
+      .sort((a, b) => Number(b.id === conversation.default_garden_id) - Number(a.id === conversation.default_garden_id)
+        || priority.indexOf(a.slug.toLowerCase()) - priority.indexOf(b.slug.toLowerCase()))
       .slice(0, 3)
       .map(({ slug, name }) => ({ slug, name }));
   } catch {
@@ -1500,14 +1535,21 @@ function eligibleConversation(conversationId: number): boolean {
   return interactiveAnswersEnabled(conversation.user_id);
 }
 
-function start(conversationId: number, clientMessageId: string, answered: boolean): void {
+function start(conversationId: number, clientMessageId: string, messageId?: number): Promise<void> {
   const key = progressKey(conversationId, clientMessageId);
-  const job = newJob(answered);
+  const job = newJob(messageId !== undefined);
+  job.messageId = messageId;
   jobs.set(key, job);
   setProgress(key, { status: "routing" });
-  void runJob(conversationId, clientMessageId, job)
-    .catch((error) => console.error("[interactive-answers] job failed", error))
+  job.done = runJob(conversationId, clientMessageId, job)
+    .catch((error) => {
+      console.error("[interactive-answers] job failed", error);
+      const failed = { status: "failed", reason: "job_failed" } as const;
+      setProgress(key, failed);
+      if (job.messageId && db.open) patchMetadata(job.messageId, { interactiveAnswer: failed });
+    })
     .finally(() => { if (jobs.get(key) === job) jobs.delete(key); });
+  return job.done;
 }
 
 /**
@@ -1536,7 +1578,7 @@ export function beginInteractiveAnswer(input: { conversationId: number; clientMe
   const gate = questionGate(question);
   if (!gate.ok) return skip(gate.reason ?? "gate");
   if (jobs.size >= MAX_JOBS) return skip("busy");
-  start(input.conversationId, input.clientMessageId, false);
+  void start(input.conversationId, input.clientMessageId);
 }
 
 /**
@@ -1575,7 +1617,7 @@ export const COMPANION_GADGET_NOTE =
  * Called once an answer is saved. A job begun with the question continues with
  * the answer; otherwise (a turn reserved elsewhere) the whole flow runs now.
  */
-export function scheduleInteractiveAnswer(input: { conversationId: number; clientMessageId: string }): void {
+export async function scheduleInteractiveAnswer(input: { conversationId: number; clientMessageId: string }): Promise<void> {
   const key = progressKey(input.conversationId, input.clientMessageId);
   const job = jobs.get(key);
   const message = messageRow(input.conversationId, input.clientMessageId);
@@ -1586,6 +1628,7 @@ export function scheduleInteractiveAnswer(input: { conversationId: number; clien
   }
   if (job || progress) {
     if (job) {
+      job.messageId = message?.id;
       job.answered = true;
       job.resolveAnswer();
     }
@@ -1593,17 +1636,20 @@ export function scheduleInteractiveAnswer(input: { conversationId: number; clien
     if (message && progress) {
       try { patchMetadata(message.id, { interactiveAnswer: storedStatus(progress) }); } catch { /* live record covers it */ }
     }
-    return;
+    return job?.done;
   }
   if (!message || message.status !== "complete") return;
-  if (input.clientMessageId.startsWith("goal:")) return;
-  if (!eligibleConversation(input.conversationId)) return;
   let metadata: Record<string, unknown> = {};
   try { metadata = message.metadata ? JSON.parse(message.metadata) : {}; } catch { /* treat as empty */ }
-  if (metadata.interactiveAnswer || metadata.goalContinuation || metadata.internalAgentContinuation || metadata.deliveryChannel) return;
-  if (normalizeGenerativeUiResources(metadata.uiResources).some((item) => item.kind === "openui-answer")) return;
+  const stored = metadata.interactiveAnswer as { scheduling?: boolean } | undefined;
+  if (stored && !stored.scheduling) return;
+  const skip = () => {
+    if (stored?.scheduling) patchMetadata(message.id, { interactiveAnswer: { status: "none" } });
+  };
+  if (input.clientMessageId.startsWith("goal:") || !eligibleConversation(input.conversationId) ||
+      metadata.goalContinuation || metadata.internalAgentContinuation || metadata.deliveryChannel ||
+      normalizeGenerativeUiResources(metadata.uiResources).length) return skip();
   const { question } = conversationContext(input.conversationId, message.order_index);
-  if (!interactiveGate(question, message.content).ok) return;
-  if (jobs.size >= MAX_JOBS) return;
-  start(input.conversationId, input.clientMessageId, true);
+  if (!interactiveGate(question, message.content).ok || jobs.size >= MAX_JOBS) return skip();
+  return start(input.conversationId, input.clientMessageId, message.id);
 }

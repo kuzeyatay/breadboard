@@ -6,20 +6,35 @@ import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
 import { chromium } from "playwright";
 
+// Isolate each case in a fresh context. Browser shutdown can be slow on Windows.
+let browser;
+test.before(async () => {
+  const executablePath = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "/usr/bin/chromium"].find(candidate => fs.existsSync(candidate));
+  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+});
+test.after(async () => { await browser?.close(); });
+
+// All cases mount the same production components in a fresh browser context.
+let assets;
 async function withQueuePage(check) {
-  const bundle = await esbuild.build({
+  const bundle = await (assets ??= esbuild.build({
     stdin: {
       contents: `import React, {useState} from 'react'; import {createRoot} from 'react-dom/client';
         import {useQueuedFollowUps} from './src/app/components/hermes/queued-follow-ups';
+        import {IntermediateTurn} from './src/app/components/hermes/inline-progress-notes';
         window.steered = []; window.steerIds = []; window.sent = []; window.restored = []; window.mode = 'accept';
         function App() {
-          const [busy, setBusy] = useState(true);
+          const [busy, setBusy] = useState(!location.search.includes("finished"));
+          const [messages] = useState(() => {
+            const id = new URLSearchParams(location.search).get("saved");
+            return id ? [{clientMessageId:"steer:"+id}] : [];
+          });
           const [chat, setChat] = useState('first');
           const [steerable, setSteerable] = useState(!location.search.includes('unsteerable'));
           const [external, setExternal] = useState(false);
           window.steerable = setSteerable; window.external = setExternal;
           const queue = useQueuedFollowUps({
-            conversationKey: chat, runInFlight: busy, steerableRunActive: busy && steerable && !external, externalRunActive: external,
+            conversationKey: chat, messages, runInFlight: busy, steerableRunActive: busy && steerable && !external, externalRunActive: external,
             onSteer: async (text, attachments, textSelection, requestId) => {
               window.steered.push({text, attachments, chat, ...(textSelection ? {textSelection} : {})});
               window.steerIds.push(requestId);
@@ -28,27 +43,34 @@ async function withQueuePage(check) {
               return window.mode === 'accept';
             },
             onRestoreDraft: (text, attachments, textSelection) => {window.restored.push({text, attachments, chat, ...(textSelection ? {textSelection} : {})})},
-            onSendQueued: async (text, attachments, textSelection) => {window.sent.push({text, attachments, chat, ...(textSelection ? {textSelection} : {})}); setBusy(true)},
+            onSendQueued: async (text, attachments, textSelection) => {
+              window.sent.push({text, attachments, chat, ...(textSelection ? {textSelection} : {})});
+              if (window.mode === 'offline') throw new Error('Offline');
+              if (window.mode === 'slow-send') await new Promise((_, reject) => {
+                window.failSend = () => reject(new Error('Delayed checkpoint'));
+              });
+              setBusy(true);
+            },
           });
           window.queue = queue.queueFollowUp; window.busy = setBusy; window.chat = setChat;
-          return <div>{queue.headerContent}<textarea aria-label="Message draft"/><input aria-label="Search"/></div>;
+          return <div><main><IntermediateTurn live={busy} notes={[]} answer="" corrections={queue.pendingSteers} renderPanel={()=>null}/></main>{queue.headerContent}<textarea aria-label="Message draft"/><input aria-label="Search"/></div>;
         }
         createRoot(document.getElementById('root')).render(<App/>);`,
       resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx",
     },
-    bundle: true, write: false, format: "iife", platform: "browser",
+    bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic",
+    loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
+    external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer"],
     define: { "process.env.NODE_ENV": '"production"' },
-  });
+  }));
   const server = http.createServer((request, response) => {
     response.setHeader("Content-Type", request.url === "/app.js" ? "application/javascript" : "text/html");
     response.end(request.url === "/app.js" ? bundle.outputFiles[0].text : '<!doctype html><div id="root"></div><script src="/app.js"></script>');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  let browser;
+  let page;
   try {
-    const executablePath = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "/usr/bin/chromium"].find(candidate => fs.existsSync(candidate));
-    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-    const page = await browser.newPage();
+    page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
@@ -56,7 +78,7 @@ async function withQueuePage(check) {
     await check(page);
     assert.deepEqual(errors, []);
   } finally {
-    await browser?.close();
+    await page?.close();
     await new Promise(resolve => server.close(resolve));
   }
 }
@@ -244,14 +266,15 @@ test("Steer pressed before the turn can take it is held, shown as waiting, and n
     await page.evaluate(() => { window.steerable(false); window.queue("Second message"); window.queue("Third message"); });
     await page.getByRole("button", { name: "Steer the active response with: Third message", exact: true }).click();
     await page.getByRole("button", { name: "Steer the active response with: Second message", exact: true }).click();
-    await page.locator("[data-steer-held]").filter({ hasText: "Reading your message" }).first().waitFor();
-    assert.equal(await page.locator("[data-steer-held]").count(), 2);
+    await page.locator("main [data-progress-waiting]").waitFor();
+    assert.equal(await page.locator("[data-queued-message]").count(), 0);
+    const transcript = await page.locator("main").innerText();
+    assert.ok(transcript.indexOf("Third message") < transcript.indexOf("Second message"));
+    for (const text of ["Second message", "Third message"]) {
+      assert.equal(await page.locator("main").getByText(text, {exact:true}).count(), 1);
+    }
     assert.equal(await page.evaluate(() => window.steered.length), 0);
     assert.doesNotMatch(await page.locator("body").innerText(), /cannot|could not|moved on|failed/i);
-    // Pressing again takes a request that has not gone out back.
-    await page.getByRole("button", { name: "Reading your message: Second message", exact: true }).click();
-    assert.equal(await page.locator("[data-steer-held]").count(), 1);
-    await page.getByRole("button", { name: "Steer the active response with: Second message", exact: true }).click();
     // The run registers: both go out, in the order Steer was pressed.
     await page.evaluate(() => window.steerable(true));
     await page.waitForFunction(() => window.steered.length === 2);
@@ -263,7 +286,7 @@ test("Steer pressed before the turn can take it is held, shown as waiting, and n
     // ahead of what was queued before it.
     await page.evaluate(() => { window.steerable(false); window.queue("Earlier follow-up"); window.queue("Steered late"); });
     await page.getByRole("button", { name: "Steer the active response with: Steered late", exact: true }).click();
-    await page.getByRole("button", { name: "Reading your message: Steered late", exact: true }).waitFor();
+    await page.locator("main").getByText("Steered late", {exact:true}).waitFor();
     await page.evaluate(() => window.busy(false));
     await page.waitForFunction(() => window.sent.length === 1);
     assert.equal(await page.evaluate(() => window.sent[0].text), "Steered late");
@@ -288,14 +311,16 @@ test("a message queued as a steer goes out by itself, and a held steer survives 
     // Held: the turn cannot take it yet. The request is stored with the row.
     await page.evaluate(() => { window.steerable(false); window.queue("Held across a reload"); });
     await page.getByRole("button", { name: "Steer the active response with: Held across a reload", exact: true }).click();
-    await page.getByRole("button", { name: "Reading your message: Held across a reload", exact: true }).waitFor();
+    await page.locator("main").getByText("Held across a reload", {exact:true}).waitFor();
+    assert.equal(await page.locator("[data-queued-message]").count(), 0);
     const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem("breadboard:queued-follow-ups:first"))[0].steerRequestId);
     assert.match(stored, /^[0-9a-f-]{36}$/);
 
     // The page reloads mid-hold; the turn is still not steerable.
     await page.goto(page.url().split("?")[0] + "?unsteerable");
     await page.waitForFunction(() => typeof window.queue === "function");
-    await page.getByRole("button", { name: "Reading your message: Held across a reload", exact: true }).waitFor();
+    await page.locator("main").getByText("Held across a reload", {exact:true}).waitFor();
+    assert.equal(await page.locator("[data-queued-message]").count(), 0);
     assert.equal(await page.evaluate(() => window.steered.length), 0);
     // The turn opens up: the same steer goes out, under the same identity.
     await page.evaluate(() => window.steerable(true));
@@ -313,5 +338,81 @@ test("a message queued as a steer goes out by itself, and a held steer survives 
     assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("breadboard:queued-follow-ups:first"))[0].steerRequestId), undefined);
     await page.waitForTimeout(400);
     assert.equal(await page.evaluate(() => window.steered.length), 2, "it is not offered again on its own");
+
+    // The browser lost a successful acknowledgement, and the turn ended
+    // during the reload. Never send that saved steer as a fresh prompt.
+    await page.evaluate(() => { window.mode = "defer"; window.queue("Already saved", [], undefined, { steer: true }); });
+    await page.waitForFunction(() => window.steered.length === 3);
+    await page.locator("main").getByText("Already saved", {exact:true}).waitFor();
+    const id = await page.evaluate(() => JSON.parse(sessionStorage.getItem("breadboard:queued-follow-ups:first")).find(item => item.steerRequestId).steerRequestId);
+    await page.goto(page.url().split("?")[0] + "?finished&saved=" + id);
+    await page.waitForFunction(() => window.sent?.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.sent.map(item => item.text)), ["Not taken"]);
+    assert.equal(await page.evaluate(() => window.steered.length), 0);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("breadboard:queued-follow-ups:first")), null);
+  });
+});
+
+test("failed queued files stay in the original chat without replacing a new draft or repeatedly sending", { timeout: 45_000 }, async () => {
+  await withQueuePage(async page => {
+    await page.evaluate(() => {
+      window.mode = "slow-send";
+      window.queue("Review", [{ type:"document", name:"review.pdf", blobId:"doc_"+"b".repeat(32), format:"pdf", text:"details" }]);
+    });
+    const row = page.locator("[data-queued-message]");
+    assert.match(await row.innerText(), /review.pdf/);
+    await page.evaluate(() => window.busy(false));
+    await page.waitForFunction(() => Boolean(window.failSend));
+    await page.evaluate(() => { window.chat("other"); window.mode = "accept"; });
+    await page.evaluate(() => window.queue("New chat"));
+    await page.waitForFunction(() => window.sent.length === 2);
+    await page.evaluate(() => window.failSend());
+    assert.equal(await row.count(), 0, "delayed rejection cannot appear in the other chat");
+    const draft = page.getByLabel("Message draft");
+    await draft.fill("Keep editing");
+    await page.evaluate(() => { window.chat("first"); window.busy(false); });
+    const retry = page.getByRole("button", { name: "Retry queued message: Review" });
+    await retry.waitFor();
+    assert.equal(await draft.inputValue(), "Keep editing");
+    assert.match(await row.innerText(), /review.pdf/);
+    await page.evaluate(() => { window.mode = "offline"; });
+    await retry.click();
+    await page.waitForFunction(() => window.sent.length === 3);
+    await retry.waitFor();
+    await page.evaluate(() => { window.mode = "accept"; });
+    await retry.click();
+    await page.waitForFunction(() => window.sent.length === 4);
+    const sent = await page.evaluate(() => window.sent);
+    assert.deepEqual(sent[0], sent[2]);
+    assert.deepEqual(sent[0], sent[3]);
+    assert.equal(sent[1].chat, "other");
+    assert.equal(await row.count(), 0);
+    assert.equal(await draft.inputValue(), "Keep editing");
+  });
+});
+
+test("a held steer cannot block another conversation, and a failed storage write does not replay a deleted file", { timeout: 45_000 }, async () => {
+  await withQueuePage(async page => {
+    await page.evaluate(() => {
+      window.mode = "defer";
+      window.queue("First", [], undefined, {steer:true});
+    });
+    await page.waitForFunction(() => window.steered.length === 1);
+    await page.evaluate(() => { window.chat("second"); window.mode = "accept"; });
+    await page.evaluate(() => window.queue("Second", [], undefined, {steer:true}));
+    await page.waitForFunction(() => window.steered.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.steered.map(s => s.chat)), ["first","second"]);
+    await page.evaluate(() => window.resolveSteer(true));
+    await page.evaluate(() => {
+      window.queue("Old", [{type:"text", name:"original.txt", text:"one"}]);
+      window.queue("Keep");
+    });
+    const key = "breadboard:queued-follow-ups:second";
+    assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).length, key), 2);
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); }; });
+    await page.getByRole("button", {name:"Delete queued message: Old"}).click();
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null);
+    assert.equal(await page.locator("[data-queued-message]").count(), 1);
+    assert.match(await page.locator("[data-queued-message]").innerText(), /Keep/);
   });
 });

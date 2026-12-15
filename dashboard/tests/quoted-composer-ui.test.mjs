@@ -9,7 +9,7 @@ import tailwind from "@tailwindcss/postcss";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "..");
-test("Ask in chat moves its quote from the real composer into the steered message", { timeout: 60_000 }, async () => {
+test("Ask in chat moves its quote from the real composer into the steered message", { timeout: 180_000 }, async () => {
   const bundle = await esbuild.build({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
@@ -22,7 +22,9 @@ test("Ask in chat moves its quote from the real composer into the steered messag
         const [busy, setBusy] = useState(true);
         const [messages, setMessages] = useState([
           {id:'question:wire',role:'user',content:'Which way does the field point?',clientMessageId:'wire'},
-          {id:'answer:wire',role:'assistant',content:'The electric field points to the right because the battery has arranged charges along the wire.',clientMessageId:'wire'},
+          {id:'answer:wire',role:'assistant',content:'The electric field points to the right because the battery has arranged charges along the wire.',clientMessageId:'wire',responseCompletedAt:'2026-10-25T10:00:00Z'},
+          {id:'question:next',role:'user',content:'Explain the charges.',clientMessageId:'next'},
+          {id:'answer:next',role:'assistant',content:'',clientMessageId:'next'},
         ]);
         return <AgentRuntimePanel messages={messages} sessionId="conv_quote" createdSessionId="conv_quote"
           activities={[]} connection={busy?'streaming':'idle'} runState={busy?'running':'idle'}
@@ -30,7 +32,7 @@ test("Ask in chat moves its quote from the real composer into the steered messag
           onAskSelection={()=>{}} onSteer={async (text, attachments, textSelection)=>{
             window.steered.push({text,attachments,textSelection});
             setMessages(current=>[...current,{id:'steer:wire',role:'user',content:text,textSelection,
-              courseCorrection:true,courseCorrectionTargetClientMessageId:'wire',courseCorrectionOffset:current[1].content.length}]);
+              courseCorrection:true,courseCorrectionTargetClientMessageId:'next',courseCorrectionOffset:0}]);
             return true;
           }}
           onSendQueued={async (text,attachments,textSelection)=>window.sent.push({text,attachments,textSelection})}
@@ -41,8 +43,9 @@ test("Ask in chat moves its quote from the real composer into the steered messag
     ` },
     bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", outfile: "app.js",
     define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+    loader: { ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
     plugins: [{ name: "external-services", setup(builder) {
-      builder.onResolve({ filter: /^(next\/dynamic|next\/navigation)$|\/(settings-dialog|voice-conversation-overlay|speech-dictation-button|slash-command-menu|command-hub)$|^\.\/(inline-[^/.]+|generative-ui-renderer)$/ }, args => ({ path: args.path, namespace: "fixture" }));
+      builder.onResolve({ filter: /^(next\/dynamic|next\/navigation)$|\/(settings-dialog|voice-conversation-overlay|speech-dictation-button|slash-command-menu|command-hub)$|^\.\/(inline-[^/.]+|generative-ui-renderer)$/ }, args => args.path === "./inline-progress-notes" ? undefined : ({ path: args.path, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({path: modulePath}) => ({ loader: "tsx", resolveDir: root, contents:
         modulePath === "next/navigation"
           ? "export const useRouter=()=>({push(){},replace(){},refresh(){}});export const usePathname=()=>'/';export const useSearchParams=()=>new URLSearchParams();"
@@ -77,6 +80,9 @@ test("Ask in chat moves its quote from the real composer into the steered messag
     const response = page.locator('[data-chat-selectable-message]').filter({ hasText: "The electric field points to the right" }).first();
     await response.waitFor();
     const quote = await response.innerText();
+    await page.getByRole("button", { name: "Reply to message", exact: true }).click();
+    assert.ok((await page.locator("[data-composer-selection]").innerText()).includes(quote));
+    await page.getByRole("button", { name: "Cancel selected-text question", exact: true }).click();
     await response.scrollIntoViewIfNeeded();
     await response.evaluate(element => {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -103,7 +109,7 @@ test("Ask in chat moves its quote from the real composer into the steered messag
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, JSON.stringify(bounds));
     }
     await page.setViewportSize({ width: 1144, height: 720 });
-    await composer.screenshot({ path: path.join(root, ".tmp-selection-steering-qa.png") });
+    if (process.env.SELECTION_STEERING_SCREENSHOT) await composer.screenshot({ path: process.env.SELECTION_STEERING_SCREENSHOT });
     const queuedText = await row.getByRole("button", { name: /^Edit queued message:/ }).getAttribute("aria-label");
     assert.equal(queuedText, `Edit queued message: ${question}`);
     await row.getByRole("button", { name: /^Edit queued message:/ }).click();

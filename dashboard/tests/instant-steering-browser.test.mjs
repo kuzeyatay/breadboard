@@ -2,7 +2,7 @@
 // composer, the real follow-up queue and the real session hook, against a
 // scripted backend. Each scenario presses Steer in a different moment of a
 // turn and checks the same promise: the message appears in the transcript at
-// once with "Reading your message", it is never refused, and it reaches the
+// once with "Thinking", it is never refused, and it reaches the
 // model exactly once -- as a steer when the turn can take it, as the next turn
 // when it cannot.
 
@@ -109,16 +109,21 @@ async function buildAssets() {
         const session = useAgentSession('dashboard_terminal', {restoreLastConversation:false,
           botChatIds: params.has('primary') ? new Set(['conv_steer_test']) : undefined});
         const [input, setInput] = useState('');
+        const [uploads, setUploads] = useState([]);
+        window.attach = setUploads;
         window.session = session;
         return <AgentRuntimePanel messages={session.messages} sessionId={session.sessionId} createdSessionId={session.createdSessionId}
           surface="dashboard_terminal" activities={session.activities} connection={session.connection} runState={session.runState}
           loadingTranscript={session.loadingSession}
           input={input} onInputChange={setInput}
+          pendingClarification={params.has("question") && session.activeRunId ? { requestId: "q", question: "Which section?" } : null}
+          attachments={uploads} onRemoveAttachment={index => setUploads(items => items.filter((_, n) => n !== index))}
           onSubmit={() => { const text = input; setInput(''); void session.send(text); }}
           onAbort={() => void session.abort()}
-          onSteer={(text, attachments, textSelection) => session.steer(text, attachments, textSelection)}
+          onSteer={(text, attachments, textSelection, requestId) => session.steer(text, attachments, textSelection, requestId,
+            params.has("prepare") ? () => new Promise(resolve => { backend.prepared = () => resolve([{type:"text", name:"Page 3.txt", text:"frozen"}]); }) : undefined)}
           steerableRun={Boolean(session.activeRunId)}
-          onSendQueued={async (text, attachments, textSelection) => { await session.send(text, {attachments:[...attachments], textSelection}); }}
+          onSendQueued={async (text, attachments, textSelection) => { await session.send(text, {queued:true, attachments:[...attachments], textSelection}); }}
           pendingPermission={session.pendingPermission} onPermissionDecision={() => {}}
           error={session.error} steerError={session.steerError}
           model="test" models={[]} onModelChange={() => {}} reasoningEffort="medium" onReasoningEffortChange={() => {}}/>;
@@ -146,7 +151,7 @@ async function buildAssets() {
     } }],
   });
   const stylesheet = path.join(root, "src/app/globals.css");
-  const cssInput = fs.readFileSync(stylesheet, "utf8").replace('@source "../**/*.{js,mjs,cjs,ts,tsx,jsx,mdx}";', '@source "./components/assistant-composer.tsx"; @source "./components/hermes/queued-follow-ups.tsx"; @source "./components/hermes/agent-runtime-panel.tsx"; @source "./components/hermes/inline-progress-notes.tsx"; @source "./components/steered-assistant-response.tsx";');
+  const cssInput = fs.readFileSync(stylesheet, "utf8").replace('@source "../**/*.{js,mjs,cjs,ts,tsx,jsx,mdx}";', '@source "./components/assistant-composer.tsx"; @source "./components/hermes/queued-follow-ups.tsx"; @source "./components/hermes/agent-runtime-panel.tsx"; @source "./components/hermes/inline-progress-notes.tsx"; @source "./components/steered-assistant-response.tsx"; @source "./components/chat-message-attachments.tsx"; @source "./components/document-attachment-card.tsx";');
   const css = (await postcss([tailwind({ base: root })]).process(cssInput, { from: stylesheet })).css;
   assets = { script: bundle.outputFiles.find(file => file.path.endsWith(".js")).text, css };
   return assets;
@@ -216,7 +221,7 @@ async function openChat(query = "") {
     async expectHeld(text) {
       await chat.bubble(text).waitFor();
       await chat.waiting().waitFor();
-      assert.match(await chat.waiting().innerText(), /Reading your message/);
+      assert.equal((await chat.waiting().innerText()).trim(), 'Thinking');
       assert.equal(await composer.locator("[data-queued-message]").filter({ hasText: text }).count(), 0,
         "the queued row moves into the transcript instead of showing twice");
       await chat.expectNothingRefused();
@@ -506,4 +511,127 @@ test("with Steer on send off (the default), a message sent mid-answer waits in t
   assert.equal((await chat.state()).steers.length, 0);
   assert.equal(await chat.queuedRows(), 1);
   await chat.close();
+});
+
+test("PDF preparation shows one pending steer immediately and sends the prepared page once", { timeout: 90_000 }, async () => {
+  const chat = await openChat("?prepare");
+  try {
+    await chat.type("First message");
+    await chat.page.waitForFunction(() => window.session.activeRunId === "run-1");
+    await chat.queue("Check this page");
+    await chat.steer("Check this page");
+    await chat.expectHeld("Check this page");
+    assert.equal((await chat.state()).steers.length, 0);
+    await chat.backend(() => window.backend.prepared());
+    await chat.page.waitForFunction(() => window.backend.steers.length === 1);
+    assert.equal(await chat.backend(() => window.backend.steers[0].body.attachments[0].text), "frozen");
+    assert.equal(await chat.bubble("Check this page").count(), 1);
+    assert.equal(await chat.waiting().count(), 1);
+    await chat.backend(() => window.backend.finishTurn());
+    await chat.page.waitForFunction(() => window.session.runState === "completed");
+    assert.equal((await chat.state()).dispatched, 1);
+  } finally { await chat.close(); }
+});
+
+test("a steered PDF opens in its viewer and an image-only steer remains a single clickable preview", { timeout: 90_000 }, async () => {
+  const chat = await openChat("?steer=hold");
+  const { page } = chat;
+  try {
+    await page.route("**/attachments/**", route => route.fulfill({ contentType: "text/html", body: "<p>Reader</p>" }));
+    await chat.type("First message");
+    await page.waitForFunction(() => window.session.activeRunId === "run-1");
+    await page.evaluate(() => {
+      void window.session.steer("Check this file", [
+        { type:"document", name:"updated guide.pdf", format:"pdf", text:"internal parsed body", blobId:"doc_" + "b".repeat(32) },
+      ]);
+      void window.session.steer("", [
+        { type:"image", name:"notes.png", dataUrl:document.createElement("canvas").toDataURL() },
+      ]);
+    });
+    const card = page.getByRole("button", { name: "Open updated guide.pdf preview" });
+    const image = page.getByRole("button", { name: "View attached image notes.png" });
+    await card.waitFor();
+    await image.waitFor();
+    await chat.expectHeld("Check this file");
+    const timeline = page.locator("[data-inline-progress]");
+    assert.equal(await timeline.getByTestId("message-document-card").count(), 1);
+    assert.equal(await timeline.locator("[data-progress-waiting]").count(), 1);
+    assert.equal(await page.locator("[data-thinking-locked]").count(), 1);
+    assert.equal(await chat.bubble("Attached: notes.png").count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /internal parsed body/);
+    await card.click();
+    const reader = page.locator('iframe[title="updated guide.pdf PDF preview"]');
+    await reader.waitFor();
+    assert.match(await reader.getAttribute("src"), /doc_b{32}\/pdf\?name=updated%20guide.pdf/);
+    await page.getByRole("button", {name:"Close attachment preview"}).click();
+    await image.click();
+    await page.getByRole("button", {name:"Close image preview"}).click();
+    await chat.backend(() => window.backend.answerSteer(0, "accept"));
+    await page.waitForFunction(() => window.backend.steers.length === 2);
+    await chat.backend(() => window.backend.answerSteer(1, "accept"));
+    await page.waitForFunction(() => window.session.messages.filter(m => m.courseCorrection && !m.courseCorrectionPending).length === 2);
+    await chat.backend(() => window.backend.finishTurn());
+    await page.waitForFunction(() => window.session.runState === "completed");
+    assert.equal(await card.count(), 1);
+    assert.equal(await image.count(), 1);
+    assert.equal(await timeline.count(), 0, "after completion both files remain above the answer");
+    assert.equal(await chat.waiting().count(), 0);
+    assert.equal((await chat.state()).dispatched, 1);
+  } finally { await chat.close(); }
+});
+
+test("a late receipt from the preceding turn cannot stall a new steer or replace its instruction", { timeout: 90_000 }, async () => {
+  const chat = await openChat("?steer=hold");
+  const { page } = chat;
+  try {
+    await chat.type("First");
+    await page.waitForFunction(() => window.session.activeRunId === "run-1");
+    await chat.queue("Earlier change");
+    await chat.steer("Earlier change");
+    await page.waitForFunction(() => window.backend.steers.length === 1);
+    await chat.backend(() => window.backend.finishTurn("First answer."));
+    await page.waitForFunction(() => window.session.runState === "completed");
+    await chat.type("New question");
+    await page.waitForFunction(() => window.session.activeRunId === "run-2");
+    await chat.queue("Current instruction");
+    await chat.steer("Current instruction");
+    await page.waitForFunction(() => window.backend.steers.length === 2);
+    assert.deepEqual((await chat.state()).steers.map(s => s.runId), ["run-1", "run-2"]);
+    await chat.backend(() => window.backend.answerSteer(1, "accept"));
+    await page.waitForFunction(() => window.session.activeInstruction === "Current instruction");
+    await chat.backend(() => window.backend.answerSteer(0, "accept"));
+    await page.waitForFunction(() => window.session.messages.every(m => !m.courseCorrectionPending));
+    assert.equal(await chat.backend(() => window.session.activeInstruction), "Current instruction");
+    assert.equal(await chat.bubble("Earlier change").count(), 1);
+    assert.equal(await chat.bubble("Current instruction").count(), 1);
+    await chat.backend(() => window.backend.finishTurn("Second answer."));
+    await page.waitForFunction(() => window.session.runState === "completed");
+    assert.equal((await chat.state()).dispatched, 2);
+  } finally { await chat.close(); }
+});
+
+test("a clarification never consumes an attached file and a busy dispatch leaves one queue owner", { timeout: 90_000 }, async () => {
+  const chat = await openChat("?question&steer=hold");
+  const { page } = chat;
+  try {
+    await chat.type("First");
+    await page.waitForFunction(() => window.session.activeRunId === "run-1");
+    const rejected = await page.evaluate(async () => {
+      try { await window.session.send("Busy", {queued:true}); return false; }
+      catch { return true; }
+    });
+    assert.equal(rejected, true);
+    assert.equal(await chat.queuedRows(), 0, "the session did not requeue a caller-owned row");
+    await page.evaluate(() => window.attach([{ type:"document", name:"report.pdf", format:"pdf", text:"stored", blobId:"doc_" + "e".repeat(32) }]));
+    await chat.queue("Use the report");
+    assert.match(await chat.composer.locator("[data-queued-message]").innerText(), /report.pdf/);
+    await chat.steer("Use the report");
+    await chat.expectHeld("Use the report");
+    await page.getByRole("button", { name: "Open report.pdf preview" }).waitFor();
+    assert.equal(await chat.backend(() => window.backend.steers[0].body.attachments[0].name), "report.pdf");
+    await chat.backend(() => window.backend.answerSteer(0, "accept"));
+    await chat.backend(() => window.backend.finishTurn());
+    await page.waitForFunction(() => window.session.runState === "completed");
+    assert.equal((await chat.state()).dispatched, 1);
+  } finally { await chat.close(); }
 });

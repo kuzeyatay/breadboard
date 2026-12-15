@@ -5,6 +5,11 @@ type Listener = (entries: HighlightEntry[], error: string | null) => void;
 const stores = new Map<string, TextHighlightClient>();
 const migrations = new Set<string>();
 
+export function highlightsSettled() {
+  for (const store of stores.values()) if (!store.settled) return false;
+  return true;
+}
+
 export async function retryTextHighlightSaves() {
   await Promise.all([...stores.values()].map(store => store.flush()));
 }
@@ -64,7 +69,9 @@ export class TextHighlightClient {
       // Retry writes promptly. Idle documents must not fill Chromium's shared
       // connection pool with a POST per store in every open desktop tab.
       const refresh = this.listeners.size > 0 && document.hasFocus() && Date.now() - this.lastSyncedAt >= 60_000;
-      void this.flush(refresh);
+      // Storage events deliver new peer writes. An idle store otherwise
+      // walked every localStorage key every ten seconds in every open tab.
+      if (refresh || !this.settled) void this.flush(refresh);
     }, 10_000);
     window.addEventListener("online", this.refresh);
     window.addEventListener("focus", this.refresh);
@@ -73,6 +80,9 @@ export class TextHighlightClient {
   }
 
   getSnapshot() { return this.entries; }
+  get settled() {
+    return this.hydrated && !this.running && !this.error && !this.pending.size && !this.migration.length;
+  }
 
   subscribe(listener: Listener) {
     this.listeners.add(listener);

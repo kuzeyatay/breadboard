@@ -1,5 +1,7 @@
 import { voiceToolContract } from '../speech/voice-prompt.ts';
 import { systemPromptText } from "../system-prompts/service.ts";
+import { researchAnswerContract } from "../research/directive.ts";
+import type { ResearchPlan } from "../research/types.ts";
 import type { HermesSurface } from "./config.ts";
 import type { CapabilityDecision } from "./capability-policy.ts";
 import { loopStateSection } from "../loopx/governance.ts";
@@ -7,7 +9,7 @@ import { goalModeSection, type GoalModeState } from "../goal-mode.ts";
 import { capsEmphasisSection } from "./caps-emphasis.ts";
 import { isMcpAuthoringRequest, MCP_AUTHORING_TURN, MCP_INSTALLER_CONNECTION } from "./mcp-installer-context.ts";
 import { BOT_CREATION_TURN, isWorkspaceBotRequest } from "./workspace-context.ts";
-import { EXPLANATION_TURN_POLICY, isExplanationRequest } from "./explanation-turn.ts";
+import { replyDepthPolicy } from "./explanation-turn.ts";
 import { boundPromptContext, COMPOSED_SYSTEM_PROMPT_LIMIT, HERMES_SYSTEM_PROMPT_LIMIT, TURN_CONTEXT_MARKER } from "./prompt-budget.ts";
 
 export function chatCorePrompt(userId?: number | null): string {
@@ -34,6 +36,8 @@ export function composeHermesSystemPrompt(input: {
   persona?: string;
   /** The user's message for request-specific tool guidance and emphasis. */
   userText?: string;
+  /** Recent user turns for short conversational follow-ups. Never appended here. */
+  priorRequests?: readonly string[];
   /**
    * The conversation whose LoopX goal governs this turn. Passed by the surfaces
    * that can hold a long-running objective; omitting it composes without a
@@ -61,6 +65,8 @@ export function composeHermesSystemPrompt(input: {
   explanationFocus?: boolean;
   /** The existing grounding decision, not mere availability of web tools. */
   requiresWebEvidence?: boolean;
+  /** The existing classification for a web-grounded or tracked research turn. */
+  researchPlan?: ResearchPlan | null;
 }): string {
   const decision = input.decision;
   const readSystemPrompt = (id: string) => systemPromptText(id, input.userId);
@@ -99,8 +105,14 @@ export function composeHermesSystemPrompt(input: {
   for (const [tool, contract] of toolContracts) {
     if (decision.allowedTools.includes(tool)) sections.push(readSystemPrompt(input.voice && voiceToolContract(contract) !== undefined ? `voice-${contract}` : contract));
   }
-  if (input.requiresWebEvidence && decision.allowedTools.includes("websearch")) {
-    appendTurnPolicy(readSystemPrompt("web-grounding"));
+  if (decision.allowedTools.includes("websearch")) {
+    if (input.requiresWebEvidence) appendTurnPolicy(readSystemPrompt("web-grounding"));
+    // Keep source attribution guidance out of the cached prefix and quick lookups.
+    const { researchPlan } = input;
+    if (researchPlan && researchPlan.intent !== "simple_lookup" &&
+        (input.requiresWebEvidence || decision.allowedTools.includes("research_begin"))) {
+      appendTurnPolicy(researchAnswerContract(researchPlan));
+    }
   }
   const capabilityContext = [
     "# server_capability_decision",
@@ -136,11 +148,8 @@ export function composeHermesSystemPrompt(input: {
   if (goal) appendTurnPolicy(goal);
   const shouted = capsEmphasisSection({ userText: input.userText });
   if (shouted) appendTurnPolicy(shouted);
-  // Only for a message that asks why or how (see explanation-turn.ts), and
-  // last, so it is the text nearest that message. Every other turn is composed
-  // exactly as before. A spoken reply keeps its own length rules, and Concise
-  // is the user asking for the short form.
-  if (!input.voice && !input.adhdMode && isExplanationRequest(input.userText)) appendTurnPolicy(EXPLANATION_TURN_POLICY);
+  // Nearest the question, after evidence. Voice and Concise set their own length.
+  if (!input.voice && !input.adhdMode) appendTurnPolicy(replyDepthPolicy(input.userText, input.priorRequests));
   const ending = [input.persona?.trim() ?? "", readSystemPrompt(input.voice ? "voice-artifacts" : "artifact-delivery")].filter(Boolean).join("\n\n");
   const policy = sections.filter(Boolean).join("\n\n");
   const voiceAuthority = input.voice ? capabilityContext : '';

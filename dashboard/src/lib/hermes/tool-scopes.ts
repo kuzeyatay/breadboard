@@ -516,74 +516,18 @@ export const PROPOSAL_TOOLS: readonly string[] = [
 ];
 
 export function allowedToolsForSurface(surface: HermesSurface): string[] {
-  // Recall reaches the user's own machine history: authenticated
-  // conversational surfaces only, never Quartz.
-  const recall = isRecallEnabled() ? [...RECALL_TOOLS] : [];
-  if (surface === "garden_chat") {
-    return [
-      ...GARDEN_TOOLS,
-      ...ARTIFACT_TOOLS,
-      ...GADGET_TOOLS,
-      ...MEMORY_TOOLS,
-      ...BOT_MEMORY_TOOLS,
-      ...WORKFLOW_PROPOSAL_TOOLS,
-      ...WORKFLOW_AUTHORING_TOOLS,
-      ...DOCUMENT_SKILL_TOOLS,
-      ...PREMORTEM_TOOLS,
-      ...FACTCHECK_TOOLS,
-      ...PATENT_DISCLOSURE_TOOLS,
-      ...WATCH_TOOLS,
-      ...IMAGE_TO_3D_TOOLS,
-      ...AUDIO_ANALYSIS_TOOLS,
-      ...MUSIC_RECOGNITION_TOOLS,
-      ...MANIM_TOOLS,
-      ...TO_MARKDOWN_TOOLS,
-      ...VIDEO_RENDER_TOOLS,
-      ...AGENT_LOOP_TOOLS,
-      ...MULTISIM_TOOLS,
-      ...OMH_TOOLS,
-      ...MESSAGING_TOOLS,
-      ...FOLLOWUP_TOOLS,
-      ...CODING_SESSION_TOOLS,
-      ...WORLDMONITOR_TOOLS,
-      ...IMAGE_SEARCH_TOOLS,
-      ...FEYNMAN_TOOLS,
-      ...PRODUCT_SEARCH_TOOLS,
-      ...CHAT_SEARCH_TOOLS,
-      ...CHAT_COORDINATION_TOOLS,
-      ...BAMBU_TOOLS,
-      ...PROCESS_STATUS_TOOLS,
-      ...REPOSITORY_TOOLS,
-      ...MEETING_TOOLS,
-      ...USAGE_TOOLS,
-      ...MAP_TOOLS,
-      ...SPOTIFY_TOOLS,
-      ...CALENDAR_TOOLS,
-      ...AUTOMATION_TOOLS,
-      ...PLAN_TOOLS,
-      ...OFFICE_TOOLS,
-      ...DOCUMENT_TOOLS,
-      ...WATERMARK_TOOLS,
-    ...HUMANIZER_TOOLS,
-      ...HUMANIZER_TOOLS,
-      ...COMPUTER_USE_TOOLS,
-      ...BREADBOARD_USE_TOOLS,
-      ...WORKSPACE_TOOLS,
-      "attachment_image",
-      ...SUPER_AGENT_TOOLS,
-      ...recall,
-      "terminal_execute_command",
-      "mcp_call",
-    ];
-  }
   if (surface === "quartz_ai") return [...QUARTZ_TOOLS];
-  // The dashboard terminal's tools are governed by the Hermes agent config
-  // and per-action permission prompts, not by a fixed Breadboard allowlist.
+  // Both signed-in surfaces share the same callbacks except for Terminal-only
+  // features. A linked browser tab can also grant browser_terminal at call time.
+  const terminalOnly = surface === "dashboard_terminal"
+    ? [...NOTIFICATION_TOOLS, ...FOLLOWUP_TOOLS, "browser_terminal", "capability_gap", "capability_search"]
+    : [];
   return [
     ...GARDEN_TOOLS,
     ...ARTIFACT_TOOLS,
     ...GADGET_TOOLS,
     ...MEMORY_TOOLS,
+    ...SKILL_LESSON_TOOLS,
     ...BOT_MEMORY_TOOLS,
     ...WORKFLOW_PROPOSAL_TOOLS,
     ...WORKFLOW_AUTHORING_TOOLS,
@@ -602,7 +546,6 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
     ...MULTISIM_TOOLS,
     ...OMH_TOOLS,
     ...MESSAGING_TOOLS,
-    ...FOLLOWUP_TOOLS,
     ...CODING_SESSION_TOOLS,
     ...WORLDMONITOR_TOOLS,
     ...IMAGE_SEARCH_TOOLS,
@@ -610,12 +553,11 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
     ...PRODUCT_SEARCH_TOOLS,
     ...CHAT_SEARCH_TOOLS,
     ...CHAT_COORDINATION_TOOLS,
-      ...BAMBU_TOOLS,
+    ...BAMBU_TOOLS,
     ...PROCESS_STATUS_TOOLS,
     ...REPOSITORY_TOOLS,
     ...MEETING_TOOLS,
     ...USAGE_TOOLS,
-    ...NOTIFICATION_TOOLS,
     ...MAP_TOOLS,
     ...SPOTIFY_TOOLS,
     ...CALENDAR_TOOLS,
@@ -628,13 +570,11 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
     ...COMPUTER_USE_TOOLS,
     ...BREADBOARD_USE_TOOLS,
     ...WORKSPACE_TOOLS,
-      "attachment_image",
+    "attachment_image",
     ...SUPER_AGENT_TOOLS,
-    ...recall,
+    ...(isRecallEnabled() ? RECALL_TOOLS : []),
     "terminal_execute_command",
-    "browser_terminal",
-    "capability_gap",
-    "capability_search",
+    ...terminalOnly,
     "mcp_call",
   ];
 }

@@ -8,8 +8,8 @@ import { createScriptGuard, type ScriptGuard } from './script-guard.ts';
 // This is a local reading check, not a general semantic-equivalence model.
 // A single nonlexical acknowledgement is permitted only before the reading.
 // Keep mm-mm, yes/no, repeats and mid-answer sounds in the content check.
-const LEADING_VOCAL_ACK = /^\s*mm-hmm(?=$|[\s.!?,;:])(?:[.!?,;:]*\s*)/iu;
-const GRAMMAR = new Set('a an the uh um er please'.split(' '));
+const LEADING_VOCAL_ACK = /^\s*(?:mm-hmm|ah+|hmm+)(?=$|[\s.!?,;:])(?:[.!?,;:]*\s*)/iu;
+const GRAMMAR = new Set('a an the er please'.split(' '));
 const EQUIVALENTS: Record<string, string> = {
   hi:'hello',hey:'hello',hiya:'hello',yeah:'yes',yep:'yes',yup:'yes',ok:'okay',alright:'okay',
   thanks:'thank',responses:'answers',response:'answer',reply:'answer',replies:'answers',
@@ -60,6 +60,10 @@ function tokens(text: string): Token[] {
   const result: Token[] = [];
   for (const match of text.matchAll(WORD)) {
     const original = match[0];
+    // The transcript can stretch a scripted "uh" into "uhh", or omit it.
+    // Keep acronyms and answers such as "uh-uh" and "uh-huh" meaningful.
+    if (/^[Uu](?:h+|m+)$/u.test(original)
+      && text[match.index - 1] !== '-' && text[match.index + original.length] !== '-') continue;
     const plain = original.normalize('NFKC').toLowerCase().replaceAll('’', "'");
     const unit = temperatureWord(text, original, match.index)
       ?? ({'$':'dollar','€':'euro','£':'pound','%':'percent'} as Record<string,string>)[original];

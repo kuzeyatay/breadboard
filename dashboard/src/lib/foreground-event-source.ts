@@ -1,4 +1,5 @@
 import { desktopTabsBridge, type DesktopTabsState } from "./desktop-browser-tabs.ts";
+import { listenToTabState } from "./desktop-tab-events.ts";
 
 /** UI-only updates must not reserve an HTTP connection in every hidden tab. */
 export class ForegroundEventSource {
@@ -9,11 +10,15 @@ export class ForegroundEventSource {
   private detach: (() => void) | undefined;
   private desktopState: DesktopTabsState | undefined;
   private readonly bridge = desktopTabsBridge();
+  private readonly url: string;
+  private active: boolean;
 
-  constructor(private readonly url: string, private active = true) {
+  constructor(url: string, active = true) {
+    this.url = url;
+    this.active = active;
     document.addEventListener("visibilitychange", this.reconcile);
     if (this.bridge) {
-      this.detach = this.bridge.onTabsState(state => {
+      this.detach = listenToTabState(this.bridge, state => {
         this.desktopState = state;
         this.reconcile();
       });

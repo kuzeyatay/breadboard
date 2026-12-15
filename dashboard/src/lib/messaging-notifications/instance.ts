@@ -1,6 +1,5 @@
 import db from "../db.ts";
-import { MessagingNotificationStore } from "./store.ts";
-import type { ChatNotificationRecord } from "../chat-notification-inbox.ts";
+import { MessagingNotificationStore, type NotificationSender } from "./store.ts";
 import type { NotificationChannel } from "./types.ts";
 
 const globals = globalThis as typeof globalThis & { breadboardMessagingNotificationStore?: MessagingNotificationStore };
@@ -11,7 +10,7 @@ export function getMessagingNotificationStore(): MessagingNotificationStore {
 }
 
 /** Share the gateway's clock without holding up inbound chats on a slow send. */
-export function queueMessagingNotifications(userId: number, channel: NotificationChannel, send: (recipient: string, text: string, notice: ChatNotificationRecord) => Promise<void>): void {
+export function queueMessagingNotifications(userId: number, channel: NotificationChannel, send: NotificationSender): void {
   const previous = deliveries.get(channel);
   if (previous?.running || (previous && Date.now() - previous.startedAt < 5_000)) return;
   const state = { running: true, startedAt: Date.now() };

@@ -184,12 +184,28 @@ test("a focused explanation keeps authority and confirmed preferences without un
   const focused = composeHermesSystemPrompt({ surface: "garden_chat", decision: allTools, userText: "explain this better", explanationFocus: true, additional: context });
   assert.equal(normal, focused, "all normal answers use one contract, including corrections");
   assert.match(focused, /# server_capability_decision/);
-  assert.match(focused, /not removing the reasoning the reader needs/);
+  assert.match(focused, /Spell out the link the reader would otherwise have to guess/);
+  assert.match(focused, /Keep the reasoning, examples, equations and visuals a lesson needs/);
   assert.match(focused, /# artifact_delivery/);
   assert.match(focused, /Explain each causal step/);
   assert.doesNotMatch(focused, /# always_on_unlazy|# meta_prompting|# reader_comprehension_layer/);
 });
 
+
+test("technical grounding survives informal questions, follow-ups and explicit shape constraints", () => {
+  for (const surface of ["garden_chat", "dashboard_terminal", "quartz_ai"]) {
+    const prompts = ["Why does it slow down?", "where does the minus go", "Prove the identity.", "Explain in words only."].map(userText =>
+      composeHermesSystemPrompt({ surface, decision, userText, priorRequests: ["Why does the current change?"] }));
+    const prefixes = prompts.map(p => p.split(TURN_CONTEXT_MARKER)[0]);
+    assert.equal(new Set(prefixes).size, 1);
+    for (const p of prompts) {
+      assert.equal(p.split("key equation alongside the intuition").length, 2);
+      assert.match(p, /powers of ten/);
+      assert.match(p, /Respect requests for words alone/);
+    }
+    assert.doesNotMatch(prompts.at(-1).split(TURN_CONTEXT_MARKER)[1], /formula governs|including the algebra/);
+  }
+});
 
 test("web tool availability alone does not demand irrelevant external research", () => {
   const input = { surface: "garden_chat", decision: { ...decision, allowedTools: ["websearch"] } };
@@ -213,8 +229,39 @@ test("voice keeps agent authority and asks for evidence when needed without maki
   assert.ok(spoken.length - typed.length < 3500, "voice adds a small instruction block, not another model call");
 });
 
-test("the teaching standard is attached beside the message only when it asks why or how", async () => {
-  const { EXPLANATION_TURN_POLICY, isExplanationRequest } = await import("../src/lib/hermes/explanation-turn.ts");
+test("personal follow-ups use recent intent without copying prior requests into the prompt", async () => {
+  const { replyDepthPolicy } = await import("../src/lib/hermes/explanation-turn.ts");
+  const previous = ["Which band would you want to see in PRIVATE_CITY?"];
+  const input = { surface: "dashboard_terminal", decision, userText: "Why that one?" };
+  const ordinary = composeHermesSystemPrompt(input);
+  const followup = composeHermesSystemPrompt({ ...input, priorRequests: previous });
+  assert.ok(followup.endsWith(replyDepthPolicy(input.userText, previous)));
+  assert.notEqual(followup, ordinary);
+  assert.equal(followup.split(TURN_CONTEXT_MARKER)[0], ordinary.split(TURN_CONTEXT_MARKER)[0]);
+  assert.ok(!followup.includes("PRIVATE_CITY"));
+});
+
+test("quick checks get a short answer without changing the prefix or constraining lessons and actions", async () => {
+  const { QUICK_CHECK_POLICY, replyDepthPolicy, EXPLANATION_TURN_POLICY } = await import("../src/lib/hermes/explanation-turn.ts");
+  const input = { surface: "garden_chat", decision, userText: "Is current the same as drift velocity?" };
+  const composed = composeHermesSystemPrompt(input);
+  assert.ok(composed.endsWith(QUICK_CHECK_POLICY));
+  assert.equal(composed.split(TURN_CONTEXT_MARKER)[0],
+    composeHermesSystemPrompt({ ...input, userText: "Explain why it happens" }).split(TURN_CONTEXT_MARKER)[0]);
+  assert.equal(replyDepthPolicy("So that's a rate, right?"), QUICK_CHECK_POLICY);
+  assert.equal(replyDepthPolicy("Why does this decay so quickly?"), EXPLANATION_TURN_POLICY);
+  assert.match(replyDepthPolicy("I don’t understand the second line"), /last step they followed/);
+  for (const text of ["Is this true? Explain in detail.", "Does it fit? Show the steps.", "Is this true? Why?",
+    "Write an article", "What did we discuss?", "Why does that happen in two sentences?"]) {
+    assert.equal(replyDepthPolicy(text), "", text);
+  }
+  for (const override of [{ voice: true }, { adhdMode: true }]) {
+    assert.ok(!composeHermesSystemPrompt({ ...input, ...override }).includes(QUICK_CHECK_POLICY));
+  }
+});
+
+test("the conceptual explanation cue stays beside the question on every typed surface", async () => {
+  const { EXPLANATION_TURN_POLICY, isExplanationRequest, replyDepthPolicy } = await import("../src/lib/hermes/explanation-turn.ts");
   const count = text => text.split(EXPLANATION_TURN_POLICY).length - 1;
   const why = "why is the weight vector perpendicular to the boundary?";
   for (const surface of ["dashboard_terminal", "garden_chat", "quartz_ai"]) {
@@ -223,10 +270,11 @@ test("the teaching standard is attached beside the message only when it asks why
     // After the marker: Hermes delivers that part on the user's message.
     assert.ok(prompt.indexOf(EXPLANATION_TURN_POLICY) > prompt.indexOf(TURN_CONTEXT_MARKER), surface);
     assert.ok(prompt.trimEnd().endsWith(EXPLANATION_TURN_POLICY), `${surface}: nothing follows it`);
-    // Any other kind of message is composed exactly as it was before the standard existed.
-    const narrow = composeHermesSystemPrompt({ surface, decision, userText: "what is a decision boundary?" });
+    const userText = "what is a decision boundary?";
+    const narrow = composeHermesSystemPrompt({ surface, decision, userText });
     assert.equal(count(narrow), 0, surface);
-    assert.equal(prompt.replace(`\n\n${EXPLANATION_TURN_POLICY}`, ""), narrow, surface);
+    assert.ok(narrow.endsWith(replyDepthPolicy(userText)));
+    assert.equal(prompt.replace(`\n\n${EXPLANATION_TURN_POLICY}`, ""), narrow.replace(`\n\n${replyDepthPolicy(userText)}`, ""), surface);
   }
   // A spoken reply keeps its own length rules; Concise is the short form on request.
   assert.equal(count(composeHermesSystemPrompt({ surface: "dashboard_terminal", decision, userText: why, voice: true })), 0);

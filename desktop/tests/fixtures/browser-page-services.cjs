@@ -171,7 +171,7 @@ app.whenReady().then(async () => {
   assert.equal(manager.handleCommand(page, { type: "browser-notification-permission-response", id: requestId, permission: "granted" }), false, "website cannot answer its own request");
   assert.equal(manager.handleCommand(overlay, { type: "browser-notification-permission-response", id: "unknown", permission: "granted" }), false);
   await until(() => {
-    const bounds = window.contentView.children.find(view => view.webContents === overlay || view.children.some(child => child.webContents === overlay))?.getBounds();
+    const bounds = manager.viewChildren(window).find(view => view.webContents === overlay || view.children.some(child => child.webContents === overlay))?.getBounds();
     if (!bounds) return false;
     const [width, height] = window.getContentSize();
     return bounds.width > 100 && bounds.height > 100 && bounds.x + bounds.width === width && bounds.y + bounds.height === height;

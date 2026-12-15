@@ -1,0 +1,637 @@
+{
+  "singleLine": {
+    "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+    "browser": "159.0.4402.55",
+    "runs": 4,
+    "filesPerSample": 8,
+    "bytesPerFile": 2097152,
+    "identicalPrefixes": true,
+    "candidateMatchesReadableReference": true,
+    "rows": [
+      {
+        "format": "log",
+        "version": "baseline",
+        "medianRetainedMiB": 16.018,
+        "medianReleasedMiB": 15.845,
+        "medianProcessingMs": 1.7,
+        "samples": [
+          {
+            "paint": "blank",
+            "ms": 2.6,
+            "retainedBytes": 16795960,
+            "releasedBytes": 16614876
+          },
+          {
+            "paint": "blank",
+            "ms": 1.5,
+            "retainedBytes": 16795960,
+            "releasedBytes": 16614876
+          },
+          {
+            "paint": "blank",
+            "ms": 1.9,
+            "retainedBytes": 16795960,
+            "releasedBytes": 16614876
+          },
+          {
+            "paint": "blank",
+            "ms": 1.4,
+            "retainedBytes": 16795960,
+            "releasedBytes": 16614876
+          }
+        ]
+      },
+      {
+        "format": "log",
+        "version": "candidate",
+        "medianRetainedMiB": 0.034,
+        "medianReleasedMiB": -0.14,
+        "medianProcessingMs": 2.05,
+        "samples": [
+          {
+            "paint": "matched",
+            "ms": 2.1,
+            "retainedBytes": 36132,
+            "releasedBytes": -146752
+          },
+          {
+            "paint": "matched",
+            "ms": 2.6,
+            "retainedBytes": 36132,
+            "releasedBytes": -146752
+          },
+          {
+            "paint": "matched",
+            "ms": 1.9,
+            "retainedBytes": 36132,
+            "releasedBytes": -146752
+          },
+          {
+            "paint": "matched",
+            "ms": 2,
+            "retainedBytes": 36132,
+            "releasedBytes": -146752
+          }
+        ]
+      }
+    ]
+  },
+  "pdf": {
+    "browser": "159.0.4402.55",
+    "pdfBytes": 12583837,
+    "digest": "e8bd3baa96f59cab962b3ac698d33ed9f7e437e053d87c3ae879ba2160065eac",
+    "series": [
+      {
+        "fallback": false,
+        "identicalPixels": true,
+        "medians": [
+          {
+            "version": "baseline",
+            "medianPdfBodyBytesSent": 11896171.5,
+            "medianFirstThumbnailMs": 112.35
+          },
+          {
+            "version": "candidate",
+            "medianPdfBodyBytesSent": 2753437,
+            "medianFirstThumbnailMs": 115.1
+          }
+        ],
+        "results": [
+          {
+            "pair": 1,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 148.5,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 1,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 116.1,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "candidate",
+            "bytes": 1115037,
+            "ms": 114.2,
+            "requests": [
+              [200, 983040, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 114.5,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "baseline",
+            "bytes": 11142045,
+            "ms": 101,
+            "requests": [
+              [200, 11075584, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 109.5,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "candidate",
+            "bytes": 2818973,
+            "ms": 114.9,
+            "requests": [
+              [200, 2686976, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 117.5,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 5,
+            "version": "baseline",
+            "bytes": 6095773,
+            "ms": 104.3,
+            "requests": [
+              [200, 6029312, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 5,
+            "version": "candidate",
+            "bytes": 2884509,
+            "ms": 115.3,
+            "requests": [
+              [200, 2752512, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 6,
+            "version": "candidate",
+            "bytes": 2950045,
+            "ms": 113.4,
+            "requests": [
+              [200, 2818048, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 6,
+            "version": "baseline",
+            "bytes": 6423453,
+            "ms": 110.2,
+            "requests": [
+              [200, 6356992, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 7,
+            "version": "baseline",
+            "bytes": 5702557,
+            "ms": 105.1,
+            "requests": [
+              [200, 5636096, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 7,
+            "version": "candidate",
+            "bytes": 2753437,
+            "ms": 123.8,
+            "requests": [
+              [200, 2621440, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 8,
+            "version": "candidate",
+            "bytes": 2753437,
+            "ms": 122.1,
+            "requests": [
+              [200, 2621440, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 8,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 122.8,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          }
+        ]
+      },
+      {
+        "fallback": false,
+        "identicalPixels": true,
+        "medians": [
+          {
+            "version": "baseline",
+            "medianPdfBodyBytesSent": 12650298,
+            "medianFirstThumbnailMs": 117
+          },
+          {
+            "version": "candidate",
+            "medianPdfBodyBytesSent": 2687901,
+            "medianFirstThumbnailMs": 115.7
+          }
+        ],
+        "results": [
+          {
+            "pair": 1,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 175.3,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 1,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 122.6,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 120.5,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 124.4,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "baseline",
+            "bytes": 6947741,
+            "ms": 105.1,
+            "requests": [
+              [200, 6881280, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "candidate",
+            "bytes": 2950045,
+            "ms": 122,
+            "requests": [
+              [200, 2818048, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 121.5,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 116.4,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 5,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 116,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 5,
+            "version": "candidate",
+            "bytes": 2884509,
+            "ms": 114.2,
+            "requests": [
+              [200, 2752512, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 6,
+            "version": "candidate",
+            "bytes": 2818973,
+            "ms": 107.8,
+            "requests": [
+              [200, 2686976, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 6,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 124,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 7,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 123.6,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 7,
+            "version": "candidate",
+            "bytes": 2818973,
+            "ms": 116.6,
+            "requests": [
+              [200, 2686976, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 8,
+            "version": "candidate",
+            "bytes": 1115037,
+            "ms": 114.1,
+            "requests": [
+              [200, 983040, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 8,
+            "version": "baseline",
+            "bytes": 3474333,
+            "ms": 111.6,
+            "requests": [
+              [200, 3407872, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 9,
+            "version": "baseline",
+            "bytes": 8323997,
+            "ms": 117.6,
+            "requests": [
+              [200, 8257536, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 9,
+            "version": "candidate",
+            "bytes": 1115037,
+            "ms": 107,
+            "requests": [
+              [200, 983040, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 10,
+            "version": "candidate",
+            "bytes": 2687901,
+            "ms": 114.7,
+            "requests": [
+              [200, 2555904, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 10,
+            "version": "baseline",
+            "bytes": 11142045,
+            "ms": 111,
+            "requests": [
+              [200, 11075584, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 11,
+            "version": "baseline",
+            "bytes": 11142045,
+            "ms": 113,
+            "requests": [
+              [200, 11075584, false],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 11,
+            "version": "candidate",
+            "bytes": 787357,
+            "ms": 114.8,
+            "requests": [
+              [200, 655360, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 12,
+            "version": "candidate",
+            "bytes": 2622365,
+            "ms": 121.9,
+            "requests": [
+              [200, 2490368, false],
+              [206, 65536, true],
+              [206, 66461, true]
+            ]
+          },
+          {
+            "pair": 12,
+            "version": "baseline",
+            "bytes": 12650298,
+            "ms": 118.4,
+            "requests": [
+              [200, 12583837, true],
+              [206, 66461, true]
+            ]
+          }
+        ]
+      },
+      {
+        "fallback": true,
+        "identicalPixels": true,
+        "medians": [
+          {
+            "version": "baseline",
+            "medianPdfBodyBytesSent": 12583837,
+            "medianFirstThumbnailMs": 148.7
+          },
+          {
+            "version": "candidate",
+            "medianPdfBodyBytesSent": 12583837,
+            "medianFirstThumbnailMs": 133.6
+          }
+        ],
+        "results": [
+          {
+            "pair": 1,
+            "version": "baseline",
+            "bytes": 12583837,
+            "ms": 159.3,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 1,
+            "version": "candidate",
+            "bytes": 12583837,
+            "ms": 134.5,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "candidate",
+            "bytes": 12583837,
+            "ms": 130,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 2,
+            "version": "baseline",
+            "bytes": 12583837,
+            "ms": 166.1,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "baseline",
+            "bytes": 12583837,
+            "ms": 127.7,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 3,
+            "version": "candidate",
+            "bytes": 12583837,
+            "ms": 132.7,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "candidate",
+            "bytes": 12583837,
+            "ms": 160.8,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          },
+          {
+            "pair": 4,
+            "version": "baseline",
+            "bytes": 12583837,
+            "ms": 138.1,
+            "requests": [
+              [200, 12583837, true]
+            ]
+          }
+        ]
+      }
+    ],
+    "requestFields": [
+      "status",
+      "bodyBytesWritten",
+      "complete"
+    ]
+  }
+}

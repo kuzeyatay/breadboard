@@ -1,0 +1,65 @@
+{
+  "node": "v24.14.1",
+  "samples": [
+    {
+      "pair": 0,
+      "treatment": "unchanged",
+      "chatMs": 79.13
+    },
+    {
+      "pair": 0,
+      "treatment": "unchanged",
+      "chatMs": 84.28
+    },
+    {
+      "pair": 1,
+      "treatment": "control",
+      "chatMs": 88.51
+    },
+    {
+      "pair": 1,
+      "treatment": "candidate",
+      "chatMs": 42.32
+    },
+    {
+      "pair": 2,
+      "treatment": "candidate",
+      "chatMs": 43.97
+    },
+    {
+      "pair": 2,
+      "treatment": "control",
+      "chatMs": 85.23
+    },
+    {
+      "pair": 3,
+      "treatment": "control",
+      "chatMs": 89.14
+    },
+    {
+      "pair": 3,
+      "treatment": "candidate",
+      "chatMs": 43.06
+    },
+    {
+      "pair": 4,
+      "treatment": "candidate",
+      "chatMs": 42.09
+    },
+    {
+      "pair": 4,
+      "treatment": "control",
+      "chatMs": 86.85
+    },
+    {
+      "pair": 5,
+      "treatment": "control",
+      "chatMs": 91.73
+    },
+    {
+      "pair": 5,
+      "treatment": "candidate",
+      "chatMs": 40.82
+    }
+  ]
+}

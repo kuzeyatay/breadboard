@@ -1,0 +1,198 @@
+{
+  "withoutBrowser": [
+    {
+      "pair": 0,
+      "reduced": false,
+      "readyMs": [
+        312,
+        105
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 0,
+      "reduced": true,
+      "readyMs": [
+        272,
+        131
+      ],
+      "native": [
+        true,
+        true
+      ]
+    },
+    {
+      "pair": 1,
+      "reduced": true,
+      "readyMs": [
+        284,
+        103
+      ],
+      "native": [
+        true,
+        true
+      ]
+    },
+    {
+      "pair": 1,
+      "reduced": false,
+      "readyMs": [
+        313,
+        78
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 2,
+      "reduced": false,
+      "readyMs": [
+        367,
+        92
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 2,
+      "reduced": true,
+      "readyMs": [
+        289,
+        119
+      ],
+      "native": [
+        true,
+        true
+      ]
+    },
+    {
+      "pair": 3,
+      "reduced": true,
+      "readyMs": [
+        275,
+        137
+      ],
+      "native": [
+        true,
+        true
+      ]
+    },
+    {
+      "pair": 3,
+      "reduced": false,
+      "readyMs": [
+        296,
+        108
+      ],
+      "native": [
+        false,
+        false
+      ]
+    }
+  ],
+  "oneEach": [
+    {
+      "pair": 0,
+      "reduced": false,
+      "readyMs": [
+        350,
+        85
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 0,
+      "reduced": true,
+      "readyMs": [
+        267,
+        115
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 1,
+      "reduced": true,
+      "readyMs": [
+        246,
+        92
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 1,
+      "reduced": false,
+      "readyMs": [
+        276,
+        86
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 2,
+      "reduced": false,
+      "readyMs": [
+        270,
+        78
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 2,
+      "reduced": true,
+      "readyMs": [
+        311,
+        99
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 3,
+      "reduced": true,
+      "readyMs": [
+        234,
+        94
+      ],
+      "native": [
+        false,
+        false
+      ]
+    },
+    {
+      "pair": 3,
+      "reduced": false,
+      "readyMs": [
+        326,
+        100
+      ],
+      "native": [
+        false,
+        false
+      ]
+    }
+  ]
+}

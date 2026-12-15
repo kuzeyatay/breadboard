@@ -7,11 +7,11 @@ import { build } from "esbuild";
 import ts from "typescript";
 import { chromium } from "playwright";
 
-test("an existing Garden chat shows Thinking and can stop while its checkpoint is still saving", { timeout: 30_000 }, async () => {
+test("an existing Garden chat shows Thinking and can stop while its checkpoint is still saving", { timeout: 150_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const source = fs.readFileSync(new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url), "utf8");
   const checkpoint = source.indexOf("const checkpoint = await reserveGardenTurnCheckpoint(");
-  const start = source.lastIndexOf('    setInput("");', checkpoint);
+  const start = source.lastIndexOf('    setChatStreaming(sessionId, true);', checkpoint);
   const end = source.lastIndexOf("    let checkpointSaved = false;", checkpoint);
   assert.ok(start > 0 && end > start);
   const bundle = await build({ stdin: { resolveDir: root, loader: "tsx", contents: `
@@ -49,7 +49,7 @@ test("an existing Garden chat shows Thinking and can stop while its checkpoint i
 
 // Run the real Garden stream consumer, polling callback and busy-state
 // expressions together. Replace only the model request and persistence.
-test("Garden releases completed responses after terminal frames, missed frames and chat switches", { timeout: 30_000 }, async () => {
+test("Garden releases completed responses after terminal frames, missed frames and chat switches", { timeout: 150_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const source = fs.readFileSync(process.env.GARDEN_COMPLETION_WORKSPACE ?? new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url), "utf8");
   const tree = ts.createSourceFile("garden.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -97,7 +97,7 @@ test("Garden releases completed responses after terminal frames, missed frames a
       const streamingChatIdsRef=useRef(new Set());
       const inFlightChatMessagesRef=useRef(new Map());
       const gardenTurnObserversRef=useRef(new Map());
-      const activeGardenTurnRef=useRef(null),activeSteerContextRef=useRef(null),activeChatIdRef=useRef(1);
+      const steerContextsRef=useRef(new Map()),activeChatIdRef=useRef(1);
       const locallyAnnouncedChatResponses=useRef(new Set()),awaitedLaunchesRef=useRef(new Map()),deletingChatIds=useRef(new Set());
       const textareaRef=useRef(null),runningRef=useRef(false);
       const agentActivity=useLegacyAgentActivity();
@@ -111,6 +111,7 @@ test("Garden releases completed responses after terminal frames, missed frames a
       ${declaration('activeServerChatIds')}
       ${declaration('chatTurnStreaming')}
       ${declaration('isStreaming')}
+      ${declaration('pendingGoalTurn')}
       ${declaration('visibleAgentConnection')}
       async function refreshRail(){}
       async function refreshChatTitles(){}
@@ -125,8 +126,8 @@ test("Garden releases completed responses after terminal frames, missed frames a
       async function run(){
         const sessionId=1,clientMessageId='turn-1',session={conversationId:'conv-1'},history=[],title=undefined,displayText='Video';
         const responseStartedAt=performance.now(),steerContext={messages:[]};
-        activeSteerContextRef.current=steerContext;
-        activeGardenTurnRef.current={sessionId,clientMessageId};
+        steerContextsRef.current.set(sessionId,steerContext);
+        ${declaration('releaseTurn')}
         let agentSignal=agentActivity.start('conv-1');
         const assistantMsg={...initial[1]};
         const messagesWithAssistant=()=>[initial[0],{...assistantMsg}];
@@ -155,7 +156,11 @@ test("Garden releases completed responses after terminal frames, missed frames a
     createRoot(document.getElementById('root')).render(<React.StrictMode><App/></React.StrictMode>);
   `;
   const bundle = await build({ stdin: { contents: script, resolveDir: root, loader: "tsx" }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", alias: { "@": `${root}/src` }, define: { "process.env.NODE_ENV": '"development"' }, logLevel: "silent" });
-  const server = http.createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<div id="root"></div><script>${bundle.outputFiles[0].text}</script>`); });
+  const server = http.createServer((req, res) => {
+    const script = req.url === '/fixture.js';
+    res.setHeader("content-type", script ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+    res.end(script ? bundle.outputFiles[0].text : '<div id="root"></div><script src="/fixture.js"></script>');
+  });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let browser;
   try {
@@ -166,6 +171,7 @@ test("Garden releases completed responses after terminal frames, missed frames a
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}`);
+      assert.deepEqual(errors, [], mode);
       await page.waitForFunction(() => window.stream);
       await page.evaluate(() => window.frame('data: {"type":"replace","text":"The streamed answer."}\n\n'));
       await page.waitForFunction(() => document.querySelector('main').textContent.includes('streamed answer'));

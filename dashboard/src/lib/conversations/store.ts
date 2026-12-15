@@ -1078,33 +1078,25 @@ export function completeAssistantMessage(input: {
   } catch (error) {
     console.error("[memory] rolling compaction failed", error);
   }
-  if (database === db) {
-    // Loaded lazily to keep the canonical store independent from hook dispatch
-    // (which itself starts conversation turns). Delivery dedupe in the hook
-    // module makes replaying an already-complete message safe.
-    void import("../hooks/chat-completed.ts")
-      .then(({ fireSuccessfulChatHooks }) =>
-        fireSuccessfulChatHooks({
-          conversationId: input.conversationId,
-          clientMessageId: input.clientMessageId,
-        }),
-      )
-      .catch((error) => {
-        console.error("[hooks] chat completion hook loader failed", error);
-      });
-    // The fallback model may add an interactive companion (an OpenUI view or
-    // a gadget) under the answer. It runs after the answer is saved and can
-    // only ever add to the message, never delay or change it.
+  if (database === db && completed.status === "complete") {
+    // Saving text must unblock the stream immediately. Completion consumers,
+    // including automation, wait for the final companion decision.
     void import("../generative-ui/interactive-answers.ts")
-      .then(({ scheduleInteractiveAnswer }) =>
-        scheduleInteractiveAnswer({
-          conversationId: input.conversationId,
-          clientMessageId: input.clientMessageId,
-        }),
-      )
+      .then(({ scheduleInteractiveAnswer }) => scheduleInteractiveAnswer({
+        conversationId: completed.conversation_id, clientMessageId: completed.client_message_id,
+      }))
       .catch((error) => {
         console.error("[interactive-answers] scheduler failed", error);
-      });
+        if (database.open) database.prepare(`
+          UPDATE conversation_messages SET metadata = json_set(metadata, '$.interactiveAnswer.status', 'failed')
+          WHERE id = ? AND json_extract(metadata, '$.interactiveAnswer.status') IN ('routing','waiting','generating')
+        `).run(completed.id);
+      })
+      .then(() => import("../hooks/chat-completed.ts"))
+      .then(({ fireSuccessfulChatHooks }) => fireSuccessfulChatHooks({
+        conversationId: completed.conversation_id, clientMessageId: completed.client_message_id,
+      }))
+      .catch((error) => console.error("[hooks] chat completion hook loader failed", error));
     // A Garden chat's new turn gets its Thought Topology vector now, so the
     // map shows the chat beside its pages without embedding on page load.
     void import("../thought-topology/chat-nodes.ts")
@@ -1638,6 +1630,7 @@ function finishAssistantMessage(input: {
       if (conversation) dualWriteAssistantMessage(conversation, row, database);
       return row;
     }
+    const conversation = getConversationById(input.conversationId, database)!;
     const mergedMetadata: Record<string, unknown> = {
       ...parseObject(row.metadata),
       ...input.metadata,
@@ -1646,6 +1639,13 @@ function finishAssistantMessage(input: {
       // different instants.
       responseCompletedAt: new Date().toISOString(),
     };
+    // Publish the hold atomically with the text. An inbox poll can otherwise
+    // run between this commit and the scheduler's dynamic import.
+    if (database === db && input.status === "complete" && !mergedMetadata.interactiveAnswer &&
+        !conversation.hook_id && ["dashboard_terminal", "garden_chat"].includes(conversation.surface) &&
+        process.env.BREADBOARD_INTERACTIVE_ANSWERS !== "0") {
+      mergedMetadata.interactiveAnswer = { status: "routing", scheduling: true };
+    }
     // Every finished answer, on every surface and from every runtime, lands
     // here — which makes it the one place invisible-Unicode marks can be taken
     // out of what Breadboard says without asking each pipeline to remember.
@@ -1679,7 +1679,6 @@ function finishAssistantMessage(input: {
       row.id,
     );
     const completed = getConversationMessageById(row.id, database)!;
-    const conversation = getConversationById(input.conversationId, database)!;
     // Failed and aborted answers are transcript state too. Keeping only
     // successful answers in the legacy Garden store is what made a restored
     // chat look as though its assistant message had been deleted.

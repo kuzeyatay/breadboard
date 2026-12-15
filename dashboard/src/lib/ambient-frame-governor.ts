@@ -12,6 +12,7 @@
 export const AMBIENT_FRAMES_PER_SECOND = 15;
 export const FOREGROUND_AMBIENT_FPS = 30;
 export const AMBIENT_LIGHTING_CHANGE = "breadboard:ambient-lighting-change";
+export const TERMINAL_REVEAL = "breadboard:prepare-terminal";
 /** Loops shorter than this are quick feedback (a fast spinner, a pulse) and
  * keep the display rate. One second also takes in the rain background and the
  * usage spinner, which otherwise kept the whole window at full rate. */
@@ -26,6 +27,16 @@ const LIGHTING_SURFACES = "[data-spotify-background], [data-ambient-layer]";
 const lightOrigins = new WeakMap<Animation, number>();
 const scriptedPlayback = new WeakMap<Animation, boolean>();
 const requestScan = new WeakMap<Document, () => void>();
+
+/** Read once at installation. An explicit "0" restores the old hidden
+ * behavior. If storage is unavailable, preserve the previous fallback. */
+export function pauseHiddenGlassEnabled(doc: Document): boolean {
+  try {
+    const value = doc.defaultView?.localStorage?.getItem("breadboard:pause-hidden-glass");
+    return value === null || value === "1";
+  }
+  catch { return false; }
+}
 
 /** Let the shared 30 FPS clock drive a script-created effect while its owner
  * controls when it should move. Without a clock, use normal browser playback. */
@@ -47,6 +58,10 @@ export function setAmbientLightPhase(animation: Animation, now: number, phase: n
 
 interface GovernedAnimation {
   animation: Animation;
+  /** Source opacity blends continue to elapse while the tab is covered. */
+  transitionStart?: number;
+  /** One complete rotation or both halves of an alternating ink fade. */
+  ringPeriod?: number;
   /** False while the stylesheet says this animation is paused. */
   advancing: boolean;
   foregroundRate: boolean;
@@ -85,6 +100,7 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
   const view = doc.defaultView;
   if (!view || typeof doc.getAnimations !== "function" || typeof view.CSSAnimation !== "function") return () => {};
   const governed = new Map<Animation, GovernedAnimation>();
+  const displayRate = new WeakSet<Animation>();
   let lastTick = view.performance.now();
   let lastSlowTick = lastTick;
   let slowFrame = false;
@@ -92,6 +108,7 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
   let tickTimer = 0;
   let scanTimer = 0;
   let presented: boolean | undefined;
+  let hasPresented = false;
 
   const release = (animation: Animation) => {
     governed.delete(animation);
@@ -105,7 +122,7 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
   const rescan = () => {
     let nextFps = 0;
     for (const animation of doc.getAnimations()) {
-      if (governed.has(animation)) continue;
+      if (governed.has(animation) || displayRate.has(animation)) continue;
       const scripted = scriptedPlayback.has(animation);
       const isTransition = typeof view.CSSTransition === "function" && animation instanceof view.CSSTransition;
       if (!(animation instanceof view.CSSAnimation) && !isTransition && !scripted) continue;
@@ -118,8 +135,19 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
       if (isTransition) {
         if (animation.transitionProperty !== "opacity" || !target?.matches(LIGHTING_SURFACES)) continue;
       } else if (!isAmbientLoop(timing) && !(typeof timing.duration === "number" && target?.closest("[data-ambient-layer]"))) continue;
+      // Small, fast movers (the navbar's falling stars) step visibly at these
+      // rates and repaint only their own few pixels: they keep the display's.
+      if (target && view.getComputedStyle(target, (effect as KeyframeEffect).pseudoElement ?? undefined).getPropertyValue("--bb-ambient-fps").trim() === "display") {
+        displayRate.add(animation);
+        continue;
+      }
+      const transitionStart = isTransition ? view.performance.now() - Number(animation.currentTime ?? 0) : undefined;
+      const ringPeriod = timing.iterations === Infinity && typeof timing.duration === "number" &&
+        target?.matches?.("[data-terminal-rings]") ? timing.duration *
+          (timing.direction?.startsWith("alternate") ? 2 : 1) : undefined;
       animation.pause();
-      governed.set(animation, { animation, advancing: true, foregroundRate: false, nextTime: null, endTime: ambientEndTime(timing) });
+      if (ringPeriod) animation.currentTime = Date.now() % ringPeriod;
+      governed.set(animation, { animation, transitionStart, ringPeriod, advancing: true, foregroundRate: false, nextTime: null, endTime: ambientEndTime(timing) });
     }
     for (const entry of governed.values()) {
       const effect = entry.animation.effect as KeyframeEffect | null;
@@ -146,21 +174,28 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
       }
     }
     if (nextFps === fps) return;
-    if (tickTimer) view.clearInterval(tickTimer);
+    if (tickTimer) view.cancelAnimationFrame(tickTimer);
     fps = nextFps;
     lastTick = lastSlowTick = view.performance.now();
     slowFrame = false;
-    tickTimer = fps ? view.setInterval(tick, 1000 / fps) : 0;
+    // On the display's frames, not a timer: a timer's ticks drift against
+    // them (an uneven step), and frames stop by themselves while the page is
+    // not drawn, including a tab that is covered but not yet told so.
+    const loop = (now: number) => {
+      tickTimer = view.requestAnimationFrame(loop);
+      if (now - lastTick >= 1000 / fps - 2) tick(now);
+    };
+    tickTimer = fps ? view.requestAnimationFrame(loop) : 0;
   };
 
-  const tick = () => {
-    const now = view.performance.now();
+  // The frame's own timestamp: performance.now() inside the callback runs a few
+  // ms late and made the next frame look early, skipping every other one.
+  const tick = (now = view.performance.now()) => {
     const elapsed = now - lastTick;
     lastTick = now;
-    if (doc.hidden) return;
-    // Fifteen divides thirty exactly. Slower loops use alternate shared
-    // ticks and consume the elapsed time from both, preserving their speed.
-    slowFrame = fps === AMBIENT_FRAMES_PER_SECOND || !slowFrame;
+    // Slower loops take the ticks that are due by time, not every nth one: after
+    // a gap in frames (a tab just shown) a counter left them a stale frame behind.
+    slowFrame = now - lastSlowTick >= 1000 / AMBIENT_FRAMES_PER_SECOND - 2;
     const slowElapsed = now - lastSlowTick;
     if (slowFrame) lastSlowTick = now;
     const wallTime = Date.now();
@@ -170,6 +205,14 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
     for (const entry of governed.values()) {
       entry.nextTime = null;
       if (!entry.advancing || (!entry.foregroundRate && !slowFrame)) continue;
+      if (entry.ringPeriod) {
+        entry.nextTime = wallTime % entry.ringPeriod;
+        continue;
+      }
+      if (entry.transitionStart !== undefined) {
+        entry.nextTime = Math.max(0, now - entry.transitionStart);
+        continue;
+      }
       const lightOrigin = lightOrigins.get(entry.animation);
       if (lightOrigin !== undefined) {
         entry.nextTime = Math.max(0, wallTime - lightOrigin);
@@ -196,10 +239,36 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
 
   const motion = view.matchMedia?.("(prefers-reduced-motion: reduce)");
   if (motion?.matches) return () => {};
+  const pauseHidden = pauseHiddenGlassEnabled(doc);
+  let rescanFrame = 0;
+  const prepareTerminal = () => {
+    // Seek once even if the shell still reports the outgoing tab as visible.
+    // The canvas reads these styles in the same event, after capture.
+    rescan();
+    if (!hasPresented) {
+      // Initial source opacity belongs to this document's boot. Preserve
+      // track-to-track palette keyframes and all later source transitions.
+      for (const entry of governed.values()) {
+        if (entry.transitionStart === undefined) continue;
+        governed.delete(entry.animation);
+        entry.animation.finish();
+      }
+    }
+    tick();
+  };
+  doc.addEventListener?.(TERMINAL_REVEAL, prepareTerminal, true);
   const visibilityChanged = () => {
-    const visible = !doc.hidden && (presentation?.visible() ?? true);
+    // The shell can keep the active tab selected when its window is hidden.
+    // prepareTerminal still seeks before the first frame of an incoming tab.
+    const hidden = pauseHidden && doc.hidden;
+    if (hidden && rescanFrame) {
+      view.cancelAnimationFrame(rescanFrame);
+      rescanFrame = 0;
+    }
+    const visible = !hidden && (presentation?.visible() ?? true);
     if (visible === presented) return;
     presented = visible;
+    hasPresented ||= visible;
     if (scanTimer) view.clearInterval(scanTimer);
     scanTimer = visible ? view.setInterval(rescan, RESCAN_MS) : 0;
     rescan();
@@ -213,9 +282,8 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
   // A restarted one-shot is adopted on its first frame, not up to a second later.
   // Coalesced: a page load starts dozens of animations at once, and a full
   // getAnimations() + style read per event stalled the greeting's typing.
-  let rescanFrame = 0;
   const scheduleRescan = () => {
-    if (rescanFrame) return;
+    if (rescanFrame || (pauseHidden && doc.hidden)) return;
     rescanFrame = view.requestAnimationFrame(() => {
       rescanFrame = 0;
       rescan();
@@ -230,6 +298,7 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
   };
   doc.addEventListener?.("transitionstart", transitionStarted, true);
   return () => {
+    doc.removeEventListener?.(TERMINAL_REVEAL, prepareTerminal, true);
     requestScan.delete(doc);
     unsubscribe?.();
     doc.removeEventListener?.("visibilitychange", visibilityChanged);
@@ -237,7 +306,7 @@ export function startAmbientFrameGovernor(doc: Document = document, presentation
     doc.removeEventListener?.(AMBIENT_LIGHTING_CHANGE, scheduleRescan);
     doc.removeEventListener?.("transitionstart", transitionStarted, true);
     if (rescanFrame) view.cancelAnimationFrame(rescanFrame);
-    if (tickTimer) view.clearInterval(tickTimer);
+    if (tickTimer) view.cancelAnimationFrame(tickTimer);
     if (scanTimer) view.clearInterval(scanTimer);
     for (const animation of [...governed.keys()]) release(animation);
   };

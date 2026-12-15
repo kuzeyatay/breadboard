@@ -1,0 +1,690 @@
+{
+  "browser": "159.0.4402.55",
+  "length": 16777216,
+  "pairs": 20,
+  "partialRequest": false,
+  "blobRequest": true,
+  "warmupPairs": 1,
+  "observations": [
+    {
+      "kind": "request",
+      "pair": 1,
+      "candidate": true,
+      "elapsedMs": 1.7000000029802322,
+      "sharedInput": true,
+      "totalMs": 27,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 1,
+      "candidate": false,
+      "elapsedMs": 6.800000004470348,
+      "sharedInput": false,
+      "totalMs": 126.10000000149012,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 2,
+      "candidate": false,
+      "elapsedMs": 6.4000000059604645,
+      "sharedInput": false,
+      "totalMs": 124.50000000745058,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 2,
+      "candidate": true,
+      "elapsedMs": 1.8999999985098839,
+      "sharedInput": true,
+      "totalMs": 26.600000001490116,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 3,
+      "candidate": true,
+      "elapsedMs": 1.6999999955296516,
+      "sharedInput": true,
+      "totalMs": 25.299999997019768,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 3,
+      "candidate": false,
+      "elapsedMs": 6.600000001490116,
+      "sharedInput": false,
+      "totalMs": 125,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 4,
+      "candidate": false,
+      "elapsedMs": 6.5999999940395355,
+      "sharedInput": false,
+      "totalMs": 123.79999999701977,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 4,
+      "candidate": true,
+      "elapsedMs": 1.7999999970197678,
+      "sharedInput": true,
+      "totalMs": 27.399999998509884,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 5,
+      "candidate": true,
+      "elapsedMs": 2.100000001490116,
+      "sharedInput": true,
+      "totalMs": 32.899999998509884,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 5,
+      "candidate": false,
+      "elapsedMs": 6.600000001490116,
+      "sharedInput": false,
+      "totalMs": 123.20000000298023,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 6,
+      "candidate": false,
+      "elapsedMs": 6.600000001490116,
+      "sharedInput": false,
+      "totalMs": 142.30000000447035,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 6,
+      "candidate": true,
+      "elapsedMs": 2.100000001490116,
+      "sharedInput": true,
+      "totalMs": 29.899999998509884,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 7,
+      "candidate": true,
+      "elapsedMs": 1.8000000044703484,
+      "sharedInput": true,
+      "totalMs": 31.100000001490116,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 7,
+      "candidate": false,
+      "elapsedMs": 7,
+      "sharedInput": false,
+      "totalMs": 138.70000000298023,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 8,
+      "candidate": false,
+      "elapsedMs": 6.199999995529652,
+      "sharedInput": false,
+      "totalMs": 125.5,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 8,
+      "candidate": true,
+      "elapsedMs": 2,
+      "sharedInput": true,
+      "totalMs": 29,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 9,
+      "candidate": true,
+      "elapsedMs": 1.7999999970197678,
+      "sharedInput": true,
+      "totalMs": 28.700000002980232,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 9,
+      "candidate": false,
+      "elapsedMs": 9.199999995529652,
+      "sharedInput": false,
+      "totalMs": 154.3999999910593,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 10,
+      "candidate": false,
+      "elapsedMs": 7.299999997019768,
+      "sharedInput": false,
+      "totalMs": 128.79999999701977,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 10,
+      "candidate": true,
+      "elapsedMs": 2.100000001490116,
+      "sharedInput": true,
+      "totalMs": 27,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 11,
+      "candidate": true,
+      "elapsedMs": 2,
+      "sharedInput": true,
+      "totalMs": 25.100000001490116,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 11,
+      "candidate": false,
+      "elapsedMs": 6.5,
+      "sharedInput": false,
+      "totalMs": 132.80000000447035,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 12,
+      "candidate": false,
+      "elapsedMs": 8,
+      "sharedInput": false,
+      "totalMs": 127.5,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 12,
+      "candidate": true,
+      "elapsedMs": 2.5,
+      "sharedInput": true,
+      "totalMs": 28.399999998509884,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 13,
+      "candidate": true,
+      "elapsedMs": 1.7000000029802322,
+      "sharedInput": true,
+      "totalMs": 41.70000000298023,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 13,
+      "candidate": false,
+      "elapsedMs": 6.5,
+      "sharedInput": false,
+      "totalMs": 132.70000000298023,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 14,
+      "candidate": false,
+      "elapsedMs": 6.100000001490116,
+      "sharedInput": false,
+      "totalMs": 129.79999999701977,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 14,
+      "candidate": true,
+      "elapsedMs": 1.8999999985098839,
+      "sharedInput": true,
+      "totalMs": 31,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 15,
+      "candidate": true,
+      "elapsedMs": 2.100000001490116,
+      "sharedInput": true,
+      "totalMs": 33.30000000447035,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 15,
+      "candidate": false,
+      "elapsedMs": 9.399999998509884,
+      "sharedInput": false,
+      "totalMs": 151.60000000149012,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 16,
+      "candidate": false,
+      "elapsedMs": 6.399999998509884,
+      "sharedInput": false,
+      "totalMs": 131.69999999552965,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 16,
+      "candidate": true,
+      "elapsedMs": 2.1999999955296516,
+      "sharedInput": true,
+      "totalMs": 28.69999999552965,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 17,
+      "candidate": true,
+      "elapsedMs": 2.4000000059604645,
+      "sharedInput": true,
+      "totalMs": 31.400000005960464,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 17,
+      "candidate": false,
+      "elapsedMs": 6.799999997019768,
+      "sharedInput": false,
+      "totalMs": 131.10000000149012,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 18,
+      "candidate": false,
+      "elapsedMs": 6.799999997019768,
+      "sharedInput": false,
+      "totalMs": 126.69999999552965,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 18,
+      "candidate": true,
+      "elapsedMs": 1.8999999985098839,
+      "sharedInput": true,
+      "totalMs": 30.399999998509884,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 19,
+      "candidate": true,
+      "elapsedMs": 1.7000000029802322,
+      "sharedInput": true,
+      "totalMs": 26.600000001490116,
+      "backingDelta": 35
+    },
+    {
+      "kind": "request",
+      "pair": 19,
+      "candidate": false,
+      "elapsedMs": 10.199999995529652,
+      "sharedInput": false,
+      "totalMs": 141.60000000149012,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 20,
+      "candidate": false,
+      "elapsedMs": 6.600000001490116,
+      "sharedInput": false,
+      "totalMs": 131.89999999850988,
+      "backingDelta": 16777251
+    },
+    {
+      "kind": "request",
+      "pair": 20,
+      "candidate": true,
+      "elapsedMs": 2.3000000044703484,
+      "sharedInput": true,
+      "totalMs": 32.00000000745058,
+      "backingDelta": 35
+    },
+    {
+      "kind": "blob",
+      "pair": 1,
+      "candidate": true,
+      "elapsedMs": 2.100000001490116,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 1,
+      "candidate": false,
+      "elapsedMs": 4.299999997019768,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 2,
+      "candidate": false,
+      "elapsedMs": 3.7000000029802322,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 2,
+      "candidate": true,
+      "elapsedMs": 1.8000000044703484,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 3,
+      "candidate": true,
+      "elapsedMs": 1.8000000044703484,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 3,
+      "candidate": false,
+      "elapsedMs": 4.5,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 4,
+      "candidate": false,
+      "elapsedMs": 3.899999998509884,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 4,
+      "candidate": true,
+      "elapsedMs": 1.6999999955296516,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 5,
+      "candidate": true,
+      "elapsedMs": 1.8000000044703484,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 5,
+      "candidate": false,
+      "elapsedMs": 3.399999998509884,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 6,
+      "candidate": false,
+      "elapsedMs": 3.5,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 6,
+      "candidate": true,
+      "elapsedMs": 1.5999999940395355,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 7,
+      "candidate": true,
+      "elapsedMs": 1.6999999955296516,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 7,
+      "candidate": false,
+      "elapsedMs": 3.3000000044703484,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 8,
+      "candidate": false,
+      "elapsedMs": 3.1999999955296516,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 8,
+      "candidate": true,
+      "elapsedMs": 1.6999999955296516,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 9,
+      "candidate": true,
+      "elapsedMs": 1.6999999955296516,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 9,
+      "candidate": false,
+      "elapsedMs": 3.7999999970197678,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 10,
+      "candidate": false,
+      "elapsedMs": 3.2000000029802322,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 10,
+      "candidate": true,
+      "elapsedMs": 1.6000000014901161,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 11,
+      "candidate": true,
+      "elapsedMs": 1.8999999985098839,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 11,
+      "candidate": false,
+      "elapsedMs": 3.600000001490116,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 12,
+      "candidate": false,
+      "elapsedMs": 3.5,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 12,
+      "candidate": true,
+      "elapsedMs": 1.8000000044703484,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 13,
+      "candidate": true,
+      "elapsedMs": 1.5999999940395355,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 13,
+      "candidate": false,
+      "elapsedMs": 3.600000001490116,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 14,
+      "candidate": false,
+      "elapsedMs": 3.2999999970197678,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 14,
+      "candidate": true,
+      "elapsedMs": 1.6000000014901161,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 15,
+      "candidate": true,
+      "elapsedMs": 1.7999999970197678,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 15,
+      "candidate": false,
+      "elapsedMs": 3.2000000029802322,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 16,
+      "candidate": false,
+      "elapsedMs": 3.100000001490116,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 16,
+      "candidate": true,
+      "elapsedMs": 1.5999999940395355,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 17,
+      "candidate": true,
+      "elapsedMs": 1.7999999970197678,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 17,
+      "candidate": false,
+      "elapsedMs": 3.2000000029802322,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 18,
+      "candidate": false,
+      "elapsedMs": 3.100000001490116,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 18,
+      "candidate": true,
+      "elapsedMs": 1.7999999970197678,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 19,
+      "candidate": true,
+      "elapsedMs": 2.1999999955296516,
+      "sharedInput": true,
+      "backingDelta": 15
+    },
+    {
+      "kind": "blob",
+      "pair": 19,
+      "candidate": false,
+      "elapsedMs": 3.2999999970197678,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 20,
+      "candidate": false,
+      "elapsedMs": 3.2000000029802322,
+      "sharedInput": false,
+      "backingDelta": 16777231
+    },
+    {
+      "kind": "blob",
+      "pair": 20,
+      "candidate": true,
+      "elapsedMs": 1.7000000029802322,
+      "sharedInput": true,
+      "backingDelta": 15
+    }
+  ]
+}

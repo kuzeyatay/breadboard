@@ -136,6 +136,7 @@ pub(crate) enum ServiceEngineError {
 pub(crate) struct WorkerServiceDependencyControl {
     commands: SyncSender<ControllerCommand>,
     service_acquire_timeouts: Arc<BTreeMap<String, ServiceAcquireTimeouts>>,
+    shutdown_released_leases: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,17 +196,32 @@ impl WorkerServiceDependencyControl {
         &self,
         lease: WorkerServiceDependencyLease,
     ) -> Result<(), RuntimeServiceControlError> {
+        // Shutdown stops receiving commands and releases every pending/active
+        // lease in one transaction. A shutdown request alone is not proof of
+        // release. Only the successful commit below makes a late release a no-op.
+        let released = || self.shutdown_released_leases.load(Ordering::Acquire);
+        if released() {
+            return Ok(());
+        }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.commands
+        if self.commands
             .try_send(ControllerCommand::ReleaseWorkerDependency {
                 lease_id: lease.lease_id,
                 reply: reply_tx,
             })
-            .map_err(|_| RuntimeServiceControlError::Unavailable)?;
-        let result = reply_rx
-            .recv_timeout(CONTROL_RESPONSE_TIMEOUT)
-            .map_err(|_| RuntimeServiceControlError::Unavailable)?;
-        finish_worker_dependency_release(result)
+            .is_ok()
+        {
+            let started = Instant::now();
+            loop {
+                let remaining = CONTROL_RESPONSE_TIMEOUT.saturating_sub(started.elapsed());
+                match reply_rx.recv_timeout(remaining.min(Duration::from_millis(250))) {
+                    Ok(result) => return finish_worker_dependency_release(result),
+                    Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() && !released() => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        if released() { Ok(()) } else { Err(RuntimeServiceControlError::Unavailable) }
     }
 }
 
@@ -226,6 +242,7 @@ pub(crate) struct ServiceEngine {
     statuses: Arc<RwLock<Vec<RuntimeServiceStatus>>>,
     required_startup_services: BTreeSet<String>,
     commands: SyncSender<ControllerCommand>,
+    shutdown_released_leases: Arc<AtomicBool>,
     service_acquire_timeouts: Arc<BTreeMap<String, ServiceAcquireTimeouts>>,
     controller: Mutex<Option<JoinHandle<Result<(), String>>>>,
     worker_environments: Mutex<Option<TrustedWorkerEnvironmentSet>>,
@@ -290,6 +307,7 @@ impl ServiceEngine {
         }
 
         let (command_tx, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
+        let shutdown_released_leases = Arc::clone(&controller.shutdown_released_leases);
         // The controller itself is handed over only after the OS thread exists.
         // A thread-creation failure therefore leaves the full controller here,
         // where its already-started process trees can still be drained.
@@ -333,6 +351,7 @@ impl ServiceEngine {
             statuses,
             required_startup_services,
             commands: command_tx,
+            shutdown_released_leases,
             service_acquire_timeouts,
             controller: Mutex::new(Some(handle)),
             worker_environments: Mutex::new(Some(worker_environments)),
@@ -369,6 +388,7 @@ impl ServiceEngine {
     pub(crate) fn worker_service_dependencies(&self) -> WorkerServiceDependencyControl {
         WorkerServiceDependencyControl {
             commands: self.commands.clone(),
+            shutdown_released_leases: Arc::clone(&self.shutdown_released_leases),
             service_acquire_timeouts: Arc::clone(&self.service_acquire_timeouts),
         }
     }
@@ -930,6 +950,7 @@ struct ServiceController {
     bootstrap_generation_failures: BTreeSet<ServiceKey>,
     endpoint_blocked_services: BTreeSet<String>,
     quarantined_intent: Option<QuarantinedIntent>,
+    shutdown_released_leases: Arc<AtomicBool>,
     statuses: Arc<RwLock<Vec<RuntimeServiceStatus>>>,
     ready_published: Arc<AtomicBool>,
     shutdown: Arc<ShutdownCoordinator>,
@@ -1007,6 +1028,7 @@ impl ServiceController {
             bootstrap_generation_failures: BTreeSet::new(),
             endpoint_blocked_services: BTreeSet::new(),
             quarantined_intent: None,
+            shutdown_released_leases: Arc::new(AtomicBool::new(false)),
             statuses,
             ready_published,
             shutdown,
@@ -4056,6 +4078,7 @@ impl ServiceController {
     fn shutdown_bounded(&mut self) -> Result<(), ServiceEngineError> {
         let now_ms = self.clock.now_ms();
         self.store.begin_durable_service_shutdown(now_ms)?;
+        self.shutdown_released_leases.store(true, Ordering::Release);
         // A failed outbox transition returns its complete unacknowledged
         // authority. The shutdown transaction above supersedes that claimed
         // start (which by construction never crossed CreateProcess) or fences
@@ -4219,24 +4242,30 @@ fn recall_log_tail(paths: &RuntimePaths) -> Result<Vec<String>, ServiceEngineErr
     // the public projection can preserve complete final lines before applying
     // its much smaller response limit.
     let bytes = paths.read_bounded_service_log("recall", 512 * 1024)?;
-    let text = String::from_utf8_lossy(&bytes);
+    Ok(bounded_recall_log_tail(&bytes))
+}
+
+fn bounded_recall_log_tail(bytes: &[u8]) -> Vec<String> {
     let mut retained = VecDeque::new();
     let mut retained_bytes = 0_usize;
-    for line in text.lines().rev() {
-        let redacted = line.replace('\0', "");
+    // A damaged old record must not force lossy decoding of the entire log.
+    for line in bytes.rsplit(|byte| *byte == b'\n') {
+        if retained.len() >= MAX_RECALL_LOG_LINES || line.len() > MAX_RECALL_LOG_TAIL_BYTES {
+            break;
+        }
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let redacted = String::from_utf8_lossy(line).replace('\0', "");
         if redacted.is_empty() {
             continue;
         }
         let line_bytes = redacted.len();
-        if retained.len() >= MAX_RECALL_LOG_LINES
-            || retained_bytes.saturating_add(line_bytes) > MAX_RECALL_LOG_TAIL_BYTES
-        {
+        if retained_bytes.saturating_add(line_bytes) > MAX_RECALL_LOG_TAIL_BYTES {
             break;
         }
         retained_bytes = retained_bytes.saturating_add(line_bytes);
         retained.push_front(redacted);
     }
-    Ok(retained.into_iter().collect())
+    retained.into_iter().collect()
 }
 
 fn desired_state_text(state: RuntimeScheduleDesiredState) -> &'static str {
@@ -4867,6 +4896,45 @@ mod tests {
                 RuntimeServiceControlError::Unavailable,
             ))
         );
+    }
+
+    #[test]
+    fn worker_release_after_shutdown_requires_a_committed_lease_drain() {
+        let (commands, receiver) = mpsc::sync_channel(1);
+        let control = WorkerServiceDependencyControl {
+            commands,
+            service_acquire_timeouts: Arc::new(BTreeMap::new()),
+            shutdown_released_leases: Arc::new(AtomicBool::new(false)),
+        };
+        let lease = WorkerServiceDependencyLease {
+            lease_id: "held".into(),
+            service_id: "chatmock".into(),
+        };
+        let worker = control.clone();
+        let held = lease.clone();
+        let release = thread::spawn(move || worker.release(held));
+        let queued = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        // A full queue is still an error while the service transaction has
+        // not committed, even if a shutdown command has already been sent.
+        assert!(control.commands.try_send(ControllerCommand::Shutdown).is_ok());
+        assert_eq!(control.release(lease.clone()), Err(RuntimeServiceControlError::Unavailable));
+        control.shutdown_released_leases.store(true, Ordering::Release);
+        // The controller can still be draining process trees and holding the
+        // queued reply channel open. The worker must not block on that drain.
+        assert_eq!(release.join().unwrap(), Ok(()));
+        drop(queued);
+        drop(receiver);
+        assert_eq!(control.release(lease), Ok(()));
+    }
+
+    #[test]
+    fn recall_tail_bounds_decoding_and_keeps_complete_newest_diagnostics() {
+        let mut bytes = vec![0xff; 524_142];
+        bytes.extend_from_slice(b"\nkept\0\r\nlast\n");
+        assert_eq!(bounded_recall_log_tail(&bytes), ["kept", "last"]);
+        let mut expanded = vec![0xff; MAX_RECALL_LOG_TAIL_BYTES];
+        expanded.extend_from_slice(b"\nlast");
+        assert_eq!(bounded_recall_log_tail(&expanded), ["last"]);
     }
 
     #[test]

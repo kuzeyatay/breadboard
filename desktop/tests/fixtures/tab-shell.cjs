@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
     })()`);
     host.shell.contents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});
     await until(() => host.activeId === id, 'selection starts on mouse-down');
-    assert.equal(host.shell.view.getBounds().height, host.tabs.find(tab => tab.id === id)?.browser ? 135 : 32,
+    assert.equal(manager.tabs.chromeBounds(host.window).height, host.tabs.find(tab => tab.id === id)?.browser ? 135 : 32,
       'holding an ordinary press cannot create a window-sized input cover');
     host.shell.contents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
   };
@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
     await until(() => host.activeId === tab.id, 'mouse press selects while another response is blocked');
     assert.equal(tab.view.getBounds().x, 0, 'selected content is in the viewport immediately');
     assert.equal(tab.view.getBounds().y, 32);
-    assert.equal(host.shell.view.getBounds().height, 32, 'ordinary clicks do not enlarge the shell');
+    assert.equal(manager.tabs.chromeBounds(host.window).height, 32, 'ordinary clicks do not enlarge the shell');
     if (tab !== local) await until(() => requests.has(new URL(tab.url).pathname), 'clicked deferred request started');
   }
   for (const tab of deferred) {
@@ -214,8 +214,8 @@ app.whenReady().then(async () => {
   assert.notEqual(streaming.browser.contents, browser.browser.contents, "websites keep isolated documents");
   const stale = { command: { type: "browser-navigate", input: origin + "/wrong" }, targetId: streaming.id, generation: streaming.generation, revision: host.presentationRevision };
   command({ type: "activate", id: browser.id });
-  assert.ok(window.contentView.children.indexOf(host.shell.view) > window.contentView.children.indexOf(browser.view), "shared navigation stays above content on resident switches");
-  assert.ok(window.contentView.children.indexOf(host.shell.view) > window.contentView.children.indexOf(browser.browser.view));
+  assert.ok(manager.tabs.viewChildren(window).indexOf(host.shell.view) > manager.tabs.viewChildren(window).indexOf(browser.view), "shared navigation stays above content on resident switches");
+  assert.ok(manager.tabs.viewChildren(window).indexOf(host.shell.view) > manager.tabs.viewChildren(window).indexOf(browser.browser.view));
   assert.equal(manager.tabs.shellCommand(host, stale), false, "delayed commands cannot target the new selection");
   command({ type: "activate", id: local.id });
   manager.tabs.setMemoryPressure("critical");
@@ -236,7 +236,7 @@ app.whenReady().then(async () => {
   assert.equal(waitingBrowser.view.getBounds().x, 0);
   assert.equal(waitingBrowser.browser.attached, true);
   assert.equal(waitingBrowser.browser.view.getBounds().y, 135);
-  assert.ok(window.contentView.children.indexOf(waitingBrowser.browser.view) > window.contentView.children.indexOf(waitingBrowser.view),
+  assert.ok(manager.tabs.viewChildren(window).indexOf(waitingBrowser.browser.view) > manager.tabs.viewChildren(window).indexOf(waitingBrowser.view),
     "the selected website covers shared browser home even before the response");
   command({ type: "close", id: waitingBrowser.id });
   await until(() => !host.pending && host.presentedId === host.activeId && host.activeId !== waitingBrowser.id,
@@ -261,7 +261,7 @@ app.whenReady().then(async () => {
     await sleep(40);
     const [width,height] = window.getContentSize();
     assert.deepEqual(local.view.getBounds(), {x:0,y:32,width,height:height-32});
-    assert.equal(host.shell.view.getBounds().height, 32);
+    assert.equal(manager.tabs.chromeBounds(host.window).height, 32);
     const retainedBytes = [...host.surfaces.entries].reduce((sum,[id,bytes]) => sum + (id === host.activeId || id === host.presentedId ? 0 : bytes), 0);
     assert.ok(retainedBytes <= host.surfaces.budget, "resizing keeps inactive reservations bounded");
   }

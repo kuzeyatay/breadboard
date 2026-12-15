@@ -65,6 +65,8 @@ function fakeWindow(url: string) {
     files,
     isDestroyed: (): boolean => false,
     destroy: () => {},
+    hide: () => {},
+    contentView: { children: [] },
     isVisible: () => true,
     show: () => {},
     // A navigation that answers nothing: no events, and a promise that never
@@ -571,6 +573,10 @@ test("reconnect retries a native window setup failure and preserves tab listener
   t.after(() => { failed.emit("closed"); recovered.emit("closed"); });
   internals.installLocalPageRecovery(failed, target);
   failed.webContents.emit("did-fail-load", {}, -102, "Connection refused", target, true);
+  if (process.platform === "win32") {
+    assert.equal(destroyed, 0, "native siblings must be detached before the parent is retired");
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
   assert.equal(destroyed, 1);
   assert.equal(builds, 1);
   t.mock.timers.tick(LOCAL_PAGE_RECOVERY_DELAYS_MS.at(-1)!);

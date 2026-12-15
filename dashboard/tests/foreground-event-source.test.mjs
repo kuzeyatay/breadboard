@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import test from "node:test";
-import { transform } from "esbuild";
+import { ForegroundEventSource } from "../src/lib/foreground-event-source.ts";
 
 test("hidden and prepared tabs release update streams, then reconnect on activation", async t => {
-  const source = fs.readFileSync(new URL("../src/lib/foreground-event-source.ts", import.meta.url), "utf8")
-    .replace(/^import .*;\r?\n/, "const desktopTabsBridge = () => globalThis.testBridge;\n");
-  const { code } = await transform(source, { loader: "ts", format: "esm" });
-  const { ForegroundEventSource } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
-  const previous = { document: globalThis.document, EventSource: globalThis.EventSource, bridge: globalThis.testBridge };
-  t.after(() => { globalThis.document = previous.document; globalThis.EventSource = previous.EventSource; globalThis.testBridge = previous.bridge; });
+  const previous = { document: globalThis.document, EventSource: globalThis.EventSource, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, previous));
   const document = new EventTarget();
   document.visibilityState = "visible";
   globalThis.document = document;
@@ -19,10 +14,11 @@ test("hidden and prepared tabs release update streams, then reconnect on activat
     close() { this.closed = true; }
   };
   let push, resolveInitial, detached = false;
-  globalThis.testBridge = {
+  globalThis.window = { breadboardDesktop: {
+    tabs: async () => true,
     getTabsState: () => new Promise(resolve => { resolveInitial = resolve; }),
     onTabsState: listener => { push = listener; return () => { detached = true; }; },
-  };
+  } };
   const events = new ForegroundEventSource("/api/browser/spotify/events");
   push({ selfId: null, activeId: null });
   assert.equal(streams.length, 0, "prepared tabs never subscribe");

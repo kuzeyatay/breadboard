@@ -13,6 +13,7 @@ import {
   registerAndSignIn,
   reloadAndAssertCoreState,
   uploadDocuments,
+  workspaceHomeLink,
   type GardenInfo,
   type UploadedDocument,
 } from "../../user-journeys";
@@ -36,6 +37,8 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         const bridge = await startupPage.evaluate(async () => {
           type DesktopBridge = {
             getVersions(): Promise<{ app: string; electron: string }>;
+            browserHistoryCommand(action: unknown): Promise<boolean>;
+            browserDownloadCommand(action: unknown): Promise<{ ok: boolean }>;
           };
           const scope = globalThis as typeof globalThis & {
             breadboardDesktop?: DesktopBridge & Record<string, unknown>;
@@ -48,6 +51,10 @@ test.describe.serial("critical actual-Electron user journeys", () => {
             processType: typeof scope.process,
             requireType: typeof scope.require,
             versions: desktop ? await desktop.getVersions() : null,
+            // These two typed actions are the only command endpoints. Check
+            // their IPC rejection paths as well as the exposed method names.
+            history: await desktop?.browserHistoryCommand({ type: "qa-unsupported" }),
+            download: await desktop?.browserDownloadCommand({ type: "qa-unsupported" }),
           };
         });
 
@@ -60,11 +67,11 @@ test.describe.serial("critical actual-Electron user journeys", () => {
             "onStartupState",
           ]),
         );
-        expect(
-          bridge.apiKeys.some((key) =>
-            /(?:secret|token|password|credential|filesystem|command)/i.test(key),
-          ),
-        ).toBe(false);
+        expect(bridge.apiKeys.filter((key) =>
+          /(?:secret|token|password|credential|filesystem|command)/i.test(key),
+        )).toEqual(["browserDownloadCommand", "browserHistoryCommand"]);
+        expect(bridge.history).toBe(false);
+        expect(bridge.download?.ok).toBe(false);
         expect(bridge.processType).toBe("undefined");
         expect(bridge.requireType).toBe("undefined");
         expect(bridge.versions?.app).toEqual(expect.any(String));
@@ -98,7 +105,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         // the standalone path used to win this race by accident.
         await startupPage
           .getByRole("button", {
-            name: "Welcome to Breadboard. Press space to continue.",
+            name: /^(?:Continue to Breadboard|Welcome to Breadboard\. Click to continue\.)$/,
           })
           .waitFor({ state: "visible", timeout: 6 * 60_000 });
         const startupState = await startupPage.evaluate(async () => {
@@ -115,10 +122,15 @@ test.describe.serial("critical actual-Electron user journeys", () => {
           return desktop?.getStartupState() ?? null;
         });
         expect(startupState?.phase).toBe("ready");
-        expect(startupState?.services).toHaveLength(32);
-        expect(new Set(startupState?.services.map(({ id }) => id)).size).toBe(32);
+        const manifest = JSON.parse(fs.readFileSync(path.join(
+          qa.run.paths.repoRoot, "desktop", "runtime-v2", "manifests", "services.json",
+        ), "utf8")) as { services: Array<{ id: string; requirement: string }> };
+        const required = manifest.services.filter(service => service.requirement === "required")
+          .map(({ id }) => id).sort();
+        expect(required).toEqual(expect.arrayContaining(["dashboard", "chatmock", "quartz"]));
+        expect(new Set(required).size).toBe(required.length);
+        expect(startupState?.services.map(({ id }) => id).sort()).toEqual(required);
         expect(startupState?.services.every(({ required }) => required)).toBe(true);
-        expect(startupState?.services.some(({ id }) => id === "gbrain")).toBe(true);
 
         const page = await qa.dismissWelcome();
         const endpoints = qa.readEndpoints();
@@ -132,7 +144,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         }
 
         await expect(
-          page.getByRole("heading", { name: "Sign in", exact: true }),
+          page.getByLabel("Password or PIN", { exact: true }),
         ).toBeVisible({ timeout: 60_000 });
         expect(new URL(page.url()).pathname).toBe("/auth/login");
         qa.diagnostics.assertNoFatal("cold startup");
@@ -144,17 +156,18 @@ test.describe.serial("critical actual-Electron user journeys", () => {
     );
   });
 
-  test("a disposable invited user can register, sign in, and refresh", async ({
+  test("a disposable owner can register, sign in, and refresh", async ({
     qa,
     scenarios,
   }, testInfo) => {
     await scenarios.attempt(testInfo, "local-account-onboarding", async () => {
-      await registerAndSignIn(qa.page, qa.run.bootstrap.auth);
+      await registerAndSignIn(qa.page, qa.run.bootstrap.auth, undefined, origin => qa.authenticatedHome(origin));
+      await qa.page.waitForLoadState("load", { timeout: 120_000 });
       await qa.page.reload({ waitUntil: "domcontentloaded" });
       await assertAuthenticatedDashboard(qa.page);
-      expect(new URL(qa.page.url()).pathname).toBe("/dashboard");
+      expect(["/dashboard", "/new-tab"]).toContain(new URL(qa.page.url()).pathname);
       return {
-        actual: "Invite registration and credentials login reached the dashboard, and the authenticated session survived refresh.",
+        actual: "Local owner setup reached the dashboard and the authenticated session survived refresh.",
         evidence: [qa.diagnostics.eventLogPath],
       };
     });
@@ -258,7 +271,8 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         }).first(),
       ).toBeVisible({ timeout: 60_000 });
 
-      const back = qa.page.getByRole("link", { name: /Back to garden/ });
+      const back = qa.page.getByRole("banner").getByRole("button", { name: "Back", exact: true })
+        .or(qa.page.getByRole("link", { name: /^Back to (?:garden|workspace)$/ }));
       await Promise.all([
         qa.page.waitForURL(
           (url) => url.pathname === new URL(currentGarden.workspaceHref, url).pathname,
@@ -291,10 +305,8 @@ test.describe.serial("critical actual-Electron user journeys", () => {
     qa,
   }) => {
     await Promise.all([
-      qa.page.waitForURL((url) => url.pathname === "/dashboard"),
-      qa.page
-        .getByRole("link", { name: "Back to dashboard", exact: true })
-        .click(),
+      qa.page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname)),
+      workspaceHomeLink(qa.page).click(),
     ]);
 
     // This assertion deliberately runs before the first terminal click. The
@@ -342,8 +354,9 @@ test.describe.serial("critical actual-Electron user journeys", () => {
         // dashboard and Quartz endpoint URLs can intentionally share a port.
         expect(shutdown.releasedPorts.length).toBeGreaterThanOrEqual(2);
 
-        const page = await qa.dismissWelcome();
-        await ensureAuthenticatedDashboard(page, qa.run.bootstrap.auth);
+        const welcome = await qa.dismissWelcome();
+        await ensureAuthenticatedDashboard(welcome, qa.run.bootstrap.auth, undefined, origin => qa.authenticatedHome(origin));
+        const page = qa.page;
         await assertAuthenticatedDashboard(page, requireGarden(garden));
 
         const secondSecurity = await qa.app.securitySnapshot();
@@ -369,10 +382,8 @@ test.describe.serial("critical actual-Electron user journeys", () => {
     qa,
   }) => {
     await Promise.all([
-      qa.page.waitForURL((url) => url.pathname === "/dashboard"),
-      qa.page
-        .getByRole("link", { name: "Back to dashboard", exact: true })
-        .click(),
+      qa.page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname)),
+      workspaceHomeLink(qa.page).click(),
     ]);
     await assertAuthenticatedDashboard(qa.page, requireGarden(garden));
     qa.diagnostics.assertNoFatal("before clean shutdown");

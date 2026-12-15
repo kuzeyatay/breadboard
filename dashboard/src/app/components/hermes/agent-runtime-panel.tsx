@@ -177,8 +177,7 @@ import {
 import { chatTimeSeparatorLabels } from "@/lib/chat-time-separators";
 import {
   interleaveProgressNotes,
-  isClarificationAnswerMessage,
-  type CourseCorrectionBoundary,
+  indexCourseCorrections,
 } from "@/lib/steered-response";
 import InlineProgressNotes, { holdAnswer, ThinkingRow, TypeInAnswer } from "./inline-progress-notes";
 import { useIntermediateResponses } from "./use-intermediate-responses";
@@ -1044,6 +1043,7 @@ export default function AgentRuntimePanel({
       // for the run id here.
       steerableRunActive: activeRun,
       steerHolds: true,
+      messages,
       stopping: runState === "stopping",
       externalRunActive,
       onSteer,
@@ -1059,7 +1059,7 @@ export default function AgentRuntimePanel({
   // screen. Destructive/direct actions stay locked; the composer instead adds
   // typed messages to the held queue above it.
   const conversationLocked = Boolean(disabled) || conversationLoading;
-  const implementPlan = useCallback(() => { void onSendQueued(IMPLEMENT_PLAN_COMMAND, []); }, [onSendQueued]);
+  const implementPlan = useCallback(() => queueFollowUp(IMPLEMENT_PLAN_COMMAND, []), [queueFollowUp]);
   // The composer's stop has to reach whatever is actually working. A Hermes
   // turn is stopped through the session; an external agent runs outside that
   // state machine and is stopped at its own endpoint. Both can be true when a
@@ -1243,6 +1243,7 @@ export default function AgentRuntimePanel({
   // turn the same way.
   const {
     snapshot: interactiveAnswer,
+    onMounted: companionMounted,
     activity: interactiveActivity,
     answerDone: newestAnswerDone,
     building: companionBuilding,
@@ -1292,57 +1293,7 @@ export default function AgentRuntimePanel({
       ),
     [messages, runInFlight],
   );
-  const inlinedCourseCorrections = useMemo(() => {
-    const byAssistantIndex = new Map<number, CourseCorrectionBoundary[]>();
-    const hiddenMessageIndices = new Set<number>();
-
-    messages.forEach((message, correctionIndex) => {
-      if (message.role !== "user") {
-        return;
-      }
-      // The assistant asked this question inside its current response. Its
-      // answer unblocks that response, but it is not a second user turn and
-      // must not become either a standalone or an inlined chat bubble. Hide it
-      // even when a restored row lacks course-correction metadata.
-      if (isClarificationAnswerMessage(message)) {
-        hiddenMessageIndices.add(correctionIndex);
-        return;
-      }
-      if (
-        message.courseCorrection !== true ||
-        typeof message.courseCorrectionTargetClientMessageId !== "string" ||
-        typeof message.courseCorrectionOffset !== "number"
-      ) {
-        return;
-      }
-      const assistantIndex = messages.findIndex(
-        (candidate) =>
-          candidate.role === "assistant" &&
-          candidate.clientMessageId ===
-            message.courseCorrectionTargetClientMessageId,
-      );
-      if (assistantIndex < 0) return;
-      const boundaries = byAssistantIndex.get(assistantIndex) ?? [];
-      boundaries.push({
-        bubbleRef: sentBubbleRef(message),
-        ...(message.courseCorrectionPending ? { pending: true } : {}),
-        id:
-          message.clientRequestId ??
-          message.id ??
-          `course-correction-${correctionIndex}`,
-        content: message.content,
-        offset: message.courseCorrectionOffset,
-        ...(typeof message.courseCorrectionNoteIndex === "number"
-          ? { noteIndex: message.courseCorrectionNoteIndex }
-          : {}),
-        ...(message.textSelection ? { textSelection: message.textSelection } : {}),
-      });
-      byAssistantIndex.set(assistantIndex, boundaries);
-      hiddenMessageIndices.add(correctionIndex);
-    });
-
-    return { byAssistantIndex, hiddenMessageIndices };
-  }, [messages]);
+  const inlinedCourseCorrections = useMemo(() => indexCourseCorrections(messages), [messages]);
   const supersededDelegationAssistants = useMemo(
     () => supersededDelegationAssistantIndices(messages),
     [messages],
@@ -2773,6 +2724,9 @@ export default function AgentRuntimePanel({
                 if (liveDraft.trim()) holdAnswer(heldAnswerKey);
                 const liveTimeline = progressLayout
                   ? [
+                      // A steer before the first note still belongs between the
+                      // live activity header and its waiting dot, just like Garden.
+                      ...progressLayout.leading.map((correction) => ({ kind: "correction" as const, correction })),
                       ...progressLayout.timeline,
                       // Steers sent while the held draft streamed follow the notes.
                       ...progressLayout.inline.map((correction) => ({ kind: "correction" as const, correction })),
@@ -2783,15 +2737,13 @@ export default function AgentRuntimePanel({
                 // Intermediate responses setting: it is being held for the
                 // turn's next opening and must not look ignored.
                 const awaitingSteerReply = Boolean(
-                  (progressLayout &&
-                    (liveTimeline.at(-1)?.kind === "correction" ||
-                      (!liveTimeline.length && progressLayout.leading.length > 0))) ||
+                  liveTimeline.at(-1)?.kind === "correction" ||
                   (message.role === "assistant" &&
                     index === lastAssistantIndex &&
                     (streaming || activeRun) &&
                     rowCorrections.some((correction) => correction.pending)),
                 );
-                const leadingCorrections = progressLayout ? progressLayout.leading : rowCorrections;
+                const leadingCorrections = progressLayout ? [] : rowCorrections;
                 const answerBody = liveDraft ? "" : responseContent;
                 const retryResponse = !activeRun && !conversationLocked && !disabled
                   ? onRetryMessage && (message.interrupted || message.failed || index === lastAssistantIndex)
@@ -2825,10 +2777,7 @@ export default function AgentRuntimePanel({
                         {leadingCorrections.map((correction) => (
                           <CourseCorrectionBubble
                             key={correction.id}
-                            id={correction.id}
-                            bubbleRef={correction.bubbleRef}
-                            content={correction.content}
-                            textSelection={correction.textSelection}
+                            {...correction}
                           />
                         ))}
                       </div>
@@ -4177,6 +4126,7 @@ export default function AgentRuntimePanel({
                             existingResourceIds={message.uiResources?.map((resource) => resource.id) ?? []}
                             onFollowUp={handleGenerativeUiFollowUp}
                             answerDone={newestAnswerDone}
+                            onMounted={companionMounted}
                           />
                         ) : null}
                         {liveTimeline.length || awaitingSteerReply ? (
@@ -4695,7 +4645,7 @@ onSelectCareerOps={onSelectCareerOps}
           // not showing. The popover carries that turn's own Stop instead.
           onStop={canStop && !respondingToInlineSelection ? stopEverything : undefined}
           permissionPending={Boolean(pendingPermission)}
-          clarificationPending={Boolean(pendingClarification)}
+          clarificationPending={Boolean(pendingClarification) && !composerSelection}
         />
       </div>
       {promptToSave !== null ? (

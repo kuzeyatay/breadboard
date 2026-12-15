@@ -18,6 +18,7 @@ export function ensureNotificationHistorySchema(db: Database.Database): void {
 }
 
 export function saveNotificationHistory(db: Database.Database, userId: number, items: readonly NotificationHistoryItem[]): void {
+  if (!items.length) return;
   ensureNotificationHistorySchema(db);
   const save = db.prepare(`INSERT INTO notification_center_history(user_id,id,payload,updated_at,read_at)
     VALUES (@userId,@id,@payload,@updatedAt,@readAt)

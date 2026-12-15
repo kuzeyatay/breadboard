@@ -3,6 +3,7 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { listPendingChatNotifications } from "../src/lib/chat-notifications/store.ts";
 import { MessagingNotificationStore, formatMessagingNotification } from "../src/lib/messaging-notifications/store.ts";
+import { isAttending, recordAttendance } from "../src/lib/messaging-notifications/presence.ts";
 import { TelegramStore } from "../src/lib/telegram/store.ts";
 import { WhatsAppStore } from "../src/lib/whatsapp/store.ts";
 import { recordQuestionNotification, resolveQuestionNotification } from "../src/lib/chat-notifications/questions.ts";
@@ -52,6 +53,59 @@ function fixture(t) {
   const enable = (channel = "telegram", recipient = "123") => store.update(1, channel, { enabled: true, recipient });
   return { db, store, telegram, whatsapp, answer, enable };
 }
+
+test("recent attendance expires, never comes from polling, and is scoped to the signed-in account", t => {
+  const { db } = fixture(t);
+  const now = Date.now();
+  listPendingChatNotifications(db, 1);
+  assert.equal(isAttending(db, 1, now), false);
+  recordAttendance(db, 1, now);
+  assert.ok(isAttending(db, 1, now + 8000));
+  assert.equal(isAttending(db, 2, now), false);
+  assert.equal(isAttending(db, 1, now + 15000), false);
+  assert.equal(isAttending(db, 1, now - 60_000), false);
+});
+
+test("active owners keep the desktop inbox without duplicate failure, scheduled or finished chat texts", async t => {
+  const { db, store, answer, enable } = fixture(t);
+  enable();
+  enable("whatsapp", "31612345678@s.whatsapp.net");
+  db.exec("UPDATE conversations SET scheduled_chat_job_id = 7 WHERE id = 1");
+  recordAttendance(db, 1);
+  answer(1, { text: "Ordinary reply" });
+  answer(2, { clientId: "schedule-7-12345", text: "Scheduled result" });
+  answer(3, { status: "failed", text: "Something failed" });
+  for (const channel of ["telegram","whatsapp"]) {
+    await store.deliver(1,channel,async () => assert.fail("duplicate while active"));
+    assert.equal(store.settings(1,channel).lastSentAt,null);
+  }
+  assert.equal(listPendingChatNotifications(db,1).length,3);
+  recordAttendance(db, 1, Date.now() - 20_000);
+  answer(4, {text: "Finished while away"});
+  answer(5, {clientId: "schedule-7-12346",text:"Scheduled while away"});
+  for (const channel of ["telegram","whatsapp"]) {
+    const sent = [];
+    for (let i=0;i<2;i++) await new MessagingNotificationStore(db).deliver(1,channel,async (_,__,notice) => sent.push(notice.response));
+    assert.deepEqual(sent.sort(),["Finished while away","Scheduled while away"]);
+  }
+});
+
+test("returning during composition cancels the phone copy and never replays it", async t => {
+  const { db, store, answer, enable } = fixture(t);
+  enable();
+  answer(1);
+  let composed = 0;
+  await store.deliver(1,"telegram",async (_,__,___,stillNeeded) => {
+    composed++;
+    recordAttendance(db,1);
+    if (!stillNeeded()) return "skipped";
+    assert.fail("owner returned");
+  });
+  assert.equal(composed,1);
+  assert.equal(store.settings(1,"telegram").lastSentAt,null);
+  recordAttendance(db,1,Date.now()-20_000);
+  await store.deliver(1,"telegram",async () => assert.fail("replay"));
+});
 
 test("channels default off and expose only private, account-owned recipients", t => {
   const { store } = fixture(t);

@@ -66,8 +66,10 @@ async function loadViewLeaseModule() {
                     contents: `
                     const state = () => globalThis[${JSON.stringify(leaseStateKey)}];
                     export function penechoRuntimeManaged() { return state().managed; }
+                    export async function probePenecho() { return !state().offline; }
                     export async function ensurePenechoService() {
                       state().events.push({ type: "ensure" });
+                      await state().onEnsure?.();
                       if (state().serviceError) throw state().serviceError;
                       return { baseUrl: "http://127.0.0.1:8092", managed: state().managed, startedAt: 1 };
                     }
@@ -196,6 +198,19 @@ async function loadRouteModule() {
 
 const viewLease = await loadViewLeaseModule();
 const route = await loadRouteModule();
+const service = await importBundle({
+  entryPoints: [path.join(dashboardRoot, "src/lib/penecho/service.ts")],
+  plugins: [{
+    name: "penecho-service-fixture",
+    setup(build) {
+      build.onResolve({ filter: /^(server-only|\.\.\/(runtime-paths|supervisor-control)\.ts)$/ },
+        args => ({ path: args.path, namespace: "fixture" }));
+      build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+        contents: "export const repositoryRoot = () => '.'; export const readSupervisedServiceSnapshot = async () => ({state:'ready'});",
+      }));
+    },
+  }],
+}, "penecho-service");
 
 function freshLeaseState({ managed = true } = {}) {
   delete globalThis.__breadboardPenechoViewLeaseState;
@@ -276,6 +291,84 @@ test("PenEcho lease rotation acquires replacement authority before releasing the
   assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-2" });
 });
 
+test("a cold start longer than the view TTL still gives the ready board a full heartbeat window", async t => {
+  const state = freshLeaseState();
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  state.onEnsure = () => { now += 80_000; };
+  await viewLease.renewPenechoViewLease("local", "cold");
+  now += viewLease.PENECHO_VIEW_HEARTBEAT_MS;
+  await viewLease.renewPenechoViewLease("local", "cold");
+  await viewLease.releasePenechoViewLease("local", "cold");
+  assert.equal(state.nextLease, 1);
+});
+
+test("a lost PenEcho process needs a fresh Runtime lease while the board stays mounted", async () => {
+  const state = freshLeaseState();
+  await viewLease.renewPenechoViewLease("local", "lost");
+  state.offline = true;
+  state.serviceError = new Error("Still starting");
+  await assert.rejects(viewLease.renewPenechoViewLease("local", "lost"), /Still starting/);
+  assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-2" });
+  state.serviceError = null;
+  await viewLease.renewPenechoViewLease("local", "lost");
+  assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-1" });
+  state.offline = false;
+  await viewLease.renewPenechoViewLease("local", "lost");
+  await viewLease.releasePenechoViewLease("local", "lost");
+  assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-3" });
+});
+
+test("a card closed during startup releases its new lease immediately and can reopen", async () => {
+  const state = freshLeaseState();
+  const controller = new AbortController();
+  state.onEnsure = () => controller.abort();
+  await assert.rejects(viewLease.renewPenechoViewLease("local", "closed", undefined, controller.signal), { name: "AbortError" });
+  assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-1" });
+  state.onEnsure = null;
+  await viewLease.renewPenechoViewLease("local", "closed");
+  await viewLease.releasePenechoViewLease("local", "closed");
+  assert.deepEqual(state.events.at(-1), { type: "release", id: "lease-2" });
+});
+
+test("the assigned Quartz port controls PenEcho and unused HTTP bodies are cancelled", async t => {
+  const original = process.env;
+  process.env = { ...original, NEXT_PUBLIC_QUARTZ_URL: "http://127.0.0.1:53162",
+    PENECHO_URL: "http://127.0.0.1:53163", BREADBOARD_PENECHO_RUNTIME_MANAGED: "1" };
+  delete process.env.BREADBOARD_QUARTZ_RUNTIME_URL;
+  t.after(() => { process.env = original; });
+  const quartz = process.env.NEXT_PUBLIC_QUARTZ_URL;
+  assert.ok(service.embedOrigins().includes(quartz));
+  assert.equal(service.penechoCorsHeaders(quartz)["Access-Control-Allow-Origin"], quartz);
+  process.env.NEXT_PUBLIC_QUARTZ_URL = "http://127.0.0.1:54162";
+  assert.equal(service.embedOrigins()[0], process.env.NEXT_PUBLIC_QUARTZ_URL);
+  assert.notEqual(service.penechoCorsHeaders(quartz)["Access-Control-Allow-Origin"], quartz);
+  const cancelled = [];
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async url => new Response(new ReadableStream({
+    cancel() { cancelled.push(url.pathname); },
+  }), { status }));
+  assert.equal((await service.ensurePenechoService()).managed, true);
+  status = 503;
+  assert.equal(await service.probePenecho(), false);
+  assert.deepEqual(cancelled, ["/api/config", "/api/local-access/open", "/api/config"]);
+});
+
+test("concurrent whiteboard starts count toward the origin limit and free slots on failure", async () => {
+  const state = freshLeaseState();
+  const ids = Array.from({ length: 17 }, (_, index) => String(index));
+  const attempts = await Promise.allSettled(ids.map(id => viewLease.renewPenechoViewLease("local", id)));
+  assert.deepEqual(attempts.filter(result => result.status === "rejected").map(result => result.reason.status), [429]);
+  assert.equal(state.nextLease, 16);
+  await viewLease.releasePenechoViewLease("local", "0");
+  state.serviceError = new Error("Cannot start");
+  await assert.rejects(viewLease.renewPenechoViewLease("local", "failed"), /Cannot start/);
+  state.serviceError = null;
+  await viewLease.renewPenechoViewLease("local", "16");
+  await Promise.all(ids.map(id => viewLease.releasePenechoViewLease("local", id)));
+  assert.equal(state.events.filter(event => event.type === "release").length, state.nextLease);
+});
+
 test("an explicitly external PenEcho endpoint never acquires native process authority", async () => {
   const state = freshLeaseState({ managed: false });
   const viewId = "323e4567-e89b-42d3-a456-426614174000";
@@ -349,6 +442,27 @@ test("legacy Quartz pages receive only one bounded generated hold", async () => 
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
   );
   assert.equal(state.events.length, 1);
+});
+
+test("unfinished or oversized PenEcho requests release the reader even if stream cancellation stalls", { timeout: 2000 }, async () => {
+  const state = freshRouteState();
+  for (const status of [408, 413]) {
+    const abort = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(status === 413 ? 257 : 1)); },
+      cancel() { cancelled = true; return new Promise(() => {}); },
+    });
+    const req = new Request("http://127.0.0.1:3000/api/penecho/status", {
+      method: "POST", headers: { Origin: state.origins[0] }, body, duplex: "half", signal: abort.signal,
+    });
+    const response = route.POST(req);
+    if (status === 408) abort.abort();
+    assert.equal((await response).status, status);
+    assert.equal(cancelled, true);
+    assert.equal(req.body.locked, false);
+  }
+  assert.equal(state.events.length, 0);
 });
 
 test("PenEcho status is observational and Quartz cards heartbeat then release on teardown", async () => {

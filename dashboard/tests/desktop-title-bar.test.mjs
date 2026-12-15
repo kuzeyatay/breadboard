@@ -85,7 +85,7 @@ test("Garden flower toolbars match the Electron caption surface", () => {
 });
 
 test("every top-level flower navbar keeps the dashboard measure and animation", () => {
-  assert.match(globals, /--breadboard-navbar-height:\s*69px/);
+  assert.match(globals, /--breadboard-navbar-height:\s*52px/);
   assert.match(
     globals,
     /\.breadboard-flower-navbar\s*\{[\s\S]*?min-height:\s*var\(--breadboard-navbar-height\)/,

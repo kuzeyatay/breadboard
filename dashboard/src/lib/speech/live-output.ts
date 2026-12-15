@@ -24,9 +24,10 @@ export async function startLiveSpeechOutput(
   player: HTMLAudioElement,
   current: () => boolean,
   signal: AbortSignal,
-  options: { muted?: boolean } = {},
+  options: { muted?: boolean; setAudible?: (audible: boolean) => void } = {},
 ): Promise<boolean> {
   const active = () => current() && !signal.aborted;
+  const setAudible = options.setAudible ?? ((audible: boolean) => { player.volume = audible ? 1 : 0; });
   if (!active()) return false;
   const wait = (operation: Promise<void>) => new Promise<void>((resolve, reject) => {
     const finish = (error?: unknown) => {
@@ -42,21 +43,21 @@ export async function startLiveSpeechOutput(
   });
   try {
     if (context.state !== 'running') await wait(context.resume());
-    if (!active()) { if (signal.aborted) player.volume = 0; return false; }
+    if (!active()) { if (signal.aborted) setAudible(false); return false; }
     if (context.state !== 'running') throw new Error('Voice audio is suspended. Reopen voice to reconnect.');
     player.muted = false;
-    player.volume = options.muted ? 0 : 1;
+    setAudible(!options.muted);
     // Reassert play after unmuting a warm stream. An earlier successful muted
     // play() can outlive an output-device change, suspension, or autoplay pause.
     await wait(player.play());
-    if (!active()) { if (signal.aborted) player.volume = 0; return false; }
+    if (!active()) { if (signal.aborted) setAudible(false); return false; }
     if (player.paused || player.ended || player.error) {
       throw new Error('Voice audio stopped before playback. Reopen voice to reconnect.');
     }
     return true;
   } catch (error) {
-    if (!active()) { if (signal.aborted) player.volume = 0; return false; }
-    player.volume = 0;
+    if (!active()) { if (signal.aborted) setAudible(false); return false; }
+    setAudible(false);
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       throw new Error('Click voice to enable audio playback.');
     }

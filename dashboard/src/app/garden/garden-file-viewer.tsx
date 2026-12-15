@@ -8,6 +8,7 @@ import { gardenFileApi, gardenFileExtension, gardenFileSize, type GardenFileEntr
 import type { ModelAttachmentFormat } from "@/lib/model-attachments";
 import styles from "./garden-files.module.css";
 import { fileRequest } from "@/lib/garden-files/client";
+import type { ReadingModel } from "@/lib/garden-files/reading-pane";
 import { usePageLoading } from "@/app/components/use-page-loading";
 import { officeEditorApp, spacesStudio } from "@/lib/office/types";
 import { fileExplorerControl, openInFileExplorer } from "@/lib/desktop-file-explorer";
@@ -144,7 +145,9 @@ function DelimitedTable({ text, delimiter }: { text: string; delimiter: string }
 
 const sandboxHtml = (html: string) => `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style>body{margin:20px;font:14px system-ui}img{max-width:100%}</style>${html}`;
 
-export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChange, startEditing = false }: {
+export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChange, startEditing = false, reading, onLeaveReading }: {
+  reading?: ReadingModel;
+  onLeaveReading?: () => void;
   file: GardenFileEntry; onChanged: (entry: GardenFileEntry) => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; startEditing?: boolean;
 }) {
   const [preview, setPreview] = useState<Preview | null>(null), [editor, setEditor] = useState<Editor | null>(null);
@@ -157,6 +160,10 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
   const [nativeReady, setNativeReady] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [copyRequest, setCopyRequest] = useState(0);
+  const model = !editing && !reload && reading?.file === file && file.capabilities.viewer === "text" ? reading : undefined;
+  const bindText = useCallback((element: HTMLPreElement | null) => {
+    if (element && model) { element.scrollTop = model.top; element.scrollLeft = model.left; }
+  }, [model]);
   const nativeError = useCallback((error: string, conflict: boolean) => { setError(error); setConflict(conflict); }, []);
   usePageLoading(loading || busy);
   const menu = useRef<HTMLDetailsElement>(null), surface = useRef<HTMLDivElement>(null);
@@ -202,7 +209,8 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
     const controller = new AbortController();
     setError(""); setPreview(null); setEditor(null);
     const native = ["pdf", "image", "audio", "video", "binary", "affine"].includes(file.capabilities.viewer);
-    if (editing && office) setLoading(false);
+    if (model) { setNativeReady(true); setLoading(false); }
+    else if (editing && office) setLoading(false);
     else if ((editing && (mode === "text" || mode === "cells" || mode === "blocks")) || !native) {
       setLoading(true);
       void fileRequest<Editor & Preview>(`${endpoint}/${editing ? "edit" : "preview"}`, { signal: controller.signal }).then(data => {
@@ -213,7 +221,7 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
       }).catch(cause => { if (!controller.signal.aborted) setError(cause.message); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     } else setLoading(false);
     return () => controller.abort();
-  }, [endpoint, file.version, file.capabilities.viewer, mode, editing, reload, office]);
+  }, [endpoint, file.version, file.capabilities.viewer, mode, editing, reload, office, model]);
 
   const changed = useCallback((entry: GardenFileEntry) => { setError(""); setConflict(false); onChanged(entry); window.dispatchEvent(new CustomEvent("sb:garden-file-updated", { detail: entry })); }, [onChanged]);
   const mutate = useCallback(async (payload: Record<string, unknown>) => {
@@ -264,7 +272,9 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
       try { await officeFlush.current?.(); } finally { setBusy(false); }
       setEditing(false); setAction(null); return;
     }
-    if (dirty && !window.confirm("Discard your unsaved changes?")) return; setNativeDirty(false); setEditing(value => !value); setAction(null);
+    if (dirty && !window.confirm("Discard your unsaved changes?")) return;
+    if (model) onLeaveReading?.();
+    setNativeDirty(false); setEditing(value => !value); setAction(null);
   };
   const exportToExplorer = async () => {
     if (menu.current) menu.current.open = false;
@@ -295,6 +305,10 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
   else if (file.capabilities.viewer === "model" && preview) viewer = <ModelViewer key={reload} source={convertModel ? `${endpoint}/model` : source} resourceUrl={resourceUrl} format={convertModel ? "glb" : modelFormat} presentation="asset" showGrid onError={() => setError("This model could not be previewed. Import any companion files beside it, try again, or download the original.")} />;
   else if (preview?.kind === "html") viewer = <iframe className={styles.frame} title={`${file.name} preview`} sandbox="" srcDoc={sandboxHtml(preview.html ?? "")} />;
   else if (preview?.kind === "archive") viewer = <div className={styles.scroll}><table className={styles.table}><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody>{preview.entries?.map(entry => <tr key={entry.path}><td>{entry.path}</td><td>{entry.folder ? "Folder" : gardenFileSize(entry.size)}</td></tr>)}</tbody></table></div>;
+  else if (model) viewer = <pre ref={bindText} className={styles.code} onScroll={event => {
+    model.top = event.currentTarget.scrollTop;
+    model.left = event.currentTarget.scrollLeft;
+  }}>{model.text}</pre>;
   else if (preview?.kind === "document" || (preview && file.capabilities.viewer === "markdown")) viewer = <div className={styles.prose}><ChatMarkdown content={preview.markdown ?? preview.text ?? ""} />{preview.warnings?.map(warning => <p key={warning} className={styles.hint}>{warning}</p>)}</div>;
   else if (preview && file.capabilities.viewer === "table") viewer = <DelimitedTable text={preview.text ?? ""} delimiter={gardenFileExtension(file.name) === "tsv" ? "\t" : ","} />;
   else if (preview && file.capabilities.viewer === "html") viewer = <iframe className={styles.frame} title={`${file.name} preview`} sandbox="" srcDoc={sandboxHtml(preview.text ?? "")} />;

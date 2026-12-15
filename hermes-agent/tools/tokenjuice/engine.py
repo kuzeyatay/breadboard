@@ -45,6 +45,7 @@ class Compressed:
     source_chars: int
     source_lines: int
     elisions: int
+    recoverable: bool = True
 
     @property
     def saved_chars(self) -> int:
@@ -401,9 +402,9 @@ def _compress(
         spans=spans,
         compressed_text=text,
     )
-    cache.store(entry, source)
+    recoverable = cache.store(entry, source)
 
-    if record_savings:
+    if recoverable and record_savings:
         savings.record(
             tool_name=tool_name,
             fmt=fmt,
@@ -422,4 +423,5 @@ def _compress(
         source_chars=len(source),
         source_lines=total_lines,
         elisions=len(spans),
+        recoverable=recoverable,
     )

@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { desktopTabsBridge, navigateBrowserFromHome, sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
 import { resolveNavbarAddress, tabPath, TERMINAL, type PathItem } from "@/lib/navbar-path";
+import { openLocalPathInput } from "@/lib/local-path-input";
 import { cancelNavigationProgress, startNavigationProgress } from "./navigation-progress-bar";
 import { useDesktopTabs } from "./use-desktop-tabs";
 import NavbarPathMenu from "./navbar-path-menu";
@@ -151,7 +152,13 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
     if (!target) { setError("Enter a Breadboard path or a website address."); return; }
     void leave(async () => {
       startNavigationProgress();
-      if (target.kind === "garden") {
+      if (target.kind === "local") {
+        const failure = await openLocalPathInput(target.input, tabs);
+        cancelNavigationProgress();
+        if (field.current?.value.trim() !== target.input) return;
+        if (failure) setError(failure);
+        else field.current.blur();
+      } else if (target.kind === "garden") {
         // A garden keeps its slug when renamed. Resolve the saved name rather
         // than deriving an address that might belong to another garden.
         try {
@@ -192,7 +199,9 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
         else window.history.forward();
       })}><ChevronRight /></button>
       </div>
-      <button type="button" className="browser-toolbar-button" aria-label="Refresh" title="Refresh" onClick={() => void leave(() => window.location.reload())}><RotateCw /></button>
+      <button type="button" className="browser-toolbar-button" data-page-refresh="" aria-label="Refresh" title="Refresh" onClick={() => void leave(() => {
+        if (window.dispatchEvent(new Event("breadboard:refresh-page", { cancelable: true }))) window.location.reload();
+      })}><RotateCw /></button>
     </div>
     {children}
     <div className="browser-address-form">
@@ -209,7 +218,7 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
           </div>;
         })}
       </nav>}
-      <input ref={field} className={`browser-address-input ${styles.input}`} type="text" aria-label="Breadboard path or website" title="Type a path or website (Alt+D)"
+      <input ref={field} data-local-path-input="" className={`browser-address-input ${styles.input}`} type="text" aria-label="Breadboard path or website" title="Type a file, folder, Breadboard path or website (Alt+D)"
         autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={!!error} aria-keyshortcuts="Alt+D"
         onFocus={event => {
           event.currentTarget.value = window.location.pathname + window.location.search + window.location.hash;

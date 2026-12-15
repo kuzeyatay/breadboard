@@ -70,6 +70,47 @@ const save = messages => route.PATCH(new Request("http://localhost/api/chat-sess
 }), { params: Promise.resolve({ sessionId: "1" }) });
 const rows = () => db.prepare("SELECT role, content, canonical_message_id, tool_calls FROM chat_messages ORDER BY order_index").all();
 
+test("writing the optimistic steer back retains its server-side PDF page, capture and actual files", async () => {
+  seed(12, "Check this");
+  db.prepare("UPDATE conversation_messages SET client_message_id = 'steer:one' WHERE id = 12").run();
+  const files = [
+    { type: "file", name: "PDF reading context.txt", context: "pdf", pdfPage: { title: "Lecture", pageNumber: 5 } },
+    { type: "image", name: "Current PDF view.png", context: "pdf", dataUrl: "", pdfViewCapture: "a".repeat(64) },
+    { type: "document", name: "guide.pdf", blobId: "doc_" + "b".repeat(32), format: "pdf" },
+    { type: "image", name: "notes.png", dataUrl: "data:image/png;base64,AAAA" },
+  ];
+  const metadata = { courseCorrection: true, attachments: files, attachmentNames: files.map(file => file.name) };
+  db.prepare("UPDATE chat_messages SET tool_calls = ? WHERE canonical_message_id = 12").run(JSON.stringify(metadata));
+  const snapshot = [{ role: "user", content: "Check this", clientMessageId: "steer:one",
+    attachments: files.slice(2), attachmentNames: metadata.attachmentNames.slice(2) }];
+  assert.equal((await save(snapshot)).status, 200);
+  const saved = JSON.parse(rows()[0].tool_calls);
+  assert.deepEqual(saved.attachments, files);
+  assert.deepEqual(saved.attachmentNames, metadata.attachmentNames);
+});
+
+test("a stale snapshot preserves a steer once, only while its assistant is present", async () => {
+  seed(10, "Original");
+  seed(11, "Answer", "assistant");
+  seed(12, "Use the updated file");
+  db.prepare("UPDATE conversation_messages SET client_message_id = 'steer:one' WHERE id = 12").run();
+  const metadata = { courseCorrection: true, courseCorrectionTargetClientMessageId: "saved-turn-11", courseCorrectionNoteIndex: 2 };
+  db.prepare("UPDATE chat_messages SET tool_calls = ? WHERE canonical_message_id = 12").run(JSON.stringify(metadata));
+  const snapshot = [{ id: "msg_10", role: "user", content: "Original" }, { id: "msg_11", role: "assistant", content: "Answer" }];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal((await save(snapshot)).status, 200);
+    assert.deepEqual(rows().map(row => row.canonical_message_id), [10, 11, 12]);
+    assert.deepEqual(JSON.parse(rows().at(-1).tool_calls), metadata);
+  }
+  const accepted = { role: "user", content: "Use the updated file", clientMessageId: "steer:one" };
+  const pending = { ...accepted, clientMessageId: "steer:two", courseCorrectionPending: true };
+  assert.equal((await save([snapshot[0], accepted, pending, snapshot[1], { ...accepted, id: "msg_12" }])).status, 200);
+  assert.deepEqual(rows().map(row => row.canonical_message_id), [10, 12, 11]);
+  assert.equal(JSON.parse(rows()[1].tool_calls).courseCorrectionNoteIndex, 2);
+  assert.equal((await save([snapshot[0]])).status, 200);
+  assert.deepEqual(rows().map(row => row.canonical_message_id), [10]);
+});
+
 for (const identifiedFirst of [true, false]) {
   test(`repeated text matches each saved message once (identified first: ${identifiedFirst})`, async () => {
     seed(10, "Attached: pasted-screenshot-1.png");

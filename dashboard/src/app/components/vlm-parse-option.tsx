@@ -33,8 +33,9 @@ const UNKNOWN: VlmOcrAvailability = {
   source: "",
 };
 
-/** Files the VLM can read: it works on rendered pages, not on file formats. */
-export const VLM_PARSE_FILE_RE = /\.(pdf|jpg|jpeg|png|webp)$/i;
+/** Both readers can process PDF pages and images directly or inside a ZIP. */
+export const VLM_PARSE_FILE_RE = /\.(pdf|jpg|jpeg|png|webp|zip)$/i;
+export const HANDWRITING_FILE_RE = VLM_PARSE_FILE_RE;
 
 export function useVlmOcrAvailability(active: boolean): {
   status: VlmOcrAvailability;
@@ -101,6 +102,7 @@ export function VlmParseOption({
   disabled,
   status,
   loading,
+  includesZip,
   onInstalled,
 }: {
   checked: boolean;
@@ -108,13 +110,14 @@ export function VlmParseOption({
   disabled: boolean;
   status: VlmOcrAvailability;
   loading: boolean;
+  includesZip: boolean;
   /** Called once an install the user started here has finished, so the probe can run again. */
   onInstalled?: () => void;
 }) {
   const usable = status.available && !loading;
   const install = useOptionalComponentInstall("vlm-ocr", onInstalled);
 
-  return (
+  const option = (
     <label
       className={`flex items-start gap-2.5 select-none ${
         usable ? "cursor-pointer" : "cursor-not-allowed"
@@ -130,8 +133,9 @@ export function VlmParseOption({
       <span>
         <span className="block text-sm text-gray-400">Parse using VLM</span>
         <span className="block text-[11px] text-gray-600 mt-0.5">
-          Uses a local OCR model to read each page and turn it into structured
-          notes, preserving headings, tables, formulas, and figures.
+          {includesZip
+            ? "Use local OCR for PDF pages and images, including those inside ZIPs."
+            : "Uses a local OCR model to read each page and turn it into structured notes, preserving headings, tables, formulas, and figures."}
         </span>
         {!usable && (
           <span className="block text-[11px] text-gray-600 mt-0.5">
@@ -158,6 +162,20 @@ export function VlmParseOption({
         )}
       </span>
     </label>
+  );
+
+  if (!includesZip) return option;
+  return (
+    <>
+      <p className="text-xs" role="note">
+        Garden reads text in PDFs and PPTX slides inside ZIPs automatically.
+        Choose OCR for scans and image-only slides.
+        The source note follows this garden’s sharing settings.
+        Anyone who can read it can download the entire ZIP,
+        including files Garden skips.
+      </p>
+      {option}
+    </>
   );
 }
 

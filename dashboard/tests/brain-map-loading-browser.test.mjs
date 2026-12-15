@@ -35,6 +35,7 @@ test("Knowledge loads its renderer during an outage and recovers with an interac
     } }],
   });
   const files = new Map(bundle.outputFiles.map(file => [path.basename(file.path), file.contents]));
+  assert.ok(files.has("stdin.css"), "the panel includes the map stylesheet before the canvas loads");
   const executablePath = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(fs.existsSync);
   const browser = await chromium.launch({ executablePath, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
@@ -56,19 +57,25 @@ test("Knowledge loads its renderer during an outage and recovers with an interac
     const name = path.basename(url.pathname);
     if (files.has(name)) {
       if (name.startsWith("brain-map-canvas-")) loadedCanvasChunk = true;
-      return route.fulfill({ contentType: "text/javascript", body: Buffer.from(files.get(name)) });
+      return route.fulfill({ contentType: name.endsWith(".css") ? "text/css" : "text/javascript", body: Buffer.from(files.get(name)) });
     }
     if (url.pathname !== "/knowledge") return route.fulfill({ status: 404, body: "" });
-    return route.fulfill({ contentType: "text/html", body: '<html data-theme="dark"><main></main><style>.graph-container{width:800px;height:450px}</style><script type="module" src="/stdin.js"></script></html>' });
+    return route.fulfill({ contentType: "text/html", body: '<html data-theme="dark"><link rel="stylesheet" href="/stdin.css"><main></main><style>.graph-container{width:800px;height:450px}</style><script type="module" src="/stdin.js"></script></html>' });
   });
   await page.goto("http://fixture.test/knowledge");
   const retry = page.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible({ timeout: 15_000 });
   assert.equal(attempts, 3);
   assert.equal(loadedCanvasChunk, true);
+  assert.equal(await page.evaluate(async () => {
+    const sizes = await Promise.all(["400", "700"].map(weight => document.fonts.load(weight + ' 16px "Alte Haas Map"')));
+    return sizes.every(matches => matches.some(font => font.status === "loaded"));
+  }), true);
   online = true;
   await retry.click();
   await expect(page.locator(".graph-container canvas").first()).toBeVisible({ timeout: 25_000 });
+  assert.equal(await page.locator(".knowledge-map-explore").evaluate(element =>
+    getComputedStyle(element).getPropertyValue("--topology-topic-0").trim().toLowerCase()), "#ff5a5f");
   await page.evaluate(() => window.resizeDrawer(360));
   await expect(page.locator(".knowledge-assistant-workspace")).toHaveCSS("--knowledge-drawer-width", "360px");
   await page.evaluate(() => window.resizeDrawer(0));

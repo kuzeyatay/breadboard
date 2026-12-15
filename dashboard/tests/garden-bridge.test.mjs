@@ -7,6 +7,7 @@ import {
   parseBridgeRestatement,
   rankBridgePages,
   renderGardenBridgeContext,
+  retrieveGardenBridge,
   restateForBridge,
   fallbackTopicTerms,
   shouldBridgeGardens,
@@ -67,6 +68,38 @@ test("pastes and one-word messages are not worth a restatement call", () => {
   assert.equal(shouldBridgeGardens("so ai is basically a feedback system?"), true);
   assert.equal(shouldBridgeGardens("thanks"), false);
   assert.equal(shouldBridgeGardens("word ".repeat(200)), false);
+});
+
+test("short named definitions work from titles alone with embeddings off", async (t) => {
+  const [fs, os, path] = await Promise.all([import("node:fs"), import("node:os"), import("node:path")]);
+  const rootPath = fs.mkdtempSync(path.join(os.tmpdir(), "garden-title-"));
+  const old = process.env.BREADBOARD_EMBEDDINGS;
+  try {
+    process.env.BREADBOARD_EMBEDDINGS = "off";
+    const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("no model needed"); });
+    const folder = path.join(rootPath, ".breadboard");
+    fs.mkdirSync(folder);
+    const nodes = ["1.57 Hyperplanes", "Entropy"].map((title, i) => ({
+      id: `page:${i}`, title, relPath: `notes/${i}.md`, knowledgeType: "learning-page", activityTimes: [],
+    }));
+    fs.writeFileSync(path.join(folder, "thought-topology.json"), JSON.stringify({
+      schemaVersion: 1, nodes, edges: [], build: { state: "ready" },
+    }));
+    const gardens = [{ slug: "math", name: "Math", rootPath }];
+    for (const [request, expected] of [["Define hyperplanes", "1.57 Hyperplanes"], ["What's entropy?", "Entropy"]]) {
+      assert.equal(shouldBridgeGardens(request), true);
+      const result = await retrieveGardenBridge({ userId: 1, request, gardens });
+      assert.deepEqual(result.candidates.map(c => c.title), [expected]);
+      const active = await retrieveGardenBridge({ userId: 1, request, gardens, activeGardenSlug: "math" });
+      assert.deepEqual(active.candidates, []);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.deepEqual(fs.readdirSync(folder), ["thought-topology.json"]);
+  } finally {
+    if (old === undefined) delete process.env.BREADBOARD_EMBEDDINGS;
+    else process.env.BREADBOARD_EMBEDDINGS = old;
+    fs.rmSync(rootPath, { recursive: true, force: true });
+  }
 });
 
 test("a failing first model falls through to the next, and an explicit NONE is final", async () => {
@@ -157,6 +190,8 @@ test("the block tells the model these are candidates to judge, not evidence", ()
   assert.match(block, /Structure used for the match: a loop/);
   assert.match(block, /where the correspondence stops holding/);
   assert.match(block, /"title":"Feedback loop"/);
+  assert.ok(block.length < 520, `one candidate should fit comfortably in 520 characters, got ${block.length}`);
+  assert.doesNotMatch(block, /"matched"|"score"/);
 });
 
 test("a turn that asked for the bridge carries pages from the user's own Gardens only, and nothing when it did not ask", async () => {
@@ -209,6 +244,22 @@ test("a turn that asked for the bridge carries pages from the user's own Gardens
     assert.match(bridged.context, /^# connections_to_what_the_user_has_studied/);
     assert.match(bridged.context, /"title":"Feedback loop","garden":"Control"/);
     assert.doesNotMatch(bridged.context, /Shared feedback page/);
+
+    const callsBefore = modelCalls;
+    const exact = await retrieveTerminalGardenGrounding({ ...input, bridge: true, request: "What is a feedback loop?" });
+    assert.match(exact.context, /"title":"Feedback loop"/);
+    assert.equal(modelCalls, callsBefore, "an exact named definition has no restatement latency");
+    const off = await retrieveTerminalGardenGrounding({ ...input, bridge: true, personalize: false });
+    assert.equal(off.context, "");
+    const thanks = await retrieveTerminalGardenGrounding({ ...input, bridge: true, request: "Thanks for that!" });
+    assert.equal(thanks.context, "");
+    const denied = await retrieveTerminalGardenGrounding({ ...input, bridge: true, activeGardenSlug: "unavailable" });
+    assert.equal(denied.context, "");
+    assert.equal(modelCalls, callsBefore, "none of the excluded turns reaches the helper");
+
+    const selection = await retrieveTerminalGardenGrounding({ ...input, bridge: true, request: "Why?", selection: "A negative feedback loop reduces error." });
+    assert.match(selection.context, /"title":"Feedback loop"/);
+    assert.equal(modelCalls, callsBefore + 1, "short questions still use the selected passage");
 
     const optedOut = await retrieveTerminalGardenGrounding({ ...input, bridge: true, request: "is ai a feedback system? don't use my gardens" });
     assert.equal(optedOut.context, "");

@@ -113,7 +113,9 @@ export async function importGardenDocument(context: GardenSourceImportContext, f
   // Preserve existing default imports, but never reuse a different parser run.
   const parserKey = parsing.parseWithVlm === defaultVlm && parsing.parseWithAnydoc === defaultAnydoc
     ? "" : `-parse-${Number(parsing.parseWithVlm)}${Number(parsing.parseWithAnydoc)}`;
-  const baseKey = `garden-source-${digest}${parserKey}`;
+  // An old successful ZIP job may have indexed only text files. Let the
+  // document worker upgrade that source once, even for an identical upload.
+  const baseKey = `garden-source-${digest}${parserKey}${extension === "zip" ? "-zip-v2" : ""}`;
   let idempotencyKey = baseKey;
   for (let attempt = 0; attempt < 5; attempt++) {
     const existing = await lookupRuntimeJobByIdempotencyKey(authority, idempotencyKey).catch((error) => {

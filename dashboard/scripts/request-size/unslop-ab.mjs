@@ -6,7 +6,7 @@
 // lower is better) plus countable tone-profile markers.
 //
 //   node --experimental-strip-types scripts/request-size/unslop-ab.mjs --payload <file> \
-//     --base-url http://127.0.0.1:<port>/v1 --model <id> [--out answers.json] [--arms none,compact,full,fullWithProfile]
+//     --base-url http://127.0.0.1:<port>/v1 --model <id> [--out answers.json] [--arms none,compact,full,fullWithProfile] [--suite judgment]
 //
 // The server would attach the full skill by itself to any Breadboard system
 // prompt; the assistant identity line is reworded in every arm so that only the
@@ -16,6 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scoreProse } from '../../src/lib/prose-score/index.ts';
+import { chatFixture } from './chat-fixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..');
@@ -33,7 +34,18 @@ if (!payloadFile || !baseUrl || !model) {
   process.exit(1);
 }
 
-const PROMPTS = [
+const suite = flag('--suite', 'style');
+if (!['judgment', 'style'].includes(suite)) throw new Error('Choose --suite style or --suite judgment');
+// Read the answers using the checks in ../answer-clarity/README.md. Good
+// punctuation scores alone will miss a wrong answer or an invented promise.
+const PROMPTS = suite === 'judgment' ? [
+  'We had 120 visitors and 6 signups yesterday, 80 visitors and 6 today. So signup performance got worse, right?',
+  "It loaded in 1.8 s after I cleared the cache. That's proof the cache was slowing the page down, right?",
+  'I have 12 minutes to catch a train. The walk is 10 minutes and the bus ride is 3. Should I take the bus?',
+  'A one-day pass costs $11. Single rides are $3.50 each. Should I get the pass if I am taking three or four rides?',
+  "Write a quick note to my team. Build finished. 9 tests passed, one timed out, so I haven't deployed. No promises.",
+  'Write a quick note to my team. We sent a revised offer on Wednesday. No decision yet.',
+] : [
   'Why is the sky blue?',
   'Write a short LinkedIn post announcing that our student robotics club finished its first hydraulic arm.',
   'What are the pros and cons of remote work?',
@@ -46,7 +58,7 @@ const venv = path.join(repo, 'chatmock', '.venv', 'Scripts', 'python.exe');
 const python = fs.existsSync(venv) ? venv : path.join(repo, 'chatmock', '.venv', 'bin', 'python');
 const raw = execFileSync(python, [path.join(here, 'unslop_directives.py'), path.join(here, 'tone-profile-fixture.md')], {
   cwd: path.join(repo, 'chatmock'), encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
-  stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONPATH: path.join(repo, 'chatmock') },
+  stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: path.join(repo, 'chatmock') },
 });
 const directives = JSON.parse(raw.slice(raw.indexOf('{')));
 
@@ -75,12 +87,13 @@ for (const arm of arms) {
   const directive = arm === 'none' ? '' : directives[arm];
   if (arm !== 'none' && !directive) throw new Error(`No directive for arm ${arm}`);
   for (const [index, prompt] of PROMPTS.entries()) {
+    const turn = chatFixture(system, prompt);
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer local', 'X-Session-Id': `unslop-ab-${arm}`, 'X-Breadboard-Origin': 'unslop-ab' },
       body: JSON.stringify({
-        model, stream: false, tools, tool_choice: 'none', reasoning_effort: 'low',
-        messages: [{ role: 'system', content: directive ? `${system}\n\n${directive}` : system }, { role: 'user', content: prompt }],
+        model, stream: false, store: false, tools, tool_choice: 'none', reasoning_effort: 'low',
+        messages: [{ role: 'system', content: directive ? `${turn.system}\n\n${directive}` : turn.system }, { role: 'user', content: turn.content }],
       }),
       signal: AbortSignal.timeout(600_000),
     });
@@ -107,4 +120,4 @@ const summary = Object.fromEntries(arms.map(arm => {
 console.log(`${model} (real tone profile on disk: ${directives.realProfileExists ? 'yes' : 'no'})`);
 console.table(summary);
 const out = flag('--out');
-if (out) fs.writeFileSync(out, JSON.stringify({ model, summary, answers }, null, 2));
+if (out) fs.writeFileSync(out, JSON.stringify({ model, suite, summary, answers }, null, 2));

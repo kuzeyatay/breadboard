@@ -58,6 +58,52 @@ test('persisted completed information answers end recovery but unfinished and fa
   }
 });
 
+// Quartz sent a PDF page reference. The attachment probe failed, then the
+// Garden reader found the figures and the assistant delivered the answer.
+const pdfLookups = [
+  {toolName:'garden_get_page',success:true},
+  {toolName:'tool_search',success:true},
+  {toolName:'tool_describe',success:true},
+  {toolName:'attachment_image',success:false,failure:{message:'No attached images or extracted document figures are available.'}},
+  {toolName:'garden_get_source_figure',success:true},
+  {toolName:'garden_get_source_figure',success:true},
+  {toolName:'garden_get_page',success:true},
+];
+
+test('Quartz PDF Explore keeps one turn after a failed image probe and a delivered answer', async () => {
+  const {completionStopDecision}=await import('../src/lib/hermes/completion-audit.ts');
+  const conversation=createConversation({userId:1,surface:'garden_chat'});
+  const session=createRuntimeSession({conversationId:conversation.id,surface:conversation.surface,userId:1,
+    chatSessionId:null,agentName:'breadboard-assistant',clusterId:null,gardenId:null,pageSlug:null,
+    workspaceKey:conversation.public_id,activeDirectory:directory,filesystemMode:'restricted'});
+  const clientMessageId='pdf-page-question';
+  const request='How does Q = CV give the capacitor current?';
+  const answer='For constant capacitance, differentiating charge gives i = C dV/dt.';
+  reserveConversationTurn({conversation,clientMessageId,surface:conversation.surface,content:request,
+    metadata:{gardenPreDispatch:true,attachments:[{type:'file',context:'pdf',name:'Notes.pdf',pdfPage:97}]}});
+  const run=beginRuntimeRun({runtimeSessionId:session.id,instruction:request,dispatch:{clientMessageId,
+    taskRecovery:{request,rootClientMessageId:clientMessageId,turn:0}}});
+  completeAssistantMessage({conversationId:conversation.id,clientMessageId,content:answer,metadata:{calls:pdfLookups}});
+  finishRuntimeRun(run.id,'completed');
+  const outcome=recordTaskRecoveryOutcome({runId:run.id,status:'completed',tools:pdfLookups,artifacts:[]});
+  assert.equal(outcome.pending,false, 'a failed image lookup must not resend a finished answer');
+  assert.equal(outcome.completionAudit,undefined, 'no second model call even if the Stop hook was absent');
+  assert.equal(prepareTaskRecovery(conversation.id,run.id),null);
+  assert.equal(await continueTaskRecovery(conversation.id,run.id,async () => assert.fail('duplicate turn')),false);
+  const stop=await completionStopDecision({userId:1,request,answer,earlier:[],tools:pdfLookups,
+    call:async () => '{"status":"incomplete"}'});
+  assert.equal(stop.verdict,'skipped');
+});
+
+test('PDF inspection is a lookup only and cannot mask unfinished work', () => {
+  const input={status:'completed',turn:0,tools:pdfLookups};
+  assert.deepEqual(taskRecoveryCheckpoint({...input,completedVoiceAnswer:true}),{});
+  assert.equal(taskRecoveryCheckpoint(input).checkpoint?.code,'task_tool_failed');
+  assert.equal(taskRecoveryCheckpoint({...input,status:'failed'}).checkpoint?.code,'runtime_interrupted');
+  const tools=[...pdfLookups,{toolName:'office_export',success:false}];
+  assert.equal(taskRecoveryCheckpoint({...input,completedTextAnswer:true,tools}).checkpoint?.code,'task_tool_failed');
+});
+
 test('ordinary failed tasks persist recovery and retain their original request, model, attachments and permissions', () => {
   const s = setup();
   assert.equal(taskRecoveryCurrent(s.conversation.id,s.run.id), true);

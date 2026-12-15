@@ -1,0 +1,623 @@
+{
+  "node": "v24.14.1",
+  "browser": "159.0.4402.55",
+  "samples": [
+    {
+      "pair": 0,
+      "treatment": "unchanged",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 309.3,
+        "navigationToRenderedMs": 567.8,
+        "navigationToReadyCheckMs": 568.4,
+        "renderToReadyCheckMs": 0.6,
+        "inputToReadyMs": 7
+      },
+      "chatMs": 79.55,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":16.8,"input":12.9},
+        {"mode":"split","hidden":3,"handoff":10.6,"input":7.2},
+        {"mode":"sleep","hidden":0,"handoff":19.1,"input":15.2},
+        {"mode":"resident","hidden":3,"handoff":10.9,"input":6.8},
+        {"mode":"split","hidden":3,"handoff":8.2,"input":6.3},
+        {"mode":"sleep","hidden":0,"handoff":13.1,"input":10.3},
+        {"mode":"resident","hidden":3,"handoff":4.1,"input":2.5},
+        {"mode":"split","hidden":4,"handoff":18.7,"input":17.2},
+        {"mode":"sleep","hidden":0,"handoff":16.2,"input":13.3},
+        {"mode":"resident","hidden":3,"handoff":8.5,"input":6.4},
+        {"mode":"split","hidden":4,"handoff":5,"input":2.4},
+        {"mode":"sleep","hidden":0,"handoff":8.5,"input":6.1},
+        {"mode":"resident","hidden":3,"handoff":19.7,"input":17.8},
+        {"mode":"split","hidden":3,"handoff":14.8,"input":12.5},
+        {"mode":"sleep","hidden":0,"handoff":20.8,"input":16}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0.1,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 0,
+      "treatment": "unchanged",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 302.5,
+        "navigationToRenderedMs": 535.9,
+        "navigationToReadyCheckMs": 536.7,
+        "renderToReadyCheckMs": 0.8,
+        "inputToReadyMs": 7.1
+      },
+      "chatMs": 79.01,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":16.8,"input":11.9},
+        {"mode":"split","hidden":3,"handoff":16.3,"input":12.9},
+        {"mode":"sleep","hidden":0,"handoff":18,"input":15.2},
+        {"mode":"resident","hidden":3,"handoff":8.3,"input":6.6},
+        {"mode":"split","hidden":3,"handoff":5.6,"input":3.3},
+        {"mode":"sleep","hidden":0,"handoff":6.3,"input":1.3},
+        {"mode":"resident","hidden":3,"handoff":15.2,"input":13.7},
+        {"mode":"split","hidden":3,"handoff":4.2,"input":2.7},
+        {"mode":"sleep","hidden":0,"handoff":11.8,"input":9.3},
+        {"mode":"resident","hidden":3,"handoff":2.7,"input":1},
+        {"mode":"split","hidden":3,"handoff":8.9,"input":7.4},
+        {"mode":"sleep","hidden":0,"handoff":15.8,"input":13.3},
+        {"mode":"resident","hidden":3,"handoff":6.1,"input":3.9},
+        {"mode":"split","hidden":4,"handoff":3.7,"input":1.5},
+        {"mode":"sleep","hidden":0,"handoff":4.9,"input":2.6}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 1,
+      "treatment": "control",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 313.8,
+        "navigationToRenderedMs": 542.1,
+        "navigationToReadyCheckMs": 543.1,
+        "renderToReadyCheckMs": 1,
+        "inputToReadyMs": 6.1
+      },
+      "chatMs": 78.65,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":16.7,"input":12.1},
+        {"mode":"split","hidden":3,"handoff":16.8,"input":14},
+        {"mode":"sleep","hidden":0,"handoff":5.8,"input":3.1},
+        {"mode":"resident","hidden":3,"handoff":13.1,"input":11.4},
+        {"mode":"split","hidden":3,"handoff":18.8,"input":16.5},
+        {"mode":"sleep","hidden":0,"handoff":16.8,"input":13.6},
+        {"mode":"resident","hidden":3,"handoff":14.6,"input":12.5},
+        {"mode":"split","hidden":4,"handoff":5.7,"input":4.3},
+        {"mode":"sleep","hidden":0,"handoff":13.8,"input":10.5},
+        {"mode":"resident","hidden":3,"handoff":5.6,"input":3.2},
+        {"mode":"split","hidden":4,"handoff":19.1,"input":16.8},
+        {"mode":"sleep","hidden":0,"handoff":16,"input":13.6},
+        {"mode":"resident","hidden":3,"handoff":11.8,"input":9.9},
+        {"mode":"split","hidden":4,"handoff":4.7,"input":2.3},
+        {"mode":"sleep","hidden":0,"handoff":9.7,"input":7.5}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 1,
+      "treatment": "candidate",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 309.1,
+        "navigationToRenderedMs": 553.3,
+        "navigationToReadyCheckMs": 554.1,
+        "renderToReadyCheckMs": 0.8,
+        "inputToReadyMs": 6.1
+      },
+      "chatMs": 40.16,
+      "handoffs": [
+        {"mode":"resident","hidden":0,"handoff":17.6,"input":11.8},
+        {"mode":"split","hidden":0,"handoff":15.4,"input":12.9},
+        {"mode":"sleep","hidden":0,"handoff":6.4,"input":3.6},
+        {"mode":"resident","hidden":0,"handoff":13.8,"input":11.6},
+        {"mode":"split","hidden":0,"handoff":7.9,"input":6.2},
+        {"mode":"sleep","hidden":0,"handoff":14,"input":11.2},
+        {"mode":"resident","hidden":0,"handoff":22,"input":18.1},
+        {"mode":"split","hidden":0,"handoff":17,"input":11.5},
+        {"mode":"sleep","hidden":0,"handoff":5.4,"input":3.1},
+        {"mode":"resident","hidden":0,"handoff":13.3,"input":11.1},
+        {"mode":"split","hidden":0,"handoff":19.2,"input":15.5},
+        {"mode":"sleep","hidden":0,"handoff":16.8,"input":14.2},
+        {"mode":"resident","hidden":0,"handoff":15.6,"input":13.3},
+        {"mode":"split","hidden":0,"handoff":5.3,"input":2.2},
+        {"mode":"sleep","hidden":0,"handoff":11.9,"input":9.4}
+      ],
+      "cache": {
+        "count": 7,
+        "bytes": 7341656,
+        "revisitMs": 11.1,
+        "length": 524288,
+        "transcriptCalls": 13
+      }
+    },
+    {
+      "pair": 2,
+      "treatment": "candidate",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 297,
+        "navigationToRenderedMs": 531.4,
+        "navigationToReadyCheckMs": 532.1,
+        "renderToReadyCheckMs": 0.7,
+        "inputToReadyMs": 6.5
+      },
+      "chatMs": 42.44,
+      "handoffs": [
+        {"mode":"resident","hidden":0,"handoff":16.9,"input":12},
+        {"mode":"split","hidden":0,"handoff":14.7,"input":12.4},
+        {"mode":"sleep","hidden":0,"handoff":10.4,"input":5.5},
+        {"mode":"resident","hidden":0,"handoff":19.4,"input":17},
+        {"mode":"split","hidden":0,"handoff":16.9,"input":13.8},
+        {"mode":"sleep","hidden":0,"handoff":18.1,"input":15.1},
+        {"mode":"resident","hidden":0,"handoff":16.7,"input":14.2},
+        {"mode":"split","hidden":0,"handoff":15.8,"input":13.2},
+        {"mode":"sleep","hidden":0,"handoff":6.5,"input":3.8},
+        {"mode":"resident","hidden":0,"handoff":13.2,"input":10.4},
+        {"mode":"split","hidden":0,"handoff":20.4,"input":17.3},
+        {"mode":"sleep","hidden":0,"handoff":16.8,"input":13.3},
+        {"mode":"resident","hidden":0,"handoff":4.1,"input":1.6},
+        {"mode":"split","hidden":0,"handoff":12.4,"input":10.1},
+        {"mode":"sleep","hidden":0,"handoff":19.7,"input":17.2}
+      ],
+      "cache": {
+        "count": 7,
+        "bytes": 7341656,
+        "revisitMs": 14.4,
+        "length": 524288,
+        "transcriptCalls": 13
+      }
+    },
+    {
+      "pair": 2,
+      "treatment": "control",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 303.5,
+        "navigationToRenderedMs": 515.3,
+        "navigationToReadyCheckMs": 516.1,
+        "renderToReadyCheckMs": 0.8,
+        "inputToReadyMs": 8
+      },
+      "chatMs": 85.94,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":14.1,"input":10.1},
+        {"mode":"split","hidden":4,"handoff":18,"input":15.1},
+        {"mode":"sleep","hidden":0,"handoff":12.7,"input":10},
+        {"mode":"resident","hidden":3,"handoff":4.4,"input":2.8},
+        {"mode":"split","hidden":4,"handoff":18.4,"input":16},
+        {"mode":"sleep","hidden":0,"handoff":14.6,"input":12.3},
+        {"mode":"resident","hidden":3,"handoff":12.5,"input":11},
+        {"mode":"split","hidden":4,"handoff":19.9,"input":13.9},
+        {"mode":"sleep","hidden":0,"handoff":17.6,"input":15},
+        {"mode":"resident","hidden":3,"handoff":18.1,"input":15.4},
+        {"mode":"split","hidden":3,"handoff":9.8,"input":8.2},
+        {"mode":"sleep","hidden":0,"handoff":18.3,"input":15},
+        {"mode":"resident","hidden":3,"handoff":9.8,"input":7.9},
+        {"mode":"split","hidden":3,"handoff":6.2,"input":4.8},
+        {"mode":"sleep","hidden":0,"handoff":8.2,"input":3.7}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 3,
+      "treatment": "control",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 294.6,
+        "navigationToRenderedMs": 523.7,
+        "navigationToReadyCheckMs": 524.3,
+        "renderToReadyCheckMs": 0.6,
+        "inputToReadyMs": 6.5
+      },
+      "chatMs": 89.26,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":14,"input":6.6},
+        {"mode":"split","hidden":4,"handoff":18.1,"input":14.8},
+        {"mode":"sleep","hidden":0,"handoff":15.6,"input":12.4},
+        {"mode":"resident","hidden":3,"handoff":12.7,"input":10.9},
+        {"mode":"split","hidden":4,"handoff":19.9,"input":18.1},
+        {"mode":"sleep","hidden":0,"handoff":11.2,"input":7.6},
+        {"mode":"resident","hidden":3,"handoff":18.2,"input":16.3},
+        {"mode":"split","hidden":3,"handoff":16.5,"input":14.4},
+        {"mode":"sleep","hidden":0,"handoff":13.9,"input":4.6},
+        {"mode":"resident","hidden":3,"handoff":5.7,"input":3.9},
+        {"mode":"split","hidden":4,"handoff":18.5,"input":17},
+        {"mode":"sleep","hidden":0,"handoff":16.4,"input":13.6},
+        {"mode":"resident","hidden":3,"handoff":10.4,"input":8.5},
+        {"mode":"split","hidden":4,"handoff":5.8,"input":3.9},
+        {"mode":"sleep","hidden":0,"handoff":9.4,"input":7.5}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 3,
+      "treatment": "candidate",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 296.4,
+        "navigationToRenderedMs": 546.3,
+        "navigationToReadyCheckMs": 547,
+        "renderToReadyCheckMs": 0.7,
+        "inputToReadyMs": 5
+      },
+      "chatMs": 38.17,
+      "handoffs": [
+        {"mode":"resident","hidden":0,"handoff":13.6,"input":8.4},
+        {"mode":"split","hidden":0,"handoff":13.5,"input":10.5},
+        {"mode":"sleep","hidden":0,"handoff":7.5,"input":4.7},
+        {"mode":"resident","hidden":0,"handoff":14.9,"input":12.5},
+        {"mode":"split","hidden":0,"handoff":6.4,"input":4.6},
+        {"mode":"sleep","hidden":0,"handoff":12.8,"input":10.5},
+        {"mode":"resident","hidden":0,"handoff":5.6,"input":3.2},
+        {"mode":"split","hidden":0,"handoff":13.5,"input":11.2},
+        {"mode":"sleep","hidden":0,"handoff":18.8,"input":15.8},
+        {"mode":"resident","hidden":0,"handoff":16.7,"input":10.7},
+        {"mode":"split","hidden":0,"handoff":19.9,"input":17.5},
+        {"mode":"sleep","hidden":0,"handoff":16.9,"input":14.6},
+        {"mode":"resident","hidden":0,"handoff":3.9,"input":1.8},
+        {"mode":"split","hidden":0,"handoff":10.3,"input":7.7},
+        {"mode":"sleep","hidden":0,"handoff":17.6,"input":11.7}
+      ],
+      "cache": {
+        "count": 7,
+        "bytes": 7341656,
+        "revisitMs": 9.9,
+        "length": 524288,
+        "transcriptCalls": 13
+      }
+    },
+    {
+      "pair": 4,
+      "treatment": "candidate",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 309.8,
+        "navigationToRenderedMs": 540.4,
+        "navigationToReadyCheckMs": 541.1,
+        "renderToReadyCheckMs": 0.7,
+        "inputToReadyMs": 4.9
+      },
+      "chatMs": 46.52,
+      "handoffs": [
+        {"mode":"resident","hidden":0,"handoff":16.9,"input":12.4},
+        {"mode":"split","hidden":0,"handoff":12.3,"input":10.1},
+        {"mode":"sleep","hidden":0,"handoff":20,"input":10.7},
+        {"mode":"resident","hidden":0,"handoff":16.9,"input":14.5},
+        {"mode":"split","hidden":0,"handoff":21.3,"input":17.9},
+        {"mode":"sleep","hidden":0,"handoff":16.9,"input":14},
+        {"mode":"resident","hidden":0,"handoff":19.4,"input":16.6},
+        {"mode":"split","hidden":0,"handoff":16.9,"input":14},
+        {"mode":"sleep","hidden":0,"handoff":18.4,"input":15.4},
+        {"mode":"resident","hidden":0,"handoff":16.6,"input":13.1},
+        {"mode":"split","hidden":0,"handoff":19.1,"input":12.1},
+        {"mode":"sleep","hidden":0,"handoff":16.6,"input":14},
+        {"mode":"resident","hidden":0,"handoff":17,"input":11.5},
+        {"mode":"split","hidden":0,"handoff":8.3,"input":5.9},
+        {"mode":"sleep","hidden":0,"handoff":14.1,"input":11.5}
+      ],
+      "cache": {
+        "count": 7,
+        "bytes": 7341656,
+        "revisitMs": 12.1,
+        "length": 524288,
+        "transcriptCalls": 13
+      }
+    },
+    {
+      "pair": 4,
+      "treatment": "control",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 301.4,
+        "navigationToRenderedMs": 615.4,
+        "navigationToReadyCheckMs": 616.3,
+        "renderToReadyCheckMs": 0.9,
+        "inputToReadyMs": 6.6
+      },
+      "chatMs": 84.2,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":10.1,"input":5.9},
+        {"mode":"split","hidden":4,"handoff":18.8,"input":16.3},
+        {"mode":"sleep","hidden":0,"handoff":14,"input":10.6},
+        {"mode":"resident","hidden":3,"handoff":13.6,"input":11.3},
+        {"mode":"split","hidden":4,"handoff":18.5,"input":12.5},
+        {"mode":"sleep","hidden":0,"handoff":13.1,"input":9.9},
+        {"mode":"resident","hidden":3,"handoff":19.3,"input":7.6},
+        {"mode":"split","hidden":3,"handoff":11.3,"input":7.6},
+        {"mode":"sleep","hidden":0,"handoff":15.8,"input":11.9},
+        {"mode":"resident","hidden":3,"handoff":8.9,"input":6.7},
+        {"mode":"split","hidden":4,"handoff":20.5,"input":17.7},
+        {"mode":"sleep","hidden":0,"handoff":7.2,"input":2.7},
+        {"mode":"resident","hidden":3,"handoff":15.9,"input":13.8},
+        {"mode":"split","hidden":3,"handoff":4.2,"input":2.7},
+        {"mode":"sleep","hidden":0,"handoff":10.3,"input":2.2}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 5,
+      "treatment": "control",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 300.7,
+        "navigationToRenderedMs": 555.1,
+        "navigationToReadyCheckMs": 556.1,
+        "renderToReadyCheckMs": 1,
+        "inputToReadyMs": 7.3
+      },
+      "chatMs": 80.81,
+      "handoffs": [
+        {"mode":"resident","hidden":3,"handoff":16.8,"input":11.2},
+        {"mode":"split","hidden":3,"handoff":20.9,"input":18.3},
+        {"mode":"sleep","hidden":0,"handoff":16.8,"input":12.7},
+        {"mode":"resident","hidden":3,"handoff":18.3,"input":15.2},
+        {"mode":"split","hidden":3,"handoff":11.1,"input":6.6},
+        {"mode":"sleep","hidden":0,"handoff":19.8,"input":14.3},
+        {"mode":"resident","hidden":3,"handoff":11.2,"input":8.4},
+        {"mode":"split","hidden":3,"handoff":8.8,"input":6.9},
+        {"mode":"sleep","hidden":0,"handoff":9.6,"input":6.9},
+        {"mode":"resident","hidden":3,"handoff":16.8,"input":15},
+        {"mode":"split","hidden":3,"handoff":8.6,"input":6.6},
+        {"mode":"sleep","hidden":0,"handoff":16.2,"input":13.6},
+        {"mode":"resident","hidden":3,"handoff":9.1,"input":7.6},
+        {"mode":"split","hidden":4,"handoff":4.6,"input":3.2},
+        {"mode":"sleep","hidden":0,"handoff":6.6,"input":3.9}
+      ],
+      "cache": {
+        "count": 12,
+        "bytes": 12585696,
+        "revisitMs": 0,
+        "length": 524288,
+        "transcriptCalls": 12
+      }
+    },
+    {
+      "pair": 5,
+      "treatment": "candidate",
+      "pdf": {
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 312.3,
+        "navigationToRenderedMs": 574,
+        "navigationToReadyCheckMs": 574.7,
+        "renderToReadyCheckMs": 0.7,
+        "inputToReadyMs": 4.8
+      },
+      "chatMs": 47.7,
+      "handoffs": [
+        {"mode":"resident","hidden":0,"handoff":17.1,"input":11.7},
+        {"mode":"split","hidden":0,"handoff":13.9,"input":10.8},
+        {"mode":"sleep","hidden":0,"handoff":5.2,"input":1.6},
+        {"mode":"resident","hidden":0,"handoff":12.6,"input":10.6},
+        {"mode":"split","hidden":0,"handoff":18.6,"input":16.4},
+        {"mode":"sleep","hidden":0,"handoff":16.9,"input":14.2},
+        {"mode":"resident","hidden":0,"handoff":19.2,"input":15.4},
+        {"mode":"split","hidden":0,"handoff":17.2,"input":14.6},
+        {"mode":"sleep","hidden":0,"handoff":18.7,"input":16.3},
+        {"mode":"resident","hidden":0,"handoff":17.1,"input":14.5},
+        {"mode":"split","hidden":0,"handoff":16.9,"input":13.2},
+        {"mode":"sleep","hidden":0,"handoff":7,"input":4.6},
+        {"mode":"resident","hidden":0,"handoff":12,"input":9.7},
+        {"mode":"split","hidden":0,"handoff":19.6,"input":16.1},
+        {"mode":"sleep","hidden":0,"handoff":16.7,"input":12.7}
+      ],
+      "cache": {
+        "count": 7,
+        "bytes": 7341656,
+        "revisitMs": 10.8,
+        "length": 524288,
+        "transcriptCalls": 13
+      }
+    }
+  ],
+  "summary": {
+    "unchanged": {
+      "handoffs": {
+        "resident": {
+          "hiddenReads": 30,
+          "handoff": {
+            "p50": 8.5,
+            "p95": 19.7
+          },
+          "input": {
+            "p50": 6.6,
+            "p95": 17.8
+          }
+        },
+        "split": {
+          "hiddenReads": 33,
+          "handoff": {
+            "p50": 8.2,
+            "p95": 18.7
+          },
+          "input": {
+            "p50": 6.3,
+            "p95": 17.2
+          }
+        },
+        "sleep": {
+          "hiddenReads": 0,
+          "handoff": {
+            "p50": 13.1,
+            "p95": 20.8
+          },
+          "input": {
+            "p50": 10.3,
+            "p95": 16
+          }
+        }
+      },
+      "chat": {
+        "p50": 79.01,
+        "p95": 79.55
+      },
+      "cacheRevisit": {
+        "p50": 0,
+        "p95": 0.1
+      },
+      "pdfReady": {
+        "p50": 536.7,
+        "p95": 568.4
+      },
+      "pdfInput": {
+        "p50": 7,
+        "p95": 7.1
+      }
+    },
+    "control": {
+      "handoffs": {
+        "resident": {
+          "hiddenReads": 75,
+          "handoff": {
+            "p50": 13.1,
+            "p95": 18.3
+          },
+          "input": {
+            "p50": 10.1,
+            "p95": 15.4
+          }
+        },
+        "split": {
+          "hiddenReads": 89,
+          "handoff": {
+            "p50": 16.8,
+            "p95": 20.5
+          },
+          "input": {
+            "p50": 13.9,
+            "p95": 18.1
+          }
+        },
+        "sleep": {
+          "hiddenReads": 0,
+          "handoff": {
+            "p50": 13.9,
+            "p95": 18.3
+          },
+          "input": {
+            "p50": 10.5,
+            "p95": 15
+          }
+        }
+      },
+      "chat": {
+        "p50": 84.2,
+        "p95": 89.26
+      },
+      "cacheRevisit": {
+        "p50": 0,
+        "p95": 0
+      },
+      "pdfReady": {
+        "p50": 543.1,
+        "p95": 616.3
+      },
+      "pdfInput": {
+        "p50": 6.6,
+        "p95": 8
+      }
+    },
+    "candidate": {
+      "handoffs": {
+        "resident": {
+          "hiddenReads": 0,
+          "handoff": {
+            "p50": 16.7,
+            "p95": 19.4
+          },
+          "input": {
+            "p50": 11.8,
+            "p95": 17
+          }
+        },
+        "split": {
+          "hiddenReads": 0,
+          "handoff": {
+            "p50": 15.8,
+            "p95": 20.4
+          },
+          "input": {
+            "p50": 12.4,
+            "p95": 17.5
+          }
+        },
+        "sleep": {
+          "hiddenReads": 0,
+          "handoff": {
+            "p50": 16.7,
+            "p95": 19.7
+          },
+          "input": {
+            "p50": 11.7,
+            "p95": 16.3
+          }
+        }
+      },
+      "chat": {
+        "p50": 42.44,
+        "p95": 47.7
+      },
+      "cacheRevisit": {
+        "p50": 11.1,
+        "p95": 14.4
+      },
+      "pdfReady": {
+        "p50": 547,
+        "p95": 574.7
+      },
+      "pdfInput": {
+        "p50": 5,
+        "p95": 6.5
+      }
+    }
+  }
+}

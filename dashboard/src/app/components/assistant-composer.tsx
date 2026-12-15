@@ -11,6 +11,7 @@ import type {
 } from 'react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -89,6 +90,7 @@ import { DEER_FLOW_COMMAND } from '@/lib/deer-flow/identity.ts';
 import { tradingAgentsSettingsFrom } from '@/lib/tradingagents/settings.ts';
 import { loadAgentSettings } from '@/lib/agent-settings/client.ts';
 import { preloadSettingsOverview } from '@/lib/settings-client-cache';
+import { ComposerWarmupDelay } from './composer-warmup';
 import TradingAgentsRequestForm, {
   initialTradingAgentsForm,
   tradingAgentsRequestFrom,
@@ -255,6 +257,7 @@ interface Props {
   capabilitySurface?: HermesSurface;
   /** Garden this composer belongs to; scheduled chats open inside it. */
   capabilityGardenSlug?: string | null;
+  deferHiddenCatalog?: boolean;
   runState?: AgentRunState;
   /**
    * An external agent run owns the conversation even though `runState` is idle
@@ -551,6 +554,7 @@ export default function AssistantComposer({
   capabilitySessionId,
   capabilitySurface = 'dashboard_terminal',
   capabilityGardenSlug = null,
+  deferHiddenCatalog,
   runState = 'idle',
   externalRunActive = false,
   onQueueSteer,
@@ -742,12 +746,14 @@ export default function AssistantComposer({
 
   // The overview calls several local services. Warm their renderer-only cache
   // after the composer is interactive so opening Settings never owns that wait.
+  const warmupDelay = useContext(ComposerWarmupDelay);
   useEffect(() => {
+    if (warmupDelay === null) return;
     const timer = window.setTimeout(() => {
       void preloadSettingsOverview();
-    }, 1_000);
+    }, warmupDelay);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [warmupDelay]);
   const commandHubRef = useRef<CommandHubHandle>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const slashCommandMenuRef = useRef<SlashCommandMenuHandle>(null);
@@ -1096,10 +1102,10 @@ export default function AssistantComposer({
     runState === 'stopping';
   // Anything still working on this conversation — a chat turn or an external
   // agent run — makes the next message a queued one rather than a send.
-  // A run blocked on its own question is not "in flight" from the composer's
-  // point of view: it wants the draft now, and the send path delivers it as the
-  // answer. So neither the queue nor Stop takes over while the question is open.
-  const runInFlight = (activeRun || externalRunActive) && !clarificationPending;
+  // Clarification answers accept plain text only. Preserve files in the
+  // follow-up queue until the active turn can receive them.
+  const runInFlight = (activeRun || externalRunActive) &&
+    (!clarificationPending || (attachments.length > 0 && Boolean(onQueueSteer)));
   const voiceNotificationTarget = useMemo<ChatNotificationTarget | null>(() => capabilitySessionId
     ? { surface: 'dashboard_terminal', chatId: String(capabilitySessionId) }
     : capabilityGardenSlug && voiceConversationId != null
@@ -2474,6 +2480,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
             sessionId={capabilitySessionId}
             surface={capabilitySurface}
             gardenSlug={capabilityGardenSlug}
+            deferHiddenCatalog={deferHiddenCatalog && !activeRun && !isSending && !externalRunActive}
             requestedOutcome={value}
           />
 

@@ -1,0 +1,1010 @@
+{
+  "description": "Each timing triple is median, nearest-rank p95 and maximum in milliseconds. Combined MiB is the sum of renderer and GPU Windows private bytes. Timings pool samples by mode across pairs.",
+  "results": [
+    {
+      "count": 8,
+      "panes": 1,
+      "pairs": 2,
+      "candidate": "retained",
+      "order": [
+        {
+          "pair": 1,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 259.4,
+            "gpuMiB": 133.9,
+            "combinedMiB": 393.3,
+            "treeCommitMiB": 459.1,
+            "treeRamMiB": 331,
+            "handles": 5466,
+            "freeCommitMiB": 32151,
+            "sampleMs": 7469
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 260.6,
+            "gpuMiB": 156.4,
+            "combinedMiB": 417,
+            "treeCommitMiB": 482.9,
+            "treeRamMiB": 344,
+            "handles": 5454,
+            "freeCommitMiB": 31374,
+            "sampleMs": 282
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 263.9,
+            "gpuMiB": 221.7,
+            "combinedMiB": 485.6,
+            "treeCommitMiB": 551.7,
+            "treeRamMiB": 414.8,
+            "handles": 5460,
+            "freeCommitMiB": 31289,
+            "sampleMs": 315
+          },
+          "cpu": {
+            "durationMs": 6620,
+            "cpuSecondsPerMinute": 11.612537764350453,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [91.9,387.3,387.3],
+            "frame": [108.9,466.5,466.5],
+            "click": [123.4,470,470]
+          },
+          "revisits": {
+            "bound": [3.6,4.8,4.8],
+            "frame": [15.7,32.3,32.3],
+            "click": [16.8,33.6,33.6]
+          },
+          "switches": {
+            "bound": [4,5.6,8.3],
+            "frame": [15.9,23.6,31.6],
+            "click": [16.9,25.2,33]
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "retained",
+          "reads": 8,
+          "hits": 58,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 17,
+          "reusedViews": 58,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 2,
+            "rendererMiB": 74.7,
+            "gpuMiB": 106,
+            "combinedMiB": 180.7,
+            "treeCommitMiB": 238,
+            "treeRamMiB": 163.1,
+            "handles": 3241,
+            "freeCommitMiB": 32301,
+            "sampleMs": 539
+          },
+          "before": {
+            "renderers": 2,
+            "rendererMiB": 75.6,
+            "gpuMiB": 137.8,
+            "combinedMiB": 213.4,
+            "treeCommitMiB": 270.9,
+            "treeRamMiB": 192.3,
+            "handles": 3241,
+            "freeCommitMiB": 31565,
+            "sampleMs": 294
+          },
+          "after": {
+            "renderers": 2,
+            "rendererMiB": 78.3,
+            "gpuMiB": 235.8,
+            "combinedMiB": 314.2,
+            "treeCommitMiB": 371.9,
+            "treeRamMiB": 296.9,
+            "handles": 3249,
+            "freeCommitMiB": 31612,
+            "sampleMs": 310
+          },
+          "cpu": {
+            "durationMs": 7309,
+            "cpuSecondsPerMinute": 7.311191681488576,
+            "matched": 6,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 1,
+          "first": {
+            "bound": [10.7,179,179],
+            "frame": [23.8,265.4,265.4],
+            "click": [25.2,268.2,268.2]
+          },
+          "revisits": {
+            "bound": [3.3,3.8,3.8],
+            "frame": [17.6,60.7,60.7],
+            "click": [19.3,61.9,61.9]
+          },
+          "switches": {
+            "bound": [3.2,5.2,5.7],
+            "frame": [27,62.3,66.3],
+            "click": [28.7,64,67.8]
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "retained",
+          "reads": 8,
+          "hits": 58,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 3,
+          "reusedViews": 58,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 2,
+            "rendererMiB": 74.9,
+            "gpuMiB": 134.7,
+            "combinedMiB": 209.6,
+            "treeCommitMiB": 265.5,
+            "treeRamMiB": 189.7,
+            "handles": 3243,
+            "freeCommitMiB": 32173,
+            "sampleMs": 455
+          },
+          "before": {
+            "renderers": 2,
+            "rendererMiB": 75.6,
+            "gpuMiB": 139.2,
+            "combinedMiB": 214.9,
+            "treeCommitMiB": 271,
+            "treeRamMiB": 201.6,
+            "handles": 3244,
+            "freeCommitMiB": 32179,
+            "sampleMs": 283
+          },
+          "after": {
+            "renderers": 2,
+            "rendererMiB": 78.7,
+            "gpuMiB": 129.6,
+            "combinedMiB": 208.3,
+            "treeCommitMiB": 264.8,
+            "treeRamMiB": 197.2,
+            "handles": 3252,
+            "freeCommitMiB": 32218,
+            "sampleMs": 328
+          },
+          "cpu": {
+            "durationMs": 6935,
+            "cpuSecondsPerMinute": 7.299927901946647,
+            "matched": 6,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 1,
+          "first": {
+            "bound": [9.8,120.4,120.4],
+            "frame": [23.1,229.5,229.5],
+            "click": [24.5,232.1,232.1]
+          },
+          "revisits": {
+            "bound": [2.6,4.2,4.2],
+            "frame": [17.9,33,33],
+            "click": [19.1,34.1,34.1]
+          },
+          "switches": {
+            "bound": [3,4.4,5.3],
+            "frame": [18,31.4,48],
+            "click": [19,32.8,49.2]
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 270.2,
+            "gpuMiB": 166.5,
+            "combinedMiB": 436.7,
+            "treeCommitMiB": 499.5,
+            "treeRamMiB": 364.6,
+            "handles": 5452,
+            "freeCommitMiB": 31968,
+            "sampleMs": 439
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 270.9,
+            "gpuMiB": 198.4,
+            "combinedMiB": 469.4,
+            "treeCommitMiB": 532.5,
+            "treeRamMiB": 401.5,
+            "handles": 5440,
+            "freeCommitMiB": 31952,
+            "sampleMs": 298
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 266.7,
+            "gpuMiB": 229.1,
+            "combinedMiB": 495.8,
+            "treeCommitMiB": 559.2,
+            "treeRamMiB": 433.8,
+            "handles": 5449,
+            "freeCommitMiB": 31962,
+            "sampleMs": 305
+          },
+          "cpu": {
+            "durationMs": 6632,
+            "cpuSecondsPerMinute": 8.481604342581424,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [93.6,113.1,113.1],
+            "frame": [112.9,196.6,196.6],
+            "click": [124,199.1,199.1]
+          },
+          "revisits": {
+            "bound": [3.1,5.2,5.2],
+            "frame": [16.3,28.2,28.2],
+            "click": [17.5,29.3,29.3]
+          },
+          "switches": {
+            "bound": [3.3,5,5.7],
+            "frame": [16.1,24.1,48],
+            "click": [17.2,25.1,49.1]
+          }
+        }
+      ],
+      "complete": true,
+      "timings": {
+        "resident": {
+          "first": {
+            "bound": [93.6,387.3,387.3],
+            "frame": [112.9,466.5,466.5],
+            "click": [124,470,470]
+          },
+          "revisits": {
+            "bound": [3.5,5.2,5.2],
+            "frame": [16,32.3,32.3],
+            "click": [17.3,33.6,33.6]
+          },
+          "switches": {
+            "bound": [3.5,5.2,8.3],
+            "frame": [15.9,23.8,48],
+            "click": [17.1,25.1,49.1]
+          }
+        },
+        "retained": {
+          "first": {
+            "bound": [10.2,179,179],
+            "frame": [23.8,265.4,265.4],
+            "click": [25.2,268.2,268.2]
+          },
+          "revisits": {
+            "bound": [3,4.2,4.2],
+            "frame": [17.9,60.7,60.7],
+            "click": [19.1,61.9,61.9]
+          },
+          "switches": {
+            "bound": [3.1,4.9,5.7],
+            "frame": [22.6,61.3,66.3],
+            "click": [23.6,63,67.8]
+          }
+        }
+      }
+    },
+    {
+      "count": 8,
+      "panes": 1,
+      "pairs": 2,
+      "candidate": "layered",
+      "order": [
+        {
+          "pair": 1,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 264.9,
+            "gpuMiB": 171.4,
+            "combinedMiB": 436.3,
+            "treeCommitMiB": 499.3,
+            "treeRamMiB": 370.2,
+            "handles": 5436,
+            "freeCommitMiB": 31852,
+            "sampleMs": 449
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 265.6,
+            "gpuMiB": 179.4,
+            "combinedMiB": 444.9,
+            "treeCommitMiB": 508.2,
+            "treeRamMiB": 379.8,
+            "handles": 5426,
+            "freeCommitMiB": 32018,
+            "sampleMs": 308
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 261,
+            "gpuMiB": 245.3,
+            "combinedMiB": 506.3,
+            "treeCommitMiB": 569.8,
+            "treeRamMiB": 442.2,
+            "handles": 5433,
+            "freeCommitMiB": 32023,
+            "sampleMs": 300
+          },
+          "cpu": {
+            "durationMs": 6456,
+            "cpuSecondsPerMinute": 4.792053903345725,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [90.5,143.1,143.1],
+            "frame": [147.5,195.6,195.6],
+            "click": [149.2,198,198]
+          },
+          "revisits": {
+            "bound": [2.3,3.5,3.5],
+            "frame": [15.6,26.9,26.9],
+            "click": [16.5,28.2,28.2]
+          },
+          "switches": {
+            "bound": [3.1,4.4,4.6],
+            "frame": [15.8,23.2,27],
+            "click": [16.8,24,28.4]
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "layered",
+          "reads": 8,
+          "hits": 58,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 3,
+          "reusedViews": 58,
+          "maxLayerHintsPerPane": 2,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 2,
+            "rendererMiB": 74.2,
+            "gpuMiB": 145.6,
+            "combinedMiB": 219.8,
+            "treeCommitMiB": 275.7,
+            "treeRamMiB": 202.5,
+            "handles": 3236,
+            "freeCommitMiB": 32489,
+            "sampleMs": 426
+          },
+          "before": {
+            "renderers": 2,
+            "rendererMiB": 76.4,
+            "gpuMiB": 164.8,
+            "combinedMiB": 241.3,
+            "treeCommitMiB": 297.4,
+            "treeRamMiB": 225.7,
+            "handles": 3238,
+            "freeCommitMiB": 32485,
+            "sampleMs": 292
+          },
+          "after": {
+            "renderers": 2,
+            "rendererMiB": 80.2,
+            "gpuMiB": 158.2,
+            "combinedMiB": 238.4,
+            "treeCommitMiB": 294.9,
+            "treeRamMiB": 229.5,
+            "handles": 3240,
+            "freeCommitMiB": 32474,
+            "sampleMs": 297
+          },
+          "cpu": {
+            "durationMs": 6926,
+            "cpuSecondsPerMinute": 5.14366156511695,
+            "matched": 6,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 1,
+          "first": {
+            "bound": [9.9,133.8,133.8],
+            "frame": [26.9,238,238],
+            "click": [28.1,241.1,241.1]
+          },
+          "revisits": {
+            "bound": [2.8,4.3,4.3],
+            "frame": [16.2,28,28],
+            "click": [17.5,32.8,32.8]
+          },
+          "switches": {
+            "bound": [3.1,4.8,5.4],
+            "frame": [19.6,45.5,47.1],
+            "click": [20.9,46.9,48.4]
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "layered",
+          "reads": 8,
+          "hits": 58,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 4,
+          "reusedViews": 58,
+          "maxLayerHintsPerPane": 2,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 2,
+            "rendererMiB": 74.1,
+            "gpuMiB": 137.8,
+            "combinedMiB": 211.9,
+            "treeCommitMiB": 268.8,
+            "treeRamMiB": 197.9,
+            "handles": 3240,
+            "freeCommitMiB": 32457,
+            "sampleMs": 439
+          },
+          "before": {
+            "renderers": 2,
+            "rendererMiB": 76.3,
+            "gpuMiB": 138.6,
+            "combinedMiB": 214.9,
+            "treeCommitMiB": 272,
+            "treeRamMiB": 201.7,
+            "handles": 3240,
+            "freeCommitMiB": 32475,
+            "sampleMs": 267
+          },
+          "after": {
+            "renderers": 2,
+            "rendererMiB": 80,
+            "gpuMiB": 141.8,
+            "combinedMiB": 221.8,
+            "treeCommitMiB": 279.3,
+            "treeRamMiB": 209.2,
+            "handles": 3242,
+            "freeCommitMiB": 32519,
+            "sampleMs": 294
+          },
+          "cpu": {
+            "durationMs": 6829,
+            "cpuSecondsPerMinute": 7.138673305022698,
+            "matched": 6,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 1,
+          "first": {
+            "bound": [9.5,311.3,311.3],
+            "frame": [22.8,415.7,415.7],
+            "click": [23.8,418.6,418.6]
+          },
+          "revisits": {
+            "bound": [2.9,4.3,4.3],
+            "frame": [15.9,36.2,36.2],
+            "click": [16.9,37.7,37.7]
+          },
+          "switches": {
+            "bound": [3,4.6,4.9],
+            "frame": [17.2,44.8,60.8],
+            "click": [18.6,46.2,61.9]
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 268.1,
+            "gpuMiB": 168.4,
+            "combinedMiB": 436.5,
+            "treeCommitMiB": 499.5,
+            "treeRamMiB": 370.7,
+            "handles": 5463,
+            "freeCommitMiB": 32241,
+            "sampleMs": 477
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 268.8,
+            "gpuMiB": 188.4,
+            "combinedMiB": 457.1,
+            "treeCommitMiB": 520.4,
+            "treeRamMiB": 392,
+            "handles": 5451,
+            "freeCommitMiB": 32244,
+            "sampleMs": 274
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 264.6,
+            "gpuMiB": 256.4,
+            "combinedMiB": 521,
+            "treeCommitMiB": 584.6,
+            "treeRamMiB": 459,
+            "handles": 5460,
+            "freeCommitMiB": 32187,
+            "sampleMs": 271
+          },
+          "cpu": {
+            "durationMs": 6438,
+            "cpuSecondsPerMinute": 9.319664492078285,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [93.2,225,225],
+            "frame": [116.5,315.1,315.1],
+            "click": [125.1,317.4,317.4]
+          },
+          "revisits": {
+            "bound": [3,5.3,5.3],
+            "frame": [15.8,19.3,19.3],
+            "click": [16.9,20.3,20.3]
+          },
+          "switches": {
+            "bound": [3.2,4.3,4.6],
+            "frame": [15.7,24.1,31.1],
+            "click": [16.6,25.2,32.2]
+          }
+        }
+      ],
+      "complete": true,
+      "timings": {
+        "resident": {
+          "first": {
+            "bound": [92.3,225,225],
+            "frame": [147.5,315.1,315.1],
+            "click": [149.2,317.4,317.4]
+          },
+          "revisits": {
+            "bound": [3,5.3,5.3],
+            "frame": [15.7,26.9,26.9],
+            "click": [16.8,28.2,28.2]
+          },
+          "switches": {
+            "bound": [3.2,4.3,4.6],
+            "frame": [15.7,23.4,31.1],
+            "click": [16.8,24.7,32.2]
+          }
+        },
+        "layered": {
+          "first": {
+            "bound": [9.6,311.3,311.3],
+            "frame": [23.5,415.7,415.7],
+            "click": [24.9,418.6,418.6]
+          },
+          "revisits": {
+            "bound": [2.8,4.3,4.3],
+            "frame": [16.1,36.2,36.2],
+            "click": [17.3,37.7,37.7]
+          },
+          "switches": {
+            "bound": [3.1,4.6,5.4],
+            "frame": [19.1,44.8,60.8],
+            "click": [20.4,46.2,61.9]
+          }
+        }
+      }
+    },
+    {
+      "count": 8,
+      "panes": 2,
+      "pairs": 1,
+      "candidate": "retained",
+      "order": [
+        {
+          "pair": 1,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 264.9,
+            "gpuMiB": 143.7,
+            "combinedMiB": 408.6,
+            "treeCommitMiB": 474.4,
+            "treeRamMiB": 337,
+            "handles": 5458,
+            "freeCommitMiB": 32081,
+            "sampleMs": 441
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 265.5,
+            "gpuMiB": 152.9,
+            "combinedMiB": 418.4,
+            "treeCommitMiB": 484.4,
+            "treeRamMiB": 346.4,
+            "handles": 5454,
+            "freeCommitMiB": 32145,
+            "sampleMs": 303
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 263.4,
+            "gpuMiB": 153,
+            "combinedMiB": 416.4,
+            "treeCommitMiB": 483.1,
+            "treeRamMiB": 344.7,
+            "handles": 5463,
+            "freeCommitMiB": 32136,
+            "sampleMs": 351
+          },
+          "cpu": {
+            "durationMs": 6518,
+            "cpuSecondsPerMinute": 5.897131021785824,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [91.9,1015.1,1015.1],
+            "frame": [103.9,1090.1,1090.1],
+            "click": [106.1,1092.3,1092.3]
+          },
+          "revisits": {
+            "bound": [2.6,3.6,3.6],
+            "frame": [15.8,22.6,22.6],
+            "click": [16.9,23.5,23.5]
+          },
+          "switches": {
+            "bound": [2.7,3.7,3.9],
+            "frame": [15.7,23.1,25.2],
+            "click": [16.7,24.1,26.5]
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "retained",
+          "reads": 8,
+          "hits": 57,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 5,
+          "reusedViews": 58,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 3,
+            "rendererMiB": 102.2,
+            "gpuMiB": 132.4,
+            "combinedMiB": 234.6,
+            "treeCommitMiB": 292.2,
+            "treeRamMiB": 195.7,
+            "handles": 3560,
+            "freeCommitMiB": 32260,
+            "sampleMs": 454
+          },
+          "before": {
+            "renderers": 3,
+            "rendererMiB": 102.8,
+            "gpuMiB": 140.3,
+            "combinedMiB": 243.1,
+            "treeCommitMiB": 300.9,
+            "treeRamMiB": 209.1,
+            "handles": 3560,
+            "freeCommitMiB": 32262,
+            "sampleMs": 299
+          },
+          "after": {
+            "renderers": 3,
+            "rendererMiB": 106.9,
+            "gpuMiB": 132.3,
+            "combinedMiB": 239.2,
+            "treeCommitMiB": 297.4,
+            "treeRamMiB": 206.4,
+            "handles": 3568,
+            "freeCommitMiB": 32372,
+            "sampleMs": 294
+          },
+          "cpu": {
+            "durationMs": 6924,
+            "cpuSecondsPerMinute": 5.415944540727903,
+            "matched": 7,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 2,
+          "first": {
+            "bound": [10.5,184.4,184.4],
+            "frame": [22,257.3,257.3],
+            "click": [23.9,259.7,259.7]
+          },
+          "revisits": {
+            "bound": [2.9,3.8,3.8],
+            "frame": [15.9,31.7,31.7],
+            "click": [17.2,33.4,33.4]
+          },
+          "switches": {
+            "bound": [2.8,4.5,4.9],
+            "frame": [19.4,32,47.1],
+            "click": [20.5,33.4,48.6]
+          }
+        }
+      ],
+      "complete": true,
+      "timings": {
+        "resident": {
+          "first": {
+            "bound": [91.9,1015.1,1015.1],
+            "frame": [103.9,1090.1,1090.1],
+            "click": [106.1,1092.3,1092.3]
+          },
+          "revisits": {
+            "bound": [2.6,3.6,3.6],
+            "frame": [15.8,22.6,22.6],
+            "click": [16.9,23.5,23.5]
+          },
+          "switches": {
+            "bound": [2.7,3.7,3.9],
+            "frame": [15.7,23.1,25.2],
+            "click": [16.7,24.1,26.5]
+          }
+        },
+        "retained": {
+          "first": {
+            "bound": [10.5,184.4,184.4],
+            "frame": [22,257.3,257.3],
+            "click": [23.9,259.7,259.7]
+          },
+          "revisits": {
+            "bound": [2.9,3.8,3.8],
+            "frame": [15.9,31.7,31.7],
+            "click": [17.2,33.4,33.4]
+          },
+          "switches": {
+            "bound": [2.8,4.5,4.9],
+            "frame": [19.4,32,47.1],
+            "click": [20.5,33.4,48.6]
+          }
+        }
+      }
+    },
+    {
+      "count": 8,
+      "panes": 2,
+      "pairs": 1,
+      "candidate": "layered",
+      "order": [
+        {
+          "pair": 1,
+          "mode": "resident",
+          "reads": 8,
+          "hits": 0,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 0,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 9,
+            "rendererMiB": 263.9,
+            "gpuMiB": 157.4,
+            "combinedMiB": 421.3,
+            "treeCommitMiB": 484.2,
+            "treeRamMiB": 340,
+            "handles": 5462,
+            "freeCommitMiB": 32191,
+            "sampleMs": 451
+          },
+          "before": {
+            "renderers": 9,
+            "rendererMiB": 264.6,
+            "gpuMiB": 164.3,
+            "combinedMiB": 428.9,
+            "treeCommitMiB": 492,
+            "treeRamMiB": 344.2,
+            "handles": 5458,
+            "freeCommitMiB": 32216,
+            "sampleMs": 319
+          },
+          "after": {
+            "renderers": 9,
+            "rendererMiB": 262.5,
+            "gpuMiB": 146.3,
+            "combinedMiB": 408.8,
+            "treeCommitMiB": 472.4,
+            "treeRamMiB": 327.9,
+            "handles": 5466,
+            "freeCommitMiB": 32237,
+            "sampleMs": 312
+          },
+          "cpu": {
+            "durationMs": 6522,
+            "cpuSecondsPerMinute": 10.63707451701932,
+            "matched": 13,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 8,
+          "first": {
+            "bound": [94.5,153.8,153.8],
+            "frame": [105.2,236.6,236.6],
+            "click": [117.8,238.8,238.8]
+          },
+          "revisits": {
+            "bound": [2.7,3.8,3.8],
+            "frame": [15,16.1,16.1],
+            "click": [15.8,17,17]
+          },
+          "switches": {
+            "bound": [2.7,3.6,3.8],
+            "frame": [15.6,23.1,23.3],
+            "click": [16.7,24.1,24.4]
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "layered",
+          "reads": 8,
+          "hits": 57,
+          "electron": "43.8.10",
+          "scale": 1.25,
+          "refresh": 60,
+          "size": [961,641],
+          "delayedPixels": 2,
+          "reusedViews": 58,
+          "maxLayerHintsPerPane": 2,
+          "gpu": "enabled",
+          "settled": {
+            "renderers": 3,
+            "rendererMiB": 104.9,
+            "gpuMiB": 139.4,
+            "combinedMiB": 244.3,
+            "treeCommitMiB": 301.5,
+            "treeRamMiB": 210.3,
+            "handles": 3557,
+            "freeCommitMiB": 32395,
+            "sampleMs": 445
+          },
+          "before": {
+            "renderers": 3,
+            "rendererMiB": 107,
+            "gpuMiB": 155,
+            "combinedMiB": 262,
+            "treeCommitMiB": 319.3,
+            "treeRamMiB": 216.4,
+            "handles": 3557,
+            "freeCommitMiB": 32390,
+            "sampleMs": 269
+          },
+          "after": {
+            "renderers": 3,
+            "rendererMiB": 111.4,
+            "gpuMiB": 128,
+            "combinedMiB": 239.4,
+            "treeCommitMiB": 297.3,
+            "treeRamMiB": 207.2,
+            "handles": 3557,
+            "freeCommitMiB": 32458,
+            "sampleMs": 302
+          },
+          "cpu": {
+            "durationMs": 6958,
+            "cpuSecondsPerMinute": 5.120005748778385,
+            "matched": 7,
+            "entered": 0,
+            "exited": 0
+          },
+          "views": 2,
+          "first": {
+            "bound": [10.6,319.2,319.2],
+            "frame": [23.3,415.2,415.2],
+            "click": [24.5,418.5,418.5]
+          },
+          "revisits": {
+            "bound": [3.2,4.5,4.5],
+            "frame": [16.4,31.8,31.8],
+            "click": [17.4,33.3,33.3]
+          },
+          "switches": {
+            "bound": [3.1,4.3,4.9],
+            "frame": [18.3,30.1,61.2],
+            "click": [19.4,31.2,63.2]
+          }
+        }
+      ],
+      "complete": true,
+      "timings": {
+        "resident": {
+          "first": {
+            "bound": [94.5,153.8,153.8],
+            "frame": [105.2,236.6,236.6],
+            "click": [117.8,238.8,238.8]
+          },
+          "revisits": {
+            "bound": [2.7,3.8,3.8],
+            "frame": [15,16.1,16.1],
+            "click": [15.8,17,17]
+          },
+          "switches": {
+            "bound": [2.7,3.6,3.8],
+            "frame": [15.6,23.1,23.3],
+            "click": [16.7,24.1,24.4]
+          }
+        },
+        "layered": {
+          "first": {
+            "bound": [10.6,319.2,319.2],
+            "frame": [23.3,415.2,415.2],
+            "click": [24.5,418.5,418.5]
+          },
+          "revisits": {
+            "bound": [3.2,4.5,4.5],
+            "frame": [16.4,31.8,31.8],
+            "click": [17.4,33.3,33.3]
+          },
+          "switches": {
+            "bound": [3.1,4.3,4.9],
+            "frame": [18.3,30.1,61.2],
+            "click": [19.4,31.2,63.2]
+          }
+        }
+      }
+    }
+  ]
+}

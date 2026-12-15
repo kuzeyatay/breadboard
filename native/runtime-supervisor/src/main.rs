@@ -3,6 +3,11 @@ use std::env;
 use std::io::Write;
 use std::time::Duration;
 
+#[cfg(windows)]
+mod commit_probe;
+#[cfg(all(windows, feature = "guard-bench"))]
+mod guard_bench;
+
 const MAX_TARGET_ARGUMENTS: usize = 4_096;
 const MAX_WINDOWS_COMMAND_LINE_UTF16: usize = 32_767;
 const MAX_ENVIRONMENT_NAME_BYTES: usize = 256;
@@ -878,6 +883,8 @@ const CHATMOCK_ENVIRONMENT_NAMES: &[&str] = &[
     "CHATMOCK_DEFAULT_MODEL",
     "CHATMOCK_PROVIDERS_FILE",
     "CHATMOCK_ALLOW_ENV_PROVIDER_KEYS",
+    "OPENBLAS_NUM_THREADS",
+    "BREADBOARD_CHATMOCK_IDLE_MODELS",
     "BREADBOARD_RUNTIME_V2_ACTIVE",
     "BREADBOARD_CODEX_BINARY",
 ];
@@ -1309,6 +1316,10 @@ const DASHBOARD_ONLY_ENVIRONMENT_NAMES: &[&str] = &[
     "GOOGLE_DRIVE_API_KEY",
     // Lets the loopback-only dashboard honor "ask password at startup: off".
     "BREADBOARD_LOCAL_ACCOUNT",
+    "BREADBOARD_RECALL_INDEX_FIRST",
+    "BREADBOARD_RECALL_SHARE_HEALTH",
+    "BREADBOARD_GARDEN_INDEXED_REVISIONS",
+    "BREADBOARD_RESOURCE_TRACE",
     "BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN",
     "BREADBOARD_PACKAGED_SERVICE_EVIDENCE",
     "BREADBOARD_PACKAGED_SERVICE_EVIDENCE_ENDPOINTS",
@@ -2348,13 +2359,23 @@ fn should_request_dynamic_commit_burst(
     let trigger = configured_hard_limit_bytes
         .saturating_mul(SYSTEM_COMMIT_DYNAMIC_BURST_TRIGGER_PERCENT)
         / 100;
-    let protected = effective_reserve_bytes.saturating_add(guard_band_bytes);
-    let safe_ceiling =
-        current_job_commit_bytes.saturating_add(free_system_commit_bytes.saturating_sub(protected));
+    // The global lease also selects the pressure victim. Only request it if
+    // the same sample would actually raise this job's limit after applying
+    // the burst ceiling and hysteresis. Callers already exclude core floors.
     current_job_commit_bytes >= trigger
-        && safe_ceiling
-            >= configured_hard_limit_bytes.saturating_add(SYSTEM_COMMIT_REBALANCE_HYSTERESIS_BYTES)
-        && dynamic_commit_burst_ceiling(configured_hard_limit_bytes) > configured_hard_limit_bytes
+        && matches!(
+            live_job_limit_action(
+                configured_hard_limit_bytes,
+                current_effective_hard_limit_bytes,
+                current_job_commit_bytes,
+                free_system_commit_bytes,
+                effective_reserve_bytes,
+                guard_band_bytes,
+                true,
+                0,
+            ),
+            LiveJobLimitAction::Apply(limit) if limit > current_effective_hard_limit_bytes
+        )
 }
 
 fn derived_system_commit_reserve_bytes(commit_limit_bytes: u64) -> u64 {
@@ -2609,6 +2630,7 @@ struct Options {
     soft_limit_bytes: u64,
     hard_limit_bytes: u64,
     system_commit_guard: Option<SystemCommitGuardConfig>,
+    fast_commit_probe: bool,
     graceful_timeout_ms: u64,
     cwd: String,
     environment_profile: EnvironmentProfile,
@@ -2634,6 +2656,7 @@ where
     let mut expected_commit_bytes = None;
     let mut system_commit_reserve_bytes = None;
     let mut core_service = false;
+    let mut fast_commit_probe = false;
     let mut graceful_timeout_ms = 5_000;
     let mut cwd = None;
     let mut environment_profile = EnvironmentProfile::Worker;
@@ -2659,6 +2682,12 @@ where
                 }
             }
             "--core-service" => core_service = true,
+            "--fast-commit-probe" => {
+                if fast_commit_probe {
+                    return Err("--fast-commit-probe may be specified only once".to_string());
+                }
+                fast_commit_probe = true;
+            }
             "--graceful-timeout-ms" => graceful_timeout_ms = parse_u64(&value, values.next())?,
             "--cwd" => {
                 let value = values
@@ -2744,6 +2773,9 @@ where
                 .to_string(),
         ),
     };
+    if fast_commit_probe && system_commit_guard.is_none() {
+        return Err("--fast-commit-probe requires a system commit guard".to_string());
+    }
     let mut inherited_environment = Vec::with_capacity(requested_environment.len());
     for name in requested_environment {
         let canonical_name = environment_profile
@@ -2763,6 +2795,7 @@ where
         soft_limit_bytes,
         hard_limit_bytes,
         system_commit_guard,
+        fast_commit_probe,
         graceful_timeout_ms: graceful_timeout_ms.clamp(100, 300_000),
         cwd,
         environment_profile,
@@ -5401,6 +5434,12 @@ mod windows_runtime {
                 // terminal receipt behind a shutdown-sized backlog.
                 let telemetry_epoch = Instant::now();
                 let mut memory_telemetry = MemoryTelemetryCadence::default();
+                let probe = options
+                    .fast_commit_probe
+                    .then(super::commit_probe::Probe::start)
+                    .flatten();
+                #[cfg(feature = "guard-bench")]
+                let mut bench = super::guard_bench::Profile::default();
                 loop {
                     if let Err(error) = poll_forwarder(&mut stdout_forward) {
                         break 'supervision Err(error);
@@ -5408,6 +5447,8 @@ mod windows_runtime {
                     if let Err(error) = poll_forwarder(&mut stderr_forward) {
                         break 'supervision Err(error);
                     }
+                    #[cfg(feature = "guard-bench")]
+                    let waiting = Instant::now();
                     match WaitForSingleObject(process.0, wait_timeout_ms) {
                         WAIT_OBJECT_0 => break,
                         WAIT_TIMEOUT => {}
@@ -5430,6 +5471,8 @@ mod windows_runtime {
                         }
                     }
 
+                    #[cfg(feature = "guard-bench")]
+                    bench.wait.record(waiting);
                     let notifications = match drain_job_notifications(completion_port.0, job.0) {
                         Ok(notifications) => notifications,
                         Err(error) => break 'supervision Err(error),
@@ -5529,12 +5572,47 @@ mod windows_runtime {
                         }
                     }
 
+                    #[cfg(feature = "guard-bench")]
+                    let accounting = Instant::now();
                     let usage = job_memory(job.0);
+                    #[cfg(feature = "guard-bench")]
+                    bench.job.record(accounting);
+                    // Decide early only for an available experimental probe.
+                    // Disabled and unsupported hosts keep the original timing.
+                    let early_telemetry = probe.as_ref().map(|_| {
+                        usage.current_private_commit_bytes.is_some()
+                            && memory_telemetry.should_emit_at(telemetry_epoch.elapsed())
+                    });
                     let system = if should_sample_system_commit(
                         system_commit_guard.is_some(),
                         usage.current_private_commit_bytes,
                     ) {
-                        system_commit()
+                        #[cfg(feature = "guard-bench")]
+                        let sampling = Instant::now();
+                        let fast = if early_telemetry == Some(false)
+                            && !hard_reported
+                            && !termination_sent
+                            && !notifications.hard_limit_hit
+                            && !dynamic_commit_burst_lease.held()
+                            && usage.accounting_complete
+                        {
+                            match (&probe, &system_commit_guard, usage.current_private_commit_bytes) {
+                                (Some(probe), Some(guard), Some(current)) => {
+                                    probe.unchanged(guard, current)
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let sample = fast.or_else(|| system_commit());
+                        #[cfg(feature = "guard-bench")]
+                        if fast.is_some() {
+                            bench.fast.record(sampling);
+                        } else {
+                            bench.full.record(sampling);
+                        }
+                        sample
                     } else {
                         None
                     };
@@ -5685,7 +5763,11 @@ mod windows_runtime {
                         }
                     }
                     if let Some(current) = usage.current_private_commit_bytes {
-                        if memory_telemetry.should_emit_at(telemetry_epoch.elapsed()) {
+                        if early_telemetry.unwrap_or_else(|| {
+                            memory_telemetry.should_emit_at(telemetry_epoch.elapsed())
+                        }) {
+                            #[cfg(feature = "guard-bench")]
+                            let emitting = Instant::now();
                             if let Err(error) = emit_memory_sample(
                                 &output,
                                 json!({
@@ -5702,6 +5784,8 @@ mod windows_runtime {
                             ) {
                                 break 'supervision Err(error);
                             }
+                            #[cfg(feature = "guard-bench")]
+                            bench.telemetry.record(emitting);
                         }
                         if usage.accounting_complete
                             && options.soft_limit_bytes > 0
@@ -5755,6 +5839,8 @@ mod windows_runtime {
                     }
                 }
 
+                #[cfg(feature = "guard-bench")]
+                bench.report();
                 let mut code = 1u32;
                 if GetExitCodeProcess(process.0, &mut code) == 0 {
                     break 'supervision Err((
@@ -6754,10 +6840,17 @@ mod tests {
             core_service: false,
         });
         for profile in ["dashboard", "worker", "gbrain", "chatmock-worker"] {
-            assert_eq!(
-                parse(profile, &guard).unwrap().system_commit_guard,
-                expected
-            );
+            let ordinary = parse(profile, &guard).unwrap();
+            assert_eq!(ordinary.system_commit_guard, expected);
+            assert!(!ordinary.fast_commit_probe);
+            let mut fast = guard.to_vec();
+            fast.push("--fast-commit-probe");
+            let candidate = parse(profile, &fast).unwrap();
+            assert_eq!(candidate.system_commit_guard, expected);
+            assert!(candidate.fast_commit_probe);
+            fast.push("--fast-commit-probe");
+            assert!(parse(profile, &fast).is_err());
+            assert!(parse(profile, &["--fast-commit-probe"]).is_err());
         }
         assert!(parse("dashboard", &guard[..2]).is_err());
         let low_reserve = [
@@ -7035,6 +7128,23 @@ mod tests {
     }
 
     #[test]
+    fn burst_lease_requires_an_applicable_limit_increase() {
+        let mib = MEBIBYTE_BYTES;
+        let ceiling = SYSTEM_COMMIT_DYNAMIC_BURST_MAX_BYTES;
+        let step = SYSTEM_COMMIT_REBALANCE_HYSTERESIS_BYTES;
+        let eligible = |limit: u64, headroom: u64| {
+            should_request_dynamic_commit_burst(limit, limit, limit - mib, headroom, 0, 0)
+        };
+        // A 64 MiB job can only gain 192 MiB at 4x, below the 256 MiB step.
+        assert!(!eligible(64 * mib, ceiling));
+        assert!(!eligible(ceiling - step + 1, ceiling));
+        assert!(eligible(ceiling - step, ceiling));
+        assert!(!eligible(512 * mib, mib + step - 1));
+        assert!(eligible(512 * mib, mib + step));
+        assert!(!eligible(u64::MAX, u64::MAX));
+    }
+
+    #[test]
     fn live_observation_records_pressure_without_selecting_every_tree_as_a_victim() {
         let mib = MEBIBYTE_BYTES;
         let config = SystemCommitGuardConfig {
@@ -7297,6 +7407,10 @@ mod tests {
     fn dashboard_only_environment_names_are_accepted_only_by_dashboard() {
         const DASHBOARD_ONLY_NAMES: &[&str] = &[
             "COMPOSIO_API_KEY",
+            "BREADBOARD_RECALL_INDEX_FIRST",
+            "BREADBOARD_RECALL_SHARE_HEALTH",
+            "BREADBOARD_GARDEN_INDEXED_REVISIONS",
+            "BREADBOARD_RESOURCE_TRACE",
             "BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN",
             "BREADBOARD_PACKAGED_SERVICE_EVIDENCE",
             "BREADBOARD_PACKAGED_SERVICE_EVIDENCE_ENDPOINTS",
@@ -7550,6 +7664,19 @@ mod tests {
             "inherited environment variable is outside the selected profile"
         );
         assert!(parse("background-worker", "BREADBOARD_EMAIL_POLL_MS").is_ok());
+        for name in ["OPENBLAS_NUM_THREADS", "BREADBOARD_CHATMOCK_IDLE_MODELS"] {
+            assert!(parse("chatmock", name).is_ok());
+            for profile in [
+                "dashboard",
+                "hermes",
+                "worker",
+                "chatmock-worker",
+                "background-worker",
+            ] {
+                assert!(parse(profile, name).is_err());
+            }
+        }
+        assert!(parse("chatmock", "BREADBOARD_CHATMOCK_SINGLE_BLAS").is_err());
         assert!(parse("agent-edits-worker", "BREADBOARD_GIT_BIN").is_ok());
         assert!(parse("agent-edits-worker", "BREADBOARD_RUNTIME_V2_FIXED_TOOLS").is_ok());
         assert_eq!(

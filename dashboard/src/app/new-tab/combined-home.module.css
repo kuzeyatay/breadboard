@@ -61,14 +61,20 @@
 @keyframes glass-arrive {
   from { opacity: 0; }
 }
-/* A garden card the Gardens switcher shows (not one there on load) has no glass for a moment:
-   shown, its solid fill came first and turned to glass a moment later. It waits
-   for its glass, at most 0.6 s (then it shows as it is), and comes in with it. */
-.surface :global([data-garden-grid="switched"] [data-glass-host]:not([data-glass-ready])) { opacity: 0; animation: garden-card-wait 0.2s 0.6s forwards; }
-.surface :global([data-garden-grid] [data-glass-host][data-glass-arriving]) { animation: glass-arrive 0.32s ease-out both; }
-@keyframes garden-card-wait { to { opacity: 1; } }
+/* The grid defines the size of every cell. Skip offscreen subtrees and show
+   the card contents immediately. Only its canvas fades into place. Nested
+   controls sit on the filtered glass and don't need another backdrop pass. */
+.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-host]) {
+  content-visibility: auto;
+}
+.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-ready]) {
+  --home-widget-backdrop: none;
+}
+.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-ready] > canvas[aria-hidden]) {
+  animation: glass-arrive 160ms ease-out both;
+}
 @media (prefers-reduced-motion: reduce) {
-  .surface :global([data-garden-grid] [data-glass-host][data-glass-arriving]) { animation: none; }
+  .surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-ready] > canvas[aria-hidden]) { animation: none; }
   .surface :global([data-glass-host][data-glass-arriving]) { transition: none !important; }
   .surface :global([data-glass-host][data-glass-arriving] > canvas[aria-hidden]) { animation: none; }
 }
@@ -125,6 +131,12 @@
 .rings::before, .rings::after {
   top: 260px;
   left: 25%;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Hold the ink as well as the rotation. The canvas can now sleep between
+     palette changes, scrolls and resizes. */
+  .rings:global(.browser-start-page)::before,
+  .rings:global(.browser-start-page)::after { animation: none; will-change: auto; }
 }
 
 .chrome {
@@ -242,6 +254,33 @@
 }
 .surface :global([data-glass-host][data-glass-ready] .browser-sketch-outline) {
   display: none;
+}
+/* Widget glass keeps each widget's own colour (terminal-glass.tsx "field"):
+   the pale widget surface, and Spotify's rim in the playing song's colour
+   (its green only before there is a song). */
+.surface :global(:is(.browser-dock-time, .browser-dock-network, .browser-battery)) { --glass-tint: var(--browser-widget-surface); }
+.surface :global(:is(.browser-spotify-dock, .browser-spotify-popover)) { --glass-tint: var(--browser-spotify-surface, #dce8df); }
+:global(html[data-theme="dark"]) .surface :global(:is(.browser-spotify-dock, .browser-spotify-popover)) { --glass-tint: var(--browser-spotify-surface, rgb(37 61 55)); }
+/* Spotify keeps its song colours: they draw inside the glass's rim. */
+.surface :global(.browser-spotify-dock[data-glass-ready] > .browser-spotify-background) {
+  inset: 5px;
+  border-radius: 14px;
+}
+.surface :global(.browser-spotify-popover:is([data-glass-ready], [data-glass-popup]:not([data-glass-off])) > :is(.browser-spotify-popover-ambient, .browser-spotify-popover-tint)) {
+  inset: 6px;
+  border-radius: 21px;
+}
+/* The weather keeps its sky the same way: drawn inside the glass's rim, over the
+   glass (the glass is the widget's first child, at z-index -1). */
+.surface :global(.browser-dock-weather[data-glass-host]) { background: transparent; }
+.surface :global(.browser-dock-weather[data-glass-host] > .browser-weather-sky) {
+  display: block;
+  position: absolute;
+  z-index: -1;
+  inset: 5px;
+  border-radius: 14px;
+  background: var(--weather-sky);
+  pointer-events: none;
 }
 /* Garden cards' corners are wide enough for a bevel like the other widgets'. */
 .surface .gardens :global(.dashboard-garden-card[data-glass-host]) {
@@ -431,4 +470,57 @@
 }
 
 .browserHome { min-height: 0; overflow: auto; flex: 1; }
-.browserHome[data-persistent-shell] { --home-browser-toolbar-inset: var(--browser-chrome-top, 103px); }
+.browserHome[data-persistent-shell] { --home-browser-toolbar-inset: var(--browser-chrome-top); }
+
+/* No scrollbars inside the Terminal's widgets (notes, Spotify's player and
+   library, quotes): they still scroll by wheel, touch and keyboard. */
+.surface :global(*) { scrollbar-width: none; }
+
+/* The dock widgets' own colour (globals.css .browser-dock), for glass elsewhere on the
+   Terminal that should match the clock: garden card buttons and their three dots. */
+.surface { --browser-widget-surface: #f6f7f9; }
+:global(html[data-theme="dark"]) .surface { --browser-widget-surface: #2b3430; }
+
+/* Spotify's player swells out of the dock as one glass (glass-radix-popup.tsx): the glass is
+   its panel and its motion, and the neck below it must not be cut off by the drawer's clip. */
+.surface :global(.browser-spotify-drawer-viewport:has(> [data-glass-popup]:not([data-glass-off]))) {
+  clip-path: none;
+  /* The anchor sways under the pointer. The player has its own moving glass
+     and must keep a stable box while that glass measures its destination. */
+  translate: none;
+  scale: none;
+}
+.surface :global(.browser-spotify-popover[data-glass-popup]:not([data-glass-off])) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+.surface :global(.browser-spotify-popover[data-glass-popup]:not([data-glass-off])[data-ending-style]) { opacity: 1; visibility: visible; }
+/* Its contents come in once the glass has landed, and go before it closes. */
+.surface :global(.browser-spotify-popover[data-glass-popup]:not([data-glass-off]) > :not(canvas, [data-glass-hold], [data-glass-card-shadow])) {
+  opacity: calc(var(--player-layer-opacity, 1) * clamp(0, calc(var(--glass-items, 0) / 0.22), 1));
+}
+/* Keep the album wash inside the glass. The player is already frosted, so a
+   smaller blur suffices without the extra oversized layer outside its rim. */
+.surface :global(.browser-spotify-popover[data-glass-popup]:not([data-glass-off]) > .browser-spotify-popover-ambient) {
+  --player-layer-opacity: 0.42;
+  transform: none;
+  filter: blur(18px) saturate(126%);
+  clip-path: inset(0 round 21px);
+}
+
+/* Garden card buttons: frosted CSS glass in the widgets' pale colour, not liquid (WebGL) glass,
+   which costs a canvas copy per button on every frame the wallpaper moves. */
+.surface :global(.bb-garden-card-action) {
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: color-mix(in srgb, var(--browser-widget-surface) 58%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 4px 14px rgb(0 0 0 / 16%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  color: var(--ink-heading);
+}
+.surface :global(.bb-garden-card-action:hover) { background: color-mix(in srgb, var(--browser-widget-surface) 72%, transparent); }
+.surface :global(.bb-garden-card-action:active) { background: color-mix(in srgb, var(--browser-widget-surface) 82%, transparent); transform: translateY(1px); }
+:global(html[data-theme="light"]) .surface :global(.bb-garden-card-action) { border-color: rgb(0 0 0 / 8%); }

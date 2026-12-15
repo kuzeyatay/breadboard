@@ -44,6 +44,10 @@ function fixture() {
   const stop=api.watchNotificationVisibility(window as never,()=>{});
   const sample=()=>child.stdout.write(JSON.stringify({'1':[{x:200,y:400,width:1200,height:800}]})+'\n');sample();
   return {root,page,stop,child,sample,rects:(target:Contents=page)=>JSON.parse(JSON.stringify(api.notificationVisibleRects(window as never,target as WebContents))),
+    reader:()=>{
+      const read=api.notificationRegionReader(window as never);
+      return (target:Contents)=>JSON.parse(JSON.stringify(read(target as WebContents)));
+    },
     advance:(ms:number)=>{now+=ms;sample();},track:(view:TestContentsView)=>api.trackTransparentNotificationView(view as never,'.painted'),
     show:(view:TestView,value:boolean)=>api.setNotificationViewVisible(view as unknown as View,value)};
 }
@@ -57,6 +61,24 @@ test('a broken visibility stream invalidates the sample and late output cannot m
     assert.doesNotThrow(() => f.child.stdout.emit('error', new Error('pipe closed')));
     f.sample();
     assert.deepEqual(f.rects(), []);
+  } finally { f.stop(); }
+});
+
+test('one visibility pulse shares a single native tree walk and the next pulse reads new geometry', () => {
+  const f = fixture();
+  const panel = new TestContentsView({x:0,y:0,width:300,height:400}, contents());
+  f.root.children = [panel];
+  let queries = 0;
+  panel.getBounds = () => { queries++; return panel.bounds; };
+  try {
+    const read = f.reader();
+    assert.deepEqual(read(f.page), [{x:300,y:0,width:300,height:400}]);
+    assert.deepEqual(read(panel.webContents), [panel.bounds]);
+    assert.equal(queries, 1);
+    panel.bounds.width = 600;
+    f.advance(100);
+    assert.deepEqual(f.reader()(f.page), []);
+    assert.equal(queries, 2);
   } finally { f.stop(); }
 });
 

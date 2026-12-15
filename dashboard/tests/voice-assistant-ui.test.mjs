@@ -61,8 +61,12 @@ test('viewing chats silences current and queued speech without waiting for an in
   messages=[notice('current','one'),notice('queued','two')];
   await page.evaluate(()=>window.refresh());
   await page.waitForFunction(()=>window.activeText==='Response ready. current');
-  // Actual visible answers establish read state without a toaster or inbox poll.
+  // The reader must interact while the answers are visible. Simply mounting
+  // an unattended pane must not silence notifications in another window.
   await page.evaluate(()=>window.view(['one','two']));
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(()=>window.activeText),'Response ready. current');
+  await page.mouse.move(80,40);
   await page.waitForFunction(()=>window.activeText===null,null,{timeout:750});
   await page.waitForTimeout(600);
   assert.deepEqual(await page.evaluate(()=>window.played),['Response ready. current']);

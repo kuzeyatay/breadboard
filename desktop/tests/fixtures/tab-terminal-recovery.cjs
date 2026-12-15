@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
+const { closeTabFixture } = require('../helpers/close-tab-fixture.cjs');
 const runtime = process.env.BREADBOARD_TEST_DIST || path.resolve(__dirname, '../../dist');
 const { TabManager } = require(path.join(runtime, 'main/tab-manager.js'));
 const dir = process.argv.at(-1);
@@ -123,6 +124,7 @@ app.whenReady().then(async () => {
   assert.equal(second.contents.getURL(), origin + '/settings');
   assert.equal(host.activeId, first.id);
   console.log('PASS: real renderer crashes; direct restore; readiness handoff; 30 warm switches; late recovery; server outage; superseding navigation');
-  window.destroy(); server.closeAllConnections(); server.close();
+  await closeTabFixture(manager, window);
+  server.closeAllConnections(); server.close();
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({ passed: true }));
 }).catch(error => { console.error(error.stack || error); app.exit(1); });

@@ -836,7 +836,7 @@ export class DiagnosticsCollector {
       ? "unhandled-rejection"
       : /uncaught(?:exception)?/i.test(line)
         ? "uncaught-exception"
-        : /fatal startup|service.+(?:failed|could not start)|required service/i.test(line)
+        : /fatal startup|\bservice\b.+(?:failed|could not start)|required service/i.test(line)
           ? "service-startup-failure"
           : `main-${stream}`;
     this.record({

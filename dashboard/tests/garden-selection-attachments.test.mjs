@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand } from '../src/lib/workflows/unified-command.ts';
+import { videoCapabilityRoute } from '../src/lib/hermes/video-capability.ts';
+import { markMessageSent } from '../src/lib/sent-message-entrance.ts';
 import {
+  attachmentOnlyMessageText,
   chatMessageAttachments,
   normalizeChatMessageAttachments,
   visibleChatMessageAttachments,
@@ -37,18 +41,25 @@ const ref = value => ({ current: value });
 // No model or user database is involved; storage can be paused or made to fail.
 function harness({ mode = 'chat', active = false, failSave = false } = {}) {
   const context = vm.createContext({
-    performance, crypto, chatMessageAttachments,
+    performance, crypto, chatMessageAttachments, attachmentOnlyMessageText, markMessageSent,
+    normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand, videoCapabilityRoute,
+    setExternalAgentStatus: status => assert.fail(status),
     input: question, chatAttachments: [{ ...document }],
     composerSelection: { id: 'selection:12345678', mode, sourceMessageId: 'msg_source', start: 0, end: 7, quote: 'passage' },
     canAskSelection: true, chatContentLoading: false,
     temporaryChat: false, loadedTranscriptsRef: ref(new Map([[42, 'loaded']])),
     isStreaming: active, steerableTurnActive: active, externalRunHoldsQueue: false,
-    activeChatId: 42, activeChat: { id: 42, conversationId: 'conversation:test', messages: [] },
+    composerDraftRef: ref({ input: question, chatAttachments: [document], composerSelection: null }),
+    activeChatId: 42, activeChatIdRef: ref(42), activeChat: { id: 42, conversationId: 'conversation:test', messages: [] },
     launchingExternalAgent: null, selectedDocumentSlugs: [], documents: [],
     stoppingGardenChat: false,
     retryBranchRef: ref(null), launchHopsRef: ref(0), launchRoundOriginsRef: ref(new Map()),
-    awaitedLaunchesRef: ref(new Map()), activeGardenTurnRef: ref(null),
-    streamingChatIdsRef: ref(new Set()), activeSteerContextRef: ref(null),
+    awaitedLaunchesRef: ref(new Map()), steerContextsRef: ref(new Map()),
+    streamingChatIdsRef: ref(new Set()), steerOnSend: true,
+    queueFollowUp: (text, attachments, selection, options) => {
+      context.queued = { text, attachments, selection, options };
+    },
+    retainFollowUp: (key, item) => { context.retained = { key, item }; },
     inFlightChatMessagesRef: ref(new Map()), chatHistoryEpoch: ref(0),
     agentLaunchQueue: { reset: noop }, agentActivity: { bindSession: noop, finish: noop, start: noop },
     isSuperAgentEnabled: () => false, isYoloModeEnabled: () => false,
@@ -91,6 +102,18 @@ for (const mode of ['chat']) {
   });
 }
 
+test('a PDF-only reply to an active answer steers with both the file and quote', () => {
+  const context = harness({ active: true });
+  context.input = ' ';
+  vm.runInContext('submitComposer()', context);
+  assert.equal(context.queued.text, 'Attached: results.pdf');
+  assert.equal(context.queued.options.steer, true);
+  assert.equal(context.queued.selection.quote, 'passage');
+  assert.equal(context.queued.attachments[0].blobId, document.blobId);
+  assert.equal(context.chatAttachments.length, 0);
+  assert.equal(context.checkpoint, undefined);
+});
+
 test('an inline question starts immediately with its PDF while another answer runs', () => {
   const context = harness({ mode: 'inline', active: true });
   vm.runInContext('submitComposer()', context);
@@ -109,4 +132,48 @@ test('a failed selected-text checkpoint restores the question and PDF', async ()
   assert.equal(context.input, question);
   assert.equal(context.chatAttachments[0].blobId, document.blobId);
   assert.equal(context.chatAttachments[0].text, document.text);
+});
+
+test('a failed checkpoint after switching chats keeps the PDF and quote with their source chat', async () => {
+  const context = harness({ failSave: true });
+  vm.runInContext('submitComposer()', context);
+  context.activeChatIdRef.current = 77;
+  context.input = 'New draft';
+  await context.lastDispatch;
+  assert.equal(context.input, 'New draft');
+  assert.equal(context.chatAttachments.length, 0);
+  assert.equal(context.retained.key, '42');
+  assert.equal(context.retained.item.attachments[0].blobId, document.blobId);
+  assert.equal(context.retained.item.textSelection.quote, 'passage');
+});
+
+test('a late failed checkpoint preserves a newer draft and its attachments in the same chat', async () => {
+  const context = harness({ failSave: true });
+  vm.runInContext('submitComposer()', context);
+  context.input = 'New draft';
+  context.chatAttachments = [{ ...document, name: 'newer.pdf' }];
+  context.composerDraftRef.current = { input: context.input, chatAttachments: context.chatAttachments, composerSelection: null };
+  await context.lastDispatch;
+  assert.equal(context.input, 'New draft');
+  assert.equal(context.chatAttachments[0].name, 'newer.pdf');
+  assert.equal(context.retained.key, '42');
+  assert.equal(context.retained.item.sendFailed, true);
+  assert.equal(context.retained.item.attachments[0].name, 'results.pdf');
+  assert.equal(context.retained.item.textSelection.quote, 'passage');
+});
+
+test('a queued upload that fails to save rejects without replacing a newer draft', async () => {
+  const context = harness({ failSave: true });
+  context.input = 'New draft';
+  context.queuedFiles = [document];
+  context.chatAttachments = [{ ...document, name: 'newer.pdf' }];
+  const dispatch = vm.runInContext(
+    "handleSubmit('older', undefined, queuedFiles, false, undefined, { textSelection: composerSelection, queued: true })",
+    context,
+  );
+  await assert.rejects(dispatch, /could not be saved/i);
+  assert.equal(context.checkpoint.content, 'older');
+  assert.equal(context.checkpoint.attachments[0].name, 'results.pdf');
+  assert.equal(context.input, 'New draft');
+  assert.equal(context.chatAttachments[0].name, 'newer.pdf');
 });

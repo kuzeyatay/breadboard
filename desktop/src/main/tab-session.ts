@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { atomicWriteFile } from "./atomic-file";
+import { savedViewState, type TabViewState } from "./tab-lifecycle";
 import { readSettingsJson } from "./settings-json";
 import { isTabGroupId, readTabGroups, type TabGroup } from "../shared/tab-groups";
 import { normalizeTabGroups } from "./tab-groups";
@@ -12,6 +13,7 @@ const MAX_SESSION_FILE_BYTES = 32 * 1024 * 1024;
 const unreadableSessions = new Set<string>();
 
 export interface SavedTab {
+  viewState?: TabViewState;
   groupId?: string;
   kind: "dashboard" | "local" | "browser";
   url: string;
@@ -60,7 +62,7 @@ function safeWebUrl(value: string): boolean {
 
 /** Dashboard paths survive the runtime choosing a different loopback port. */
 export function saveTab(
-  tab: { url: string; title: string; anchored: boolean; highlighted?: boolean; keepLoaded?: boolean; browser?: unknown; groupId?: string },
+  tab: { url: string; title: string; anchored: boolean; highlighted?: boolean; keepLoaded?: boolean; browser?: unknown; groupId?: string; viewState?: TabViewState },
   dashboardUrl: string,
 ): SavedTab | null {
   if (tab.browser) {
@@ -77,6 +79,7 @@ export function saveTab(
   if (dashboard && url.pathname.replace(/\/$/, "") === "/clicky") return null;
   return {
     kind: dashboard ? "dashboard" : "local",
+    ...savedViewState(tab.url, dashboardUrl, tab.viewState),
     url: dashboard ? url.pathname + url.search + url.hash : url.toString(),
     title: tab.title,
     anchored: tab.anchored,
@@ -204,6 +207,7 @@ function readSavedTab(value: unknown): SavedTab | null {
   const login = tab.kind === "dashboard" && isAuthenticationUrl(tab.url, origin);
   const restored = login ? new URL(restoredTabUrl(tab, origin)!) : null;
   return { kind: tab.kind, url: restored ? restored.pathname + restored.search + restored.hash : tab.url,
+    ...(tab.kind === "dashboard" && !login ? savedViewState(tab.url, origin, tab.viewState) : {}),
     title: login ? "" : tab.title, anchored: tab.anchored,
     ...(isTabGroupId(tab.groupId) ? { groupId: tab.groupId } : {}),
     ...(tab.highlighted === true ? { highlighted: true } : {}),

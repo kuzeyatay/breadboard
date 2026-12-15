@@ -6,6 +6,7 @@ import {
   parseCalendarReminderRequest,
   planTodayClassReminders,
 } from "../src/lib/calendar/reminder-request.ts";
+import { scheduledReminderText } from "../src/lib/schedules/types.ts";
 
 const occurrence = (overrides = {}) => ({
   key: `${overrides.eventId ?? 1}@${overrides.start ?? "2026-09-03T10:00"}`,
@@ -81,6 +82,7 @@ test("only labelled class occurrences are planned when labels exist", () => {
   assert.equal(plan.reminders[0].occurrence.title, "Physics lecture");
   assert.deepEqual(new Date(plan.reminders[0].runAt), new Date(2026, 8, 3, 9, 0));
   assert.equal(plan.reminders[0].prompt, "Physics lecture starts at 10:00 at Room 2");
+  assert.equal(scheduledReminderText(plan.reminders[0].prompt), "Physics lecture starts at 10:00 in Room 2.");
 });
 
 test("opaque course codes fall back to upcoming timed events and missed lead times catch up", () => {
@@ -105,8 +107,13 @@ test("the terminal routes class reminders before generic scheduled prompts", () 
   );
   assert.match(terminal, /parseCalendarReminderRequest\(text\)/);
   assert.match(terminal, /fetch\("\/api\/calendar\/reminder-requests"/);
-  assert.ok(
-    terminal.indexOf("if (calendarReminder)") <
-      terminal.indexOf("const schedule = textOverride"),
-  );
+  // Generic scheduling now goes through the agent. Class reminders must
+  // submit the calendar receipt and return before normal agent dispatch.
+  const special = terminal.indexOf("if (calendarReminder)");
+  const dispatch = terminal.indexOf("findCapabilityConflict({", special);
+  assert.ok(special >= 0 && dispatch > special);
+  const branch = terminal.slice(special, dispatch);
+  assert.match(branch, /fetch\("\/api\/calendar\/reminder-requests"[\s\S]+scheduledChatReceipt: receipt,[\s\S]+return;\s*\}/);
+  const legacy = terminal.indexOf("const schedule = textOverride");
+  if (legacy >= 0) assert.ok(special < legacy);
 });

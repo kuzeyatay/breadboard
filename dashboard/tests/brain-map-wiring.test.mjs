@@ -258,6 +258,8 @@ test("Knowledge shows every page, topic chips, a path finder, and a keyboard pag
   assert.match(brainCanvas, /shortestTopologyPath\(projection\.payload\.edges/);
   assert.match(brainCanvas, />Find path</);
   assert.match(brainCanvas, /Browse all \{pageCount\} pages as a list/);
-  assert.match(globals, /vendor\/quartz-thought-topology\/viewer\.css/);
+  assert.doesNotMatch(globals, /vendor\/quartz-thought-topology\/viewer\.css|Alte Haas Map/);
+  assert.match(read("src/app/profile/brain-map-panel.tsx"), /import "\.\.\/\.\.\/vendor\/quartz-thought-topology\/viewer\.css"/);
+  assert.match(read("src/vendor/quartz-thought-topology/viewer.css"), /Alte Haas Map/);
   assert.match(read("src/vendor/quartz-thought-topology/viewer.css"), /--topology-topic-7:/);
 });

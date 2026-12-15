@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
     assert.notEqual(incoming, outgoing);
     assert.equal(host.revealUnderlay?.outgoingId, outgoing.id, "the page being left is held");
     await sleep(400);
-    const children = window.contentView.children;
+    const children = manager.viewChildren(window);
     assert.ok(children.includes(outgoing.view), "the page being left is still in the window while its successor loads");
     assert.ok(children.indexOf(incoming.view) > children.indexOf(outgoing.view), "the selected page is above it");
     // A further selection hands the hold over instead of stacking a second one.
@@ -78,7 +78,32 @@ app.whenReady().then(async () => {
     assert.notEqual(colors.at(-1), "#00000000", "the presented page is opaque again");
     // Past the hold the page being left is an ordinary cached surface again.
     manager.setMemoryPressure("critical");
-    assert.equal(window.contentView.children.includes(outgoing.view), false, "the released page can leave the window");
+    assert.equal(manager.viewChildren(window).includes(outgoing.view), false, "the released page can leave the window");
+    manager.setMemoryPressure("normal");
+
+    // Leaving a split holds the whole split, not just the selected pane.
+    command({ type: "open", url: origin + "/pdf?c=0000ff" });
+    await until(() => !host.pending && host.presentationStatus === "presented", "blue page presented");
+    const left = host.tabs.find(tab => tab.id === host.activeId);
+    command({ type: "split-tabs", id: left.id, targetId: incoming.id, side: "right" });
+    await until(() => !host.pending && host.presentationStatus === "presented", "split presented");
+    await sleep(700);
+    command({ type: "open", url: origin + "/pdf?c=ffff00&delay=900" });
+    assert.deepEqual(new Set(host.revealUnderlay?.outgoingIds), new Set([left.id, incoming.id]), "both panes are held");
+    await sleep(400);
+    const held = manager.viewChildren(window);
+    assert.ok(held.includes(left.view) && held.includes(incoming.view), "both panes stay in the window while the next page loads");
+    await until(() => !host.revealUnderlay, "split hold released after the page drew");
+
+    // A private website keeps a native page, so its side rail must be native too:
+    // a guest rail in the shell would either be hidden or cover the page.
+    assert.ok(host.unified, "this window uses the unified renderer");
+    const { WebContentsView } = require("electron");
+    const site = manager.openBrowserTab(host, origin + "/pdf?c=00ffff", false, undefined, undefined, undefined, manager.privateBrowserPartition());
+    await until(() => site.browser?.view, "private website created");
+    assert.ok(site.browser.view instanceof WebContentsView, "the private page is native");
+    assert.ok(site.view instanceof WebContentsView, "its side rail is native as well");
+    assert.equal(site.sharedChrome, undefined, "it does not borrow the window's guest rail");
   }
   await sleep(mode === "baseline" ? 1500 : 0);
   window.destroy(); server.closeAllConnections(); server.close(); app.exit(0);

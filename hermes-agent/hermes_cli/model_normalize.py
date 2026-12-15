@@ -101,7 +101,10 @@ _MATCHING_PREFIX_STRIP_PROVIDERS: frozenset[str] = frozenset({
     "xiaomi",
     "arcee",
     "ollama-cloud",
-    "custom",
+    # Not "custom": a custom endpoint's ids are its own, and a slash in them is
+    # part of the name. Breadboard's ChatMock is the custom endpoint here and
+    # serves "custom/<model>" for the user's own OpenAI-compatible server;
+    # stripping that prefix sent the bare id to a different provider.
     "gemini",
     "xai",
 })

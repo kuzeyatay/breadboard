@@ -185,3 +185,57 @@ class TestBreadboardNeverReadsTheHermesTree:
         text = lambda value: "\n".join(str(v) for v in (value.values() if isinstance(value, dict) else value))  # noqa: E731
         assert "Hermes Agent - Development Guide" not in text(parts)
         assert "Hermes Agent - Development Guide" in text(in_tree)
+
+
+class TestBreadboardRuntimeGuidance:
+    def test_only_the_native_terminal_receives_windows_bash_instructions(self, monkeypatch):
+        from agent.prompt_builder import build_environment_hints, _WINDOWS_BASH_SHELL_HINT
+
+        monkeypatch.setenv("TERMINAL_ENV", "local")
+        monkeypatch.setenv("HERMES_ENVIRONMENT_HINT", "custom environment")
+
+        def windows_environment(**kwargs):
+            with patch("sys.platform", "win32"), patch("agent.prompt_builder.is_wsl", return_value=False):
+                return build_environment_hints(**kwargs)
+
+        with patch("run_agent.build_environment_hints", side_effect=windows_environment):
+            breadboard = build_system_prompt_parts(_make_agent(
+                platform="breadboard", skip_context_files=True,
+                valid_tool_names=["terminal_execute_command"],
+            ))["stable"]
+            native = build_system_prompt_parts(_make_agent(
+                platform="cli", skip_context_files=True, valid_tool_names=["terminal"],
+            ))["stable"]
+        assert _WINDOWS_BASH_SHELL_HINT not in breadboard
+        assert _WINDOWS_BASH_SHELL_HINT in native
+        for prompt in (breadboard, native):
+            assert "Host: Windows" in prompt
+            assert "custom environment" in prompt
+
+    def test_compact_guidance_preserves_tool_gates_and_steering(self):
+        from agent.prompt_builder import STEER_CHANNEL_NOTE
+
+        agent = _make_agent(
+            platform="breadboard", valid_tool_names=["garden_search", "clarify"],
+            _task_completion_guidance=True,
+        )
+        prompt = _stable_prompt(agent)
+        assert _stable_prompt(agent) == prompt
+        assert STEER_CHANNEL_NOTE in prompt
+        assert "skill_view" not in prompt
+        assert "clarify" in prompt
+        agent.valid_tool_names = ["garden_search"]
+        assert "clarify" not in _stable_prompt(agent)
+        agent.platform = "cli"
+        assert len(prompt) < len(_stable_prompt(agent))
+
+    def test_custom_identity_and_context_survive(self):
+        agent = _make_agent(platform="breadboard", valid_tool_names=["garden_search"])
+        with (
+            patch("run_agent.load_soul_md", return_value="Chosen identity"),
+            patch("run_agent.build_context_files_prompt", return_value="Workspace rules"),
+        ):
+            parts = build_system_prompt_parts(agent, system_message="Caller context")
+        assert parts["stable"].startswith("Chosen identity")
+        assert "Workspace rules" in parts["context"]
+        assert "Caller context" in parts["context"]

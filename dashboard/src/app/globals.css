@@ -3,7 +3,6 @@
 @import "./components/browser-selection-overlays.css";
 @import "../lib/chat-lens-rail.css";
 @import "../lib/chat-note-bubble.css";
-@import "../vendor/quartz-thought-topology/viewer.css";
 @source "../**/*.{js,mjs,cjs,ts,tsx,jsx,mdx}";
 
 /* Squircle corners everywhere. Every rounded edge in Breadboard — CSS
@@ -230,6 +229,9 @@
      route keeps the same row so switching pages or Electron tabs never shifts
      the boundary between chrome and content. */
   --breadboard-navbar-height: 52px;
+  --browser-bookmarks-height: 34px;
+  --browser-chrome-height: calc(var(--breadboard-navbar-height) + var(--browser-bookmarks-height));
+  --browser-chrome-top: var(--browser-chrome-height);
   --browser-dock-height: 104px;
   --browser-dock-bottom: 18px;
   --terminal-collapsed-height: calc((var(--browser-dock-height) + var(--browser-dock-bottom)) / 2);
@@ -2096,8 +2098,9 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
   opacity: 0;
 }
 
-.bb-tab[data-active="true"] > .bb-tab-selection,
-.bb-tabstrip-scroll[data-pointer-selection] > .bb-tab:active:not(:has(> button:active)) > .bb-tab-selection {
+/* The shell selects on pointer down. Using :active as a second selection
+   made a quick release flash back to the old tab before its IPC reply. */
+.bb-tab[data-active="true"] > .bb-tab-selection {
   opacity: 1;
 }
 
@@ -2347,20 +2350,22 @@ html[data-breadboard-desktop="true"] .desktop-title-bar {
   }
 }
 
-.bb-tab-new svg {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
+@media (prefers-reduced-motion: no-preference) {
+  .bb-tab-new svg {
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
 
-.bb-tab-new:hover svg {
-  transform: rotate(90deg) scale(1.15);
-}
+  .bb-tab-new:hover svg {
+    transform: rotate(90deg) scale(1.15);
+  }
 
-.bb-tab-close svg {
-  transition: transform 160ms ease;
-}
+  .bb-tab-close svg {
+    transition: transform 160ms ease;
+  }
 
-.bb-tab-close:hover svg {
-  transform: rotate(90deg);
+  .bb-tab-close:hover svg {
+    transform: rotate(90deg);
+  }
 }
 
 .bb-tab-title {
@@ -3171,8 +3176,8 @@ html[data-breadboard-desktop="true"] body > .browser-shell {
   position: relative;
   z-index: 11;
   display: flex;
-  height: 34px;
-  flex: 0 0 34px;
+  height: var(--browser-bookmarks-height);
+  flex: 0 0 var(--browser-bookmarks-height);
   align-items: center;
   overflow: hidden;
   padding: 3px 10px 3px 14px;
@@ -3780,7 +3785,7 @@ body:has(> .browser-shell > .browser-start-page[data-native-page="true"]),
 
 .browser-pdf-viewport {
   position: absolute;
-  inset: var(--browser-chrome-top, calc(var(--breadboard-navbar-height) + 34px)) 0 0 40px;
+  inset: var(--browser-chrome-top) 0 0 40px;
 }
 
 .browser-pdf-viewport > iframe {
@@ -5069,6 +5074,7 @@ html[data-theme="dark"] .browser-spotify-dock {
 }
 
 .browser-dock-weather {
+  --glass-anchor-tint: var(--weather-sky-mid);
   display: grid;
   width: 190px;
   min-width: 0;
@@ -5081,6 +5087,8 @@ html[data-theme="dark"] .browser-spotify-dock {
   padding: 9px 12px 10px;
   box-sizing: border-box;
 }
+
+.browser-weather-sky { display: none; }
 
 .browser-weather-heading {
   display: flex;
@@ -6626,7 +6634,7 @@ html[data-theme="dark"] .browser-spotify-cover {
 .browser-side-rail {
   position: absolute;
   z-index: 8;
-  top: var(--browser-chrome-top, calc(var(--breadboard-navbar-height) + 34px));
+  top: var(--browser-chrome-top);
   bottom: 0;
   left: 0;
   display: flex;
@@ -6722,7 +6730,7 @@ html[data-theme="dark"] .browser-spotify-cover {
 .browser-terminal-drawer {
   position: absolute;
   z-index: 7;
-  top: calc(var(--breadboard-navbar-height) + 34px);
+  top: var(--browser-chrome-top);
   bottom: 0;
   left: 40px;
   width: calc(var(--browser-terminal-width, 640px) - 40px);
@@ -9238,6 +9246,117 @@ b {
   outline-offset: 4px;
 }
 
+/* Match the OpenUI Grid's 170px tracks inside the actual answer width, even
+   in a narrow side panel. Four pictures form two pairs instead of 3 + 1. */
+.chat-image-gallery {
+  --gallery-columns: 3;
+  --gallery-width: calc((100% + 12px) / var(--gallery-columns) - 12px);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(170px, var(--gallery-width))), 1fr));
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.chat-image-gallery:has(> :nth-child(4):last-child) {
+  --gallery-columns: 2;
+}
+
+/* Shared by Markdown, search results and OpenUI. The frame holds its size
+   while loading. Diagrams remain visible right up to their edges. */
+.bb-figure {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 560px;
+  margin: 0 auto;
+  gap: 6px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.bb-figure-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-size: 13px;
+}
+
+.bb-figure-frame > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+.bb-figure .bb-figure-frame[aria-busy="true"] > img { opacity: 0; }
+.bb-figure-enlarge, .bb-figure-enlarge > img { cursor: zoom-in; }
+.bb-figure-frame:focus-visible, .bb-figure-link:focus-visible {
+  outline: 2px solid var(--botanical);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bb-figure-frame > img { transition: opacity 180ms ease, filter 180ms ease; }
+  .bb-figure-enlarge:hover > img { filter: brightness(0.94); }
+  .bb-figure-frame[aria-busy="true"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 30%, color-mix(in srgb, currentColor 6%, transparent) 50%, transparent 70%);
+    animation: bb-image-loading 1.4s linear infinite;
+  }
+}
+@keyframes bb-image-loading {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.bb-figure figcaption, .bb-figure-link {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+/* Keep captions legible against either theme and avoid Markdown link styles. */
+.bb-figure > figcaption > a.bb-figure-link,
+.bb-figure > figcaption > a.bb-figure-link:visited {
+  color: inherit !important;
+  text-decoration: none !important;
+  border-radius: 4px;
+}
+.bb-figure-link:hover .bb-figure-caption { text-decoration: underline; }
+.bb-figure-caption {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.bb-figure-source {
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-image-viewer {
   position: fixed;
   inset: var(--breadboard-titlebar-height, 0px) 0 0;
@@ -9401,6 +9520,7 @@ html[data-theme="dark"] .bb-bot-reply {
 .chat-markdown ul,
 .chat-markdown ol,
 .chat-markdown .chat-code-block,
+.chat-markdown > .chat-image-gallery,
 .chat-markdown .chat-image-results,
 .chat-markdown .chat-weather-results,
 .chat-markdown blockquote,
@@ -9412,6 +9532,7 @@ html[data-theme="dark"] .bb-bot-reply {
 .chat-markdown.compact ul,
 .chat-markdown.compact ol,
 .chat-markdown.compact .chat-code-block,
+.chat-markdown.compact > .chat-image-gallery,
 .chat-markdown.compact .chat-image-results,
 .chat-markdown.compact .chat-weather-results,
 .chat-markdown.compact blockquote,
@@ -9670,13 +9791,15 @@ html[data-theme="dark"] .bb-bot-reply {
   isolation: isolate;
   overflow: hidden;
   border: 1px solid rgb(255 255 255 / 0.13);
-  background:
+  --weather-sky-mid: #2f385d;
+  --weather-sky:
     radial-gradient(
       circle at 80% -20%,
       rgb(157 190 255 / 0.25),
       transparent 58%
     ),
-    linear-gradient(145deg, #111a38 0%, #2f385d 58%, #48506f 100%);
+    linear-gradient(145deg, #111a38 0%, var(--weather-sky-mid) 58%, #48506f 100%);
+  background: var(--weather-sky);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.12),
     0 13px 30px -19px rgb(9 16 38 / 0.76);
@@ -9724,59 +9847,65 @@ html[data-theme="dark"] .bb-bot-reply {
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-daylight="day"] {
-  background:
+  --weather-sky-mid: #4e6f99;
+  --weather-sky:
     radial-gradient(
       circle at 80% -20%,
       rgb(217 239 255 / 0.34),
       transparent 55%
     ),
-    linear-gradient(145deg, #28527a 0%, #4e6f99 54%, #7f8aa9 100%);
+    linear-gradient(145deg, #28527a 0%, var(--weather-sky-mid) 54%, #7f8aa9 100%);
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-weather-kind="cloud"] {
-  background:
+  --weather-sky-mid: #55657c;
+  --weather-sky:
     radial-gradient(
       circle at 78% -20%,
       rgb(234 240 255 / 0.27),
       transparent 55%
     ),
-    linear-gradient(145deg, #25364f 0%, #55657c 56%, #788496 100%);
+    linear-gradient(145deg, #25364f 0%, var(--weather-sky-mid) 56%, #788496 100%);
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-weather-kind="fog"] {
-  background:
+  --weather-sky-mid: #697786;
+  --weather-sky:
     radial-gradient(circle at 75% 0%, rgb(255 255 255 / 0.3), transparent 60%),
-    linear-gradient(145deg, #354353 0%, #697786 56%, #909aa4 100%);
+    linear-gradient(145deg, #354353 0%, var(--weather-sky-mid) 56%, #909aa4 100%);
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-weather-kind="rain"] {
-  background:
+  --weather-sky-mid: #3d5871;
+  --weather-sky:
     radial-gradient(
       circle at 80% -20%,
       rgb(165 208 255 / 0.22),
       transparent 56%
     ),
-    linear-gradient(145deg, #17283e 0%, #3d5871 58%, #66798e 100%);
+    linear-gradient(145deg, #17283e 0%, var(--weather-sky-mid) 58%, #66798e 100%);
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-weather-kind="snow"] {
-  background:
+  --weather-sky-mid: #8295aa;
+  --weather-sky:
     radial-gradient(
       circle at 80% -20%,
       rgb(255 255 255 / 0.47),
       transparent 55%
     ),
-    linear-gradient(145deg, #586d83 0%, #8295aa 54%, #aeb8c8 100%);
+    linear-gradient(145deg, #586d83 0%, var(--weather-sky-mid) 54%, #aeb8c8 100%);
 }
 
 :is(.chat-weather-card, .browser-dock-weather)[data-weather-kind="storm"] {
-  background:
+  --weather-sky-mid: #292d4b;
+  --weather-sky:
     radial-gradient(
       circle at 80% -20%,
       rgb(168 144 255 / 0.25),
       transparent 53%
     ),
-    linear-gradient(145deg, #121629 0%, #292d4b 56%, #4d4d6c 100%);
+    linear-gradient(145deg, #121629 0%, var(--weather-sky-mid) 56%, #4d4d6c 100%);
 }
 
 .chat-weather-card-left,

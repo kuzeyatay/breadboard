@@ -313,6 +313,62 @@ class TestAssembly:
 
 
 class TestBridgeDispatch:
+    def test_search_slots_are_reserved_for_the_advertised_on_demand_catalog(self, monkeypatch):
+        from tools import tool_search
+
+        monkeypatch.setattr(tool_search, "is_deferrable_tool_name", lambda name: True)
+        config = tool_search.ToolSearchConfig.from_raw({
+            "enabled": "on", "always_visible": ["calendar_list"],
+        })
+        definitions = [
+            _td("calendar_list", "Calendar calendar calendar"),
+            _td("calendar_agenda", "Calendar calendar calendar"),
+            _td("calendar_details", "Show details for a specific event"),
+        ]
+        assembly = tool_search.assemble_tool_defs(definitions, config=config)
+        result = json.loads(tool_search.dispatch_tool_search(
+            {"query": "calendar", "limit": 1}, current_tool_defs=definitions, config=config,
+        ))
+        assert result["total_available"] == assembly.deferred_count == 1
+        assert [hit["name"] for hit in result["matches"]] == ["calendar_details"]
+
+    def test_exact_lookup_supplies_complete_parameters_without_a_second_call(self, monkeypatch):
+        from tools import tool_search
+
+        monkeypatch.setattr(tool_search, "is_deferrable_tool_name", lambda name: True)
+        definitions = [
+            _td("note_archive", "Use note_read to read notes. " * 10),
+            _td("note_read", "Important details. " * 35, {"id": {"type": "string"}}),
+        ]
+        result = json.loads(tool_search.dispatch_tool_search(
+            {"query": "note_read"}, current_tool_defs=definitions,
+        ))
+        expected = json.loads(tool_search.dispatch_tool_describe(
+            {"name": "note_read"}, current_tool_defs=definitions,
+        ))
+        hit, = result["matches"]
+        assert {k: hit[k] for k in expected} == expected
+        assert result["total_available"] == len(definitions)
+
+    def test_broad_or_oversized_lookups_stay_compact(self, monkeypatch):
+        from tools import tool_search
+
+        monkeypatch.setattr(tool_search, "is_deferrable_tool_name", lambda name: True)
+        definitions = [
+            _td("note_read", "Read a note", {"id": {"type": "string"}}),
+            _td("note_add", "Add a note", {"body": {"description": "x" * 8000}}),
+        ]
+        for query in ("note", "note_add"):
+            result = json.loads(tool_search.dispatch_tool_search(
+                {"query": query}, current_tool_defs=definitions,
+            ))
+            assert result["matches"]
+            assert all("parameters" not in hit for hit in result["matches"])
+        full = json.loads(tool_search.dispatch_tool_describe(
+            {"name": "note_add"}, current_tool_defs=definitions,
+        ))
+        assert full == definitions[1]["function"]
+
     def test_tool_search_requires_query(self):
         from tools.tool_search import dispatch_tool_search
         result = dispatch_tool_search({}, current_tool_defs=[])
@@ -482,6 +538,10 @@ class TestRegression_ToolsetScoping:
         options = {"enabled_toolsets": ["mcp-access"], "tool_access": {"mcp_access_denied": False}}
         result = json.loads(model_tools.handle_function_call("tool_search", {"query": "mcp_access"}, **options))
         assert {m["name"] for m in result["matches"]} == {"mcp_access_allowed"}
+        exact = json.loads(model_tools.handle_function_call("tool_search", {"query": "mcp_access_denied"}, **options))
+        assert all(m["name"] != "mcp_access_denied" for m in exact["matches"])
+        allowed = json.loads(model_tools.handle_function_call("tool_search", {"query": "mcp_access_allowed"}, **options))
+        assert "parameters" in allowed["matches"][0]
         for name, args in [("mcp_access_denied", {}),
                            ("tool_call", {"name": "mcp_access_denied", "arguments": {}}),
                            ("tool_describe", {"name": "mcp_access_denied"})]:

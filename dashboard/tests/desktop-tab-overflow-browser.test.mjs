@@ -108,6 +108,43 @@ test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab al
     };
   });
   const settleLayout = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(next).toBeVisible();
+  await settleLayout();
+  // Desktop IPC recreates every tab object on a state push. Count actual
+  // caption work without imposing a machine-specific time threshold.
+  const parsed = await page.evaluate(async () => {
+    const NativeURL = window.URL;
+    const routes = new Set();
+    window.URL = class extends NativeURL {
+      constructor(url, ...args) {
+        if (typeof url === 'string' && url.startsWith('/lesson/')) routes.add(url);
+        super(url, ...args);
+      }
+    };
+    const publish = async update => {
+      routes.clear();
+      window.publish({tabs:structuredClone(window.state.tabs), ...update});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [...routes];
+    };
+    try {
+      return {
+        background: await publish({windowFocused:false}),
+        switch: await publish({activeId:2}),
+        rename: await publish({tabs:window.state.tabs.map(tab => tab.id===3 ? {...tab,title:'Changed'} : {...tab})}),
+      };
+    } finally { window.URL = NativeURL; }
+  });
+  assert.deepEqual(parsed.background, [], 'an unrelated shell update reuses all 80 captions');
+  assert.ok(parsed.switch.every(url => ['/lesson/1','/lesson/2'].includes(url)), 'only the old and new selections can need a new caption');
+  assert.deepEqual(parsed.rename, ['/lesson/3']);
+  await expect(page.locator('[data-tab-id="3"]')).toHaveAccessibleName('Changed');
+  await newTab.hover();
+  assert.equal(await newTab.locator('svg').evaluate(svg => getComputedStyle(svg).transform), 'none');
+  const closeIcon = page.locator('[data-tab-id="2"] .bb-tab-close svg');
+  await closeIcon.hover();
+  assert.equal(await closeIcon.evaluate(svg => getComputedStyle(svg).transform), 'none');
+
   for (const [width,count,grouped] of [[1600,3,false],[1100,5,true],[600,6,false],[600,80,false]]) {
     await page.setViewportSize({width,height:300});
     await page.mouse.move(10,120);
@@ -187,10 +224,30 @@ test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab al
   await expect(page.locator('[data-tab-id="80"]')).toBeFocused();
   await page.keyboard.press('Home');
   await expect.poll(visibleTabs).toContain(1);
+  await page.evaluate(() => window.publish({activeId:3}));
+  await expect(page.locator('[data-tab-id="3"]')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.locator('[data-tab-id="1"]')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect.poll(visibleTabs).toContain(80);
   await page.setViewportSize({width:600,height:300});
   await expect.poll(visibleTabs).toContain(80);
+
+  // Opening a group to the left can displace an unchanged active tab by
+  // several screens. Neither the active ID nor the strip width changes.
+  await page.evaluate(() => {
+    window.reset(40);
+    window.publish({activeId:21, groups:[{id:'early',name:'Earlier',color:'cyan',collapsed:true}],
+      tabs:window.state.tabs.map(tab=>tab.id<=20 ? {...tab,groupId:'early'} : tab)});
+  });
+  await expect.poll(visibleTabs).toContain(21);
+  await page.getByRole('button', {name:'Expand Earlier, 20 tabs'}).click();
+  await expect(page.locator('[data-tab-id="20"]')).toHaveCount(1);
+  await expect.poll(visibleTabs).toContain(21);
+  await newTab.focus();
+  await page.evaluate(() => window.publish({activeId:24}));
+  await expect.poll(visibleTabs).toContain(24);
+  await expect(newTab).toBeFocused();
 
   await page.evaluate(() => { window.reset(40,true); window.publish({activeId:40}); });
   await expect.poll(visibleTabs).toContain(40);

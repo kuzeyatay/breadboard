@@ -15,6 +15,15 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const viewVisibility = new WeakMap<View, boolean>();
 type PaintedRegions = { selector: string; rects: Rectangle[]; sampledAt: number; nextAt: number; pending: boolean; generation: number };
 const paintedRegions = new WeakMap<WebContents, PaintedRegions>();
+/** A page drawn inside a window shell (unified-surfaces), with its stacking. */
+export interface ShellGuestLayer { contents: WebContents; bounds: Rectangle; z: number }
+/** Shells that host their window's pages: their guests in place of one layer. */
+const unifiedShells = new WeakMap<View, () => { chromeZ: number; guests: ShellGuestLayer[] }>();
+
+/** The shell's own chrome is one transparent layer; its guests stack around it. */
+export function registerUnifiedShell(view: View, describe: () => { chromeZ: number; guests: ShellGuestLayer[] }): void {
+  unifiedShells.set(view, describe);
+}
 
 /** Runs in a trusted transparent renderer. Return geometry only, never content.
  * Selectors name painted cards/controls, not transparent page-sized wrappers. */
@@ -206,10 +215,12 @@ function subtractRect(area: Rectangle, cover: Rectangle): Rectangle[] {
   ].filter(rect => rect.width > 0 && rect.height > 0);
 }
 
-function contentsBox(window: BrowserWindow, contents: WebContents): { bounds: Rectangle; clips: Rectangle[] } | undefined {
+interface NotificationLayer { contents: WebContents; bounds: Rectangle; clip: Rectangle; covers: Rectangle[] }
+
+function notificationLayers(window: BrowserWindow): NotificationLayer[] {
   const [width = 0, height = 0] = window.getContentSize();
   const viewport = { x: 0, y: 0, width, height };
-  const layers: Array<{ contents: WebContents; bounds: Rectangle; clip: Rectangle; covers: Rectangle[] }> = [
+  const layers: NotificationLayer[] = [
     { contents: window.webContents, bounds: viewport, clip: viewport, covers: [viewport] },
   ];
   function collect(parent: View, offset: Rectangle, clip: Rectangle): void {
@@ -219,13 +230,30 @@ function contentsBox(window: BrowserWindow, contents: WebContents): { bounds: Re
       const bounds = { ...local, x: offset.x + local.x, y: offset.y + local.y };
       const visible = intersectNotificationRects(clip, bounds);
       if (!visible) continue;
-      if (view instanceof WebContentsView && !view.webContents.isDestroyed()) {
+      const shell = unifiedShells.get(view);
+      if (shell && view instanceof WebContentsView && !view.webContents.isDestroyed()) {
+        // One renderer draws the pages and the chrome; order them as it does.
+        const { chromeZ, guests } = shell();
+        const guestLayer = (guest: ShellGuestLayer) => {
+          const area = { ...guest.bounds, x: bounds.x + guest.bounds.x, y: bounds.y + guest.bounds.y };
+          const shown = intersectNotificationRects(visible, area);
+          if (shown && !guest.contents.isDestroyed()) layers.push({ contents: guest.contents, bounds: area, clip: shown, covers: [shown] });
+        };
+        const ordered = [...guests].sort((a, b) => a.z - b.z);
+        for (const guest of ordered) if (guest.z < chromeZ) guestLayer(guest);
+        layers.push({ contents: view.webContents, bounds, clip: visible, covers: paintedCover(view, bounds, visible) });
+        for (const guest of ordered) if (guest.z > chromeZ) guestLayer(guest);
+      } else if (view instanceof WebContentsView && !view.webContents.isDestroyed()) {
         layers.push({ contents: view.webContents, bounds, clip: visible, covers: paintedCover(view, bounds, visible) });
       }
       collect(view, bounds, visible);
     }
   }
   collect(window.contentView, viewport, viewport);
+  return layers;
+}
+
+function contentsBox(layers: NotificationLayer[], contents: WebContents): { bounds: Rectangle; clips: Rectangle[] } | undefined {
   const index = layers.findIndex(layer => layer.contents === contents);
   if (index < 0) return;
   const own = layers[index]!;
@@ -242,26 +270,36 @@ function contentsBox(window: BrowserWindow, contents: WebContents): { bounds: Re
   return { bounds: own.bounds, clips };
 }
 
-/** Uncovered regions in this renderer's CSS viewport (including nested native views and zoom). */
-export function notificationVisibleRects(window: BrowserWindow, contents: WebContents): Rectangle[] | undefined {
-  if (process.platform !== 'win32') return undefined;
-  if (window.isDestroyed() || contents.isDestroyed() || !window.isVisible() || window.isMinimized() ||
-      !receivedAt || Date.now() - receivedAt > 1_000) return [];
+/** One synchronous visibility pulse can ask about dozens of tabs. Walk the
+ * native view tree and sort the shell guests once, never across pulses. */
+export function notificationRegionReader(window: BrowserWindow): (contents: WebContents) => Rectangle[] | undefined {
+  if (process.platform !== 'win32') return () => undefined;
+  if (window.isDestroyed() || !window.isVisible() || window.isMinimized() ||
+      !receivedAt || Date.now() - receivedAt > 1_000) return () => [];
   const watch = [...watches].find(w => w.window === window);
   const regions = watch && snapshot[watch.handle];
-  if (!regions?.length) return [];
-  const box = contentsBox(window, contents);
-  if (!box) return [];
+  if (!regions?.length) return () => [];
+  const layers = notificationLayers(window);
   const origin = window.getContentBounds();
-  const zoom = contents.getZoomFactor();
-  return box.clips.flatMap(area => {
-    const clip = screen.dipToScreenRect(window, { ...area, x: origin.x + area.x, y: origin.y + area.y });
-    return regions.flatMap(region => {
-      const visible = intersectNotificationRects(region, clip);
-      if (!visible) return [];
-      const dip = screen.screenToDipRect(window, visible);
-      return [{ x: (dip.x - origin.x - box.bounds.x) / zoom, y: (dip.y - origin.y - box.bounds.y) / zoom,
-        width: dip.width / zoom, height: dip.height / zoom }];
+  return contents => {
+    if (contents.isDestroyed()) return [];
+    const box = contentsBox(layers, contents);
+    if (!box?.clips.length) return [];
+    const zoom = contents.getZoomFactor();
+    return box.clips.flatMap(area => {
+      const clip = screen.dipToScreenRect(window, { ...area, x: origin.x + area.x, y: origin.y + area.y });
+      return regions.flatMap(region => {
+        const visible = intersectNotificationRects(region, clip);
+        if (!visible) return [];
+        const dip = screen.screenToDipRect(window, visible);
+        return [{ x: (dip.x - origin.x - box.bounds.x) / zoom, y: (dip.y - origin.y - box.bounds.y) / zoom,
+          width: dip.width / zoom, height: dip.height / zoom }];
+      });
     });
-  });
+  };
+}
+
+/** Uncovered regions in this renderer's CSS viewport (including nested native views and zoom). */
+export function notificationVisibleRects(window: BrowserWindow, contents: WebContents): Rectangle[] | undefined {
+  return notificationRegionReader(window)(contents);
 }

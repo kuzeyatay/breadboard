@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PresentedArtifact } from "@/lib/hermes/artifact-types";
 import { artifactUrl } from "./artifact-viewer";
+import CompanionPlaceholder from "./companion-placeholder";
 
 interface Props {
   artifact: PresentedArtifact;
@@ -45,6 +46,7 @@ export default function InlineInteractiveVisualizer({ artifact }: Props) {
   const instanceId = useId();
   const channel = `${artifact.id}:${artifact.version}:${instanceId}`;
   const previewUrl = `${artifactUrl(artifact, "preview")}&channel=${encodeURIComponent(channel)}&presentation=inline`;
+  const [loaded, setLoaded] = useState("");
 
   const sendContext = useCallback(() => {
     const target = frameRef.current?.contentWindow;
@@ -75,7 +77,10 @@ export default function InlineInteractiveVisualizer({ artifact }: Props) {
         data.protocol !== PROTOCOL ||
         data.channel !== channel
       ) return;
-      if (data.type === "ready") sendContext();
+      if (data.type === "ready") {
+        setLoaded(previewUrl);
+        sendContext();
+      }
       // The preview bridge measures natural content. Legacy runtime resize
       // messages measure the iframe viewport itself and cannot shrink it.
       if (data.type === "inline-resize") {
@@ -107,7 +112,7 @@ export default function InlineInteractiveVisualizer({ artifact }: Props) {
         channel,
       }, "*");
     };
-  }, [channel, heightKey, sendContext]);
+  }, [channel, heightKey, previewUrl, sendContext]);
 
   if (!artifact.previewAvailable || artifact.status !== "ready") {
     return null;
@@ -127,11 +132,12 @@ export default function InlineInteractiveVisualizer({ artifact }: Props) {
         allow=""
         referrerPolicy="no-referrer"
         src={previewUrl}
-        onLoad={sendContext}
+        onLoad={() => { setLoaded(previewUrl); sendContext(); }}
         scrolling="no"
         style={{ height }}
         className="block min-h-[17.5rem] w-full border-0 bg-transparent"
       />
+      {loaded !== previewUrl && <div className="absolute inset-0"><CompanionPlaceholder kind="visualizer" fill /></div>}
     </article>
   );
 }

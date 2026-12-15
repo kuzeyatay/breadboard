@@ -4,6 +4,7 @@ import { defineComponent } from "@openuidev/react-lang";
 import { ImageIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { z } from "zod/v4";
+import { ChatImageViewer } from "@/app/components/chat-markdown-image";
 import { cx, radius, radiusSchema, webUrl } from "./style";
 
 // The published library's photo class: a Row sets a photo with it beside text (a media row).
@@ -67,19 +68,29 @@ function Photo(props: PhotoProps) {
   const alt = typeof props.query === "string" ? props.query.trim() : "";
   const [failed, setFailed] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const needSearch = alt.length > 2;
   const found = useImageSearch(needSearch ? alt : null);
   const current = found?.find((url) => !failed.includes(url));
   const settled = !current && (!needSearch || found !== undefined);
   const ratio = typeof props.aspectRatio === "number" && props.aspectRatio > 0.2 && props.aspectRatio < 5 ? props.aspectRatio : 1.5;
+  const ready = !!current && current === loaded;
   return (
-    <div
-      className={cx("iui-image", PHOTO_MARKER, props.fit === "contain" && "is-contain", loaded === current && "is-loaded")}
+    <button
+      type="button"
+      className={cx("iui-image bb-figure-frame", PHOTO_MARKER, props.fit === "contain" && "is-contain", ready && "is-loaded bb-figure-enlarge")}
       style={{ aspectRatio: ratio, borderRadius: radius(props.radius ?? "lg") }}
-      role={current ? undefined : "img"}
-      aria-label={current ? undefined : alt}
+      disabled={!ready}
+      aria-label={ready ? "Enlarge image: " + alt : alt}
+      aria-haspopup="dialog"
+      onClick={(event) => {
+        event.stopPropagation();
+        setOpen(true);
+      }}
     >
       {current ? (
+        // The image comes from a runtime search and may fall back to another host.
+        // eslint-disable-next-line @next/next/no-img-element
         <img
           key={current}
           src={current}
@@ -92,7 +103,8 @@ function Photo(props: PhotoProps) {
       ) : settled ? (
         <ImageIcon aria-hidden className="iui-image-empty" strokeWidth={1.5} />
       ) : null}
-    </div>
+      {open && ready ? <ChatImageViewer src={current} alt={alt} onClose={() => setOpen(false)} /> : null}
+    </button>
   );
 }
 

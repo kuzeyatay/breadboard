@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -26,10 +27,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2 } from "lucide-react";
-import type { ChatAttachment } from "@/lib/chat-attachments.ts";
+import { attachmentOnlyMessageText, chatMessageAttachments, type ChatAttachment } from "@/lib/chat-attachments.ts";
+import type { CourseCorrectionBoundary } from "@/lib/steered-response";
 import type { ChatTextSelectionReference } from "@/lib/chat-text-selection.ts";
 import { QuotedChatSelection } from "../chat-text-selection-ui";
-import { emptyFollowUps, readFollowUps, subscribeFollowUps, updateFollowUps, type QueuedFollowUp } from "@/lib/chat-follow-up-queue";
+import { emptyFollowUps, readFollowUps, retainFollowUp, subscribeFollowUps, updateFollowUps, type QueuedFollowUp } from "@/lib/chat-follow-up-queue";
 export type { QueuedFollowUp } from "@/lib/chat-follow-up-queue";
 
 interface DeletedFollowUp {
@@ -105,6 +107,8 @@ interface Options {
    * and hides the row while it is out, instead of waiting for a run id.
    */
   steerHolds?: boolean;
+  /** Saved corrections can arrive from history before their acknowledgement. */
+  messages?: readonly { clientMessageId?: string; courseCorrectionPending?: boolean }[];
   /** Remove a queued message and restore all of it to this surface's composer. */
   onRestoreDraft: (
     text: string,
@@ -127,6 +131,7 @@ export function useQueuedFollowUps({
   externalRunActive = false,
   onSteer,
   steerHolds = false,
+  messages,
   onRestoreDraft,
   onSendQueued,
 }: Options): {
@@ -138,6 +143,7 @@ export function useQueuedFollowUps({
     options?: { steer?: boolean },
   ) => void;
   headerContent: ReactNode | undefined;
+  pendingSteers: readonly CourseCorrectionBoundary[];
 } {
   const draftKey = useId();
   const queueKey = conversationKey ?? draftKey;
@@ -158,7 +164,8 @@ export function useQueuedFollowUps({
   // Steers handed to `onSteer` and not answered yet.
   const [applyingSteerIds, setApplyingSteerIds] = useState<readonly string[]>([]);
   const applyingSteerIdsRef = useRef<readonly string[]>([]);
-  const [sendingQueuedId, setSendingQueuedId] = useState<string | null>(null);
+  const [sendingKeys, setSendingKeys] = useState<readonly string[]>([]);
+  const applyingHere = queuedFollowUps.some(item => applyingSteerIds.includes(item.id));
   // Steer pressed while the turn could not take a correction yet: the request
   // is held, oldest first, and applied the moment the turn can take it.
   const [requestedSteerIds, setRequestedSteerIds] = useState<readonly string[]>([]);
@@ -181,12 +188,54 @@ export function useQueuedFollowUps({
     };
   }, [previewImage]);
 
+  // A queued steer already saved during a reload must never drain as another
+  // ordinary prompt. Optimistic bubbles are not proof of delivery.
+  const acknowledged = useMemo(() => {
+    const ids = new Set<string>();
+    if (queuedFollowUps.some(item => item.steerRequestId)) {
+      for (const message of messages ?? []) {
+        if (message.clientMessageId?.startsWith("steer:") && !message.courseCorrectionPending) {
+          ids.add(message.clientMessageId.slice(6));
+        }
+      }
+    }
+    return ids;
+  }, [messages, queuedFollowUps]);
+  useEffect(() => {
+    if (!acknowledged.size) return;
+    setQueuedFollowUps(current => {
+      const remaining = current.filter(item => !item.steerRequestId || !acknowledged.has(item.steerRequestId));
+      return remaining.length === current.length ? current : remaining;
+    });
+  }, [acknowledged, setQueuedFollowUps]);
+
+  const chatSteer = Boolean(onSteer) && runInFlight && !stopping &&
+    (steerableRunActive || !externalRunActive);
+  const pendingSteers = useMemo(() => {
+    if (!chatSteer || steerHolds) return [];
+    // The Garden can be showing a restored turn without owning its stream.
+    // Draw every request immediately, including while awaiting a run id.
+    const order = new Map([...applyingSteerIds, ...requestedSteerIds].map((id, index) => [id, index]));
+    const ordered = queuedFollowUps.filter(item => item.steerRequestId)
+      .sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size));
+    return ordered.flatMap((item): CourseCorrectionBoundary[] =>
+      item.steerRequestId && !acknowledged.has(item.steerRequestId) ? [{
+        id: `steer:${item.steerRequestId}`,
+        content: item.text || attachmentOnlyMessageText(item.attachments.filter(file => file.context !== "pdf")),
+        ...(item.attachments.length ? {
+          attachments: chatMessageAttachments(item.attachments),
+          attachmentNames: item.attachments.map(file => file.name),
+        } : {}),
+        offset: 0,
+        pending: true,
+        textSelection: item.textSelection,
+      }] : []);
+  }, [acknowledged, applyingSteerIds, chatSteer, queuedFollowUps, requestedSteerIds, steerHolds]);
   const visibleQueued = queuedFollowUps.filter(
     (item) =>
-      (item.conversationKey === null ||
-        item.conversationKey === conversationKey) &&
-      // A steer the surface is holding is drawn in the transcript already.
-      !(steerHolds && applyingSteerIds.includes(item.id)),
+      (item.conversationKey === null || item.conversationKey === conversationKey) &&
+      !(item.steerRequestId && (acknowledged.has(item.steerRequestId) || chatSteer)) &&
+      !applyingSteerIds.includes(item.id),
   );
   // Use the conversation at deletion time, including for untagged draft
   // messages, so undo cannot recover another chat's deleted input here.
@@ -203,24 +252,33 @@ export function useQueuedFollowUps({
   }, [previewImage, visibleQueued]);
 
   useEffect(() => {
-    if (runInFlight || applyingSteerIds.length > 0 || sendingQueuedId) return;
+    if (runInFlight || applyingHere || sendingKeys.includes(queueKey)) return;
     const mine = (item: QueuedFollowUp) =>
       item.conversationKey === null ||
       item.conversationKey === conversationKey;
     // A message Steer was pressed on was meant for right now: it goes first.
     const next =
-      queuedFollowUps.find((item) => mine(item) && requestedSteerIds.includes(item.id)) ??
+      requestedSteerIds.map(id => queuedFollowUps.find(item => mine(item) && item.id === id)).find(Boolean) ??
+      queuedFollowUps.find(item => mine(item) && item.steerRequestId) ??
       queuedFollowUps.find(mine);
-    if (!next || !readFollowUps(queueKey).some(item => item.id === next.id)) return;
+    if (!next || next.sendFailed || !readFollowUps(queueKey).some(item => item.id === next.id)) return;
     setQueuedFollowUps((current) =>
       current.filter((item) => item.id !== next.id),
     );
-    setSendingQueuedId(next.id);
-    void onSendQueued(next.text, next.attachments, next.textSelection).finally(() =>
-      setSendingQueuedId(null),
-    );
+    setSendingKeys(keys => [...keys, queueKey]);
+    void (async () => {
+      try {
+        await onSendQueued(next.text, next.attachments, next.textSelection);
+      } catch {
+        // The user may already be drafting another message or viewing another
+        // chat. Keep the exact row in its own queue without auto-retrying it.
+        retainFollowUp(queueKey, { ...next, steerRequestId: undefined, sendFailed: true }, "first");
+      } finally {
+        setSendingKeys(keys => keys.filter(key => key !== queueKey));
+      }
+    })();
   }, [
-    applyingSteerIds,
+    applyingHere,
     conversationKey,
     onSendQueued,
     queuedFollowUps,
@@ -228,7 +286,7 @@ export function useQueuedFollowUps({
     requestedSteerIds,
     setQueuedFollowUps,
     runInFlight,
-    sendingQueuedId,
+    sendingKeys,
   ]);
 
   // Whether `onSteer` can be called this instant. A surface that holds its own
@@ -237,7 +295,8 @@ export function useQueuedFollowUps({
   const canSteerNow = Boolean(onSteer) && steerableRunActive && !stopping;
 
   async function deliverSteer(item: QueuedFollowUp) {
-    if (!onSteer || applyingSteerIdsRef.current.includes(item.id)) return;
+    if (!onSteer || applyingSteerIdsRef.current.includes(item.id) ||
+        (item.steerRequestId && acknowledged.has(item.steerRequestId))) return;
     // A steer can outlive the queue it was pressed in: a brand-new chat gets
     // its conversation while the steer is held, which moves its queued rows
     // from the draft queue to the conversation's. Settle the row wherever it
@@ -276,7 +335,7 @@ export function useQueuedFollowUps({
         // No longer a steer: an ordinary follow-up from here on.
         const { steerRequestId: _spent, ...followUp } = row;
         void _spent;
-        next.unshift(followUp);
+        next.unshift({ ...followUp, sendFailed: false });
         return next;
       });
     }
@@ -303,7 +362,7 @@ export function useQueuedFollowUps({
     if (!canSteerNow) return;
     // One at a time unless the surface holds its own steers, which keeps them
     // in order itself and shows each bubble at once.
-    if (!steerHolds && applyingSteerIds.length > 0) return;
+    if (!steerHolds && applyingHere) return;
     const ready = steerHolds ? requestedSteerIds : requestedSteerIds.slice(0, 1);
     setRequestedSteerIds((current) => current.filter((id) => !ready.includes(id)));
     for (const id of ready) {
@@ -312,14 +371,14 @@ export function useQueuedFollowUps({
     }
     // deliverSteer is recreated every render and reads only current state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyingSteerIds, canSteerNow, queuedFollowUps, requestedSteerIds, runInFlight, steerHolds]);
+  }, [applyingHere, canSteerNow, queuedFollowUps, requestedSteerIds, runInFlight, steerHolds]);
 
   // A row that carries a steer identity had Steer pressed on it. After a page
   // reload that is all that is left of the request, so it is taken up again:
   // held if the turn cannot take it yet, sent as the next message otherwise.
   useEffect(() => {
     const adopted = queuedFollowUps.filter((item) =>
-      item.steerRequestId &&
+      item.steerRequestId && !acknowledged.has(item.steerRequestId) &&
       (item.conversationKey === null || item.conversationKey === conversationKey) &&
       !requestedSteerIds.includes(item.id) &&
       !applyingSteerIdsRef.current.includes(item.id));
@@ -328,7 +387,13 @@ export function useQueuedFollowUps({
       ...current,
       ...adopted.map((item) => item.id).filter((id) => !current.includes(id)),
     ]);
-  }, [applyingSteerIds, conversationKey, queuedFollowUps, requestedSteerIds]);
+  }, [acknowledged, applyingSteerIds, conversationKey, queuedFollowUps, requestedSteerIds]);
+
+  function applyingInCurrentQueue() {
+    // Check the store as well as the ref: two sends can share a render, and
+    // the previous chat can still be waiting on its own request.
+    return readFollowUps(queueKey).some(row => applyingSteerIdsRef.current.includes(row.id));
+  }
 
   function queueFollowUp(
     text: string,
@@ -338,32 +403,18 @@ export function useQueuedFollowUps({
   ) {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
-    setQueuedFollowUps((current) => [
-      ...current,
-      {
-        id: crypto.randomUUID(),
-        text: trimmed,
-        attachments: [...attachments],
-        ...(textSelection ? { textSelection: { ...textSelection } } : {}),
-        conversationKey,
-        // A row born with a steer identity is taken up like one Steer was
-        // pressed on: applied at once, or held until the turn can take it.
-        ...(options?.steer && onSteer && runInFlight ? { steerRequestId: crypto.randomUUID() } : {}),
-      },
-    ]);
-  }
-
-  /**
-   * What a held steer is waiting for, shown on its row. Steer is never
-   * refused: a turn that cannot take the correction yet holds it.
-   */
-  function heldSteerStatus(): string {
-    if (externalRunActive && !steerableRunActive) {
-      // Only a chat turn can take a mid-run correction; an agent run is
-      // steered by its own card, so this message goes in the moment it ends.
-      return "Waiting for the run to finish";
+    const item: QueuedFollowUp = {
+      id: crypto.randomUUID(),
+      text: trimmed,
+      attachments: [...attachments],
+      ...(textSelection ? { textSelection: { ...textSelection } } : {}),
+      conversationKey,
+      ...(options?.steer && onSteer && runInFlight ? { steerRequestId: crypto.randomUUID() } : {}),
+    };
+    setQueuedFollowUps((current) => [...current, item]);
+    if (item.steerRequestId && canSteerNow && (steerHolds || !applyingInCurrentQueue())) {
+      void deliverSteer(item);
     }
-    return "Reading your message";
   }
 
   function applyQueuedSteer(item: QueuedFollowUp) {
@@ -379,8 +430,14 @@ export function useQueuedFollowUps({
       }));
       return;
     }
-    if (!runInFlight) return; // The queue is about to send it anyway.
-    if (canSteerNow && (steerHolds || applyingSteerIdsRef.current.length === 0)) {
+    if (!runInFlight) {
+      if (item.sendFailed) {
+        setQueuedFollowUps(current => current.map(row =>
+          row.id === item.id ? { ...row, sendFailed: false } : row));
+      }
+      return;
+    }
+    if (canSteerNow && (steerHolds || !applyingInCurrentQueue())) {
       void deliverSteer(item);
       return;
     }
@@ -519,6 +576,7 @@ export function useQueuedFollowUps({
           {visibleQueued.map((item, index) => {
             const steerApplying = applyingSteerIds.includes(item.id);
             const steerHeld = steerApplying || requestedSteerIds.includes(item.id);
+            const retry = !runInFlight && item.sendFailed;
             const images = item.attachments.filter(
               (
                 attachment,
@@ -621,6 +679,11 @@ export function useQueuedFollowUps({
                       ))}
                     </div>
                   ) : null}
+                  {item.text && fileNames.length > 0 ? (
+                    <span className="max-w-[35%] truncate text-xs" title={fileNames.join(", ")}>
+                      {fileNames.join(", ")}
+                    </span>
+                  ) : null}
                   {item.text || fileNames.length ? (
                     <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={item.text || fileNames.join(", ")}>
                       {item.text || fileNames.join(", ")}
@@ -636,12 +699,12 @@ export function useQueuedFollowUps({
                     disabled={steerApplying}
                     data-steer-held={steerHeld ? "" : undefined}
                     className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm transition hover:bg-[var(--paper-surface)] hover:text-[var(--ink)] disabled:cursor-default"
-                    aria-label={steerHeld
-                      ? `${heldSteerStatus()}: ${itemDescription}`
+                    aria-label={retry ? `Retry queued message: ${itemDescription}` : steerHeld
+                      ? `Waiting for the run to finish: ${itemDescription}`
                       : `Steer the active response with: ${itemDescription}`}
                     title={
-                      steerApplying
-                        ? heldSteerStatus()
+                      retry ? "Retry sending this message" : steerApplying
+                        ? "Waiting for the run to finish"
                         : steerHeld
                           ? "Steers the answer as soon as it can take it. Press to take it back."
                           : canSteerNow
@@ -671,7 +734,7 @@ export function useQueuedFollowUps({
                       </svg>
                     )}
                     <span className={steerHeld ? "thinking-shimmer" : undefined} role={steerHeld ? "status" : undefined}>
-                      {steerHeld ? heldSteerStatus() : "Steer"}
+                      {retry ? "Retry" : steerHeld ? "Waiting for the run to finish" : "Steer"}
                     </span>
                   </button>
                   <button
@@ -706,5 +769,5 @@ export function useQueuedFollowUps({
       </>
     ) : undefined;
 
-  return { queueFollowUp, headerContent };
+  return { queueFollowUp, headerContent, pendingSteers };
 }

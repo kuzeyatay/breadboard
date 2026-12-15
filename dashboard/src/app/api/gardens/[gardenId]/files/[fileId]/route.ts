@@ -5,9 +5,13 @@ import { gardenFileFolderAction } from "@/lib/garden-files/folder-actions.ts";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ gardenId: string; fileId: string }> };
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   try {
     const { gardenId, fileId } = await context.params;
+    if (process.env.NEXT_PUBLIC_BREADBOARD_GARDEN_READER === "1" && request.headers.has("x-breadboard-read-owner")) {
+      const { readPrivateText } = await import("@/lib/garden-files/read-private-text.ts");
+      return fileJson(await readPrivateText(gardenId, fileId, request, gardenFileContext));
+    }
     const { store, scope } = await gardenFileContext(gardenId);
     return fileJson({ file: store.get(scope, fileId) });
   } catch (error) { return fileError(error); }

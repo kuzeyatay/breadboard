@@ -66,7 +66,7 @@ export function gardenFileCapabilities(name: string, size = 0): FileCapabilities
   if (audioTypes[ext]) return capability("audio", audioTypes[ext]);
   if (videoTypes[ext]) return capability("video", videoTypes[ext]);
   if (models.has(ext)) return capability(office ? "model" : "binary", "application/octet-stream");
-  if (ext === "zip") return capability("archive", "application/zip");
+  if (ext === "zip") return capability("archive", "application/zip", null, true);
   if (ext === "md" || ext === "markdown") return capability("markdown", "text/markdown; charset=utf-8", textEditor, true);
   if (ext === "csv" || ext === "tsv") return capability("table", ext === "csv" ? "text/csv; charset=utf-8" : "text/tab-separated-values; charset=utf-8", textEditor, true);
   if (ext === "json") return capability("json", "application/json; charset=utf-8", textEditor, true);

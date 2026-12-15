@@ -3,6 +3,25 @@ import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { connectedAppUsageInstructions } from '../src/lib/hermes/connected-app-context.ts';
+import { API_ANYTHING_CONNECTION } from '../scripts/api-anything-contract.mjs';
+import { MCP_INSTALLER_CONNECTION, MCP_INSTALLER_CONTEXT } from '../src/lib/hermes/mcp-installer-context.ts';
+import { WORKSPACE_CONNECTION, WORKSPACE_CONTEXT, WORKSPACE_SKILLS_CONTEXT, SPACE_TEMPLATE_CONTEXT } from '../src/lib/hermes/workspace-context.ts';
+import { DOORY_CONNECTION, dooryContext } from '../src/lib/doory/context.ts';
+import { VIDEO_STUDIO_CONNECTION, videoStudioContext } from '../src/lib/timeline-studio/context.ts';
+import { SPACES_PAGE_CONNECTION, spacesPageContext } from '../src/lib/spaces/page-context.ts';
+import { retryTransient } from '../src/lib/hermes/connection-routing.ts';
+
+const localConnections = {
+  API_ANYTHING_CONNECTION, MCP_INSTALLER_CONNECTION, WORKSPACE_CONNECTION,
+  DOORY_CONNECTION, VIDEO_STUDIO_CONNECTION, SPACES_PAGE_CONNECTION,
+};
+const localRegistry = {
+  ...localConnections, MCP_INSTALLER_CONTEXT, WORKSPACE_CONTEXT, WORKSPACE_SKILLS_CONTEXT,
+  SPACE_TEMPLATE_CONTEXT, dooryContext, videoStudioContext, spacesPageContext,
+  CONNECTED_ACTION_DETAIL_CHARACTERS: 6000,
+  apiAnythingRegistry: () => ({ connectionNames: [API_ANYTHING_CONNECTION], tools: { mcp_call: true }, systemContext: '', toolCount: 4 }),
+};
+const parseRuntimeRunDispatch = declaration('lib/hermes/run-store.ts', 'parseRuntimeRunDispatch', {});
 
 // Run production functions with deterministic I/O. An optional server never
 // resolves: the test fails if it becomes a dependency of a spoken turn.
@@ -21,6 +40,7 @@ test('a cold optional MCP server cannot delay voice and remains discoverable on 
   let attempts = 0;
   const connections = [{slug:'offline-server'}, {slug:'warm-server'}, {slug:'spotify'}, {slug:'unsafe-printer'}];
   const registry = declaration('lib/hermes/unified-tool-registry.ts','connectedAppRegistryForTurn', {
+    ...localRegistry,
     listMcpConnections: () => connections,
     isUnguardedBambuConnection: c => c.slug === 'unsafe-printer',
     runtimeMcpConfig: c => c,
@@ -40,11 +60,11 @@ test('a cold optional MCP server cannot delay voice and remains discoverable on 
     new Promise((_,reject) => {const timer=setTimeout(()=>reject(Error('Voice blocked on optional setup')),200);timer.unref();}),
   ]);
   assert.equal(attempts,0);
-  assert.deepEqual(result.connectionNames.sort(),['offline-server','warm-server']);
+  assert.deepEqual(result.connectionNames.sort(), [...Object.values(localConnections), 'offline-server', 'warm-server'].sort());
   assert.equal(result.tools.mcp_call,true);
   assert.equal(result.tools['warm-server_read_item'],true);
   assert.equal(result.tools['warm-server_delete_item'],false);
-  assert.match(result.systemContext,/connection="offline-server", tool="__breadboard_list_tools"/);
+  assert.match(result.systemContext,/connection="offline-server"[^\n]*tool="__breadboard_list_tools"/);
   assert.doesNotMatch(result.systemContext,/unsafe-printer|spotify/);
   assert.match(result.systemContext,/warm-server.*read_item/);
 });
@@ -53,6 +73,7 @@ test('spoken turns never contact the account broker, including when it hangs', a
   let accountRequests = 0;
   let configured = true;
   const registry = declaration('lib/hermes/unified-tool-registry.ts','connectedAppRegistryForTurn', {
+    ...localRegistry,
     listMcpConnections: () => [], isUnguardedBambuConnection: () => false,
     composioConfigured: () => configured,
     composioConnectedIntegrationSlugs: () => { accountRequests++; return new Promise(()=>{}); },
@@ -64,13 +85,18 @@ test('spoken turns never contact the account broker, including when it hangs', a
   try {
     const result=await Promise.race([registry(input),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Account broker delayed speech')),200);})]);
     assert.equal(accountRequests,0);
-    assert.deepEqual(result.connectionNames,['connected-apps']);
+    assert.deepEqual(result.connectionNames,[...Object.values(localConnections),'connected-apps']);
     assert.equal(result.tools.mcp_call,true);
     assert.match(result.systemContext,/connection="connected-apps", tool="__breadboard_list_tools"/);
     assert.match(result.systemContext,/does not imply that any particular account is connected/);
-    assert.ok(result.systemContext.length<1500);
     configured=false;
-    assert.deepEqual((await registry(input)).connectionNames,[]);
+    const localOnly = await registry(input);
+    assert.deepEqual(localOnly.connectionNames,Object.values(localConnections));
+    assert.doesNotMatch(localOnly.systemContext, /connection="connected-apps"/);
+    const builtInGuides = [MCP_INSTALLER_CONTEXT, WORKSPACE_CONTEXT, WORKSPACE_SKILLS_CONTEXT,
+      SPACE_TEMPLATE_CONTEXT, dooryContext(7), videoStudioContext(7), spacesPageContext(7)];
+    const discovery = builtInGuides.reduce((text, guide) => text.replace(guide, ''), result.systemContext);
+    assert.ok(discovery.length < 1500, 'account discovery and registry instructions stay compact');
     assert.equal(accountRequests,0);
   } finally {clearTimeout(timer);}
 });
@@ -78,6 +104,7 @@ test('spoken turns never contact the account broker, including when it hangs', a
 test('typed turns retain eagerly discovered actions and app-specific usage instructions', async () => {
   const requested=[];
   const registry=declaration('lib/hermes/unified-tool-registry.ts','connectedAppRegistryForTurn', {
+    ...localRegistry,
     listMcpConnections:()=>[],isUnguardedBambuConnection:()=>false,
     composioConnectedIntegrationSlugs:async userId=>{requested.push(userId);return ['gmail','google-calendar'];},
     nangoActionSummariesForConnections:()=>[{name:'gmail_send_message',risk:'write',fixedConnectionSlug:'gmail',description:'Send mail',argumentDescription:'to, body'}],
@@ -97,6 +124,8 @@ test('lazy connected-app discovery validates scope and does not weaken action ap
   const actions=[{name:'gmail_list_messages',risk:'read',readOnly:true,inputSchema:schema},{name:'gmail_send_message',title:'Send mail',risk:'write',readOnly:false,inputSchema:schema}];
   class ApiError extends Error {constructor(status,code,message){super(message);this.status=status;this.code=code;}}
   const POST=declaration('app/api/hermes/tools/mcp/route.ts','POST', {
+    ...localConnections, parseRuntimeRunDispatch,
+    connectedAppToolSummaries: async () => [], connectedAppTool: async () => null,
     requireEnabled:()=>{},capabilityForInternalToolRequest:()=>'',
     verifyCapabilityToken:()=>({ok:true,token:{breadboardSessionId:'1',hermesSessionId:'h',userId:state.userId,conversationId:state.conversationId}}),
     tokenAllows:()=>state.authorized,getRuntimeSessionById:()=>({id:1,user_id:7,conversation_id:10}),
@@ -149,6 +178,7 @@ test('on-demand MCP discovery keeps same-user selection and action policy checks
   ];
   class ApiError extends Error {constructor(status,code,message){super(message);this.status=status;this.code=code;}}
   const POST = declaration('app/api/hermes/tools/mcp/route.ts','POST', {
+    ...localConnections, parseRuntimeRunDispatch, usesAuthoredMcpHost: () => false, retryTransient,
     requireEnabled:()=>{},capabilityForInternalToolRequest:()=>'',
     verifyCapabilityToken:()=>({ok:true,token:{breadboardSessionId:'1',hermesSessionId:'h',userId:7,conversationId:10}}),
     tokenAllows:()=>true,
@@ -186,7 +216,7 @@ test('on-demand MCP discovery keeps same-user selection and action policy checks
 test('voice runtime creation skips optional registry initialization and typed sessions retain it', async () => {
   let registryLoads=0;
   const create = declaration('lib/hermes/session-service.ts','createConversationRuntime', {
-    getHermesUserSettings:()=>({fallbackModel:'fixture',reasoningEffort:'high'}),
+    conversationRuntimePreferences:()=>({model:'fixture',reasoningEffort:'high'}),
     createWithConfiguredRuntimeFallback:async()=>({runtime:{kind:'hermes'},created:{externalSessionId:'h',directory:'fixture'}}),
     conversationWorkspaceIdentity:()=>({}),
     registerConversationRuntime:()=>({created:true,row:{id:1}}),

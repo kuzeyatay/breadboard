@@ -58,15 +58,20 @@ app.whenReady().then(async () => {
   await manager.restoreSession(window, origin, createWindow);
   const checkPair = (left, right) => {
     assert.deepEqual([...state().visibleIds].sort((a,b)=>a-b), [left.id,right.id].sort((a,b)=>a-b), 'notification presence includes both presented panes');
+    for (const tab of [left, right]) {
+      const contents = tab.browser?.contents ?? tab.contents;
+      assert.equal(contents.listenerCount("input-event"), tab.id === host.activeId ? 0 : 1,
+        "only the other pane needs a pointer selection listener");
+    }
     const l = left.browser?.view ?? left.view, r = right.browser?.view ?? right.view;
-    assert.ok(window.contentView.children.includes(l) && window.contentView.children.includes(r), "both views are attached");
+    assert.ok(manager.viewChildren(window).includes(l) && manager.viewChildren(window).includes(r), "both views are attached");
     const a = l.getBounds(), b = r.getBounds();
     const rail = left.browser ? 40 : 0;
     assert.equal(a.x, rail);
     assert.equal(a.x + a.width + 8 + (right.browser ? 40 : 0), b.x, "panes do not overlap");
     assert.equal(b.x + b.width, window.getContentSize()[0]);
     assert.equal(a.y, b.y);
-    const children = window.contentView.children;
+    const children = manager.viewChildren(window);
     assert.ok(children.indexOf(host.shell.view) > children.indexOf(l));
     assert.ok(children.indexOf(host.shell.view) > children.indexOf(r));
   };
@@ -93,7 +98,8 @@ app.whenReady().then(async () => {
     await until(() => host.tabDragActive, "tab press retains pointer ownership");
     input({ type: "mouseMove", modifiers: ["leftButtonDown"], x: start.x, y: start.y + 8 });
     await until(() => host.tabDragPreview, "vertical drag expands native shell");
-    assert.equal(host.shell.view.getBounds().height, window.getContentSize()[1]);
+    // A unified window's shell draws its larger chrome on its next frame.
+    await until(() => manager.chromeBounds(host.window).height === window.getContentSize()[1], "drag preview covers the window");
     input({ type: "mouseMove", modifiers: ["leftButtonDown"], x: 850, y: 350 });
     await until(() => host.shell.contents.executeJavaScript("!!document.querySelector('.bb-tab-split-preview[data-side=right]')"), "split preview over native pages");
     input({ type: "mouseUp", button: "left", clickCount: 1, x: 850, y: 350 });
@@ -113,6 +119,7 @@ app.whenReady().then(async () => {
     }
     command({ type: "activate", id: host.base.id });
     await until(() => !host.pending, "unrelated tab selected");
+    for (const tab of [left, right, host.base]) assert.equal(tab.contents.listenerCount("input-event"), 0);
     assert.equal(host.base.view.getBounds().width, window.getContentSize()[0]);
     manager.setMemoryPressure("critical");
     command({ type: "activate", id: right.id });
@@ -129,12 +136,33 @@ app.whenReady().then(async () => {
     await until(() => !host.pending, "closing partner returns full width");
     assert.equal(right.view.getBounds().width, window.getContentSize()[0]);
     assert.equal(state().groups.some(group => group.split), false);
+    // Optional comparison after the critical-pressure split test. The
+    // synthetic headroom applies only to this fixture's tab manager.
+    const measurePool = process.env.BREADBOARD_QA_SPLIT_SPARES === "1";
+    if (measurePool) {
+      manager.commitHeadroom = () => 6144;
+      manager.setMemoryPressure("normal");
+      await manager.unloadIdleTabs();
+      const reduced = process.env.BREADBOARD_TRIM_SPARES === "1";
+      await until(() => host.unified.spareCount("app") === (reduced ? 1 : 2) &&
+        host.unified.spareCount("web") === 1, "expected standby pool");
+    }
+    const leftStart = performance.now();
     command({ type: "browser", url: origin + "/web-left" });
     const a = host.tabs.find(tab => tab.id === host.activeId);
     await until(() => !host.pending && a.browser.ready, "browser left ready");
+    const rightStart = performance.now();
     command({ type: "browser", url: origin + "/web-right" });
     const b = host.tabs.find(tab => tab.id === host.activeId);
     await until(() => !host.pending && b.browser.ready, "browser right ready");
+    if (measurePool) {
+      const native = [a, b].map(tab => tab.browser.contents.getType() !== "webview");
+      console.log("POOL_SAMPLES " + JSON.stringify({
+        readyMs: [Math.round(rightStart - leftStart), Math.round(performance.now() - rightStart)],
+        native,
+      }));
+      assert.deepEqual(native, [false, false], "the active window should have a browser guest for each pane");
+    }
     command({ type: "split-tabs", id: b.id, targetId: a.id, side: "right" });
     await until(() => !host.pending && !a.splitPreparation && a.browser.attached, "web pair ready");
     checkPair(a, b);
@@ -147,6 +175,7 @@ app.whenReady().then(async () => {
       checkPair(a, b);
     }
     command({ type: "group-action", groupId: a.groupId, action: "ungroup" });
+    for (const tab of [a, b]) assert.equal(tab.browser.contents.listenerCount("input-event"), 0);
     assert.equal(b.browser.view.getBounds().width, window.getContentSize()[0] - 40);
     command({ type: "split-tabs", id: right.id, targetId: a.id, side: "right" });
     await until(() => !host.pending && a.browser.attached && !a.splitPreparation && !right.splitPreparation && right.painted, "mixed pair ready");

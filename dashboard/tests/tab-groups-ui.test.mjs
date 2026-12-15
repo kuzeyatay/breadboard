@@ -68,7 +68,10 @@ test("real pointer gestures group, reorder, cancel, collapse and edit groups", {
     window.reset();
     window.breadboardDesktop={getTabsState:async()=>window.state,onTabsState:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},tabs:async command=>{
       window.commands.push(command); const s=window.state;
-      if(command.type==='activate')s.activeId=command.id;
+      if(command.type==='activate'){
+        if(window.holdSelection)await new Promise(resolve=>window.releaseSelection=resolve);
+        s.activeId=command.id;
+      }
       if(command.type==='group-tabs')groupTabs(s,command.id,command.targetId,{id:'g'+(++seq),name:'',color:'blue',collapsed:false});
       if(command.type==='move')moveGroupedTab(s,command.id,command.index,command.groupId);
       if(command.type==='group-move')moveTabGroup(s,command.groupId,command.index,command.parentId);
@@ -151,6 +154,19 @@ test("real pointer gestures group, reorder, cancel, collapse and edit groups", {
     await page.mouse.click(clickTab.x + 25, clickTab.y + 10);
     assert.deepEqual(await activeFace.evaluate(faceState), ["3", "1", 0], "reduced motion switches settle immediately");
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(() => window.reset());
+    // Slow shell acknowledgement. Releasing the pointer must not light
+    // the destination and then extinguish it before the state arrives.
+    await page.evaluate(() => { window.holdSelection = true; });
+    await page.mouse.move(clickTab.x + 25, clickTab.y + 10);
+    await page.mouse.down();
+    await page.waitForFunction(() => window.releaseSelection);
+    const pendingFace = page.locator('[data-tab-id="3"] > .bb-tab-selection');
+    assert.deepEqual(await pendingFace.evaluate(faceState), ["3", "0", 0]);
+    await page.mouse.up();
+    assert.deepEqual(await pendingFace.evaluate(faceState), ["3", "0", 0]);
+    await page.evaluate(() => { window.holdSelection = false; window.releaseSelection(); });
+    await page.locator('[data-tab-id="3"][aria-selected="true"]').waitFor();
     await page.evaluate(() => window.reset());
     const backgroundTab = page.locator('[data-tab-id="3"]');
     await backgroundTab.click({ button: "right" });

@@ -48,11 +48,11 @@ test("blank notes are ignored and nothing renders without notes", () => {
 test("Garden steers are drawn inside the turn they steered, not as their own rows", async () => {
   const fs = await import("node:fs");
   const workspace = fs.readFileSync(new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url), "utf8");
-  assert.match(workspace, /corrections=\{turnCorrections\(messages, i\)\}/);
-  assert.match(workspace, /\(isSteerMessage\(storedMessage\) &&/);
+  assert.match(workspace, /corrections=\{corrections\.byAssistantIndex\.get\(i\)\}/);
+  assert.match(workspace, /corrections\.hiddenMessageIndices\.has\(index\)/);
   assert.match(workspace, /const steerClientMessageId = `steer:\$\{steerRequestId\}`/);
   assert.match(workspace, /clientMessageId: steerClientMessageId/);
-  assert.match(workspace, /agentActivity\.steer\(correction, attachments, textSelection, steerRequestId\)/);
+  assert.match(workspace, /agentActivity\.steer\(correction, attachments, textSelection, steerRequestId, noteIndex\)/);
   assert.match(workspace, /courseCorrectionNoteIndex: noteIndex/);
   const hook = fs.readFileSync(new URL("../src/app/components/hermes/use-legacy-agent-activity.ts", import.meta.url), "utf8");
   assert.match(hook, /clientRequestId: string = crypto\.randomUUID\(\)/);

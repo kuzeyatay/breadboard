@@ -4,6 +4,7 @@ import { skillProductDescription } from "@/lib/hermes/skill-product-copy.ts";
 
 import {
   forwardRef,
+  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -18,6 +19,8 @@ import type {
   CommandHubItemKind,
 } from "@/lib/hermes/commands.ts";
 import type { HermesSurface } from "@/lib/hermes/config.ts";
+import { onPresentationChange, pagePresented } from "@/lib/presented-work";
+import { ComposerWarmupDelay } from "../composer-warmup";
 import type { LocalWorkflowSummary } from "@/lib/workflows/types";
 import {
   loadAgencyAgentsClientCatalog,
@@ -366,6 +369,8 @@ interface Props {
    * place; the palette itself is garden-agnostic.
    */
   gardenSlug?: string | null;
+  /** Only the private Garden workspace opts in. Undefined keeps the original timer scope. */
+  deferHiddenCatalog?: boolean;
   requestedOutcome?: string;
 }
 
@@ -536,6 +541,7 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
       sessionId,
       surface = "dashboard_terminal",
       gardenSlug = null,
+      deferHiddenCatalog,
       requestedOutcome = "",
     },
     ref,
@@ -629,26 +635,60 @@ export const CommandHub = forwardRef<CommandHubHandle, Props>(
       setHighlightColors(storedColorMap(HIGHLIGHT_COLORS_KEY));
     }, []);
 
-    // Match Settings' warm-cache behavior: once the composer is interactive,
-    // prepare the stable capability catalog and the large Agency roster. A
-    // first click then paints from memory while open-time revalidation runs in
-    // the background.
+    // Let a Garden finish loading without restarting the one-second timer.
+    // A draft, a run or an open palette also releases any pending warmup.
+    const warmupDelay = useContext(ComposerWarmupDelay);
+    const warmupGarden = deferHiddenCatalog === undefined ? null : gardenSlug;
+    const mayDefer = !!warmupGarden && !!deferHiddenCatalog && surface === "garden_chat" &&
+      sessionId == null && !requestedOutcome && !open && !searchOpen;
+    const catalogWarmup = useRef<{ defer: boolean; resume?: () => void }>({ defer: false });
     useEffect(() => {
+      const task = catalogWarmup.current;
+      task.defer = mayDefer;
+      if (!mayDefer) task.resume?.();
+    }, [mayDefer]);
+
+    useEffect(() => {
+      if (warmupDelay === null) return;
+      const task = catalogWarmup.current;
+      let disposed = false;
+      let unsubscribe: (() => void) | undefined;
+      const stopWaiting = () => {
+        task.resume = undefined;
+        unsubscribe?.();
+        unsubscribe = undefined;
+      };
       const preloadUrl = commandResponseUrl({ surface, sessionId });
       const timer = window.setTimeout(() => {
-        void migrateLegacyPrompts()
-          .then(() => loadCachedCommandResponse<CommandResponse>(preloadUrl))
-          .then((value) => { if (value?.groups) setData((current) => current ?? value); })
-          .catch(() => undefined);
-        void loadCachedSkillsCatalog(skillsCatalogUrl({ surface })).catch(() => undefined);
-        void loadAgencyAgents();
-        preloadBots();
-      }, 1_000);
-      return () => window.clearTimeout(timer);
+        if (disposed) return;
+        const start = () => {
+          if (disposed) return;
+          stopWaiting();
+          void migrateLegacyPrompts()
+            .then(() => disposed ? null : loadCachedCommandResponse<CommandResponse>(preloadUrl))
+            .then((value) => { if (!disposed && value?.groups) setData((current) => current ?? value); })
+            .catch(() => undefined);
+          void loadCachedSkillsCatalog(skillsCatalogUrl({ surface })).catch(() => undefined);
+          void loadAgencyAgents();
+          preloadBots();
+        };
+        if (!task.defer || pagePresented()) return start();
+        task.resume = start;
+        unsubscribe = onPresentationChange(visible => {
+          if (visible && task.resume === start) start();
+        });
+        // The visibility subscription also reports the current state synchronously.
+        if (!task.resume) stopWaiting();
+      }, warmupDelay);
+      return () => {
+        disposed = true;
+        window.clearTimeout(timer);
+        stopWaiting();
+      };
       // `loadAgencyAgents` deliberately reads the load flags from this render;
       // the module cache deduplicates if a manual tab click wins the race.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sessionId, surface]);
+    }, [sessionId, surface, warmupGarden, warmupDelay]);
 
     // Opening the palette is what resets it — never a keystroke in the chat
     // field. Palette state intentionally refreshes each time it opens so

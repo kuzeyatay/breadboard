@@ -14,9 +14,9 @@ async function bundle(file,mocks) {
       builder.onResolve({filter:/.*/},args=>Object.hasOwn(mocks,args.path)?{path:args.path,namespace:'fixture'}:undefined);
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:mocks[args.path],loader:'js'}));
     }}]});
-  const module={exports:{}};
-  new Function('module','exports','require',built.outputFiles[0].text)(module,module.exports,createRequire(import.meta.url));
-  return module.exports;
+  const bundled={exports:{}};
+  new Function('module','exports','require',built.outputFiles[0].text)(bundled,bundled.exports,createRequire(import.meta.url));
+  return bundled.exports;
 }
 
 const sources=await bundle('src/lib/recommendations/sources.ts',{
@@ -275,6 +275,66 @@ test('a Gmail calendar attachment identifies an invitation with no event words i
     calendar:{kind:'event',start:'2026-11-20T09:00',end:'2026-11-20T10:00',status:'upcoming'}};
   const withCalendar = await generateRecommendations({evidence:[invite,event],context:{},model:'none'});
   assert.deepEqual(withCalendar[0].sourceIds,[invite.id,event.id]);
+});
+
+test('nested document names connect an archived notice without fetching message bodies or attachment data', async t => {
+  const state = fixture(t);
+  state.connections = async () => [{slug:'gmail', enabled:true, connectionId:'mail'}];
+  const calls = [];
+  state.read = async ({ endpoint, parameters }) => {
+    const query = Object.fromEntries(parameters.map(({name,value}) => [name,value]));
+    calls.push(query);
+    if (endpoint.endsWith('/messages')) return {status:200,data:{messages:query.q.includes('has:attachment') ? [{id:'notice'}] : []}};
+    return {status:200,data:{internalDate:String(Date.parse('2026-12-01T10:00:00Z')),snippet:'Register for a timeslot soon.',
+      payload:{headers:[{name:'Subject',value:'Lab arrangements'}],parts:[{parts:[
+        {filename:'5EWD0 practicum preparation.pdf',body:{data:'not for suggestions'}}, {filename:'signature.png'}
+      ]}]}}};
+  };
+  const evidence = await sources.readRecommendationEvidence(1, {});
+  const notice = evidence.find(item => item.id === 'gmail:notice');
+  assert.equal(calls.length, 5);
+  assert.doesNotMatch(calls.at(-1).fields, /body|data/i);
+  assert.deepEqual(notice.attachmentNames, ['5EWD0 practicum preparation.pdf']);
+  assert.match(notice.summary, /Register.*5EWD0 practicum preparation/);
+  assert.equal(notice.timestamp, '2026-12-01T10:00:00.000Z');
+  assert.doesNotMatch(JSON.stringify(notice), /signature|not for suggestions/);
+});
+
+test('initiative switches apply before provider reads and before selecting Recall terms', async t => {
+  const state = fixture(t);
+  let connectionReads = 0;
+  const queries = [];
+  state.connections = async () => { connectionReads++; return []; };
+  state.recall = async (_user, args) => { queries.push(args.query); return { hits:[] }; };
+  const switches = { mail:false, calendar:false, projects:false, chats:false, tasks:false, memory:false };
+  const evidence = await sources.readRecommendationEvidence(1, {}, {initiative:true, sources:switches});
+  assert.deepEqual(evidence, []);
+  assert.deepEqual(queries, [undefined]);
+  assert.equal(connectionReads, 0);
+  assert.deepEqual(state.agendaCalls, []);
+  await sources.readRecommendationEvidence(1, {}, {initiative:true, sources:{ ...switches, recall:false }});
+  assert.deepEqual(queries, [undefined]);
+});
+
+test('chat signals preserve a later correction and related file inside a sealed Garden only', async t => {
+  const state = fixture(t);
+  state.db.exec(`ALTER TABLE clusters ADD COLUMN memory_scope TEXT DEFAULT 'default';
+    UPDATE clusters SET memory_scope='garden_only' WHERE id=1;
+    ALTER TABLE conversations ADD COLUMN buzz_room_id INTEGER;
+    CREATE TABLE hermes_artifacts(user_id INTEGER,conversation_id INTEGER,cluster_id INTEGER,status TEXT,title TEXT,updated_at TEXT);
+    INSERT INTO hermes_artifacts VALUES(1,1,1,'draft','Damping report.pdf',datetime('now','-1 hour')),
+      (1,1,2,'ready','Wrong Garden',datetime('now')), (2,1,1,'ready','Wrong owner',datetime('now'));
+    INSERT INTO conversation_messages VALUES(1,'System generated','complete',3,'user','initiative-15',NULL);`);
+  state.db.prepare("UPDATE conversation_messages SET content=? WHERE client_message_id='turn' AND role='user'")
+    .run('Check the circuit. ' + 'Old details. '.repeat(40) + 'Correction: use the latest measurements.');
+  const home = await sources.readRecommendationEvidence(1, {});
+  assert.ok(!home.some(item => item.id === 'chat:1'));
+  const garden = await sources.readRecommendationEvidence(1, {gardenSlug:'circuits'});
+  const chat = garden.find(item => item.id === 'chat:1');
+  assert.match(chat.summary, /Check the circuit.*Correction: use the latest measurements.*Damping report.pdf/);
+  assert.doesNotMatch(chat.summary, /Wrong|System generated/);
+  state.db.exec('UPDATE conversations SET buzz_room_id=4 WHERE id=1');
+  assert.ok(!(await sources.readRecommendationEvidence(1, {gardenSlug:'circuits'})).some(item => item.id === 'chat:1'));
 });
 
 test('a Google trip pairs with the rescheduled class in Breadboard’s own Calendar', async t => {

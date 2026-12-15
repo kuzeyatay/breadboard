@@ -6,7 +6,7 @@ import inspector from "node:inspector";
 import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { appendDiagnostic, dashboardLogPath, memorySample, observeDashboardErrors, routeClassifier } from "./runtime-v2-dashboard-diagnostics.mjs";
+import { appendDiagnostic, dashboardLogPath, dashboardResourceCounters, memorySample, observeDashboardErrors, routeClassifier } from "./runtime-v2-dashboard-diagnostics.mjs";
 
 /** A live PID is not proof that the workspace can still accept requests.
  * Run the probe off the server's event loop so a stalled synchronous task
@@ -22,7 +22,8 @@ export function startDashboardWatchdog({ port, intervalMs = 10_000, timeoutMs = 
   });
   const observeListener = process.env.BREADBOARD_RUNTIME_V2_ACTIVE === "true" && !process.stdin.isTTY
     ? watchDashboardStop(worker, port) : undefined;
-  const stopTracing = traceRequests(requests, observeListener);
+  const counters = process.env.BREADBOARD_RESOURCE_TRACE === "1" ? dashboardResourceCounters() : null;
+  const stopTracing = traceRequests(requests, observeListener, counters);
   if (sqlite) {
     try { traceSqlite(statement, sqlite, slowSqliteMs); }
     catch (error) { console.error("[dashboard-watchdog] SQLite tracing unavailable:", error?.message ?? error); }
@@ -31,7 +32,7 @@ export function startDashboardWatchdog({ port, intervalMs = 10_000, timeoutMs = 
   let previousLoop = performance.eventLoopUtilization();
   const sampler = setInterval(() => {
     const loop = performance.eventLoopUtilization();
-    worker.postMessage({ memory: memorySample(), exceptions: errors.count(),
+    worker.postMessage({ memory: memorySample(), resources: counters?.sample(), exceptions: errors.count(),
       eventLoopUtilization: performance.eventLoopUtilization(loop, previousLoop).utilization });
     previousLoop = loop;
   }, 10_000);
@@ -180,7 +181,7 @@ function runningStatement(shared) {
 // it is doing, so the server notes each request as it arrives in memory this
 // thread can read on its own. Arrival order gives context for concurrent work.
 const SLOTS = 24, SLOT_BYTES = 192;
-function traceRequests(shared, observeListener) {
+function traceRequests(shared, observeListener, counters) {
   const revisions = new Int32Array(shared, 0, SLOTS);
   const status = new Int32Array(shared, SLOTS * 4, SLOTS);
   const duration = new Int32Array(shared, SLOTS * 8, SLOTS);
@@ -202,7 +203,9 @@ function traceRequests(shared, observeListener) {
           bytes.fill(0, start, start + SLOT_BYTES);
           encoder.encodeInto(`${at} ${request.method} ${pathname}`, bytes.subarray(start, start + SLOT_BYTES - 1));
           const revision = Atomics.add(revisions, slot, 1) + 1;
+          counters?.start(request.method, pathname);
           response.once("close", () => {
+            counters?.finish(response.writableFinished);
             if (Atomics.load(revisions, slot) !== revision) return;
             Atomics.add(revisions, slot, 1);
             Atomics.store(duration, slot, Math.min(2_147_483_647, Math.max(0, Date.now() - at)));
@@ -316,6 +319,7 @@ if (!isMainThread && workerData?.port) {
   const { port, intervalMs, timeoutMs, failureLimit, requests, statement, manifestPath } = workerData;
   const classify = routeClassifier(manifestPath);
   let memory = workerData.initialMemory;
+  let resources;
   let exceptions = 0;
   let eventLoopUtilization = null;
   let ready = false;
@@ -328,7 +332,7 @@ if (!isMainThread && workerData?.port) {
     appendDiagnostic(dashboardLogPath("dashboard-diagnostics.jsonl"), JSON.stringify({
       at: new Date(at).toISOString(), pid: process.pid, event, ready, failedProbes: failures,
       uptimeSeconds: Math.round(process.uptime()), rssBytes: process.memoryUsage.rss(),
-      mainMemory: memory, sampleAgeMs: at - memory.at, exceptions, exception, eventLoopUtilization, recentRequests: rows,
+      mainMemory: memory, resources, sampleAgeMs: at - memory.at, exceptions, exception, eventLoopUtilization, recentRequests: rows,
       sqlite: statement ? runningStatement(statement) : null, freeSystemMemoryBytes: os.freemem(),
     }) + "\n");
     lastSampleAt = at;
@@ -341,6 +345,7 @@ if (!isMainThread && workerData?.port) {
       snapshot("exception", sample.exception);
     } else {
       memory = sample.memory;
+      resources = sample.resources;
       exceptions = sample.exceptions;
       eventLoopUtilization = sample.eventLoopUtilization;
     }

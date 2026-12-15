@@ -3,8 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
-import { isClarificationAnswerMessage } from "../src/lib/steered-response.ts";
-import { sentBubbleRef } from "../src/lib/sent-message-entrance.ts";
+import { indexCourseCorrections, isClarificationAnswerMessage } from "../src/lib/steered-response.ts";
 
 // Execute the actual row selectors without mounting the runtime or starting a
 // research run. Testing the marker alone misses guards in the calling UI.
@@ -49,7 +48,7 @@ for (const marker of [
     ];
     const original = structuredClone(messages);
     const inlinedCourseCorrections = selector(runtimePath, "inlinedCourseCorrections", {
-      messages, isClarificationAnswerMessage,
+      messages, indexCourseCorrections,
     })();
     assert.equal(inlinedCourseCorrections.byAssistantIndex.size, 0);
     const rows = selector(runtimePath, "transcriptRows", {
@@ -76,7 +75,7 @@ test("ordinary course corrections still appear within the assistant response", (
       courseCorrection: true, courseCorrectionTargetClientMessageId: "research", courseCorrectionOffset: 8,
     },
   ];
-  const result = selector(runtimePath, "inlinedCourseCorrections", { messages, isClarificationAnswerMessage, sentBubbleRef })();
-  assert.deepEqual(result.byAssistantIndex.get(0), [{ id: "steer-1", content: "Include sleep quality", offset: 8, bubbleRef: undefined }]);
+  const result = selector(runtimePath, "inlinedCourseCorrections", { messages, indexCourseCorrections })();
+  assert.deepEqual(result.byAssistantIndex.get(0), [{ id: "steer:1", content: "Include sleep quality", offset: 8, bubbleRef: undefined }]);
   assert.deepEqual([...result.hiddenMessageIndices], [1]);
 });

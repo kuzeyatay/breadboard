@@ -4,6 +4,7 @@ const path = require("node:path");
 const http = require("node:http");
 const { pathToFileURL } = require("node:url");
 const { app, ipcMain, session, webContents } = require("electron");
+const { closeTabFixture } = require("../helpers/close-tab-fixture.cjs");
 // Drive memory transitions explicitly so this fixture is independent of other
 // applications on the developer machine. The production observer is unchanged.
 require("../../dist-tests/src/main/tab-memory-pressure.js").observeTabMemoryPressure = () => () => {};
@@ -43,6 +44,8 @@ app.whenReady().then(async () => {
       // the 1.5s readiness probe that used to discard the entire spare.
       res.end(`<!doctype html><html data-breadboard-startup="loading"><title>Terminal</title><body><div class="desktop-title-bar"><div role="tablist"></div></div><input id="search"><script>
         window.ready=true;
+        window.reveals=0;
+        window.addEventListener("breadboard:prepare-terminal", () => { window.reveals++; });
         let started=false;
         const read=setInterval(async()=>{
           const state=await window.breadboardDesktop.getTabsState();
@@ -98,8 +101,29 @@ app.whenReady().then(async () => {
   assert.notEqual(spareState.activeId, first.id, "preparation does not select the spare");
   assert.equal(manager.tabs.stateFor(manager.page(window)).tabs.length, 1, "prepared pages stay out of the tab strip");
   assert.equal(first.attached, false, "ready pages detach to stop background painting");
+  assert.equal(await first.contents.mainFrame.executeJavaScript("window.reveals"), 0, "prewarming does not reveal the wallpaper");
   await sleep(700);
   assert.equal(newTabRequests, 1, "only one page is prepared");
+
+  // The opt-in pool policy trims blank guests first. An already painted
+  // launcher may be claimed once while replacements remain suspended.
+  const trimSetting = process.env.BREADBOARD_TRIM_SPARES;
+  const originalHeadroom = manager.tabs.commitHeadroom;
+  process.env.BREADBOARD_TRIM_SPARES = "1";
+  const headroom = async mb => {
+    manager.tabs.commitHeadroom = () => mb;
+    await manager.tabs.unloadIdleTabs();
+  };
+  await headroom(6144);
+  assert.equal(manager.tabs.sparePressure, "small");
+  assert.ok(host.preparedNewTab === first, "moderate pressure retains a finished launcher");
+  assert.equal(host.preparedNewTab.attached, false);
+  const poolReady = async (app, web) => {
+    if (!host.unified) return;
+    await until(() => host.unified.spareCount("app") === app && host.unified.spareCount("web") === web,
+      `pool has ${app} app and ${web} browser guests`);
+  };
+  await poolReady(1, 1);
 
   // With all new responses blocked, opening must still work in this same turn.
   hold = true;
@@ -107,9 +131,9 @@ app.whenReady().then(async () => {
   const frameReady = manager.tabs.frameReady;
   let releaseFrame;
   const frameGate = new Promise(resolve => { releaseFrame = resolve; });
-  manager.tabs.frameReady = async function (tab, signal) {
+  manager.tabs.frameReady = async function (tab, ...args) {
     if (tab === first) await frameGate;
-    return frameReady.call(this, tab, signal);
+    return frameReady.call(this, tab, ...args);
   };
   const started = performance.now();
   await host.shell.contents.mainFrame.executeJavaScript(`document.querySelector('button[aria-label="New tab"]').click()`);
@@ -129,7 +153,13 @@ app.whenReady().then(async () => {
   const activationMs = performance.now() - started;
   assert.ok(activationMs < 1000, "a prepared Terminal reveals in under a second, without waiting for a widget read");
   assert.equal(manager.tabs.stateFor(first.contents).preparingNewTab, false);
+  assert.equal(await first.contents.mainFrame.executeJavaScript("window.reveals"), 1, "claiming a spare seeks exactly once");
   console.log("Prepared new-tab activation: " + activationMs.toFixed(1) + " ms");
+
+  await sleep(700);
+  assert.equal(host.preparedNewTab, undefined, "no replacement during moderate pressure");
+  assert.equal(newTabRequests, 1);
+  await headroom(8448);
 
   // An early second click claims the in-flight preparation rather than loading twice.
   await until(() => host.preparedNewTab && newTabRequests === 2, "replacement loading");
@@ -170,7 +200,28 @@ app.whenReady().then(async () => {
     }));
     throw error;
   }
+  const retained = await prepared();
+  await headroom(6000);
+  assert.ok(host.preparedNewTab === retained);
+  await headroom(4000);
+  await until(() => retained.contents.isDestroyed(), "low commit reserve releases the painted launcher");
+  assert.equal(host.preparedNewTab, undefined);
+  await poolReady(0, 0);
+  hold = true;
+  await headroom(9000);
+  await until(() => host.preparedNewTab && held.length > 0, "fresh launcher preparing");
+  const unfinished = host.preparedNewTab;
+  await headroom(6144);
+  await until(() => unfinished.contents.isDestroyed(), "moderate pressure cancels unfinished work");
+  assert.equal(host.preparedNewTab, undefined);
+  hold = false;
+  held.splice(0).forEach(send => send());
+  await headroom(9000);
   const beforePressure = await prepared();
+  await poolReady(2, 1);
+  manager.tabs.commitHeadroom = originalHeadroom;
+  if (trimSetting === undefined) delete process.env.BREADBOARD_TRIM_SPARES;
+  else process.env.BREADBOARD_TRIM_SPARES = trimSetting;
   manager.tabs.setMemoryPressure("constrained");
   await until(() => beforePressure.contents.isDestroyed(), "memory pressure releases the spare");
   assert.equal(host.preparedNewTab, undefined);
@@ -219,7 +270,7 @@ app.whenReady().then(async () => {
   await until(() => afterRefresh.contents.isDestroyed(), "private window disposes spare");
   await sleep(700);
   assert.equal(host.preparedNewTab, undefined);
-  window.destroy();
+  await closeTabFixture(manager.tabs, window);
   server.closeAllConnections();
   server.close();
   fs.writeFileSync(path.join(dir, "passed.json"), JSON.stringify({ passed: true, activationMs }));

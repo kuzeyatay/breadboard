@@ -44,7 +44,7 @@ app.whenReady().then(async () => {
   let page;
   await until(()=>{page=webContents.getAllWebContents().find(contents=>contents.getURL()===videoOrigin+'/');return page&&!page.isLoading()},'source video');
   await until(()=>page.executeJavaScript("document.getElementById('large').readyState >= 2"),'video ready');
-  await until(()=>window.contentView.children.some(view=>view.webContents?.id===page.id),'source view attached');
+  await until(()=>manager.viewChildren(window).some(view=>view.webContents?.id===page.id),'source view attached');
   const shell=webContents.getAllWebContents().find(contents=>contents.getURL()===origin+'/browser');
   const sourceId=manager.stateFor(shell).activeId;
   let menu;
@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
   const entries=await page.executeJavaScript('window.pipEntries');
   assert.equal(entries,1,'switching tabs never recreates the player');
   manager.handleCommand(window.webContents,{type:'activate',id:sourceId});
-  await until(()=>window.contentView.children.some(view=>view.webContents?.id===page.id),'source tab reattached');
+  await until(()=>manager.viewChildren(window).some(view=>view.webContents?.id===page.id),'source tab reattached');
   page.sendInputEvent({type:'keyDown',keyCode:'P',modifiers:['alt']});
   page.sendInputEvent({type:'keyUp',keyCode:'P',modifiers:['alt']});
   await until(()=>page.executeJavaScript('!document.pictureInPictureElement'),'Alt+P closes existing PiP');

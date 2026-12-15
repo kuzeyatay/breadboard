@@ -10,8 +10,9 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -19,7 +20,8 @@ import {
   independentSourceCount,
   sourceIdentity,
 } from "../src/lib/research/authority.ts";
-import { classifyResearch, computeFactors } from "../src/lib/research/classify.ts";
+import { classifyResearch, computeFactors, researchPipelineApplies } from "../src/lib/research/classify.ts";
+import { COMPOSED_SYSTEM_PROMPT_LIMIT, TURN_CONTEXT_MARKER } from "../src/lib/hermes/prompt-budget.ts";
 import {
   normalizeEvidence,
   resolveField,
@@ -31,6 +33,21 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (relative) => fs.readFileSync(path.join(here, "..", relative), "utf8");
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-research-prompts-"));
+process.env.BREADBOARD_DATA_DIR = temporary;
+const { composeHermesSystemPrompt } = await import("../src/lib/hermes/system-prompts.ts");
+const { default: db } = await import("../src/lib/db.ts");
+after(() => { db.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
+
+function researchPrompt(plan, allowedTools, requiresWebEvidence, additional = "") {
+  return composeHermesSystemPrompt({
+    surface: "dashboard_terminal", researchPlan: plan, requiresWebEvidence, additional,
+    decision: {
+      mode: "knowledge", allowedTools, authorizedRoots: [], authorizedPathPatterns: [],
+      allowedOperations: ["knowledge_work"], allowedCommandPatterns: [],
+    },
+  });
+}
 
 const observation = (overrides) =>
   normalizeEvidence(
@@ -294,28 +311,32 @@ test("the standard has one author, shared with the out-of-process service", () =
   assert.match(prompt, /options\.writing \? researchAnswerContractPrompt\(\) : ''/);
 });
 
-test("the writing standard is not gated on Super agent, unlike the search protocol", () => {
-  // The two are deliberately scoped differently. The tracked pipeline is heavy
-  // machinery that only earns its cost on a broad question; how a figure is
-  // attributed and dated has nothing to do with how the search was run.
-  const prompts = source("src/lib/hermes/system-prompts.ts");
-  assert.match(prompts, /researchAnswerContract\(researchPlan\)/);
-  assert.match(prompts, /intent !== "simple_lookup"/);
-  // It travels with web grounding — the gate for "is this turn answering from
-  // sources at all" — rather than with the super-agent inventory.
-  const websearch = prompts.indexOf('allowedTools.includes("websearch")');
-  const contract = prompts.indexOf("researchAnswerContract(researchPlan)");
-  const imageSearch = prompts.indexOf('allowedTools.includes("image_search")');
-  assert.ok(websearch > 0 && contract > websearch);
-  assert.ok(contract < imageSearch, "still inside the websearch branch");
-  assert.doesNotMatch(prompts, /superAgent/);
+test("grounded and tracked research carry the writing standard without Super agent", () => {
+  const plan = classifyResearch({ question: "list every student team the university has ever had and what happened to each" });
+  assert.ok(researchPipelineApplies(plan));
+  const standard = researchAnswerContract(plan);
+  assert.ok(standard);
+  const grounded = researchPrompt(plan, ["websearch"], true, "evidence ".repeat(32_000));
+  assert.ok(grounded.length <= COMPOSED_SYSTEM_PROMPT_LIMIT);
+  assert.ok(grounded.includes(TURN_CONTEXT_MARKER));
+  assert.ok(grounded.indexOf(standard) > grounded.indexOf(TURN_CONTEXT_MARKER));
+  assert.equal(grounded.split(standard).length, 2);
+  assert.doesNotMatch(grounded, /Call `research_begin`/);
+  const tracked = researchPrompt(plan, ["websearch", "research_begin"], false, researchPipelineRule(plan));
+  assert.ok(tracked.includes(standard));
+  assert.match(tracked, /Call `research_begin`/);
+  assert.ok(!researchPrompt(plan, [], true).includes(standard), "web access is required");
+  assert.ok(!researchPrompt(plan, ["websearch"], false).includes(standard), "availability alone is insufficient");
 });
 
 test("a one-fact lookup pays nothing for either", () => {
   const plan = classifyResearch({ question: "who founded OpenAI?" });
   assert.equal(plan.intent, "simple_lookup");
-  // The system prompt gates on exactly this, so a cheap turn stays cheap.
-  assert.match(source("src/lib/hermes/system-prompts.ts"), /simple_lookup/);
+  assert.equal(researchPipelineApplies(plan), false);
+  const grounded = researchPrompt(plan, ["websearch"], true);
+  assert.ok(!grounded.includes(researchAnswerContract(plan)));
+  assert.doesNotMatch(grounded, /Call `research_begin`/);
+  assert.match(grounded, /This turn requires current external evidence/);
 });
 
 test("the tracked pipeline opens on a broad question, not on a switch", () => {
@@ -371,5 +392,5 @@ test("resending the first message carries no history, the way a new chat has non
   assert.doesNotMatch(turnService, /input\.branchHistory \|\|/);
   // And the conversation's rolling summary and working state come off the turn
   // with it, or the replaced attempt reaches the model as remembered state.
-  assert.match(turnService, /includeConversationState: false/);
+  assert.match(turnService, /includeConversationState:\s*input\.branchHistory === undefined/);
 });

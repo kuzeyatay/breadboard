@@ -22,7 +22,7 @@ const source = ts.createSourceFile(
 const declarations = new Set([
   "ChatTranscript", "buildTranscriptRows", "transcriptRowKey",
   "transcriptRowHeight", "EMPTY_CHAT_ANNOTATIONS",
-  "messageSelectionSourceId", "isSteerMessage", "turnCorrections",
+  "messageSelectionSourceId",
   "hasRunningExternalAgent",
 ]);
 const statements = source.statements.filter((node) =>
@@ -73,9 +73,9 @@ const bundle = await esbuild.build({
     loader: "tsx", resolveDir: path.dirname(workspacePath),
   },
   bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
-  loader: { ".css": "empty" },
+  loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
   alias: { "@": path.join(dashboardRoot, "src") },
-  external: ["react", "react-dom", "react/jsx-runtime"],
+  external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer", "react", "react-dom", "react/jsx-runtime"],
   logLevel: "silent",
 });
 const compiledModule = { exports: {} };
@@ -202,4 +202,33 @@ test("unfinished responses and ongoing delegations still withhold response contr
   });
   assert.equal(actionCount(html), 0);
   assert.doesNotMatch(html, /data-testid="response-artifacts"/);
+});
+
+test("a reopened Garden steer owns one progress timeline and one completed action row", () => {
+  const prompt = { role: "user", clientMessageId: "turn", content: "Check this file" };
+  const answer = { role: "assistant", clientMessageId: "turn", content: "", pending: true, progressNotes: ["Reading the file."] };
+  const steer = {
+    role: "user", clientMessageId: "steer:1", content: "Check the slides too",
+    courseCorrectionTargetClientMessageId: "turn", courseCorrectionNoteIndex: 1,
+    attachmentNames: ["notes.pdf", "legacy.txt"],
+    attachments: [{ type: "document", name: "notes.pdf", format: "pdf", blobId: "doc_" + "a".repeat(32) }],
+  };
+  const html = render({
+    connection: "streaming", isStreaming: true, messages: [prompt, answer, steer],
+    pendingSteers: [{ id: "steer:1", content: steer.content, offset: 0, pending: true }],
+  });
+  assert.equal((html.match(/data-thinking-locked/g) ?? []).length, 1);
+  assert.doesNotMatch(html, />Thought</);
+  assert.equal((html.match(/Check the slides too/g) ?? []).length, 1);
+  assert.equal((html.match(/data-progress-waiting/g) ?? []).length, 1);
+  assert.equal(actionCount(html), 0);
+  const completed = render({ messages: [prompt, { ...answer, pending: false, content: "Checked both." }, steer] });
+  assert.equal((completed.match(/Check the slides too/g) ?? []).length, 1);
+  for (const transcript of [html, completed]) {
+    assert.equal((transcript.match(/data-testid="message-document-card"/g) ?? []).length, 2);
+    assert.match(transcript, /Open notes.pdf preview/);
+    assert.match(transcript, /legacy.txt/);
+  }
+  assert.doesNotMatch(completed, /data-progress-waiting/);
+  assert.equal(actionCount(completed), 1);
 });

@@ -32,7 +32,8 @@ export function resolveSmallTalkReply(value: string): SmallTalkReply | null {
   ) {
     return {
       intent: "wellbeing",
-      text: "I'm here and ready to help. What would you like to work on?",
+      text: text.startsWith("are you there") ? "I'm here." :
+        text.startsWith("whats up") ? "Hey, what's up?" : "Doing well, thanks. How about you?",
     };
   }
 
@@ -43,7 +44,7 @@ export function resolveSmallTalkReply(value: string): SmallTalkReply | null {
   ) {
     return {
       intent: "gratitude",
-      text: "You're welcome. What else can I help with?",
+      text: "You're welcome.",
     };
   }
 
@@ -54,7 +55,7 @@ export function resolveSmallTalkReply(value: string): SmallTalkReply | null {
   ) {
     return {
       intent: "farewell",
-      text: "See you later!",
+      text: text === "good night" ? "Good night!" : "See you later!",
     };
   }
 

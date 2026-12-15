@@ -1,3 +1,4 @@
+import { hermesToolNames } from "./helpers/hermes-tool-names.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -270,7 +271,7 @@ test("Hermes can search and revise an artifact from another chat in its active s
   }
 });
 
-test("artifact_search is brokered to authenticated Hermes surfaces and registered in both runtimes", () => {
+test("artifact_search is brokered to authenticated Hermes surfaces and registered in both runtimes", async () => {
   const grant = (surface, authenticated = true) => brokerCapabilities({
     plan: planTask({ request: "Find and revise my report", authenticated }),
     surface,
@@ -291,14 +292,10 @@ test("artifact_search is brokered to authenticated Hermes surfaces and registere
     new URL("../../hermes-agent/plugins/breadboard/__init__.py", import.meta.url),
     "utf8",
   );
-  const adapter = fs.readFileSync(
-    new URL("../src/lib/agent-runtime/adapters/hermes.ts", import.meta.url),
-    "utf8",
-  );
   assert.match(opencodeTool, /export const search = tool\(/);
   assert.match(opencodeTool, /"artifact_search"/);
   assert.match(pythonPlugin, /"artifact_search"/);
-  assert.match(adapter, /"artifact_search"/);
+  assert.ok((await hermesToolNames()).includes("artifact_search"));
 });
 
 test("Ask AI hands an archived artifact to the matching surface instead of its originating chat", () => {

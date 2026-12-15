@@ -106,6 +106,8 @@ export default async function WorkspacePage({
 
   return (
     <WorkspaceClient
+      viewerUserId={userId}
+      gardenId={cluster.id}
       clusterSlug={clusterSlug}
       clusterName={cluster.name}
       initialChatId={initialChatId}

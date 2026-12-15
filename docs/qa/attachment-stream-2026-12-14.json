@@ -1,0 +1,168 @@
+{
+  "node": "v24.14.1",
+  "size": 33554432,
+  "warmupPairs": 1,
+  "pairs": 10,
+  "observations": [
+    {
+      "pair": 1,
+      "streaming": true,
+      "firstMs": 0.71,
+      "totalMs": 28.97,
+      "bufferDeltaAtFirst": -589824,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 1,
+      "streaming": false,
+      "firstMs": 17.45,
+      "totalMs": 31.75,
+      "bufferDeltaAtFirst": 131072000,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 2,
+      "streaming": false,
+      "firstMs": 16.74,
+      "totalMs": 31.04,
+      "bufferDeltaAtFirst": 100663296,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 2,
+      "streaming": true,
+      "firstMs": 0.71,
+      "totalMs": 29.48,
+      "bufferDeltaAtFirst": 131072,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 3,
+      "streaming": true,
+      "firstMs": 1,
+      "totalMs": 29.01,
+      "bufferDeltaAtFirst": -10813440,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 3,
+      "streaming": false,
+      "firstMs": 16.7,
+      "totalMs": 30.94,
+      "bufferDeltaAtFirst": 121307136,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 4,
+      "streaming": false,
+      "firstMs": 17.66,
+      "totalMs": 31.86,
+      "bufferDeltaAtFirst": 100663296,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 4,
+      "streaming": true,
+      "firstMs": 0.69,
+      "totalMs": 27.5,
+      "bufferDeltaAtFirst": 131072,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 5,
+      "streaming": true,
+      "firstMs": 0.54,
+      "totalMs": 27.22,
+      "bufferDeltaAtFirst": -5046272,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 5,
+      "streaming": false,
+      "firstMs": 15.75,
+      "totalMs": 29.72,
+      "bufferDeltaAtFirst": 121307136,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 6,
+      "streaming": false,
+      "firstMs": 15.72,
+      "totalMs": 29.55,
+      "bufferDeltaAtFirst": 100663296,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 6,
+      "streaming": true,
+      "firstMs": 0.68,
+      "totalMs": 24.7,
+      "bufferDeltaAtFirst": 131072,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 7,
+      "streaming": true,
+      "firstMs": 0.54,
+      "totalMs": 25.52,
+      "bufferDeltaAtFirst": -4587520,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 7,
+      "streaming": false,
+      "firstMs": 16.97,
+      "totalMs": 30.79,
+      "bufferDeltaAtFirst": 87818240,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 8,
+      "streaming": false,
+      "firstMs": 16.86,
+      "totalMs": 30.7,
+      "bufferDeltaAtFirst": 33554432,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 8,
+      "streaming": true,
+      "firstMs": 0.64,
+      "totalMs": 24.45,
+      "bufferDeltaAtFirst": 131072,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 9,
+      "streaming": true,
+      "firstMs": 0.77,
+      "totalMs": 24.95,
+      "bufferDeltaAtFirst": -6946816,
+      "firstBytes": 65536
+    },
+    {
+      "pair": 9,
+      "streaming": false,
+      "firstMs": 16.74,
+      "totalMs": 30.44,
+      "bufferDeltaAtFirst": 88211456,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 10,
+      "streaming": false,
+      "firstMs": 17.03,
+      "totalMs": 30.77,
+      "bufferDeltaAtFirst": 33554432,
+      "firstBytes": 33554432
+    },
+    {
+      "pair": 10,
+      "streaming": true,
+      "firstMs": 0.65,
+      "totalMs": 28.43,
+      "bufferDeltaAtFirst": 131072,
+      "firstBytes": 65536
+    }
+  ]
+}

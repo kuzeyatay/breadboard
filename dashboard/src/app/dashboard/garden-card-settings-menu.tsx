@@ -1,11 +1,13 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useContext, useRef, useState, type CSSProperties } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronRight, Download, GitBranch, Globe, LoaderCircle, Pencil, Settings, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Download, Ellipsis, GitBranch, Globe, LoaderCircle, Pencil, Trash2 } from "lucide-react";
 import { loadingIconMotion } from "@/app/components/loading-icon-motion";
 import type { Cluster, ClusterVisibility } from "@/app/actions/clusters";
 import styles from "./garden-card-settings-menu.module.css";
+import { TerminalGlass, TerminalGlassContext } from "@/app/new-tab/terminal-glass";
+import { GlassPopupSurface, GlassRadixAnchor, GlassRadixContract, useGlassPopup } from "@/app/components/glass-radix-popup";
 
 interface Props {
   cluster: Cluster;
@@ -44,6 +46,9 @@ export default function GardenCardSettingsMenu({
     ? `organization-${cluster.organization_id}`
     : cluster.visibility;
 
+  // On the Terminal the three dots' glass grows into the menu and goes back into them.
+  const glass = useContext(TerminalGlassContext);
+  const popup = useGlassPopup({ opening: "grow" });
   return (
     <Menu.Root modal={false} onOpenChange={(open) => {
       if (!open) return;
@@ -69,7 +74,8 @@ export default function GardenCardSettingsMenu({
           title="Garden settings"
           disabled={deleting}
         >
-          <Settings aria-hidden="true" />
+          {glass ? <GlassRadixAnchor popup={popup} /> : <TerminalGlass look="search" />}
+          <Ellipsis aria-hidden="true" />
         </button>
       </Menu.Trigger>
       <Menu.Portal>
@@ -78,6 +84,7 @@ export default function GardenCardSettingsMenu({
           style={palette}
           data-card-action="true"
           aria-label={`Settings for ${cluster.name}`}
+          {...(glass ? { "data-glass-popup": "", "data-glass-skip": "" } : {})}
           side="bottom"
           align="end"
           sideOffset={8}
@@ -86,6 +93,8 @@ export default function GardenCardSettingsMenu({
             if (openingDialogRef.current) event.preventDefault();
           }}
         >
+          {glass ? <><GlassPopupSurface popup={popup} /><GlassRadixContract /></> : null}
+          <div className={styles.list} data-glass-list="">
           <Menu.Item className={styles.item} disabled={repositoryBusy} onSelect={onConnectRepository}>
             {connecting ? <LoaderCircle {...loadingIconMotion} className={styles.spinner} /> : <GitBranch />}
             <span>
@@ -132,6 +141,7 @@ export default function GardenCardSettingsMenu({
           }}>
             <Trash2 /> Delete garden
           </Menu.Item>
+          </div>
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>

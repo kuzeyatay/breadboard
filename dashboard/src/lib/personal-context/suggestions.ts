@@ -6,6 +6,7 @@ import { reviewedPatterns, evidenceKey, feedbackSchema, type LearningEvidence } 
 import { trainChoicePredictor, type ChoiceEpisode } from "../../vendor/cadence/episodic-vote.ts";
 import type { RecommendationEvidence } from "../recommendations/types.ts";
 import { CalendarStore } from "../calendar/store.ts";
+import { formatShortDate, formatTime } from "../calendar/format.ts";
 import { parseDate, startOfDay, endOfDay } from "../calendar/wallclock.ts";
 import { isSensitiveMemoryText, durableMemoryExclusionReason } from "../conversations/memory.ts";
 import { focusEvidence } from "./rank.ts";
@@ -204,32 +205,35 @@ export async function learnedEvidence(
   for (const p of learned.sort((a, b) => Number(b.corrected) - Number(a.corrected) || b.at - a.at)) {
     const kind = kindOf(p);
     const detail = p.corrected ? "Your correction: " + p.detail : p.detail;
-    const topic = (p.corrected ? p.detail : p.title).slice(0, 120);
+    const topic = (p.corrected ? p.detail : p.title).slice(0, 120).replace(/[.!?]+$/, "");
     const named = p.refs.map((ref) => byRef.get(ref)).filter((f) => f !== undefined);
     const openTask = named.find((f) => f.source === "task");
     const file = named.find((f) => f.source === "file");
     const prompt = p.corrected
-      ? "Help me follow this preference: " + topic
+      ? "How would I put “" + topic + "” into practice here?"
       : openTask && file
-        ? "Open " + file.title + " and help me " + openTask.title + "."
+        ? "Use “" + file.title + "” to help me with “" + openTask.title + "”."
         : kind === "revisit"
           ? "Reopen " + topic + "."
           : kind === "preference"
-            ? "Help me apply this to my current work: " + topic
-            : "Resume " + topic + " from the last recorded decision.";
+            ? "Show me how “" + topic + "” would change what I’m working on."
+            : "What did we decide about “" + topic + "”, and where should I pick up?";
     offer(p.key, kind, p.title, detail, p.refs, prompt);
   }
   if (!scope) {
-    for (const r of eventChanges(database, user).slice(0, 8))
+    for (const r of eventChanges(database, user).slice(0, 8)) {
+      const start = formatShortDate(r.observed_start.slice(0, 10)) +
+        (r.observed_all_day ? "" : " at " + formatTime(r.observed_start));
       offer(
         evidenceKey("event:" + r.id),
         "schedule-change",
         r.title,
         r.why,
         [r.source_url],
-        "Update " + r.title + " to match the revised schedule. " + r.why,
+        "Update “" + r.title + "” on my calendar to match the new schedule starting " + start + ".",
         r.id,
       );
+    }
   }
   // Rebuild from currently supported choices. Editing or removing the underlying
   // source also retires its old training signal on every surface.

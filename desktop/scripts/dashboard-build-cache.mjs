@@ -1066,6 +1066,7 @@ export function dashboardBuildFingerprint(repoRoot) {
     collectFiles(dashboard, path.join(dashboard, relative), files);
   }
   collectFiles(repoRoot, path.join(repoRoot, "scripts", "setup-mem0.mjs"), files);
+  collectFiles(repoRoot, path.join(repoRoot, "desktop", "scripts", "dashboard-server-chunks.mjs"), files);
   files.sort((left, right) => left.relative.localeCompare(right.relative));
 
   const hash = createHash("sha256");
@@ -1080,8 +1081,14 @@ export function dashboardBuildFingerprint(repoRoot) {
   return hash.digest("hex");
 }
 
+/**
+ * The desktop dashboard build's folder under dashboard/. A QA build can use another
+ * (`BREADBOARD_DASHBOARD_OUTPUT`) so it never replaces the one a running app serves.
+ */
+export const DASHBOARD_OUTPUT = process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim() || ".next-desktop";
+
 export function dashboardBuildPaths(repoRoot) {
-  const output = path.join(repoRoot, "dashboard", ".next-desktop");
+  const output = path.join(repoRoot, "dashboard", DASHBOARD_OUTPUT);
   const standaloneDashboard = path.join(output, "standalone");
   return {
     output,
@@ -1092,7 +1099,7 @@ export function dashboardBuildPaths(repoRoot) {
 }
 
 function dashboardBuildBackupPath(repoRoot) {
-  return path.join(repoRoot, "dashboard", ".next-desktop-last-good");
+  return path.join(repoRoot, "dashboard", `${DASHBOARD_OUTPUT}-last-good`);
 }
 
 // Output rotation runs only in a one-shot build/recovery command. Windows can
@@ -1319,9 +1326,9 @@ export function writeDashboardBuildManifest(repoRoot) {
 export function refreshStandaloneDashboardAssets(repoRoot) {
   const dashboard = path.join(repoRoot, "dashboard");
   const { standaloneDashboard } = dashboardBuildPaths(repoRoot);
-  const staticSource = path.join(dashboard, ".next-desktop", "static");
+  const staticSource = path.join(dashboard, DASHBOARD_OUTPUT, "static");
   if (fs.existsSync(staticSource)) {
-    fs.cpSync(staticSource, path.join(standaloneDashboard, ".next-desktop", "static"), {
+    fs.cpSync(staticSource, path.join(standaloneDashboard, DASHBOARD_OUTPUT, "static"), {
       recursive: true,
       force: true,
     });

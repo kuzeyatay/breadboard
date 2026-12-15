@@ -26,8 +26,8 @@ function database(t) {
       (3,'conv_garden',1,'Garden chat','garden_chat',1,42);
     CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT,
       role TEXT DEFAULT 'assistant', content TEXT, status TEXT DEFAULT 'complete', metadata TEXT, updated_at TEXT);
-    CREATE TABLE hermes_runtime_sessions(id INTEGER PRIMARY KEY, user_id INTEGER, conversation_id INTEGER);
-    INSERT INTO hermes_runtime_sessions VALUES(1,1,1),(2,2,2),(3,1,3);
+    CREATE TABLE hermes_runtime_sessions(id INTEGER PRIMARY KEY, user_id INTEGER, conversation_id INTEGER, runtime_metadata TEXT);
+    INSERT INTO hermes_runtime_sessions(id,user_id,conversation_id) VALUES(1,1,1),(2,2,2),(3,1,3);
     CREATE TABLE hermes_runs(id TEXT PRIMARY KEY, runtime_session_id INTEGER, status TEXT, dispatch_json TEXT, started_at TEXT, heartbeat_at TEXT);
   `);
   for (const id of [1,2,3]) db.prepare('INSERT INTO hermes_runs VALUES(?,?,?, ?,?,?)')
@@ -41,6 +41,27 @@ function ask(db, session = 1, requestId = 'request1') {
   recordQuestionNotification(db, { runtimeSessionId: session, runId: `run${session}`, requestId,
     question: 'Which period should I research?', choices: ['This year', 'Last year'] });
 }
+
+test('Ask Here and nested highlights never take over the main Garden activity or clarification', t => {
+  const db = database(t);
+  db.exec(`ALTER TABLE hermes_runtime_sessions ADD COLUMN chat_session_id INTEGER;
+    UPDATE hermes_runtime_sessions SET chat_session_id=42 WHERE id=3;
+    INSERT INTO hermes_runtime_sessions VALUES
+      (4,1,3,'{"inlineTurnId":"selection"}',42),
+      (5,1,3,'{"inlineTurnId":"nested"}',42);`);
+  ask(db,3,'main');
+  for (const id of [4,5]) {
+    const time = new Date(Date.now() + id * 1000).toISOString();
+    db.prepare("INSERT INTO hermes_runs VALUES(?,?,'active','{}',?,?)").run(`run${id}`,id,time,time);
+    ask(db,id,`highlight-${id}`);
+    const control = readChatRuntimeControl(db,42);
+    assert.equal(control.runId,'run3');
+    assert.equal(control.pendingClarification.requestId,'main');
+  }
+  db.exec("UPDATE hermes_runs SET status='completed' WHERE id='run3'");
+  assert.equal(readChatRuntimeControl(db,42),null, 'only highlights are still running');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM hermes_runs WHERE status='active' AND runtime_session_id IN (4,5)").get().n,2);
+});
 
 test('reopening a chat restores its run and question after the notification is dismissed', t => {
   const db = database(t);

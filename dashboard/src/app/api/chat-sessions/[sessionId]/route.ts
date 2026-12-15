@@ -146,10 +146,15 @@ function mergeRuntimeMetadata(
   }
   const uiResources = normalizeGenerativeUiResources(message.uiResources);
   if (uiResources.length) metadata.uiResources = uiResources;
-  if (message.attachmentNames?.length) {
-    metadata.attachmentNames = message.attachmentNames;
+  // The optimistic steer only carries the files picked by the user. The
+  // accepted one also owns the page reference and stored screenshot pointer.
+  // A finishing stream must not replace that list with its earlier preview.
+  const acceptedFiles = metadata.courseCorrection === true &&
+    Array.isArray(metadata.attachments) && metadata.attachments.length > 0;
+  if (!acceptedFiles) {
+    if (message.attachmentNames?.length) metadata.attachmentNames = message.attachmentNames;
+    if (message.attachments?.length) metadata.attachments = message.attachments;
   }
-  if (message.attachments?.length) metadata.attachments = message.attachments;
   if (message.focusedDocumentNames?.length) {
     metadata.focusedDocumentNames = message.focusedDocumentNames;
   }
@@ -325,6 +330,7 @@ function normalizeMessages(value: unknown): ChatMessage[] | null {
   if (!Array.isArray(value)) return null;
 
   const messages: ChatMessage[] = [];
+  const savedSteers = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== "object") return null;
     const record = item as Record<string, unknown>;
@@ -335,6 +341,14 @@ function normalizeMessages(value: unknown): ChatMessage[] | null {
       typeof content !== "string"
     )
       return null;
+
+    // A snapshot can race both the steer acknowledgement and a history
+    // refresh. Only the server can commit a pending steer, and its optimistic
+    // and saved copies have the same request identity.
+    if (role === "user" && typeof record.clientMessageId === "string" && record.clientMessageId.startsWith("steer:")) {
+      if (record.courseCorrectionPending === true || record.steerPending === true || savedSteers.has(record.clientMessageId)) continue;
+      savedSteers.add(record.clientMessageId);
+    }
 
     const rawSources = record.sources;
     const sources = Array.isArray(rawSources)
@@ -375,7 +389,6 @@ function normalizeMessages(value: unknown): ChatMessage[] | null {
       ? record.attachmentNames
           .filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
           .map((name) => name.trim().slice(0, 240))
-          .slice(0, 12)
       : [];
     const attachments = role === "user"
       ? normalizeChatMessageAttachments(record.attachments)
@@ -732,11 +745,21 @@ export async function PATCH(
           });
         }
       });
-      // A finishing main stream can hold a snapshot from before a concurrent
-      // highlight question. Its compatibility save must not erase that turn.
+      // The finishing stream's snapshot can predate an inline question or a
+      // correction sent from another tab. Keep accepted corrections only when
+      // their answer is still in this snapshot (not after a branch or deletion).
+      const savedAnswers = new Set(messagesToPersist.flatMap((message, index) =>
+        message.role === "assistant" ? [canonicalMessages?.[index]?.client_message_id ?? message.clientMessageId] : []));
       let nextOrder = messagesToPersist.length;
       for (const prior of runtimeMetadata) {
-        if (JSON.parse(prior.tool_calls || "{}").textSelection?.mode !== "inline" || prior.canonical_message_id === null) continue;
+        if (prior.canonical_message_id === null || matchedMetadata.has(prior)) continue;
+        let metadata;
+        try { metadata = JSON.parse(prior.tool_calls || "{}"); } catch { continue; }
+        const acceptedSteer = prior.role === "user" && metadata?.courseCorrection === true &&
+          typeof metadata.courseCorrectionTargetClientMessageId === "string" &&
+          savedAnswers.has(metadata.courseCorrectionTargetClientMessageId) &&
+          canonicalById.get(prior.canonical_message_id)?.client_message_id.startsWith("steer:");
+        if (!acceptedSteer && metadata?.textSelection?.mode !== "inline") continue;
         const present = db.prepare("SELECT 1 FROM chat_messages WHERE session_id = ? AND canonical_message_id = ?")
           .get(sessionAccess.id, prior.canonical_message_id);
         if (present) continue;

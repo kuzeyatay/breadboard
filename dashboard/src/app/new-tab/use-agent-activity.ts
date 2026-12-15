@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
 
 import type { NotchActivityPayload, NotchActivitySession, NotchProviderId } from "@/lib/usage-notch";
 
@@ -29,41 +30,38 @@ function payload(value: unknown): NotchActivityPayload | null {
 /** Activity is local and cheap, so it follows Codenotch's two-second cadence. */
 export function useAgentActivity() {
   const [activity, setActivity] = useState<NotchActivityPayload>(EMPTY);
-  const pending = useRef<AbortController | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (pending.current || document.hidden) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    try {
-      const response = await fetch("/api/agent-activity", {
-        cache: "no-store",
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
-      });
-      if (!response.ok) return;
-      const next = payload(await response.json());
-      if (next && !controller.signal.aborted) setActivity(next);
-    } catch {
-      // Preserve the last real state through a transient local read failure.
-    } finally {
-      if (pending.current === controller) pending.current = null;
-    }
-  }, []);
-
   useEffect(() => {
-    if (!document.hidden) void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 2_000);
-    const onVisible = () => { if (!document.hidden) void refresh(); };
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
+    const controller = new AbortController();
+    let pending = false;
+    async function refresh() {
+      if (pending || !pageWorkAllowed()) return;
+      pending = true;
+      let success = false;
+      try {
+        const response = await fetch("/api/agent-activity", {
+          cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
+        });
+        if (!response.ok) return;
+        const next = payload(await response.json());
+        if (next && !controller.signal.aborted) {
+          setActivity(next);
+          success = true;
+        }
+      } catch {
+        // Preserve the last real state through a transient local read failure.
+      } finally {
+        pending = false;
+        poll.settled(success);
+      }
+    }
+    const poll = presentedInterval(refresh, 2_000, { focus: true });
+    void refresh();
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-      pending.current?.abort();
-      pending.current = null;
+      poll.stop();
+      controller.abort();
     };
-  }, [refresh]);
+  }, []);
 
   return activity;
 }

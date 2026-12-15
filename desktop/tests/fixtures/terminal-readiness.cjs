@@ -26,7 +26,18 @@ app.whenReady().then(async () => {
     if (req.url === '/image') { imageResponse = res; return; }
     res.setHeader('content-type', 'text/html');
     res.end(req.url.startsWith('/new-tab')
-      ? '<!doctype html><html data-breadboard-startup="loading"><title>Terminal</title><body><input id="search"><img src="/image"><img data-startup-optional src="/optional-icon"></body></html>'
+      ? `<!doctype html><html data-breadboard-startup="loading"><title>Terminal</title>
+        <body data-combined-home style="background:rgb(24,48,204)">
+          <button data-page-refresh>Refresh</button><input id="search"><img src="/image"><img data-startup-optional src="/optional-icon">
+          <script>
+            window.seeks = 0;
+            window.addEventListener('breadboard:prepare-terminal', () => {
+              window.seeks++;
+              window.toolbarReady = !!document.querySelector('[data-page-refresh]').getClientRects().length;
+              document.body.style.background = 'rgb(35,65,41)';
+            });
+          </script>
+        </body></html>`
       : '<!doctype html><title>Working page</title><body><input id="draft" value="unsaved"><button id="work">Working page</button></body>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -54,7 +65,7 @@ app.whenReady().then(async () => {
   await until(() => !host.pending && host.presentedId === browser.id, 'outgoing website');
   await until(() => host.shell.contents.executeJavaScript('!!document.querySelector(".browser-toolbar")'), 'browser toolbar');
   const browserBounds = browser.browser.view.getBounds();
-  const toolbarHeight = host.shell.view.getBounds().height;
+  const toolbarHeight = manager.tabs.chromeBounds(host.window).height;
   manager.tabs.setNewTabUrl(origin + '/new-tab');
   manager.tabs.handleCommand(base, { type: 'new' });
   const terminal = host.tabs.find(tab => tab.id === host.activeId);
@@ -63,7 +74,7 @@ app.whenReady().then(async () => {
   assert.equal(host.pending, terminal, 'DOM-ready is not widget readiness');
   assert.equal(host.pendingAtFront, false, 'placeholder page stays parked');
   assert.notEqual(host.presentedId, terminal.id);
-  assert.equal(host.shell.view.getBounds().height, toolbarHeight, 'the outgoing toolbar must not collapse into a green gap');
+  assert.equal(manager.tabs.chromeBounds(host.window).height, toolbarHeight, 'the outgoing toolbar must not collapse into a green gap');
   assert.equal(manager.tabs.stateFor(host.shell.contents).selfId, browser.id, 'toolbar still describes the visible website');
   assert.equal(manager.tabs.stateFor(browser.contents).visibleId, browser.id, 'the shared browser keeps its side rail visible');
   assert.deepEqual(browser.browser.view.getBounds(), browserBounds, 'the outgoing website keeps its viewport');
@@ -76,18 +87,37 @@ app.whenReady().then(async () => {
   imageResponse.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
   await until(() => !host.pending && host.presentedId === terminal.id, 'ready Terminal revealed');
   assert.equal(terminal.terminalReady, true);
+  assert.equal(await terminal.contents.mainFrame.executeJavaScript('window.toolbarReady && window.seeks'), 1);
   assert.equal(optionalIconRequested, true);
   assert.equal(await terminal.contents.mainFrame.executeJavaScript('document.querySelector("[data-startup-optional]").complete'), false, 'a hung remote icon must not hold the ready page hostage');
   assert.equal(terminal.view.getBounds().x, 0);
-  assert.equal(host.shell.view.getBounds().height, 32, 'toolbar collapses only when Terminal covers the website');
+  // chromeBounds is what the shell has drawn: it follows layout by one renderer round trip.
+  await until(() => manager.tabs.chromeBounds(host.window).height === 32, 'toolbar collapses only when Terminal covers the website');
   assert.equal(manager.tabs.stateFor(browser.contents).visibleId, terminal.id);
   await until(() => host.shell.contents.executeJavaScript('!document.querySelector(".browser-toolbar")'), 'outgoing toolbar removed after handoff');
+
+  // Reload asks the mounted page first, even with an optional image stalled.
+  // The actual search element and its draft survive both reload entry points.
+  const generation = terminal.generation;
+  await terminal.contents.mainFrame.executeJavaScript(`
+    window.searchBefore = document.querySelector('#search');
+    window.searchBefore.value = 'draft';
+    window.refreshes = 0;
+    window.addEventListener('breadboard:refresh-page', event => { event.preventDefault(); window.refreshes++; });
+  `);
+  manager.tabs.reloadActive(window);
+  await until(() => terminal.contents.mainFrame.executeJavaScript('window.refreshes === 1'), 'menu refresh handled by Terminal');
+  manager.tabs.handleCommand(terminal.contents, { type: 'reload' });
+  await until(() => terminal.contents.mainFrame.executeJavaScript('window.refreshes === 2'), 'toolbar refresh handled by Terminal');
+  assert.equal(terminal.generation, generation);
+  assert.equal(await terminal.contents.mainFrame.executeJavaScript(`document.querySelector('#search') === window.searchBefore && window.searchBefore.value === 'draft'`), true);
 
   // A later refresh must not gate a resident page again.
   manager.tabs.handleCommand(terminal.contents, { type: 'activate', id: host.base.id });
   await terminal.contents.mainFrame.executeJavaScript('document.documentElement.dataset.breadboardStartup="loading"');
   manager.tabs.handleCommand(base, { type: 'activate', id: terminal.id });
   await until(() => !host.pending && host.presentedId === terminal.id, 'resident Terminal opens immediately');
+  assert.equal(await terminal.contents.mainFrame.executeJavaScript('window.seeks'), 2);
 
   // Completion of an abandoned request cannot steal selection back.
   manager.tabs.handleCommand(terminal.contents, { type: 'new' });
@@ -98,6 +128,48 @@ app.whenReady().then(async () => {
   await sleep(600);
   assert.equal(host.activeId, terminal.id);
   assert.equal(host.presentedId, terminal.id);
+
+  // Cold, resident, and rapidly reversed Terminal-to-Terminal handoffs.
+  await abandoned.contents.mainFrame.executeJavaScript('document.querySelectorAll("img").forEach(img => img.remove())');
+  const select = tab => manager.tabs.handleCommand(base, { type: 'activate', id: tab.id });
+  select(abandoned);
+  assert.equal(manager.tabs.stateFor(base).visibleId, terminal.id);
+  await until(() => !host.pending && host.presentedId === abandoned.id, 'second Terminal revealed');
+  assert.equal(await abandoned.contents.mainFrame.executeJavaScript('window.toolbarReady && window.seeks'), 1);
+  assert.ok(!manager.tabs.instantTabs(host).some(tab => tab.id === terminal.id), 'never preview a paused wallpaper');
+  const guestComposited = manager.tabs.guestComposited;
+  let residentChecks = 0;
+  manager.tabs.guestComposited = function (owner, tab) {
+    if (owner.revealUnderlay?.residentTerminalGeneration === tab.generation) residentChecks++;
+    return guestComposited.call(this, owner, tab);
+  };
+  for (const [incoming, outgoing] of [[terminal, abandoned], [abandoned, terminal], [terminal, abandoned]]) {
+    const previousSeeks = await incoming.contents.mainFrame.executeJavaScript(`
+      document.body.style.background = 'rgb(24,48,204)';
+      document.querySelector('[data-page-refresh]').hidden = true;
+      window.seeks
+    `);
+    select(incoming);
+    assert.equal(host.pendingAtFront, false);
+    assert.equal(manager.tabs.stateFor(base).visibleId, outgoing.id);
+    assert.equal(outgoing.view.getBounds().x, 0);
+    await incoming.contents.mainFrame.executeJavaScript(`new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.querySelector('[data-page-refresh]').hidden = false;
+        resolve();
+      })))`);
+    await until(() => !host.pending && host.presentedId === incoming.id, 'live wallpaper revealed');
+    assert.equal(await incoming.contents.mainFrame.executeJavaScript('window.toolbarReady && window.seeks'), previousSeeks + 1);
+    assert.equal(await incoming.contents.mainFrame.executeJavaScript('document.body.style.backgroundColor'), 'rgb(35, 65, 41)');
+  }
+  await until(() => !host.revealUnderlay, 'resident grace period ends');
+  manager.tabs.guestComposited = guestComposited;
+  assert.equal(residentChecks, 0, 'a resident handoff does not need a compositor readback');
+  select(abandoned);
+  select(terminal);
+  await until(() => !host.pending && host.presentedId === terminal.id, 'reversed warm selection');
+  assert.equal(terminal.view.getBounds().x, 0);
+  assert.equal(await terminal.contents.mainFrame.executeJavaScript('document.querySelector("#search") === window.searchBefore && window.searchBefore.value === "draft"'), true);
 
   if (process.argv.includes('--startup-only')) {
     window.destroy(); server.closeAllConnections(); server.close();
@@ -129,7 +201,7 @@ app.whenReady().then(async () => {
   await pendingTerminal.contents.mainFrame.executeJavaScript('document.documentElement.dataset.breadboardStartup="ready"');
   await sleep(350);
   assert.equal(host.activeId, browser.id, 'late Terminal readiness cannot reclaim selection');
-  assert.equal(host.shell.view.getBounds().height, toolbarHeight);
+  assert.equal(manager.tabs.chromeBounds(host.window).height, toolbarHeight);
 
   const command = value => manager.tabs.handleCommand(base, value);
   command({ type: 'open', url: origin + '/notes' });
@@ -150,7 +222,7 @@ app.whenReady().then(async () => {
   command({ type: 'close', id: browser.id });
   assert.equal(browser.browser.attached, false, 'closing the split partner removes its website with its rail');
   assert.equal(notes.view.getBounds().width, window.getContentSize()[0], 'the remaining visible pane fills the window');
-  assert.equal(host.shell.view.getBounds().height, 32);
+  await until(() => manager.tabs.chromeBounds(host.window).height === 32, 'toolbar collapses with the split website closed');
   command({ type: 'browser', url: origin + '/last-website' });
   const lastSite = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => !host.pending && lastSite.browser.ready, 'newer selection cancels the pending Terminal');
@@ -161,7 +233,7 @@ app.whenReady().then(async () => {
   assert.ok(!retained.tabs.some(tab => tab.id === lastSite.id), 'closed tab leaves the strip immediately');
   assert.equal(retained.visibleId, lastSite.id, 'retained website owns the visible chrome');
   assert.equal(retained.selfId, lastSite.id);
-  assert.equal(host.shell.view.getBounds().height, toolbarHeight);
+  assert.equal(manager.tabs.chromeBounds(host.window).height, toolbarHeight);
   await until(() => host.shell.contents.executeJavaScript(`!document.querySelector('[data-tab-id="${lastSite.id}"]') &&
     document.querySelector('[aria-label="Address and search"]')?.value.includes('/last-website')`), 'closed website keeps its address bar');
   const originalSize = window.getContentSize();
@@ -177,7 +249,7 @@ app.whenReady().then(async () => {
   await until(() => !host.pending && host.presentedId === nextTerminal.id, 'replacement covers the closed website');
   assert.equal(lastSite.browser.attached, false);
   assert.equal(manager.tabs.stateFor(host.shell.contents).retainedBrowserTab, undefined);
-  assert.equal(host.shell.view.getBounds().height, 32);
+  assert.equal(manager.tabs.chromeBounds(host.window).height, 32);
   window.destroy(); server.closeAllConnections(); server.close();
   fs.writeFileSync(path.join(directory, 'passed.json'), JSON.stringify({ passed: true }));
 }).catch(error => { console.error(error.stack || error); app.exit(1); });

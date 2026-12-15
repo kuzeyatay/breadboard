@@ -169,7 +169,9 @@ def _try_compress(content: str, tool_name: str, threshold: int | float) -> str |
         logger.debug("TokenJuice unavailable for %s: %s", tool_name, exc)
         return None
 
-    if result is None:
+    # A compressed preview may still exist after a failed cache write.
+    # Fall back to the full-output spill instead of advertising a dead handle.
+    if result is None or not result.recoverable:
         return None
 
     logger.info(

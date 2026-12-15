@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { EventEmitter } from "node:events";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,6 +15,7 @@ import {
 } from "../../environment";
 import { classifyProbeFailure, isRepairEligibleClassification } from "../../classification";
 import { resolveElectronQaHarnessLaunchOptions } from "../../harness-launch-options";
+import { ElectronQaHarness } from "../../fixtures";
 import { sanitizePackagedChildEnvironment } from "../../packaged-environment";
 import {
   QaFixtureError,
@@ -49,6 +51,29 @@ function diagnostic(event: string, extra: Partial<DiagnosticEntry> = {}): Diagno
     ...extra,
   } as DiagnosticEntry;
 }
+
+test("early startup failure closes the QA application before removing its profile", async () => {
+  const calls: string[] = [];
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const missing = new Error("No runtime endpoints yet");
+  // Inject the failure before any services start. Use the actual teardown
+  // and process-exit observer without a real application or filesystem.
+  const harness: ElectronQaHarness = Object.assign(Object.create(ElectronQaHarness.prototype), {
+    run: { cleanup: async (outcome: string) => { calls.push("cleanup " + outcome); } },
+    readEndpoints: () => { throw missing; },
+    currentApp: {
+      application: { process: () => child, evaluate: async () => 123 },
+      close: async () => {
+        calls.push("close");
+        child.emit("exit", 0, null);
+      },
+    },
+  });
+  await expect(harness.teardown()).rejects.toBe(missing);
+  expect(calls).toEqual(["close", "cleanup failed"]);
+  expect(harness.isRunning).toBe(false);
+  expect(child.listenerCount("exit")).toBe(0);
+});
 
 test.describe("fault category F/G: deterministic fixtures", () => {
   test("a missing fixture is reported as a missing fixture, not a product failure", () => {

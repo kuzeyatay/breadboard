@@ -29,13 +29,14 @@ export default function SpacesShell({ showFlowers, trail, title, actions, garden
   children: ReactNode;
 }) {
   const [assistantWidth, setAssistantWidth] = useState(0);
+  const params = useSearchParams();
   const [kind, fileName] = trail;
   const tab = kind === "Workflows" ? "workflows" : OFFICE_KINDS.find(info => info.label === kind)?.tab;
   const path = [SPACES];
   if (kind) path.push({ label: kind, href: tab ? `/spaces?tab=${tab}` : "/spaces" });
   if (fileName) path.push({ label: fileName, href: "" });
   // Inside the Garden reader (`embed=1`) the reader already has the file's header and Bread: keep only this editor's own actions.
-  if (useSearchParams().get("embed") === "1") return (
+  if (params.get("embed") === "1") return (
     <div className={`${styles.shell} ${styles.embedded}`}>
       {actions && <header className={styles.embeddedBar}><div className={styles.actions}>{actions}</div></header>}
       <div className={styles.body}><div className={styles.stage}>{children}</div></div>
@@ -54,7 +55,7 @@ export default function SpacesShell({ showFlowers, trail, title, actions, garden
         <GardenAssistantSwitch
           activeClusterSlug={garden?.slug ?? null}
           activeClusterName={garden?.name}
-          initialOpen={initialAssistantOpen}
+          initialOpen={initialAssistantOpen || params.get("chat") === "1"}
           pageKey={pageKey}
           onPanelWidthChange={setAssistantWidth}
         />

@@ -1,0 +1,178 @@
+/* Resolve these inside the library's theme provider. The outer chat can have
+   different colours, particularly inside an Ask here panel. */
+.bb-openui :is(.bb-slider, .bb-segments, .bb-plot, .bb-openui-plot) {
+  --bb-control-ink: var(--openui-text-neutral-primary, currentColor);
+  --bb-control-muted: var(--openui-text-neutral-secondary, currentColor);
+  --bb-control-accent: var(--botanical, var(--iui-success));
+  --bb-control-line: color-mix(in srgb, var(--bb-control-ink) 16%, transparent);
+  --bb-control-well: color-mix(in srgb, var(--bb-control-ink) 5%, transparent);
+  --bb-control-active: color-mix(in srgb, var(--bb-control-accent) 15%, transparent);
+  --openui-intelligent-muted: var(--bb-control-muted);
+  --openui-intelligent-canvas: var(--openui-foreground, Canvas);
+}
+
+.bb-openui [data-openui-intelligent-mode="dark"] {
+  --openui-intelligent-chart-1: #70b6ff;
+  --openui-intelligent-chart-2: #51d6ad;
+  --openui-intelligent-chart-3: #bda2ff;
+  --openui-intelligent-chart-4: #ffc073;
+  --openui-intelligent-chart-5: #ff91ac;
+  --openui-intelligent-chart-6: #7ad0d9;
+}
+.bb-openui [data-openui-intelligent-mode="light"] {
+  --openui-intelligent-chart-1: #1466b8;
+  --openui-intelligent-chart-2: #007658;
+  --openui-intelligent-chart-3: #7242c7;
+  --openui-intelligent-chart-4: #9c540d;
+  --openui-intelligent-chart-5: #b13561;
+  --openui-intelligent-chart-6: #176f7a;
+}
+
+.bb-openui :is(.bb-slider, .bb-segments, .bb-plot) {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-source-sans, system-ui), sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--bb-control-ink);
+}
+.bb-openui :is(.bb-slider, .bb-plot) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 30px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bb-control-muted);
+  cursor: pointer;
+  font: inherit;
+}
+.bb-openui :is(.bb-slider, .bb-plot) button:hover:enabled { background: var(--bb-control-well); color: inherit; }
+.bb-openui :is(.bb-slider, .bb-plot) button:disabled { opacity: .4; cursor: default; }
+.bb-openui :is(.bb-slider, .bb-plot) :is(button, input[type="range"]):focus-visible,
+.bb-openui .bb-slider-value:focus-within,
+.bb-openui .bb-segments input:focus-visible + span {
+  outline: 2px solid var(--bb-control-accent);
+  outline-offset: 2px;
+}
+
+.bb-openui .bb-slider-head,
+.bb-openui .bb-slider-tools,
+.bb-openui .bb-slider-track,
+.bb-openui .bb-slider-marks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bb-openui .bb-slider-head { flex-wrap: wrap; justify-content: space-between; font-weight: 550; }
+.bb-openui .bb-slider-head label { overflow-wrap: anywhere; }
+.bb-openui .bb-slider-tools { min-width: 0; gap: 2px; margin-inline-start: auto; }
+.bb-openui .bb-slider-value {
+  display: flex;
+  flex: none;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 2px 8px;
+  background: var(--bb-control-well);
+  border: 1px solid var(--bb-control-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.bb-openui .bb-slider-value input {
+  appearance: textfield;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  flex: none;
+  min-width: 0;
+  outline: none;
+  text-align: end;
+}
+.bb-openui .bb-slider-value input::-webkit-inner-spin-button { appearance: none; }
+.bb-openui .bb-slider-value span { max-width: 12ch; }
+.bb-openui .bb-slider-track { gap: 10px; font-size: 11px; color: var(--bb-control-muted); }
+.bb-openui .bb-slider-track span { overflow-wrap: anywhere; }
+.bb-openui .bb-slider-track input {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  height: 32px;
+  accent-color: var(--bb-control-accent);
+  cursor: pointer;
+}
+.bb-openui .bb-slider-marks { flex-wrap: wrap; }
+.bb-openui .bb-slider-marks button {
+  flex-shrink: 1;
+  padding: 4px 9px;
+  border: 1px solid var(--bb-control-line);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.bb-openui .bb-segments {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  background: var(--bb-control-well);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 3px;
+}
+.bb-openui .bb-segments[data-block] { width: 100%; container: bb-segments / inline-size; }
+.bb-openui .bb-segments label { position: relative; flex: 1 1 auto; min-width: 0; cursor: pointer; }
+@container bb-segments (max-width: 360px) {
+  .bb-openui .bb-segments:has(label:nth-child(4)) label { flex-basis: calc(50% - 3px); }
+}
+.bb-openui .bb-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.bb-openui .bb-segments span {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  color: var(--bb-control-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+.bb-openui .bb-segments label:hover span { background: var(--bb-control-well); }
+.bb-openui .bb-segments input:checked + span,
+.bb-openui .bb-slider-marks button[aria-pressed="true"] {
+  color: var(--bb-control-ink);
+  background: var(--bb-control-active);
+  border-color: color-mix(in srgb, var(--bb-control-accent) 55%, transparent);
+  font-weight: 600;
+}
+.bb-openui .bb-plot { width: 100%; max-width: 576px; margin-inline: auto; }
+.bb-openui .bb-plot .bb-openui-plot { cursor: crosshair; }
+.bb-openui .bb-plot-inspector {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--bb-control-line);
+  background: var(--bb-control-well);
+  border-radius: 12px;
+}
+.bb-openui .bb-plot-inspector output {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .bb-openui .bb-segments input:checked + span,
+  .bb-openui .bb-slider-marks button[aria-pressed="true"] { border-color: Highlight; }
+}

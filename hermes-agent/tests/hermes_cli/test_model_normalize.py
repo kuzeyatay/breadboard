@@ -181,6 +181,16 @@ class TestIssue6211NativeProviderPrefixNormalization:
     ):
         assert normalize_model_for_provider(model, target_provider) == expected
 
+    @pytest.mark.parametrize("model", [
+        "custom/qwen3.5-4b",
+        "custom/org/model-7b",
+        "cliproxy/gemini-3.1-flash-lite",
+    ])
+    def test_custom_endpoint_ids_pass_through_even_with_matching_prefix(self, model):
+        # A custom endpoint names its own models; one that serves
+        # "custom/<id>" must receive exactly that id back.
+        assert normalize_model_for_provider(model, "custom") == model
+
 
 # ── detect_vendor ──────────────────────────────────────────────────────
 

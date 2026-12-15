@@ -88,6 +88,26 @@ test('green dots synchronize across chat surfaces, reloads, hidden tabs, and sta
   await clear(); // Ignore stale per-surface localStorage dots.
   records.push({id:'msg_1',target:garden});
   await bothUnread();
+  // The actual rail handles persistent read receipts and its React snapshot
+  // in the same pass, even when another window posts a presence heartbeat.
+  assert.equal(await hub.evaluate(() => {
+    const key = 'breadboard:notification-view:v1:probe';
+    const original = Storage.prototype.getItem;
+    let reads = 0;
+    localStorage.setItem(key, JSON.stringify({ targets: [], expiresAt: Date.now() + 15000 }));
+    try {
+      Storage.prototype.getItem = function(name) {
+        if (name === key) reads++;
+        return original.call(this, name);
+      };
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+      return reads;
+    } finally {
+      Storage.prototype.getItem = original;
+      localStorage.removeItem(key);
+    }
+  }), 1);
+  assert.equal(dismissed.has('msg_1'), false);
   // A transient failed refresh must not clear a real dot.
   failPolls=true; await refresh();
   assert.deepEqual(await hub.evaluate(()=>window.dots),['conv_garden']);

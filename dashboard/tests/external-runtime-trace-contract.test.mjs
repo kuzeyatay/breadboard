@@ -46,6 +46,26 @@ test("the Next server trace excludes project state and keeps framework directori
   ]) assert.equal(match(file), false, file);
 });
 
+test("hashes in server chunks cannot trip extension exclusions or exempt actual private files", async () => {
+  const { default: config } = await import("../next.config.ts");
+  const match = createRequire(import.meta.url)("next/dist/compiled/picomatch")(
+    config.outputFileTracingExcludes["next-server"], { contains: true, dot: true },
+  );
+  for (const base of ["", dashboardRoot.replaceAll("\\", "/") + "/"]) {
+    for (const chunk of [
+      "src_lib_0.pemou._.js", "[root-of-the-server]__0.dbm2b._.js", "[root-of-the-server]__05of.db._.js",
+      "[root-of-the-server]__0.mdd~9._.js", "[root-of-the-server]__0u.mdor._.js",
+      "ssr/[root-of-the-server]__0p0m.db._.js",
+    ]) {
+      assert.equal(match(base + ".next-desktop/server/chunks/" + chunk), false, chunk);
+    }
+    for (const file of [
+      "cert.pem", "cert.pem.bak", "notes.md", "data.db", "data.db-wal", "data.db-shm", "store.sqlite3",
+      "cache.db._.js.bak", ".env.local", "db/arbitrary._.js", "database/a.db._.js", "credentials.pem/module._.js",
+    ]) assert.ok(match(base + file), file);
+  }
+});
+
 const externalCloneModules = [
   "src/lib/resource2skill/runtime.ts",
   "src/lib/resource2skill/setup.ts",

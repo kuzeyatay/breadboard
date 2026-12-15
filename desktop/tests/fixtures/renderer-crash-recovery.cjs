@@ -103,7 +103,7 @@ app.whenReady().then(async () => {
   manager.tabs.parkBrowserPage = (host, tab, signal) => {
     const result = parkPage(host, tab, signal);
     if (tab.browser?.ready && !tab.browser.showingHome && tab.browser.attached && tab.view) {
-      const children = host.window.contentView.children;
+      const children = manager.tabs.viewChildren(host.window);
       assert.ok(children.indexOf(tab.browser.view) < children.indexOf(tab.view),
         "preparing a website must leave the shared interface's last visible column uncovered");
     }
@@ -121,20 +121,30 @@ app.whenReady().then(async () => {
   const pageAt = url => until(() => webContents.getAllWebContents().find(c => c.getURL() === url && !c.isLoading()), url);
 
   assert.equal(command({ type: "browser", url: origin + "/external" }), true);
-  const browser = await pageAt(origin + "/external");
+  let browser = await pageAt(origin + "/external");
   const browserHost = manager.tabs.hosts.get(main.id);
-  const browserTab = browserHost.tabs.find(tab => tab.browser?.contents === browser);
+  let browserTab = browserHost.tabs.find(tab => tab.browser?.contents === browser);
   await until(() => !browserHost.pending && browserTab.browser.ready && browserTab.painted, "initial website presented").catch(error => {
     console.error('initial presentation', JSON.stringify({pending:browserHost.pending?.id,front:browserHost.pendingAtFront,
       shellEnabled:browserHost.shellEnabled, chrome:browserTab.contents.id, page:browser.id,
       loaded:browserTab.loaded, painted:browserTab.painted, generation:browserTab.generation,
       ready:browserTab.browser.ready,committed:browserTab.browser.documentCommitted,painting:!!browserTab.browser.paintController,
-      views:main.contentView.children.map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
+      views:manager.tabs.viewChildren(main).map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
     throw error;
   });
   const controls = browserHost.shell;
   await crash(controls.contents);
   await until(() => controls.ready && !controls.contents.isCrashed(), "independent shell recovers after teardown");
+  if (browserHost.unified) {
+    // The shell is the window's renderer: Electron ends its guests with it. The
+    // tab keeps its place and address, and the page in front loads again.
+    const id = browserTab.id;
+    const live = () => browserHost.tabs.find(tab => tab.id === id);
+    await until(() => { const page = live()?.browser?.contents; return page && !page.isDestroyed() && !page.isLoading() &&
+      page.getURL() === origin + "/external" && live().browser.ready && !browserHost.pending; }, "website loads again after the window renderer was lost");
+    browserTab = live();
+    browser = browserTab.browser.contents;
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const finished = new Promise(resolve => browser.once("did-finish-load", resolve));
     await crash(browser);
@@ -159,7 +169,7 @@ app.whenReady().then(async () => {
         browser:tab.browser&&{ready:tab.browser.ready,committed:tab.browser.documentCommitted,attached:tab.browser.attached,
           bounds:tab.browser.view?.getBounds(),painting:!!tab.browser.paintController}})),
       visible:sharedHost.window.isVisible(), bounds:sharedHost.window.getBounds(),
-      views:sharedHost.window.contentView.children.map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
+      views:manager.tabs.viewChildren(sharedHost.window).map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
     throw error;
   });
   assert.equal(command({ type: "activate", id: sharedTab.id }), true);
@@ -221,7 +231,7 @@ app.whenReady().then(async () => {
   browserUnavailable = true;
   await crash(sharedHost.browserChrome.contents);
   await until(() => sharedHost.browserChrome.recovering, "controls recover during a cold tab handoff");
-  const children = main.contentView.children;
+  const children = manager.tabs.viewChildren(main);
   const visibleWebsite = sharedHost.pendingAtFront ? thirdTab : secondTab;
   assert.ok(children.includes(sharedHost.browserChrome.view));
   assert.ok(children.indexOf(visibleWebsite.browser.view) > children.indexOf(sharedHost.browserChrome.view),
@@ -235,7 +245,7 @@ app.whenReady().then(async () => {
         presented:sharedHost.presentedId,loaded:thirdTab.loaded,painted:thirdTab.painted,generation:thirdTab.generation,
         ready:thirdTab.browser.ready,committed:thirdTab.browser.documentCommitted,painting:!!thirdTab.browser.paintController,
         recovering:sharedHost.browserChrome.recovering,chromeUrl:sharedHost.browserChrome.contents.getURL(),
-        views:main.contentView.children.map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
+        views:manager.tabs.viewChildren(main).map(view=>({id:view.webContents?.id,bounds:view.getBounds()}))}));
       throw error;
     });
   assert.equal(command({ type: "close", id: thirdTab.id }), true);
@@ -267,10 +277,16 @@ app.whenReady().then(async () => {
   await until(() => manager.window && manager.window !== beforeMainCrash && beforeMainCrash.isDestroyed(), "main window replaced", 20_000);
   const recovered = manager.window;
   assert.match(await manager.page(recovered).executeJavaScript("document.body.textContent"), /^Ready \/dashboard/);
-  assert.equal(browser.isDestroyed(), false, "browser tab survives the main window swap");
-  assert.equal(workspace.isDestroyed(), false, "workspace tab survives the main window swap");
   const tabs = manager.tabs.stateFor(manager.page(recovered)).tabs;
   assert.equal(tabs.length, 3);
+  if (manager.tabs.hosts.get(recovered.id)?.unified) {
+    // Guests of the failed window's shell end with it; their tabs keep their
+    // place and address and load again in the replacement window.
+    assert.ok(tabs.some(tab => tab.url === origin + "/workspace"), "workspace tab survives the main window swap");
+  } else {
+    assert.equal(browser.isDestroyed(), false, "browser tab survives the main window swap");
+    assert.equal(workspace.isDestroyed(), false, "workspace tab survives the main window swap");
+  }
   server.closeAllConnections();
   server.close();
   fs.writeFileSync(path.join(dir, "passed.json"), JSON.stringify({ passed: true }));

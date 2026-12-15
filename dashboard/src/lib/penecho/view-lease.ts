@@ -8,6 +8,7 @@ import {
 import {
   ensurePenechoService,
   penechoRuntimeManaged,
+  probePenecho,
   type PenechoService,
 } from "./service.ts";
 
@@ -29,6 +30,7 @@ interface PenechoViewHold {
 
 interface PenechoViewLeaseState {
   readonly holds: Map<string, PenechoViewHold>;
+  starting: Map<string, string>;
   readonly operations: Map<string, Promise<unknown>>;
 }
 
@@ -40,9 +42,12 @@ function state(): PenechoViewLeaseState {
   if (!stateGlobal.__breadboardPenechoViewLeaseState) {
     stateGlobal.__breadboardPenechoViewLeaseState = {
       holds: new Map(),
+      starting: new Map(),
       operations: new Map(),
     };
   }
+  // A hot reload may retain a state created before starts were counted.
+  stateGlobal.__breadboardPenechoViewLeaseState.starting ??= new Map();
   return stateGlobal.__breadboardPenechoViewLeaseState;
 }
 
@@ -98,12 +103,21 @@ function scheduleExpiry(operationKey: string, hold: PenechoViewHold): void {
   hold.timer = timer;
 }
 
-function activeOriginCount(origin: string): number {
+function reserveView(leaseState: PenechoViewLeaseState, operationKey: string, origin: string): void {
   let count = 0;
-  for (const hold of state().holds.values()) {
+  for (const hold of leaseState.holds.values()) {
     if (hold.origin === origin) count += 1;
   }
-  return count;
+  for (const pendingOrigin of leaseState.starting.values()) {
+    if (pendingOrigin === origin) count += 1;
+  }
+  if (
+    leaseState.holds.size + leaseState.starting.size >= MAX_ACTIVE_VIEWS_GLOBAL ||
+    count >= MAX_ACTIVE_VIEWS_PER_ORIGIN
+  ) {
+    throw Object.assign(new Error("Too many active PenEcho whiteboard views."), { status: 429 });
+  }
+  leaseState.starting.set(operationKey, origin);
 }
 
 async function acquirePenechoLease(): Promise<SupervisorLease> {
@@ -127,65 +141,61 @@ async function acquirePenechoLease(): Promise<SupervisorLease> {
 export async function renewPenechoViewLease(
   origin: string,
   viewId: string,
-  now = Date.now(),
+  now?: number,
+  signal?: AbortSignal,
 ): Promise<{ expiresInMs: number; service: PenechoService }> {
   const operationKey = key(origin, viewId);
   return serialize(operationKey, async () => {
+    signal?.throwIfAborted();
     const leaseState = state();
     let hold = leaseState.holds.get(operationKey);
 
-    if (hold && hold.expiresAt <= now) {
+    if (hold && hold.expiresAt <= (now ?? Date.now())) {
       leaseState.holds.delete(operationKey);
       if (hold.timer) clearTimeout(hold.timer);
       await releaseSupervisorLease(hold.lease);
       hold = undefined;
     }
 
-    if (!hold) {
-      if (
-        leaseState.holds.size >= MAX_ACTIVE_VIEWS_GLOBAL ||
-        activeOriginCount(origin) >= MAX_ACTIVE_VIEWS_PER_ORIGIN
-      ) {
-        const error = new Error(
-          "Too many active PenEcho whiteboard views.",
-        ) as Error & {
-          status: number;
-        };
-        error.status = 429;
-        throw error;
-      }
-
-      const lease = penechoRuntimeManaged()
-        ? await acquirePenechoLease()
-        : null;
+    // Runtime restarts an on-demand service only on a fresh acquisition. A
+    // retained view alone cannot establish that its process is still alive.
+    if (
+      !hold ||
+      (hold.lease && (now ?? Date.now()) - hold.acquiredAt >= PENECHO_VIEW_LEASE_ROTATION_MS) ||
+      !(await probePenecho(hold.service.baseUrl))
+    ) {
+      signal?.throwIfAborted();
+      if (!hold) reserveView(leaseState, operationKey, origin);
+      let lease: SupervisorLease | null = null;
       let service: PenechoService;
       try {
+        if (penechoRuntimeManaged()) lease = await acquirePenechoLease();
+        signal?.throwIfAborted();
         service = await ensurePenechoService();
+        signal?.throwIfAborted();
       } catch (error) {
         await releaseSupervisorLease(lease);
         throw error;
+      } finally {
+        leaseState.starting.delete(operationKey);
       }
+      const previous = hold;
+      const readyAt = now ?? Date.now();
       hold = {
         origin,
         lease,
         service,
-        acquiredAt: now,
-        expiresAt: now + PENECHO_VIEW_HOLD_TTL_MS,
+        acquiredAt: readyAt,
+        expiresAt: readyAt + PENECHO_VIEW_HOLD_TTL_MS,
         timer: null,
       };
       leaseState.holds.set(operationKey, hold);
-    } else if (
-      hold.lease &&
-      now - hold.acquiredAt >= PENECHO_VIEW_LEASE_ROTATION_MS
-    ) {
-      const replacement = await acquirePenechoLease();
-      const previous = hold.lease;
-      hold.lease = replacement;
-      hold.acquiredAt = now;
-      await releaseSupervisorLease(previous);
+      if (previous?.timer) clearTimeout(previous.timer);
+      if (previous?.lease) await releaseSupervisorLease(previous.lease);
     }
 
-    hold.expiresAt = now + PENECHO_VIEW_HOLD_TTL_MS;
+    // Acquiring Runtime and checking readiness can outlast the entire view TTL.
+    hold.expiresAt = (now ?? Date.now()) + PENECHO_VIEW_HOLD_TTL_MS;
     scheduleExpiry(operationKey, hold);
     return { expiresInMs: PENECHO_VIEW_HOLD_TTL_MS, service: hold.service };
   });

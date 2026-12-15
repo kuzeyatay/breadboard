@@ -16,12 +16,13 @@ import { collectRecommendationEvidence } from './collect.ts';
 import { cleanRecommendationText as text, scopedRecommendationEvidence, type RecommendationContext, type RecommendationEvidence } from './types.ts';
 import type { ConnectedAppProxyRequest } from '../connected-apps/types.ts';
 import { calendarRecommendationEvidence } from './calendar-context.ts';
-import { recallRecommendationEvidence, recallTopicQuery, webRecallEvidence } from './recall-context.ts';
+import { recallRecommendationEvidence, webRecallEvidence } from './recall-context.ts';
 import { browserVisitFacts } from '../personal-context/browser.ts';
 import { looksPrivatePage } from '../browser-annotations.ts';
 import { dashboardDataDir } from '../runtime-paths.ts';
 import { recommendationClock } from './clock.ts';
-import { initiativeTaskEvidence } from '../initiative/opportunities.ts';
+import type { InitiativeSettings } from '../initiative/gate.ts';
+import { chatEvidence, mailPreview, recallTopics, taskEvidence } from './source-context.ts';
 import { activityRecommendationEvidence, connectedAppName, connectionRecommendationEvidence } from './activity-context.ts';
 
 /** Apps whose actual items are read below; every other connection is offered by name. */
@@ -59,9 +60,8 @@ const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 
 type ConnectedRead = (slug: string, request: ConnectedAppProxyRequest) => Promise<unknown>;
 
-function hasCalendarPart(payload: Record<string, unknown>): boolean {
-  return /^(?:text\/calendar|application\/ics)(?:;|$)/i.test(text(payload.mimeType)) || /\.ics$/i.test(text(payload.filename)) ||
-    array(payload.parts).some(part => hasCalendarPart(record(part)));
+function mailParts(payload: Record<string, unknown>): Record<string, unknown>[] {
+  return [payload, ...array(payload.parts).flatMap(part => mailParts(record(part)))];
 }
 
 async function connectionReader(userId: number, signal: AbortSignal) {
@@ -101,7 +101,7 @@ async function gmail(read: ConnectedRead): Promise<RecommendationEvidence[]> {
   const searches = [
     'newer_than:60d {category:reservations subject:itinerary subject:booking subject:reservation subject:boarding}',
     'in:inbox category:primary newer_than:14d',
-    'newer_than:60d {filename:ics subject:deadline subject:registration subject:interview subject:invitation subject:appointment subject:agenda subject:rescheduled}',
+    'newer_than:60d {filename:ics subject:deadline subject:registration subject:interview subject:invitation subject:appointment subject:agenda subject:rescheduled (has:attachment (register OR deadline OR submit OR feedback OR requirements OR revision))}',
     'in:inbox newer_than:14d',
   ];
   const lists = await Promise.allSettled(searches.map(q => read('gmail', { method: 'GET', endpoint: '/gmail/v1/users/me/messages',
@@ -119,13 +119,17 @@ async function gmail(read: ConnectedRead): Promise<RecommendationEvidence[]> {
   }
   const rows = await Promise.allSettled(ids.map(async id => {
     const message = record(await read('gmail', { method: 'GET', endpoint: `/gmail/v1/users/me/messages/${encodeURIComponent(id)}`,
-      query: { format: 'full', fields: 'snippet,payload(headers,mimeType,filename,parts(mimeType,filename,parts(mimeType,filename)))' } }));
+      query: { format: 'full', fields: 'snippet,internalDate,payload(headers,mimeType,filename,parts(mimeType,filename,parts(mimeType,filename)))' } }));
     const payload = record(message.payload);
     const headers = array(payload.headers).map(record);
     const header = (name: string) => text(headers.find(item => String(item.name).toLowerCase() === name)?.value, 180);
-    return { id: `gmail:${id}`, source: 'gmail' as const, title: header('subject'),
-      sender: header('from'), summary: text(message.snippet, 600), timestamp: header('date'),
-      calendarAttachment: hasCalendarPart(payload) || undefined };
+    const parts = mailParts(payload);
+    const preview = mailPreview(message.snippet, parts.map(part => part.filename));
+    if (!preview) return null;
+    const received = Number(message.internalDate);
+    return { id: `gmail:${id}`, source: 'gmail' as const, title: header('subject') || preview.attachmentNames?.[0] || '',
+      sender: header('from'), ...preview, timestamp: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : header('date'),
+      calendarAttachment: parts.some(part => /^(?:text\/calendar|application\/ics)(?:;|$)/i.test(text(part.mimeType)) || /\.ics$/i.test(text(part.filename))) || undefined };
   }));
   return rows.flatMap(row => row.status === 'fulfilled' && row.value ? [row.value] : []);
 }
@@ -134,14 +138,15 @@ async function outlook(read: ConnectedRead): Promise<RecommendationEvidence[]> {
   const data = record(await read('microsoft-outlook', { method: 'GET', endpoint: '/v1.0/me/mailFolders/inbox/messages', query: {
     $top: 5, $orderby: 'receivedDateTime desc',
     $filter: `receivedDateTime ge ${new Date(Date.now() - 7 * 86400_000).toISOString()}`,
-    $select: 'id,subject,from,bodyPreview,receivedDateTime',
+    $select: 'id,subject,from,bodyPreview,receivedDateTime,hasAttachments',
   } }));
-  return array(data.value).slice(0, 5).map(record).filter(item => text(item.id)).map(item => ({
-    id: `outlook:${text(item.id)}`, source: 'outlook', title: text(item.subject),
-    sender: text(record(record(item.from).emailAddress).address || record(record(item.from).emailAddress).name, 180),
-    summary: text(item.bodyPreview, 600),
-    timestamp: text(item.receivedDateTime),
-  }));
+  return array(data.value).slice(0, 5).map(record).flatMap((item): RecommendationEvidence[] => {
+    const preview = mailPreview(item.bodyPreview, [], item.hasAttachments === true);
+    if (!preview || !text(item.id)) return [];
+    return [{ id: `outlook:${text(item.id)}`, source: 'outlook', title: text(item.subject),
+      sender: text(record(record(item.from).emailAddress).address || record(record(item.from).emailAddress).name, 180),
+      ...preview, timestamp: text(item.receivedDateTime) }];
+  });
 }
 
 const CALENDAR_DAYS = 21;
@@ -172,51 +177,37 @@ async function googleCalendar(read: ConnectedRead, context: RecommendationContex
   });
 }
 
-function localEvidence(userId: number, context: RecommendationContext, initiative = false): RecommendationEvidence[] {
+interface EvidenceOptions {
+  initiative?: boolean;
+  recall?: boolean;
+  sources?: InitiativeSettings['sources'];
+}
+
+function localEvidence(userId: number, context: RecommendationContext, { initiative, sources = {} }: EvidenceOptions): RecommendationEvidence[] {
   const result: RecommendationEvidence[] = [];
   const safeRead = (read: () => RecommendationEvidence[]) => { try { result.push(...read()); } catch { /* Optional store not initialized. */ } };
-  safeRead(() => {
-    const rows = db.prepare(`SELECT c.id, c.public_id, c.title, c.updated_at, g.slug, substr(u.content, 1, 300) AS asked, substr(a.content, 1, 500) AS excerpt
-      FROM conversations c LEFT JOIN clusters g ON g.id=c.default_garden_id
-      JOIN conversation_messages u ON u.rowid=(SELECT m.rowid FROM conversation_messages m
-        WHERE m.conversation_id=c.id AND m.role='user' AND m.status='complete' AND trim(substr(m.content, 1, 300))<>''
-        AND COALESCE(m.client_message_id,'') NOT GLOB 'schedule-*'
-        AND COALESCE(m.client_message_id,'') NOT GLOB 'hook-*'
-        AND json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata END,'$.scheduledChatReceipt') IS NULL
-        ORDER BY m.order_index DESC LIMIT 1)
-      LEFT JOIN conversation_messages a ON a.conversation_id=c.id AND a.client_message_id=u.client_message_id
-        AND a.role='assistant' AND a.status='complete'
-      WHERE c.user_id=? AND c.temporary=0 AND c.title<>'New chat' AND c.updated_at >= datetime('now','-21 days')
-      AND (? IS NULL OR g.slug=?) ORDER BY c.updated_at DESC LIMIT 5`).all(userId, context.gardenSlug ?? null, context.gardenSlug ?? null) as Array<{id:number;public_id:string;title:string;updated_at:string;slug:string;asked:string;excerpt:string|null}>;
-    return rows.map(row => ({ id:`chat:${row.id}`,source:'chat',conversationId:row.public_id,
-      title:/^(?:Telegram|WhatsApp)\s*[·:]/i.test(row.title) ? row.asked : row.title,
-      summary:[`Last asked: ${row.asked}`,row.excerpt&&`Last reply: ${row.excerpt}`].filter(Boolean).join(' '),timestamp:row.updated_at,gardenSlug:row.slug }));
-  });
-  if (!context.gardenSlug) safeRead(() => {
-    if (initiative) return initiativeTaskEvidence(db, userId, context.localDate!);
-    const rows = db.prepare(`SELECT t.id,t.title,t.description,t.due_date,p.name FROM plan_tasks t JOIN plan_projects p ON p.id=t.project_id
-      WHERE t.user_id=? AND p.user_id=? AND p.archived=0 AND t.completed_at IS NULL
-      ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END,t.due_date,t.updated_at DESC LIMIT 4`).all(userId,userId) as Array<{id:number;title:string;description:string;due_date:string;name:string}>;
-    return rows.map(row => ({ id:`task:${row.id}`,source:'task',title:row.title,summary:`Project: ${row.name}. ${row.due_date ? `Due ${row.due_date}.` : ''} ${row.description ?? ''}` }));
-  });
-  if (context.gardenSlug) safeRead(() => {
+  if (sources.chats !== false) safeRead(() => chatEvidence(db, userId, context.gardenSlug, sources.projects !== false));
+  if (!context.gardenSlug && sources.tasks !== false) safeRead(() => taskEvidence(db, userId, context.localDate!, initiative));
+  if (context.gardenSlug && sources.projects !== false) safeRead(() => {
     const row = db.prepare('SELECT id,name,slug FROM clusters WHERE user_id=? AND slug=?')
       .get(userId, context.gardenSlug) as {id:number;name:string;slug:string} | undefined;
     return row ? [{ id:`garden:${row.id}`,source:'garden',title:row.name,summary:'Selected garden.',gardenSlug:row.slug }] : [];
   });
-  if (!context.gardenSlug) safeRead(() => activityRecommendationEvidence(db, userId, !initiative));
+  if (!context.gardenSlug) safeRead(() => activityRecommendationEvidence(db, userId, !initiative, sources));
   return result;
 }
 
-export async function readRecommendationEvidence(userId: number, context: RecommendationContext, options: { recall?: boolean; initiative?: boolean } = {}): Promise<RecommendationEvidence[]> {
+export async function readRecommendationEvidence(userId: number, context: RecommendationContext, options: EvidenceOptions = {}): Promise<RecommendationEvidence[]> {
   context = recommendationClock(context);
+  const sources = options.sources ?? {};
+  const recallEnabled = options.recall !== false && sources.recall !== false;
   // These account-wide providers have no explicit garden membership. Do not
   // query them in a garden, including unscoped OCR captures and calendar gaps.
   if (context.gardenSlug) return collectRecommendationEvidence([
-    async () => scopedRecommendationEvidence(localEvidence(userId, context), context),
+    async () => scopedRecommendationEvidence(localEvidence(userId, context, options), context),
   ]);
   if (context.surface === 'web-search') return collectRecommendationEvidence([async () => {
-    if (options.recall === false) return [];
+    if (!recallEnabled) return [];
     const settings = getRecallSettings(userId);
     const config = getRecallConfig();
     if (!config.enabled || !settings.captureEnabled || !settings.agentAccess) return [];
@@ -227,34 +218,42 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
     return webRecallEvidence(recent.hits, visits.map(visit => visit.title));
   }]);
   let calendar: RecommendationEvidence[] = [];
-  try {
+  if (sources.calendar !== false) try {
     const schedule = agenda(getCalendarStore(), userId, { from: context.localDate, days: CALENDAR_DAYS, limit: 200, includeDescriptions:true });
     calendar = calendarRecommendationEvidence(schedule.occurrences, context, schedule.returned === schedule.total);
   } catch { /* Calendar setup or sync must not prevent other suggestions. */ }
-  const signal = AbortSignal.timeout(8_000);
-  const connections = connectionReader(userId, signal);
-  const connected = (slug: string, load: (read: ConnectedRead) => Promise<RecommendationEvidence[]>) => async () => {
-    const { slugs, read } = await connections;
+  // Filter before querying so disabled sources cannot influence another
+  // source's search terms or displace permitted evidence in the shared budget.
+  const local = localEvidence(userId, context, options);
+  let connections: ReturnType<typeof connectionReader> | undefined;
+  const getConnections = () => connections ??= connectionReader(userId, AbortSignal.timeout(8_000));
+  const connected = (slug: 'google-calendar' | 'gmail' | 'microsoft-outlook', load: (read: ConnectedRead) => Promise<RecommendationEvidence[]>) => async () => {
+    if (sources[slug === 'google-calendar' ? 'calendar' : 'mail'] === false) return [];
+    const { slugs, read } = await getConnections();
     return slugs.has(slug) ? load(read) : [];
   };
   return collectRecommendationEvidence([
-    async () => [...calendar, ...localEvidence(userId, context, options.initiative)],
-    async () => options.recall === false ? [] : screenTimeRecommendationEvidence(userId),
+    async () => [...calendar, ...local],
+    async () => recallEnabled ? screenTimeRecommendationEvidence(userId) : [],
     async () => {
-      if (options.recall === false) return [];
+      if (!recallEnabled) return [];
       const settings = getRecallSettings(userId);
       const config = getRecallConfig();
       if (!config.enabled || !settings.captureEnabled || !settings.agentAccess) return [];
-      const topics = [...new Set([context.pageTitle,
-        ...calendar.filter(item => item.calendar?.kind==='event' && item.calendar.status==='upcoming').map(item=>recallTopicQuery(item.title)),
-      ].filter((query): query is string => Boolean(query)))].slice(0,2);
+      const topics = recallTopics(context.pageTitle, calendar, local);
       const reads = await Promise.allSettled([undefined, ...topics].map(query => searchRecall(userId,
         { limit: query ? 4 : 15, contentType:'screen', ...(query ? {query} : {}) },
         { forAgent:true, config:{...config,requestTimeoutMs:3_000} })));
-      return recallRecommendationEvidence(reads.flatMap(read=>read.status==='fulfilled'?read.value.hits:[]),calendar);
+      // Retain a match for each topic even when eight newer windows would
+      // otherwise push the targeted hits out of the Recall sample.
+      const groups = reads.map(read => read.status === 'fulfilled' ? recallRecommendationEvidence(read.value.hits, calendar) : []);
+      const matched = groups.slice(1).flatMap(group => group.slice(0, 1));
+      const seen = new Set<string>();
+      return [...matched, ...groups.flat()].filter(item => !seen.has(item.id) && seen.add(item.id)).slice(0, 8);
     },
     async () => {
-      const { apps } = await connections;
+      if (sources.projects === false) return [];
+      const { apps } = await getConnections();
       let mcp: Array<{ slug: string; name: string }> = [];
       try {
         mcp = (db.prepare('SELECT slug, display_name FROM hermes_mcp_connections WHERE user_id = ? AND enabled = 1').all(userId) as Array<{ slug: string; display_name: string | null }>)

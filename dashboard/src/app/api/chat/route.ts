@@ -38,6 +38,7 @@ import { apiErrorResponse } from '@/lib/hermes/route-helpers.ts';
 import { recordAuditEvent } from '@/lib/hermes/runtime-store.ts';
 import { systemPromptText } from '@/lib/system-prompts/service.ts';
 import { chatCorePrompt } from '@/lib/hermes/system-prompts.ts';
+import { replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
 import { parseBrowserTerminalAccess } from '@/lib/browser-terminal.ts';
 import { browserTerminalPrompt } from '@/lib/hermes/browser-terminal-context.ts';
 import { createEmDashFilter } from '@/lib/prose-punctuation.ts';
@@ -48,6 +49,7 @@ import {
   reasoningTextFromOutputItem,
 } from '@/lib/responses-stream-text.ts';
 import { resolveSmallTalkReply, smallTalkEventStream } from '@/lib/chat-small-talk.ts';
+import { chatTextSelectionQuestionPrompt, normalizeChatTextSelectionReference } from '@/lib/chat-text-selection.ts';
 import {
   normalizeQuartzAssistantSelection,
   quartzAssistantSelectionPromptContext,
@@ -330,7 +332,8 @@ export async function POST(request: Request) {
     const chatAttachments: Attachment[] = Array.isArray(attachments) ? attachments : [];
     const selectedSourceSlugs = parseSelectedDocumentSlugs(selectedDocumentSlugs);
     const activeMarkdownContext = parseActiveMarkdownContext(activeMarkdown);
-    const highlightedText =
+    const textSelection = normalizeChatTextSelectionReference(payload.textSelection);
+    const highlightedText = textSelection?.wholeMessage ? textSelection.quote.slice(0, 4_000) :
       typeof selectedText === 'string' ? selectedText.trim().slice(0, 4_000) : '';
     const highlightedSelection =
       normalizeQuartzAssistantSelection(selectedTextContext) ?? null;
@@ -342,7 +345,7 @@ export async function POST(request: Request) {
     // always keep the request on the normal multimodal/document path.
     const lastUserMessage = [...chatMessages].reverse().find((message) => message.role === 'user');
     const smallTalkReply =
-      chatAttachments.length === 0
+      chatAttachments.length === 0 && !textSelection?.wholeMessage
         ? resolveSmallTalkReply(lastUserMessage?.content ?? '')
         : null;
     if (smallTalkReply) {
@@ -440,7 +443,7 @@ export async function POST(request: Request) {
     const activeMarkdownPromptContext = activeMarkdownContext
       ? `\n\nThe user currently has this specific page open in Quartz. When the user says "this page", "this markdown", "the current file", "what I have open", or asks anything that could refer to the visible page, treat this as the primary context before broader garden context. Do not ask the user to paste the page when this context is present. The surrounding application can edit the open markdown file; do not claim you lack filesystem or Quartz vault write access. If an edit request reaches you as normal chat, provide the intended edit or explain what you would change rather than saying it is impossible.\n\n# ${activeMarkdownContext.title || activeMarkdownContext.slug}\nSlug: ${activeMarkdownContext.slug}\n\n${truncate(activeMarkdownContext.content, 16000)}`
       : '';
-    const selectionPrompt = quartzAssistantSelectionPromptContext(
+    const selectionPrompt = textSelection?.wholeMessage ? '' : quartzAssistantSelectionPromptContext(
       highlightedSelection ?? highlightedText,
     );
     const highlightedTextPromptContext = selectionPrompt
@@ -501,6 +504,9 @@ export async function POST(request: Request) {
         .get(userId, payload.chatSessionId, payload.clientMessageId) as { id: number; metadata: string | null } | undefined;
       if (userTurn) systemPrompt += '\n\n' + imageAnnotationPrompt(chatAttachments, userTurn);
     }
+    const replyStyle = payload.adhdMode === true ? '' : replyDepthPolicy(lastUserMessage?.content,
+      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content));
+    if (replyStyle) systemPrompt += '\n\n' + replyStyle;
     const shouldEnableImageGeneration = wantsImageGeneration(
       lastUserMessage?.content ?? '',
       hasImageAttachments,
@@ -509,7 +515,9 @@ export async function POST(request: Request) {
     const responsesRequest = {
       model: selectedModel,
       instructions: systemPrompt,
-      input: buildResponsesInput(chatMessages, chatAttachments),
+      input: buildResponsesInput(chatMessages.map(message => message === lastUserMessage && textSelection?.wholeMessage
+        ? { ...message, content: chatTextSelectionQuestionPrompt(message.content, textSelection) }
+        : message), chatAttachments),
       stream: true,
       store: false,
       ...(thinkingEnabled

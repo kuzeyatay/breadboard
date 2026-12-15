@@ -9,7 +9,7 @@ process.env.BREADBOARD_DATA_DIR = root;
 await import("../scripts/learn-worker-import-hook.mjs");
 const { lazyRetrievalGarden } = await import("../src/lib/hermes/garden-reader.ts");
 const { retrieveAcrossGardens, graphEvidence, pastQuestionLinks } = await import("../src/lib/hermes/cross-garden-retrieval.ts");
-const { createEphemeralRetrievalDatabase, indexedFingerprint } = await import("../src/lib/semantic-retrieval.ts");
+const { createEphemeralRetrievalDatabase, indexedFingerprint, queryTermWeights } = await import("../src/lib/semantic-retrieval.ts");
 
 const content = path.join(root, "content");
 function page(garden, name, title, body) {
@@ -45,6 +45,10 @@ test("the open Garden is searched in full, another Garden only for passages nami
   assert.ok(second.focused.some((chunk) => chunk.pageTitle === "Hyperplanes"));
   assert.ok(!second.focused.some((chunk) => chunk.pageTitle === "Definition of a field"));
   assert.deepEqual(second.notRetrieved, []);
+  assert.deepEqual(second.weights, queryTermWeights("What's the definition of a hyperplane", ["math", "ml"], database));
+  assert.deepEqual(second.activeWeights, queryTermWeights("What's the definition of a hyperplane", ["math"], database));
+  assert.match(second.context, /\[Perceptron\]\(\/garden\/ml\?note=notes%2Fperceptron\)/);
+  assert.doesNotMatch(second.context, /Training loops|Relationship paths:|Primary concepts:/);
 
   const absent = await retrieveAcrossGardens({ query: "what is an eigenvalue", primary: [math], others: [otherGarden("ml")], database });
   assert.deepEqual(absent.notInGardens, ["eigenvalue"]);
@@ -102,6 +106,10 @@ test("map links add the linked page's passage closest to the question, typed lin
   });
   assert.deepEqual(linked.map((chunk) => [chunk.pageTitle, chunk.relationshipPaths[0]]),
     [["Normal vectors", "Hyperplanes depends on Normal vectors."]]);
+  assert.deepEqual(graphEvidence({
+    query: "hyperplane", database, exclude: new Set(),
+    links: [{ gardenSlug: "math", relPath: "notes/fields.md", weight: 0.9, reads: "related", typed: false }],
+  }), [], "a generic similarity alone does not justify injecting a whole unrelated passage");
 });
 
 test("an earlier question like this one brings the page its answer cited", async () => {
@@ -119,6 +127,7 @@ test("an earlier question like this one brings the page its answer cited", async
   };
   const links = pastQuestionLinks({ query: "What's the definition of a hyperplane", gardenSlug: "math", topology, database });
   assert.deepEqual(links.map((link) => [link.relPath, link.typed]), [["notes/normals.md", true]]);
+  assert.doesNotMatch(links[0].reads, /through three points/, "the question was used for ranking only");
 });
 
 test("another Garden's passage also earns a place by meaning, and only by a close one", async () => {
@@ -143,10 +152,15 @@ test("another Garden's passage also earns a place by meaning, and only by a clos
   const keywordOnly = await retrieveAcrossGardens({ query: question, primary: [signals], others, database, embeddingProvider: null });
   assert.deepEqual(keywordOnly.chunks.slice(keywordOnly.primaryCount), [], "no shared word, so keyword search adds nothing");
 
-  const byMeaning = await retrieveAcrossGardens({ query: question, primary: [signals], others, database, embeddingProvider: provider });
+  let calls = 0;
+  const byMeaning = await retrieveAcrossGardens({ query: question, primary: [signals], others, database,
+    embeddingProvider: { model: provider.model, embed(texts) { calls++; return provider.embed(texts); } } });
   assert.deepEqual(byMeaning.chunks.slice(byMeaning.primaryCount).map((chunk) => chunk.pageTitle), ["Single-pole roll-off"],
     "the close passage is added; the unrelated one (cosine 0.2) is not");
   const added = byMeaning.chunks[byMeaning.primaryCount];
+  assert.equal(calls, 1, "both scopes share one query embedding");
+  assert.equal(byMeaning.semanticUsed, true);
+  assert.ok(byMeaning.focused.includes(added), "a clear semantic match also opens its topology");
   assert.ok(storedVector(added.contentHash, "fake-local", database) instanceof Float32Array, "vectors are stored as raw float32");
 });
 

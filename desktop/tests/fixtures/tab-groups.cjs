@@ -135,8 +135,8 @@ app.whenReady().then(async () => {
     assert.equal(await command(main, { type: "group-menu-resize", height: 380 }), false);
     assert.equal(await manager.handleCommand(menu, { type: "group-menu-resize", height: 380 }), true);
     const menuView = host.groupPopover.view;
-    assert.ok(main.contentView.children.indexOf(menuView) > main.contentView.children.indexOf(host.shell.view));
-    assert.ok(main.contentView.children.indexOf(menuView) > main.contentView.children.indexOf(host.tabs.find(tab => tab.id === browserId).browser.view));
+    assert.ok(manager.viewChildren(main).indexOf(menuView) > manager.viewChildren(main).indexOf(host.shell.view));
+    assert.ok(manager.viewChildren(main).indexOf(menuView) > manager.viewChildren(main).indexOf(host.tabs.find(tab => tab.id === browserId).browser.view));
     assert.equal(menuView.getBounds().height, 380);
     await menu.executeJavaScript(`document.querySelector('[aria-label="Close menu"]').click(); true`);
     await until(() => !host.groupPopover);

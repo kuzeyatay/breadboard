@@ -23,7 +23,8 @@ import {
   type HistoryRecallQuery,
   type TimeWindow,
 } from "./history-recall.ts";
-import { activityMemoryAllowed, clock, searchActivitySegments } from "../recall/activity-memory.ts";
+import { screenMemoryForTurn, clock, searchActivitySegments } from "../recall/activity-memory.ts";
+import { permitted } from "../personal-context/resolve.ts";
 import { excerpt } from "./history-recall.ts";
 import type { EmbedFunction } from "./history-vectors.ts";
 
@@ -100,9 +101,20 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SEARCH_BUDGET = 9_000;
 const READ_BUDGET = 16_000;
 
+function memoryDate(value: unknown): Date | null {
+  if (value == null || value === "") return null;
+  const day = typeof value === "string" ? value.trim() : "";
+  const date = new Date(`${day}T00:00:00Z`);
+  if (!DATE.test(day) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) {
+    throw new Error("search_memory dates must be valid calendar dates in YYYY-MM-DD format.");
+  }
+  return date;
+}
+
 function windowOf(after: unknown, before: unknown): TimeWindow | null {
-  const from = typeof after === "string" && DATE.test(after.trim()) ? new Date(`${after.trim()}T00:00:00Z`) : null;
-  const to = typeof before === "string" && DATE.test(before.trim()) ? new Date(`${before.trim()}T00:00:00Z`) : null;
+  const from = memoryDate(after);
+  const to = memoryDate(before);
+  if (from && to && from > to) throw new Error("search_memory after must be on or before the end date.");
   if (!from && !to) return null;
   return {
     from: from ?? new Date(0),
@@ -134,6 +146,7 @@ export async function runMemoryTool(
 ): Promise<string> {
   const database = options.database ?? db;
   const args = parseArgs(rawArgs);
+  if (!permitted(input)) return "Memory is unavailable for this turn.";
   try {
     if (name === "search_memory") {
       const query = typeof args.query === "string" ? args.query.trim().slice(0, 500) : "";
@@ -159,12 +172,14 @@ export async function runMemoryTool(
       return readHistoryChat(input, chat, database, READ_BUDGET);
     }
     if (name === "recent_screen") {
-      if (!activityMemoryAllowed(input.userId)) return "Screen memory is off (Recall capture or agent access is turned off).";
+      if (!screenMemoryForTurn(input, database)) return "Screen memory is unavailable for this turn.";
       const query = typeof args.query === "string" ? args.query.trim().slice(0, 500) : "";
+      if (!query) return "recent_screen needs a query.";
       const terms = historySearchTerms(query);
       const now = input.now ?? new Date();
       const since = new Date(now.getTime() - 48 * 3_600_000).toISOString().slice(0, 19).replace("T", " ");
-      const segments = searchActivitySegments(input.userId, terms, database, 4, since);
+      const until = now.toISOString().slice(0, 19).replace("T", " ");
+      const segments = searchActivitySegments(input.userId, terms, database, 4, since, until);
       if (!segments.length) return `Nothing on screen in the last two days matches "${query}".`;
       return segments.map((segment) =>
         `## ${segment.startedAt.slice(0, 10)} ${clock(segment.startedAt)}–${clock(segment.endedAt)} ${segment.app} — ${segment.window}\n${excerpt(segment.text, terms, 2_500)}`,

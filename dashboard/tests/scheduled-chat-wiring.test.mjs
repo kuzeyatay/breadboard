@@ -102,7 +102,7 @@ test("schedule receipts reject malformed metadata and produce a concise confirma
   assert.ok(receipt);
   assert.match(scheduledChatConfirmationText(receipt), /^Scheduled “Upload Electromagnetics Downloads” for /);
   assert.equal(normalizeScheduledChatReceipt({ id: -1 }), null);
-  assert.equal(scheduledReminderText("drink water"), "Reminder: Drink water.");
+  assert.equal(scheduledReminderText("drink water"), "Time to drink water.");
 });
 
 test("a running scheduled chat has one loader, then becomes an unread Recent", () => {
@@ -224,6 +224,8 @@ test("deleting a schedule uses the themed, non-blocking confirmation dialog", ()
 });
 
 test("a messaging reminder is delivered directly without depending on an agent turn", () => {
+  assert.match(runner, /Start with the action itself or the event and its time/);
+  assert.match(runner, /Start with the answer or the change that matters/);
   assert.match(runner, /job\.delivery_mode === "reminder"/);
   assert.match(runner, /sendOwnerText\(\{[\s\S]{0,180}kind: "reminder"/);
   assert.ok(

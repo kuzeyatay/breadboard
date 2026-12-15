@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { parseImageResults, type ImageResultItem } from '@/lib/hermes/image-results';
+import { ChatFigure } from './chat-markdown-image';
 
 // Renders the ```image-results fenced block the `image_search` tool asks the
 // model to emit: a grid of thumbnail cards in the transcript, and a portalled
@@ -39,48 +40,6 @@ function SourceFavicon({ site }: { site: string }) {
       className="h-5 w-5 shrink-0 rounded-full"
       loading="lazy"
       onError={() => setFailed(true)}
-    />
-  );
-}
-
-// One thumbnail with a fallback ladder: full image -> Google thumbnail ->
-// broken-image glyph. Hotlink-blocked hosts are common in image results, and a
-// grid where a third of the cells are broken glyphs reads as a bug.
-function GridThumb({ item }: { item: ImageResultItem }) {
-  const [source, setSource] = useState<'image' | 'thumb' | 'failed'>('image');
-  const src = source === 'image' ? item.image : item.thumb;
-  if (source === 'failed' || !src) {
-    return (
-      <span className="flex min-h-36 w-full items-center justify-center rounded-[18px] bg-[var(--paper-raised)]">
-        <svg
-          aria-hidden
-          className="h-6 w-6 text-[var(--ink-muted)]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
-          <rect x="3" y="5" width="18" height="14" rx="2" />
-          <path strokeLinecap="round" d="m7 15 3-3 2.5 2.5 1.75-1.75L18 16" />
-          <path strokeLinecap="round" d="m6 7 12 10" />
-        </svg>
-      </span>
-    );
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      alt={item.title}
-      src={src}
-      width={item.w}
-      height={item.h}
-      className="block h-auto w-full cursor-zoom-in rounded-[18px]"
-      loading="lazy"
-      onError={() => {
-        setSource((current) =>
-          current === 'image' && item.thumb && item.thumb !== item.image ? 'thumb' : 'failed',
-        );
-      }}
     />
   );
 }
@@ -234,17 +193,19 @@ function ChatImageResults({ code }: { code: string }) {
 
   return (
     <div className="chat-image-results" data-selection-exclude>
-      <div className={results.items.length === 1 ? 'max-w-lg columns-1 gap-2' : 'columns-2 gap-2'}>
+      <div className="chat-image-gallery">
         {results.items.map((item, index) => (
-          <button
-            key={`${item.image}-${index}`}
-            type="button"
-            onClick={() => setOpenIndex(index)}
-            title={item.title}
-            className="mb-2 block w-full break-inside-avoid cursor-zoom-in overflow-hidden rounded-[18px] border-0 bg-transparent p-0 align-top transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--botanical)]"
-          >
-            <GridThumb item={item} />
-          </button>
+          <ChatFigure
+            key={item.image}
+            src={item.image}
+            thumbnail={item.thumb}
+            alt={item.title}
+            href={item.page}
+            source={item.site}
+            width={item.w}
+            height={item.h}
+            onOpen={() => setOpenIndex(index)}
+          />
         ))}
       </div>
       {openIndex !== null ? (

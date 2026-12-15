@@ -253,6 +253,63 @@ mod windows {
     }
 
     #[test]
+    fn guarded_supervision_accounts_for_new_and_exited_children_in_both_modes() {
+        let script = r#"
+            $ErrorActionPreference = 'Stop'
+            if ($env:BREADBOARD_RUNTIME_FAST_COMMIT) { exit 3 }
+            $child = Start-Process "$PSHOME\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Milliseconds 800'
+            # Keep one observable child while others enter and leave the job.
+            for ($i = 0; $i -lt 8; $i++) {
+                $brief = Start-Process "$env:SystemRoot\System32\cmd.exe" -WindowStyle Hidden -PassThru -ArgumentList '/d /c exit 0'
+                $brief.WaitForExit()
+                if ($brief.ExitCode -ne 0) { exit 4 }
+            }
+            $child.WaitForExit()
+            Start-Sleep -Milliseconds 600
+        "#;
+        for fast in [false, true] {
+            let mut command = helper();
+            command.env("BREADBOARD_RUNTIME_FAST_COMMIT", "1").args([
+                "--hard-limit-bytes",
+                "536870912",
+                "--expected-commit-bytes",
+                "134217728",
+                "--system-commit-reserve-bytes",
+                "1073741824",
+            ]);
+            if fast {
+                command.arg("--fast-commit-probe");
+            }
+            let output = activated_output(command.args(target(script)));
+            let parsed = events(&output.stdout);
+            assert!(output.status.success(), "{parsed:#?}");
+            let memory: Vec<_> = parsed.iter().filter(|e| e["type"] == "memory").collect();
+            // Windows can create a separate console host for the descendant.
+            let two = memory
+                .iter()
+                .position(|event| {
+                    event["processCount"].as_u64().unwrap_or(0) >= 2
+                        && event["accountingComplete"] == true
+                })
+                .unwrap_or_else(|| panic!("descendant missing: {parsed:#?}"));
+            assert!(memory[two + 1..].iter().any(|event| {
+                event["processCount"] == 1 && event["accountingComplete"] == true
+            }));
+            for event in memory {
+                let committed = event["systemCommitBytes"].as_u64().unwrap();
+                assert!(
+                    committed > 0 && committed <= event["systemCommitLimitBytes"].as_u64().unwrap()
+                );
+            }
+            let exit = parsed.last().unwrap();
+            assert_eq!(exit["treeExitConfirmed"], true);
+            assert_eq!(exit["peakJobCommitAccountingComplete"], true);
+            assert_eq!(exit["resourceExhausted"], false);
+            assert!(exit["systemCommitGuard"]["preResumeFreeCommitBytes"].is_u64());
+        }
+    }
+
+    #[test]
     fn child_receives_only_the_fixed_trusted_environment() {
         let output = activated_output(
             helper()
@@ -496,6 +553,24 @@ mod windows {
 
     #[test]
     fn job_wide_hard_limit_is_reported_and_terminal() {
+        check_job_wide_hard_limit(&[]);
+    }
+
+    #[test]
+    fn guarded_core_hard_limit_is_reported_and_terminal_in_both_modes() {
+        let mut guard = vec![
+            "--expected-commit-bytes",
+            "67108864",
+            "--system-commit-reserve-bytes",
+            "1073741824",
+            "--core-service",
+        ];
+        check_job_wide_hard_limit(&guard);
+        guard.push("--fast-commit-probe");
+        check_job_wide_hard_limit(&guard);
+    }
+
+    fn check_job_wide_hard_limit(guard: &[&str]) {
         let script = "$chunks = New-Object 'System.Collections.Generic.List[byte[]]'; while ($true) { $chunks.Add((New-Object byte[] (4MB))); Start-Sleep -Milliseconds 50 }";
         let mut child = helper()
             .args([
@@ -504,6 +579,7 @@ mod windows {
                 "--hard-limit-bytes",
                 "201326592",
             ])
+            .args(guard)
             .args(target(script))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

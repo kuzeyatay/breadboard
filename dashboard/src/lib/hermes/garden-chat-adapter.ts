@@ -16,6 +16,7 @@ import { selectedGardenDocumentContext, selectedGardenDocumentQuestionPrompt } f
 import { agentPreferencesContext } from "../agent-preferences/store.ts";
 import { retrieveTerminalGardenGrounding, withGardenConnections } from "./terminal-garden-grounding.ts";
 import { normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
+import { inlineQuestionTrail } from "../conversations/inline-questions.ts";
 // Compatibility adapter for the existing garden workspace chat UI.
 // It preserves that UI's SSE contract while replacing its model transport with
 // an authorized, garden-scoped Hermes session.
@@ -205,7 +206,7 @@ import {
   resolveSmallTalkReply,
   smallTalkEventStream,
 } from "../chat-small-talk.ts";
-import { normalizeQuartzAssistantSelection, quartzAssistantSelectionPromptContext, quartzAssistantSelectionQuestionPrompt } from "../quartz-assistant-selection.ts";
+import { normalizeQuartzAssistantSelection, quartzAssistantSelectionQuestionPrompt } from "../quartz-assistant-selection.ts";
 import { uiResourcesForUserRequest } from "../generative-ui/request-policy.ts";
 import {
   normalizeGenerativeUiResources,
@@ -418,7 +419,7 @@ export async function openGardenAgentChat(
     // run. Keep this intentionally narrow and fail closed for attachments,
     // task-bearing text, and active personas, all of which need the full path.
     const smallTalkReply =
-      attachments.length === 0 && !conversation.active_agency_agent_slug
+      attachments.length === 0 && !textSelection?.wholeMessage && !conversation.active_agency_agent_slug
         ? resolveSmallTalkReply(text)
         : null;
     if (smallTalkReply) {
@@ -806,8 +807,14 @@ export async function openGardenAgentChat(
     // lower. See web-grounding-decider.ts.
     // Started before the grounding decision so recall's model call (query
     // expansion) overlaps it instead of adding to the turn's wait.
-    const earlierChats = earlierChatContext({ userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
-          surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false, internal: payload.internalAgentContinuation === true }).catch(() => "");
+    const personalQuery = {
+      userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
+      surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false,
+      internal: payload.internalAgentContinuation === true,
+      suppliedSubject: Boolean(attachments.length || selectedSlugs.length || textSelection || page || payload.selectedTextContext || payload.selectedText),
+    };
+    const personalizeGardens = personalQuery.personalize && !personalQuery.temporary && !personalQuery.internal;
+    const earlierChats = earlierChatContext({ ...personalQuery, fast: payload.voice === true }).catch(() => "");
     const webGroundingVerdict = await adjudicateWebGrounding({ userId,
       request: resolved.userText || text,
       plannerRequired: prepared.plan.requiresWebEvidence,
@@ -987,7 +994,14 @@ export async function openGardenAgentChat(
             sources: selectedMedia.video,
           })
         : [];
-    const gardenSourceInventory = await gardenSourceInventoryContext(clusterSlug);
+    const personalEvidence = personalTurnPrompt({ ...personalQuery, query: text, focus: page?.title });
+    const activity = recentActivityContext({ ...personalQuery, allowedTools: decision.allowedTools });
+    const gardenSourceInventory = gardenSourceInventoryContext(clusterSlug);
+    // Ask here submits only its current question. Reconnect it to the selected
+    // branch for explanation and recall without changing the tool plan.
+    const inlineBranch = textSelection?.mode === "inline"
+      ? inlineQuestionTrail(memory.recentMessages, conversation.id, reservedUserOrderIndex, textSelection.sourceMessageId)
+      : undefined;
     const gardenGrounding = await retrieveTerminalGardenGrounding({
       // What was asked decides whether Garden material belongs in the turn,
       // not the reach Super Agent or YOLO added on top of it.
@@ -997,9 +1011,9 @@ export async function openGardenAgentChat(
       // worker hand-backs. A highlight question is a person asking, and the
       // one most likely to need the bridge: "is that a hyperplane?" asked in
       // Neuro Comp is answered by a Math 1 page.
-      bridge: payload.personalize !== false && payload.voice !== true &&
-        payload.internalAgentContinuation !== true,
-      priorRequests,
+      personalize: personalizeGardens,
+      bridge: personalizeGardens && payload.voice !== true,
+      priorRequests: inlineBranch?.recall ?? priorRequests,
       selection: textSelection?.quote ??
         normalizeQuartzAssistantSelection(payload.selectedTextContext)?.text ??
         (typeof payload.selectedText === "string" ? payload.selectedText : undefined),
@@ -1013,6 +1027,7 @@ export async function openGardenAgentChat(
       goalSkillSelected,
       requiresWebEvidence: webGroundingVerdict.required,
       userText: resolved.userText || text,
+      priorRequests: inlineBranch?.questions ?? priorRequests,
       // Compatibility evidence input; original document text travels in turn context.
       suppliedEvidence: suppliedEvidenceText(documents.inlineAttachments),
       conversationPublicId: conversation.public_id,
@@ -1038,17 +1053,14 @@ export async function openGardenAgentChat(
         // Ahead of the topology packet: what the Garden holds is read before
         // how its concepts relate, because the first question of a Garden turn
         // is whether the material is already here.
-        gardenSourceInventory,
+        await gardenSourceInventory,
         gardenGrounding.context,
         composeMemoryContext(memory, { includeProfile: false, deduplicateRuntimeHistory: true }),
-        await personalTurnPrompt({userId,conversationId:conversation.id,query:text,gardenId:session.row.cluster_id,surface:"garden_chat",
-          focus:page?.title,temporary:conversation.temporary,personalize:payload.personalize !== false,internal:payload.internalAgentContinuation === true}),
+        await personalEvidence,
         // "We talked about X before": the earlier chat may be on any surface.
         await earlierChats,
         // What the user was just doing in their other chats and PDFs.
-        await recentActivityContext({ userId, conversationId: conversation.id, query: resolved.userText || text, gardenId: session.row.cluster_id,
-          surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false,
-          internal: payload.internalAgentContinuation === true, allowedTools: decision.allowedTools }),
+        await activity,
         // Directly after memory, so the repository reads as something the
         // assistant knows about this Garden rather than a tool it was handed.
         repository?.systemContext ?? "",
@@ -1083,8 +1095,6 @@ export async function openGardenAgentChat(
           prepared,
         ),
         openWorkflowContext(chatSessionId, userId),
-        quartzAssistantSelectionPromptContext(payload.selectedTextContext) ||
-          quartzAssistantSelectionPromptContext(payload.selectedText),
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -1196,6 +1206,8 @@ export async function openGardenAgentChat(
             ? payload.voiceOpener : undefined,
         ),
         normalizeQuartzAssistantSelection(payload.selectedTextContext) ?? payload.selectedText,
+        textSelection,
+        inlineBranch?.anchor,
       ),
       selectedDocumentEvidence,
     ), gardenGrounding.connections);
@@ -1225,6 +1237,7 @@ export async function openGardenAgentChat(
           tools: runTools,
           system: runSystem,
           capabilities: capabilitySelection,
+          personalize: personalizeGardens,
           ...(gardenGrounding.attempted ? { gardenGrounding: {
             attempted: true,
             sources: gardenGrounding.sources,

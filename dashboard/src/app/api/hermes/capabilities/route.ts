@@ -65,6 +65,7 @@ export async function GET(request: Request) {
     });
     const policy = toolPolicyForDecision(effectiveDecision);
     let toolIds: string[] = [];
+    let mcpToolIds: string[] = [];
     let mcp: Record<string, HermesMcpStatus> = {};
     let runtimeReason: string | undefined;
     const ownedConnections = listMcpConnections(userId);
@@ -78,6 +79,7 @@ export async function GET(request: Request) {
       // Session creation and per-turn registry loading perform the real sync.
       const discovered = await runtime.listCapabilities(directory, userId);
       toolIds = discovered.tools;
+      mcpToolIds = discovered.mcpTools ?? discovered.tools;
       const ownedSlugs = new Set(
         ownedConnections.map((connection) => connection.slug),
       );
@@ -107,9 +109,9 @@ export async function GET(request: Request) {
         name === "shell"
           ? ["shell", "bash"]
           : name === "webfetch"
-            ? ["webfetch", "fetch"]
+            ? ["webfetch", "fetch", "web_extract"]
             : name === "websearch"
-              ? ["websearch", "search"]
+              ? ["websearch", "search", "web_search"]
               : [name];
       const registered = aliases.some((alias) => toolSet.has(alias));
       const observedSuccessful = aliases.some((alias) =>
@@ -147,7 +149,7 @@ export async function GET(request: Request) {
       authenticated:
         status.status !== "needs_auth" &&
         status.status !== "needs_client_registration",
-      toolCount: countServerTools(name, toolIds),
+      toolCount: countServerTools(name, mcpToolIds),
       ...(status.status === "connected"
         ? {}
         : {

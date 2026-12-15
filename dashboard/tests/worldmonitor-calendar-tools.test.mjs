@@ -144,15 +144,7 @@ test("every tool is registered with the runtime, in all three places", () => {
     );
   }
 
-  // An unrecognized route_kind falls through to a premortem-shaped payload the
-  // routes do not understand, which would fail only at call time.
-  assert.match(
-    plugin,
-    // Membership, not the exact set: other families join this branch over time,
-    // and pinning the whole list makes an unrelated addition fail here.
-    /route_kind in \{[^}]*"worldmonitor"[^}]*"calendar"[^}]*"document"[^}]*\}/,
-    "all three kinds must produce the {tool, args} payload their routes read",
-  );
+  // test_breadboard_tool_transport.py checks both serialized requests over HTTP.
 });
 
 test("both skills resolve ready on the authenticated surfaces, and not on Quartz", () => {

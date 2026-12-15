@@ -77,7 +77,7 @@ import {
 } from "./minds.ts";
 import { getInitiativeStore } from "./instance.ts";
 import { recentRecallSignals } from "./recall.ts";
-import { canStartInitiative, routineFailureSignal } from "./opportunities.ts";
+import { initiativeSignals, routineFailureSignal } from "./opportunities.ts";
 import { retryingModelFetch } from "./model-request.ts";
 import { DISCOVERY_PLANNER, researchDiscovery, publicDiscoveryTools } from "./discovery.ts";
 import { offerSuggestionCall } from "./calls.ts";
@@ -221,6 +221,8 @@ function recentWork(userId: number, days = 7): string[] {
         JOIN conversation_messages m ON m.conversation_id = c.id
         LEFT JOIN clusters g ON g.id = c.default_garden_id
        WHERE c.user_id = ? AND c.temporary = 0 AND c.scheduled_chat_job_id IS NULL
+         AND c.buzz_room_id IS NULL
+         AND (c.default_garden_id IS NULL OR (g.user_id = c.user_id AND COALESCE(g.memory_scope, '') <> 'garden_only'))
          AND m.role = 'user' AND m.created_at > datetime('now', ?)
          AND ${typedByOwnerSql("m")}
        GROUP BY c.id
@@ -263,20 +265,11 @@ async function signals(userId: number, settings: { sources: Partial<Record<Initi
   const allowed = (source: InitiativeSource) => settings.sources[source] !== false;
   let evidence: Awaited<ReturnType<typeof readRecommendationEvidence>> = [];
   try {
-    evidence = await readRecommendationEvidence(userId, {}, { recall: allowed("recall"), initiative: true });
+    evidence = await readRecommendationEvidence(userId, {}, { recall: allowed("recall"), initiative: true, sources: settings.sources });
   } catch {
     evidence = [];
   }
-  const found: Signal[] = evidence
-    .filter((item) => allowed(SOURCE_OF[item.source] ?? "projects") && canStartInitiative(item))
-    .map((item) => ({
-      id: `${item.source}:${item.id}`,
-      source: item.source,
-      title: item.title,
-      summary: item.summary,
-      timestamp: item.timestamp,
-      ...(item.calendar?.kind === "overlap" ? { check: { kind: "overlap" as const, at: item.calendar.start } } : {}),
-    }));
+  const found = initiativeSignals(evidence.filter(item => allowed(SOURCE_OF[item.source] ?? "projects")));
   if (allowed("projects")) {
     // A connected repository moving is a signal in its own right: the id
     // carries the head commit, so each new commit is weighed once.
@@ -346,7 +339,7 @@ function packageFacts(repositoryPath: string): string {
 function connectedRepositories(userId: number) {
   try {
     const rows = db.prepare(
-      "SELECT DISTINCT repo_path FROM clusters WHERE user_id = ? AND repo_path IS NOT NULL AND repo_path <> '' LIMIT 6",
+      "SELECT DISTINCT repo_path FROM clusters WHERE user_id = ? AND COALESCE(memory_scope, '') <> 'garden_only' AND repo_path IS NOT NULL AND repo_path <> '' LIMIT 6",
     ).all(userId) as Array<{ repo_path: string }>;
     return rows.flatMap((row) => {
       try {
@@ -630,7 +623,7 @@ export function initiativeDeps(): InitiativeDeps {
       user: judgeUserContent(input),
       claimRetry,
       maxTokens: 600,
-    })),
+    }), input.readerMessage),
     compose,
     send: async (userId, text, findingId) => {
       const channel = initiativeChannel(userId);

@@ -69,7 +69,8 @@ test("the caption strip draws the window's tabs and stays the drag handle", () =
   assert.match(titleBar, /type: "close", id: tab\.id/);
   assert.match(titleBar, /type: "move", id: tab\.id, index: drag\.target/);
   assert.match(titleBar, /const dragRef = useRef<DragState \| null>\(null\)/);
-  assert.match(titleBar, /const drag = dragRef\.current;[\s\S]*?type: "activate", id: tab\.id/);
+  const press = titleBar.slice(titleBar.indexOf("function onTabPointerDown"), titleBar.indexOf("function measureDrag"));
+  assert.match(press, /dragRef\.current = \{[\s\S]*?type: "activate", id: tab\.id/);
   // Only the tabs and their buttons opt out of the window drag region.
   assert.match(globals, /\.bb-tab \{[\s\S]*?-webkit-app-region: no-drag/);
   assert.match(globals, /\.bb-tab-anchor,\s*\.bb-tab-close,\s*\.bb-tab-new \{[\s\S]*?-webkit-app-region: no-drag/);
@@ -144,20 +145,22 @@ test("Ctrl+T opens on the places there are to go, not on a copy of the page", ()
     "Breadboard itself opens on the same New tab destination as Ctrl+T",
   );
   assert.match(lifecycle, /setBrowserUrl\(new URL\(BROWSER_TAB_PATH, ready\.dashboardUrl\)/);
-  assert.match(tabManager, /net\.fetch\(url, \{ redirect: "manual" \}\)/);
+  assert.match(tabManager, /net\.fetch\(url, \{ redirect: "manual", signal: AbortSignal\.timeout\([\d_]+\) \}\)/);
   // /new-tab is the combined home (the Terminal) since 11-06: its places are the launcher's links and its search.
   const page = read("../src/app/new-tab/page.tsx");
   assert.match(page, /title: "Terminal — breadboard"/);
   assert.match(page, /<DashboardPageShell combinedHome/);
   assert.match(read("../src/app/dashboard/dashboard-page-shell.tsx"), /getClusters\(userId\)/);
   const launcher = read("../src/app/new-tab/combined-home-launcher.tsx");
-  for (const href of ['"/plan"', '"/buzz"', '"/settings"']) {
+  for (const href of ['"/plan"', '"/buzz"']) {
     assert.ok(launcher.includes(href), `the home offers ${href}`);
   }
+  assert.match(read("../src/app/dashboard/dashboard-client.tsx"), /<CombinedHomeLauncher [^\n]*<TerminalBrowserControls /);
+  assert.match(read("../src/app/new-tab/terminal-browser-controls.tsx"), /href="\/settings" label="Settings"/);
   assert.match(read("../src/app/new-tab/new-tab-search.tsx"), /href: `\/gardens\/\$\{encodeURIComponent\(garden\.slug\)\}`/);
   assert.match(
     tabManager,
-    /command\.replaceCurrent[\s\S]*?tab\.id === host\.activeId && tab\.contents\.id === sender\.id/,
+    /command\.replaceCurrent[\s\S]*?tab\.id === host\.activeId && existingContents\(tab\) === sender,[\s\S]*?if \(command\.replaceCurrent && !current\) return false/,
     "only the active calling tab can ask to be replaced",
   );
   assert.match(
@@ -185,7 +188,9 @@ test("the app New tab shares the Browser home quote and dock", () => {
   const accessories = read("../src/app/browser/browser-home-accessories.tsx");
 
   assert.match(client, /<BrowserHomeAccessories ownerKey=\{data\.widgetOwnerKey\}/);
-  assert.match(page, /widgetOwnerKey: \(userEmail \|\| String\(userId\)\)\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(page, /const ownerKey = \(userEmail \|\| String\(userId\)\)\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(page, /widgetOwnerKey: ownerKey,/);
+  assert.match(page, /<TerminalBrowserSurface ownerKey=\{ownerKey\}/);
   assert.match(accessories, /<BrowserDailyQuote ownerKey=\{ownerKey\}/);
   assert.match(accessories, /<BrowserDock [^>]*setPanelOpen=/);
 });

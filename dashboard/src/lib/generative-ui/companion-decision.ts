@@ -12,12 +12,14 @@
 // companion is for, local rules veto what the name does not justify, and a
 // finished view is classified for usefulness before anyone sees it.
 
+import { parseExpression, split, tokenize, walkAST, type ASTNode } from "@openuidev/lang-core";
+
 export type CompanionKind = "none" | "view" | "gadget" | "photos";
 
 /** What a view is for. A view that is for none of these is not built. */
 export const VIEW_VALUES = ["explore", "picture", "mechanism", "data", "practice"] as const;
 /**
- * The router's four purposes, plus "figure": one drawn figure, made only when
+ * The router's five purposes, plus "figure": one drawn figure, made only when
  * the answer's subject is something drawn and no existing picture of it was
  * found (in the reader's documents). The router cannot ask for it directly.
  */
@@ -36,9 +38,9 @@ export interface CompanionDecision {
   reason?: string;
 }
 
-export const ROUTER_PROMPT = `You decide whether a chat answer gets a companion beside its text. Text is the default: about nine turns in ten get NONE. Reply with one line of JSON and nothing else, one of:
+export const ROUTER_PROMPT = `You decide whether a chat answer gets a companion beside its text. Default to NONE. A VIEW needs a specific action and a useful outcome that changes with it. Never add one to make a reply look richer. Reply with one line of JSON and nothing else, one of:
 {"kind":"NONE"}
-{"kind":"VIEW","value":"explore|picture|mechanism|data|practice","does":"<what the reader does with it that the text cannot, under 20 words>"}
+{"kind":"VIEW","value":"explore|picture|mechanism|data|practice","does":"<what the reader changes or tries and what result, drawing or feedback they get, under 20 words>"}
 {"kind":"PHOTOS","photos":["<exact name>"]}
 {"kind":"GADGET"}
 Any of them may also carry "figures":["<figure subject>"] (see FIGURES).
@@ -47,7 +49,7 @@ VIEW: only when one of these holds.
 - explore: the result depends on numbers the reader will want to set to their own (a loan, a budget split, a unit conversion or recipe scaled to their case, a what-if), and recomputing by hand is the work.
 - picture: the reader asks to see it, or says they cannot picture or do not get something spatial or geometric (a boundary, a distance, a curve, a region, a distribution), and one computed drawing with a control would show it. Not for a definition, a yes or no, a history, a step of a proof, or a "why" that words answer.
 - mechanism: the answer describes a physical system or phenomenon that has a shape and changes with a stage or a quantity, and a drawing the reader steps through or adjusts shows what the words can only list. Machines and cycles with moving parts (the strokes of an engine, a heartbeat, a pump, a relay, the phases of the moon); electricity and magnetism (field lines around charges, currents and magnets, the force on a moving charge, induction as a magnet moves through a coil, which diodes conduct in a rectifier, a capacitor charging); waves and optics (a standing wave, interference, refraction at a boundary, a lens forming an image); mechanics (a projectile, forces on an incline, a lever, a pendulum). This does not need to be asked for. Not for a definition, a derivation, a single number, a history, or steps a person follows.
-- data: the answer holds at least six numbers of one kind that a chart makes readable (a trend, a comparison across items).
+- data: the answer holds at least six comparable numbers, and filtering, selecting a series or comparing ranges answers a real question about them. Use NONE for a small table or a single fixed chart.
 - practice: the reader asks to be quizzed or to practise.
 PHOTOS: the answer is about specific things the reader would want to see and that have a well-known look: named places, landmarks, dishes, animals, plants, artworks, buildings, vehicles, devices, public figures. List up to 6 exact names as the answer writes them, most important first ("Fisherman's Bastion", never "a viewpoint"). Never for ideas, math, code, software, companies or generic nouns.
 GADGET: the user asks for a small tool to keep and reopen that remembers what they enter: a tracker, a log, a checklist they will reuse.
@@ -55,7 +57,7 @@ NONE: everything else. Conversation, facts, explanations, definitions, yes/no an
 
 FIGURES: separately from the kind, when the answer explains something that study material draws (a circuit, a field pattern, a waveform, a device's structure, a signal constellation, a decision region, an anatomical or mechanical part, a named diagram), add "figures" with up to 2 subjects of 2 to 4 words in the answer's own terms ("magnetic field lines", "QPSK decision regions"). They are looked up only in the reader's own course documents, and a figure is shown only if one there matches, so list them whenever the main subject of the question is something drawn. Leave "figures" out for chat, opinions, code, writing and anything not drawn.
 
-Before choosing VIEW, ask: if the companion vanished and only the text stayed, would the reader lose anything? A companion that repeats the text, lays it out again as tabs or cards, counts clicks, or shows one fixed shape loses nothing: answer NONE.`;
+Before choosing VIEW, ask what the reader will try a second time with a different value or choice. If you cannot say, choose NONE. An input that echoes its value, tabs that reformat prose, progress for reading the answer, counters and fixed sketches add no useful interaction. Mentioning a diagram, a calculator or a UI in a question about writing or code is not a request for one.`;
 
 /** The user asked, in words, for something to look at or play with. */
 const ASKS_TO_SEE = /\b(?:show me|show (?:it|this|that)|visuali[sz]\w*|a visual|picture (?:it|this|that)|draw\w*|plot\w*|graph (?:it|this|that)|chart|diagram|interactive|simulat\w+|animat\w+|let me (?:play|try|adjust|change|drag)|i can (?:change|adjust|drag|move)|slider|calculator|quiz me|practi[cs]e|flashcards?)\b/i;
@@ -67,14 +69,21 @@ const WRITING_TASK = /^\s*(?:(?:now|then|next|also|and|so|ok|okay)[,\s]+)?(?:ple
 const DERIVATION = /\b(?:derive|derivation|prove|proof|show that)\b/i;
 const NOT_A_PHOTO = /\b(?:diagram|figure|chart|graph|plot|illustration|schematic|infographic|logo|screenshot|formula|equation|algorithm|theorem)s?\b/i;
 
-export const asksToSee = (question: string): boolean => ASKS_TO_SEE.test(question);
+// A chart mentioned in a selected passage or a request to debug a slider
+// does not override the follow-up and recent-view rules.
+const CODE_TASK = /\b(?:fix|debug|refactor|implement|write|improve|update)\b[^.?!\n]*\b(?:code|script|ui component|css|tsx|react|javascript|typescript|python|html)\b/i;
+const requestText = (question: string) => question.split(/\n\n\(Asked about this highlighted passage:/)[0];
+export const asksToSee = (question: string): boolean => {
+  const prompt = requestText(question);
+  return !CODE_TASK.test(prompt) && ASKS_TO_SEE.test(prompt);
+};
 export const saysConfused = (question: string): boolean => CONFUSED.test(question);
 
 const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
 /** A short follow-up ("how", "so am i right", "is that a hyperplane?") that names nothing to build. */
 export function shortFollowUp(question: string): boolean {
-  return wordCount(question.split(/\n\n\(Asked about this highlighted passage:/)[0]) <= 8 && !asksToSee(question);
+  return wordCount(requestText(question)) <= 8 && !asksToSee(question);
 }
 
 /**
@@ -95,6 +104,7 @@ function standsAlone(question: string): boolean {
 }
 
 export function viewRuledOut(question: string, opening = false): string | null {
+  if (CODE_TASK.test(requestText(question))) return "code_task";
   if (asksToSee(question)) return null;
   if (WRITING_TASK.test(question)) return "writing_task";
   if (DERIVATION.test(question)) return "derivation";
@@ -152,10 +162,13 @@ export function photoNames(names: string[], question: string, answer: string): s
 
 /** Figure subjects worth a Garden search: short, and in the answer's or the question's own words. */
 export function figureSubjects(subjects: string[], question: string, answer: string): string[] {
-  const said = new Set(significant(`${question} ${answer}`));
+  // Keep short technical identifiers such as AC, DC and RC in the subject.
+  const terms = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1);
+  const said = new Set(terms(`${question} ${answer}`));
   const kept: string[] = [];
   for (const subject of subjects) {
-    const words = significant(subject);
+    const words = terms(subject);
     if (!words.length || wordCount(subject) > 5 || subject.length > 60) continue;
     if (!words.every((word) => said.has(word))) continue;
     if (!kept.some((other) => other.toLowerCase() === subject.toLowerCase())) kept.push(subject);
@@ -232,7 +245,7 @@ export const USEFULNESS_RUBRIC = `Classify what the companion adds for this read
 - ESSENTIAL: it does the thing the user asked for (they asked to see, try, calculate or practise) and the text alone could not.
 - HELPFUL: not asked for, but the reader can do or see something real that the text cannot give: change a number and get their own result, read a trend from a chart of the answer's data, see a correct computed drawing move with a control, see photos of the named things.
 - REDUNDANT: it restates the answer: the same sentences, steps or table as cards, tabs, a selector or a list. Taking it away loses nothing.
-- DECORATIVE: it has controls or a drawing, but they show nothing the reader needs: a counter, a slider over a made-up quantity, a fixed sketch, a picture loosely related to the topic.
+- DECORATIVE: it has controls or a drawing, but they show nothing the reader needs: a counter, an echoed or reformatted input, a slider over a made-up quantity, an unchanging chart, a fixed sketch, a picture loosely related to the topic. A useful interaction gives a different result, drawing or specific feedback for two realistic choices. A document figure or a photo can be useful on its own.
 - CONFUSING: something in it is wrong, contradicts the answer, uses other symbols or examples than the answer, or leaves the reader unsure what it shows.
 When two fit, choose the lower one in this list.`;
 
@@ -244,26 +257,110 @@ export function parseUsefulness(reply: string): { usefulness?: Usefulness; rest:
   return { ...(USEFULNESS_CLASSES.includes(word) ? { usefulness: word } : {}), rest: reply.slice(match[0].length) };
 }
 
-const has = (program: string, names: string[]) => new RegExp(`\\b(?:${names.join("|")})\\(`).test(program);
+const BINDINGS = new Set(["Slider", "Input", "TextArea", "DatePicker", "Checkbox", "Timer", "SegmentedControl", "Select", "RadioGroup"]);
+const OUTPUTS = new Set(["Title", "Text", "Caption", "Badge", "Label", "Math", "Markdown", "Code", "List", "Table"]);
+const DRAWINGS = new Set(["Plot", "Chart", "Svg", "Map"]);
+
+/** Follow named statements once, including forward references and multiline expressions. */
+function walkProgram(program: string) {
+  const statements = new Map(split(tokenize(program)).map(({ id, tokens }) => [id, parseExpression(tokens)]));
+  return (expression: ASTNode, visit: (node: ASTNode) => void) => {
+    const pending = new Set([expression]);
+    for (const statement of pending) {
+      walkAST(statement, (node) => {
+        if (node.k === "Ref") {
+          const definition = statements.get(node.n);
+          if (definition) pending.add(definition);
+        } else visit(node);
+      });
+    }
+  };
+}
 
 /**
- * Shapes that are useless whatever they say, found without a model: the
- * answer re-laid out as tabs (a real trip plan came back as a stop selector
- * over the same four sentences), a click counter, a fixed hand-placed sketch.
- * Returns why, or null when the program at least has something to offer.
+ * Follow each control to a reachable output expression.
+ * An unreferenced formula, a state name in a label,
+ * or a Reset button beside a fixed result cannot earn a view.
  */
 export function viewUselessness(program: string, value?: ViewValue): string | null {
-  const inputs = has(program, ["Slider", "Input", "TextArea", "DatePicker", "Checkbox", "Timer", "Form"]);
-  const choosers = has(program, ["SegmentedControl", "Select", "RadioGroup", "Button", "IconButton", "Pressable", "Flashcard"]);
-  const computedDrawing = has(program, ["Plot", "Chart", "Map"]);
-  const svg = has(program, ["Svg"]);
-  const photos = has(program, ["SearchImage", "Image", "Figure", "YouTube"]);
-  const state = /^\s*\$\w+\s*=/m.test(program);
-  if (!inputs && !choosers && !computedDrawing && !svg && !photos) return "static_text";
-  // A figure asked for as a figure may be a fixed drawing; anywhere else a fixed sketch beside controls-free text is decoration.
-  if (svg && !state && !computedDrawing && !photos && value !== "figure") return "static_sketch";
-  if (value !== "practice" && !inputs && !computedDrawing && !svg && !photos) return "text_switcher";
-  return null;
+  const walk = walkProgram(program);
+  const names = new Set<string>();
+  const writes = new Set<string>();
+  const fields = new Set<string>();
+  const mutations = new Map<string, ASTNode[]>();
+  const results = new Set<ASTNode>();
+  const drawings = new Set<ASTNode>();
+  let invalidBinding = false;
+  const update = (target: string, expression: ASTNode) => {
+    writes.add(target);
+    const values = mutations.get(target) ?? [];
+    values.push(expression);
+    mutations.set(target, values);
+  };
+  walk({ k: "Ref", n: "root" }, (node) => {
+    if (node.k === "Assign") update(node.target, node.value);
+    if (node.k !== "Comp") return;
+    const { name, args } = node;
+    names.add(name);
+    if (BINDINGS.has(name) || name === "Set" || name === "Map") {
+      const binding = args[name === "Map" ? 2 : 0];
+      if (binding?.k === "StateRef") {
+        if (name === "Set" && args[1]) update(binding.n, args[1]);
+        else {
+          writes.add(binding.n);
+          if (BINDINGS.has(name)) fields.add(binding.n);
+        }
+      } else if (name !== "Map") invalidBinding = true;
+    }
+    if (name === "Slider" && args[1]?.k === "Num" && args[2]?.k === "Num"
+      && (args[1].v >= args[2].v || (args[3]?.k === "Num" && args[3].v <= 0))) invalidBinding = true;
+    // Chart series and rows can change independently. For a Plot or Svg
+    // inspect its marks, and ignore changes to just its accessible label.
+    if (name === "Chart") args.slice(1, 4).forEach((arg) => drawings.add(arg));
+    else if (DRAWINGS.has(name) && args[0]) drawings.add(args[0]);
+    else if (name === "Table" && args[1]) results.add(args[1]);
+    else if (name === "Each" && args[0]) results.add(args[0]);
+    else if (OUTPUTS.has(name) && args[0]) results.add(args[0]);
+  });
+  if (invalidBinding) return "invalid_binding";
+  const has = (...choices: string[]) => choices.some((name) => names.has(name));
+  const inputs = has("Slider", "Input", "TextArea", "DatePicker", "Checkbox", "Timer");
+  const choosers = has("SegmentedControl", "Select", "RadioGroup", "Button", "IconButton", "Pressable", "Flashcard");
+  const photos = has("SearchImage", "Image", "Figure", "YouTube");
+  if (!inputs && !choosers && !drawings.size && !photos) return "static_text";
+  // Maps provide their own interaction. Figures and found images can stand alone.
+  if (!inputs && !choosers) {
+    if ((photos && !value) || (value === "figure" && drawings.size) || has("Map")) return null;
+    return has("Svg") ? "static_sketch" : "no_interaction";
+  }
+  if (value === "practice" && has("Flashcard")) return null;
+  const switcher = value !== "practice" && !inputs && !drawings.size;
+  if (switcher && (value === "picture" || value === "mechanism")) return "text_switcher";
+
+  const used = new Set<string>();
+  const collectInputs = (expression: ASTNode, drawing: boolean) => {
+    const sources = new Set<string>();
+    let computed = drawing;
+    walk(expression, (node) => {
+      if (node.k === "StateRef" && writes.has(node.n)) sources.add(node.n);
+      // Formatting a copy of the input is still an echo.
+      if (node.k === "BinOp" && /^[+*/%-]$/.test(node.op) && node.left.k !== "Str" && node.right.k !== "Str") computed = true;
+      if (!switcher && (node.k === "Ternary" || node.k === "Index")) computed = true;
+      if (node.k === "Comp" && node.name !== "Format") computed = true;
+    });
+    if (computed) for (const name of sources) used.add(name);
+  };
+  for (const drawing of drawings) collectInputs(drawing, true);
+  if (!used.size && (value === "picture" || value === "mechanism")) return "static_drawing";
+  for (const result of results) collectInputs(result, false);
+  if (!used.size) return switcher ? "text_switcher" : "no_effect";
+  // A field can also feed a result via a submit action, e.g. @Set($rows, ...).
+  for (const name of used) {
+    for (const expression of mutations.get(name) ?? []) {
+      walk(expression, (node) => { if (node.k === "StateRef") used.add(node.n); });
+    }
+  }
+  return [...fields].some((name) => !used.has(name)) ? "unused_input" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -289,13 +386,10 @@ const quoted = (text: string) => `"${text.replace(/\\/g, "").replace(/"/g, "'").
 /** The strip shown in the answer: real, already-found pictures, each with its caption and source. */
 export function photosProgram(photos: FoundPhoto[]): string {
   const items = photos.map((_, index) => `p${index}`);
-  // A single picture stands on its own at its full size (a Figure is at most
-  // 560 px wide). Two or three share the row in equal columns, so each is as
-  // large as the row allows and none is cut off or scrolled to; the columns
-  // drop on a narrow card. Four or more scroll.
+  // Keep the entire gallery visible. Four pictures balance as two pairs.
+  // Grid drops columns when the chat gets too narrow for the minimum width.
   const strip = photos.length === 1 ? "Col([p0])"
-    : photos.length <= 3 ? `Grid([${items.join(", ")}], ${photos.length}, 170)`
-    : `Carousel([${items.join(", ")}], 300)`;
+    : `Grid([${items.join(", ")}], ${photos.length === 4 ? 2 : Math.min(photos.length, 3)}, 170)`;
   const optional = (value: string | undefined) => (value ? quoted(value) : "null");
   return [
     "root = Col([strip])",

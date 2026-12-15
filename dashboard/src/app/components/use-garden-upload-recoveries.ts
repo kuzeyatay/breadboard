@@ -44,7 +44,11 @@ export function useGardenUploadRecoveries(clusterSlug: string, onSettled: () => 
             !records.some(next => next.recoveryId === record.recoveryId && next.resumedJobId !== null));
           previous = records;
           pollAgain = records.some(record => record.resumedJobId !== null);
-          setSnapshot({ garden: clusterSlug, records });
+          // A focus check must still discover new work. Preserve the current
+          // snapshot when this Garden's list was empty and is still empty.
+          setSnapshot(current => current.garden === clusterSlug && !current.records.length && !records.length
+            ? current
+            : { garden: clusterSlug, records });
           if (settled) settledRef.current();
         } catch {
           // Preserve the last status through a transient outage and retry.

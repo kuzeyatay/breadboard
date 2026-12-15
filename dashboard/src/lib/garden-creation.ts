@@ -19,13 +19,18 @@ export function createOwnedGarden(userId: number, name: string, description: str
     return db.transaction(() => {
       const existing = db.prepare("SELECT * FROM clusters WHERE user_id = ? AND name = ? ORDER BY id LIMIT 1")
         .get(userId, SPACES_ROOT_NAME) as ClusterRow | undefined;
-      return existing ?? insertOwnedGarden(userId, name, description);
+      return existing ?? insertOwnedGarden(userId, name, description, { spacesRoot: true });
     }).immediate();
   }
-  return insertOwnedGarden(userId, name, description, folder);
+  return insertOwnedGarden(userId, name, description, { folder });
 }
 
-function insertOwnedGarden(userId: number, name: string, description: string, folder?: string | null): ClusterRow {
+function insertOwnedGarden(
+  userId: number,
+  name: string,
+  description: string,
+  { folder, spacesRoot }: { folder?: string | null; spacesRoot?: boolean },
+): ClusterRow {
   const slug = uniqueGardenSlug(db, name);
   const cleanFolder = normalizeFolderPath(folder);
   if (cleanFolder) ensureFolderPath(db, userId, cleanFolder);
@@ -69,6 +74,9 @@ function insertOwnedGarden(userId: number, name: string, description: string, fo
   after(async () => {
     try {
       await refreshPrivateQuartzIndexCooperatively(userId);
+      // Spaces opens files directly. The first file's Office mirror publishes
+      // the Garden and library together, so skip a build for empty storage.
+      if (spacesRoot) return;
       await publishQuartzAfterMutation(`create cluster ${slug}`, {
         userId,
         gardenSlug: slug,

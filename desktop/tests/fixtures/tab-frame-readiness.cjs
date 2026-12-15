@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
   command({ type: "open", url: origin + "/workspace" });
   const workspace = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => host.pending === null, "workspace revealed");
-  const visibleViews = () => window.contentView.children.filter(view => view.webContents && view.getBounds().x === 0 && view.getBounds().y === 0);
+  const visibleViews = () => manager.viewChildren(window).filter(view => view.webContents && view.getBounds().x === 0 && view.getBounds().y === 0);
 
   // A previously painted PDF can lose its frame while detached. A stalled
   // renderer then misses both the frame deadline and the outer reveal deadline.
@@ -79,7 +79,7 @@ app.whenReady().then(async () => {
   await pdf.contents.executeJavaScript("releaseFrames()");
   await until(() => host.pending === null, "PDF automatically appears when its frame arrives");
   assert.equal(visibleViews().at(-1), pdf.view);
-  assert.equal(window.contentView.children.includes(workspace.view), false);
+  assert.equal(manager.viewChildren(window).includes(workspace.view), false);
   assert.equal(await pdf.contents.executeJavaScript("document.querySelector('#draft').value"), "kept");
   assert.equal(pdf.contents.getBackgroundThrottling(), true, "normal throttling is restored after reveal");
   const pixels = await pdf.contents.capturePage({ x: 16, y: 60, width: 1, height: 1 }, { stayHidden: true });
@@ -99,7 +99,7 @@ app.whenReady().then(async () => {
   command({ type: "activate", id: workspace.id });
   await until(() => movedToFront, "workspace moved into the viewport");
   await sleep(150);
-  assert.ok(window.contentView.children.includes(pdf.view), "outgoing PDF covers the dashboard until the incoming view paints in place");
+  assert.ok(manager.viewChildren(window).includes(pdf.view), "outgoing PDF covers the dashboard until the incoming view paints in place");
   assert.equal(host.pending, workspace, "moving bounds is not a completed handoff");
   // A last-moment change of selection must cancel this final paint wait too.
   command({ type: "activate", id: pdf.id });

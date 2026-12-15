@@ -28,6 +28,7 @@ import { loadRecoveryUrlIfAlive, TabManager } from "./tab-manager";
 import { observeTabMemoryPressure } from "./tab-memory-pressure";
 import { rebaseDashboardUrl } from "./tab-session";
 import { installRendererRecovery } from "./renderer-recovery";
+import { retireWindow } from "./window-retirement";
 
 export { FIRST_PAINT_MAX_WAIT_MS, FIRST_PAINT_PROBE_MAX_WAIT_MS, isFullScreenShortcut };
 
@@ -676,7 +677,7 @@ export class WindowManager {
     state.paintToken += 1;
     const replacement = state.replacement;
     state.replacement = null;
-    if (replacement && !replacement.isDestroyed()) replacement.destroy();
+    if (replacement) retireWindow(replacement);
   }
 
   private scheduleLocalPageRecovery(
@@ -939,7 +940,7 @@ export class WindowManager {
       state.replacement !== replacement
     ) {
       if (state.replacement === replacement) this.retireLocalPageRecovery(state);
-      else if (!replacement.isDestroyed()) replacement.destroy();
+      else retireWindow(replacement);
       return;
     }
 
@@ -965,7 +966,7 @@ export class WindowManager {
     // over before the window they were in is taken down with it.
     this.tabs.transfer(failedWindow, replacement);
     replacement.show();
-    failedWindow.destroy();
+    retireWindow(failedWindow);
   }
 
   private installMainWindowLifetime(window: BrowserWindow): void {
@@ -987,7 +988,8 @@ export class WindowManager {
     window.on("closed", () => {
       // Only if it is still the main window: a dashboard swap retires this one
       // deliberately, and must not blank out its replacement.
-      if (this.mainWindow === window) this.mainWindow = null;
+      if (this.mainWindow !== window) return;
+      this.mainWindow = null;
       // A hidden window left loading would keep the app alive past the last
       // visible one, since `window-all-closed` would never fire.
       this.discardDashboardPreload();
@@ -1299,9 +1301,9 @@ export class WindowManager {
     const preload = this.dashboardPreload;
     this.dashboardPreload = null;
     for (const window of preload?.restoredWindows ?? []) {
-      if (!window.isDestroyed()) window.destroy();
+      retireWindow(window);
     }
-    if (preload && !preload.window.isDestroyed()) preload.window.destroy();
+    if (preload) retireWindow(preload.window);
   }
 
   /**
@@ -1348,7 +1350,7 @@ export class WindowManager {
     // These windows are already shown at zero opacity. Calling show again can
     // replay a native show transition; only focus needs to change at handoff.
     dashboard.focus();
-    if (startup && !startup.isDestroyed() && startup !== dashboard) startup.destroy();
+    if (startup && startup !== dashboard) retireWindow(startup);
     return true;
   }
 
@@ -1476,7 +1478,7 @@ export class WindowManager {
   }
 
   static quitAll(): void {
-    for (const window of BrowserWindow.getAllWindows()) window.destroy();
+    // Let before-quit confirm work in progress and detach native child views.
     app.quit();
   }
 }

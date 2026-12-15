@@ -29,9 +29,7 @@ import {
   type IngestAutoRetryDecision,
   type IngestAutoRetryLedger,
 } from "@/lib/ingest-auto-retry";
-import { VLM_PARSE_FILE_RE } from "@/app/components/vlm-parse-option";
-
-const HANDWRITING_FILE_RE = /\.(pdf|jpg|jpeg|png|webp)$/i;
+import { HANDWRITING_FILE_RE, VLM_PARSE_FILE_RE } from "@/app/components/vlm-parse-option";
 
 export type GardenUploadFileStatus = "pending" | "uploading" | "done" | "error";
 

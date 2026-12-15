@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { browserHistoryRows, filterBrowserHistory, type BrowserHistoryRow } from "./browser-history";
 import { recentSearchFromInput } from "./browser-recent-searches";
 import { useBrowserHistory } from "./use-browser-history";
@@ -25,7 +25,8 @@ export function BrowserHistoryPanel({ active, searches, navigate, closeButton, v
   const history = useBrowserHistory();
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(100);
-  const rows = useMemo(() => browserHistoryRows(history.items, visitedOnly ? [] : searches.items), [history.items, searches.items, visitedOnly]);
+  const rows = useMemo(() => browserHistoryRows(history.items, visitedOnly ? [] : searches.items),
+    [history.items, searches.items, visitedOnly]);
   const filtered = useMemo(() => filterBrowserHistory(rows, query), [rows, query]);
   const error = history.error || (!visitedOnly && searches.error);
   const ready = history.ready && (visitedOnly || searches.ready);
@@ -39,6 +40,19 @@ export function BrowserHistoryPanel({ active, searches, navigate, closeButton, v
   async function clear() {
     if (await history.command({ type: "clear" }) && !visitedOnly) await searches.clear();
   }
+  // Keep first open synchronous. Reuse the list across pane selections without
+  // closing over a previous tab's navigation or search handlers.
+  const actions = useRef({ navigate, remove });
+  useLayoutEffect(() => { actions.current = { navigate, remove }; });
+  const entries = useMemo(() => filtered.slice(0, limit).map((row) => (
+    <div key={row.id} className="browser-library-row">
+      <a href={row.url} className={`browser-library-link ${styles.pageLink}`} onClick={(event) => { event.preventDefault(); void actions.current.navigate(row.search ?? row.url); }} title={row.url}>
+        <span className="browser-library-icon"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4c-5 4-5 12 0 16 5-4 5-12 0-16" /></svg></span>
+        <span><strong>{row.title}</strong><small>{row.url}</small>{row.visitedAt ? <time dateTime={new Date(row.visitedAt).toISOString()}>{new Date(row.visitedAt).toLocaleString()}</time> : null}</span>
+      </a>
+      <button type="button" className="browser-library-remove" onClick={() => { void actions.current.remove(row); }} aria-label={`Remove ${row.title} from history`} title="Remove from history">×</button>
+    </div>
+  )), [filtered, limit]);
   return (
     <section className={`browser-tool-panel browser-library-panel ${styles.panel}`} data-active={active} data-error={Boolean(error)} aria-hidden={!active} inert={!active ? true : undefined} aria-label={visitedOnly ? "Visited pages history" : "Browsing history"}>
       <header className="browser-library-panel-header">
@@ -57,15 +71,7 @@ export function BrowserHistoryPanel({ active, searches, navigate, closeButton, v
         {query ? <button type="button" aria-label="Clear history filter" onClick={() => { setQuery(""); setLimit(100); }}>×</button> : null}
       </label>
       <div className="browser-library-list">
-        {filtered.slice(0, limit).map((row) => (
-          <div key={row.id} className="browser-library-row">
-            <a href={row.url} className={`browser-library-link ${styles.pageLink}`} onClick={(event) => { event.preventDefault(); void navigate(row.search ?? row.url); }} title={row.url}>
-              <span className="browser-library-icon"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4c-5 4-5 12 0 16 5-4 5-12 0-16" /></svg></span>
-              <span><strong>{row.title}</strong><small>{row.url}</small>{row.visitedAt ? <time dateTime={new Date(row.visitedAt).toISOString()}>{new Date(row.visitedAt).toLocaleString()}</time> : null}</span>
-            </a>
-            <button type="button" className="browser-library-remove" onClick={() => { void remove(row); }} aria-label={`Remove ${row.title} from history`} title="Remove from history">×</button>
-          </div>
-        ))}
+        {entries}
         {filtered.length > limit ? <button type="button" className="browser-library-clear" onClick={() => setLimit((value) => value + 100)}>Show more history</button> : null}
         {!filtered.length && !error ? <div className="browser-library-empty"><span aria-hidden="true">↺</span><strong>{!ready ? "Loading history." : query ? "No matching history" : "No browsing history yet"}</strong><small>{!ready ? "" : query ? "Try another title or URL." : visitedOnly ? "Websites you visit will appear here." : "Websites you visit and searches you make will appear here."}</small></div> : null}
       </div>

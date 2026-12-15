@@ -34,13 +34,12 @@ function optionalCreatedAt(value: unknown): string {
     : new Date().toISOString();
 }
 
-function optionalStrings(value: unknown, maximum: number): string[] {
+function attachmentNamesForTurn(value: unknown): string[] {
   return Array.isArray(value)
     ? value
         .filter((item): item is string => typeof item === "string")
-        .map((item) => item.trim())
+        .map((item) => item.trim().slice(0, 240))
         .filter(Boolean)
-        .slice(0, maximum)
     : [];
 }
 
@@ -78,7 +77,7 @@ export async function POST(
     const content =
       typeof body.content === "string" ? body.content.trim() : "";
     const createdAt = optionalCreatedAt(body.createdAt);
-    const attachmentNames = optionalStrings(body.attachmentNames, 12);
+    const attachmentNames = attachmentNamesForTurn(body.attachmentNames);
     const attachments = normalizeChatMessageAttachments(body.attachments);
     const focusedDocumentNames = normalizeFocusedDocumentNames(
       body.focusedDocumentNames,

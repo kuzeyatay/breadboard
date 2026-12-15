@@ -93,7 +93,7 @@ export async function POST(request: Request) {
       throw new ApiError(
         403,
         "attention_alerts_off",
-        "Telegram attention alerts are switched off in Settings, so do not message the user unprompted.",
+        "The user is active in Breadboard or has turned off attention alerts. Leave the result in chat.",
       );
     }
 

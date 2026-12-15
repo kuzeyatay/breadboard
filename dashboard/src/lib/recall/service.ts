@@ -49,7 +49,7 @@ import {
   type RecallStorageIssue,
 } from "./runtime-service.ts";
 import { getRecallSettings, recallDb, updateRecallSettings, type RecallSettings } from "./settings.ts";
-import { recallEarlierDays, storeRecallDailySummaries } from "./daily-summaries.ts";
+import { recallEarlierDays } from "./daily-summaries.ts";
 import { searchStoredScreenHistory } from "./stored-screen-history.ts";
 import { scheduleActivityMemory } from "./activity-memory.ts";
 
@@ -114,7 +114,7 @@ export async function getRecallStatus(
   let health: RecallHealth | null = null;
   if (config.enabled) {
     try {
-      health = await (client ?? recallClient(config)).health();
+      health = await (client ?? recallClient(config)).health(userId);
     } catch {
       health = null;
     }
@@ -222,23 +222,6 @@ export async function recallActivitySummary(
   return earlierDays.length
     ? { range: { start, end }, summary, earlierDays, earlierDaysNote: "Recall deleted days before 2026-11-11; for these only a stored daily summary exists." }
     : { range: { start, end }, summary };
-}
-
-const summaryPass = globalThis as typeof globalThis & { __breadboardRecallSummaryPass?: boolean };
-
-/**
- * Keep a summary of each day before the engine's retention deletes it.
- * Collect these while the dashboard is open. Recorder storage maintenance
- * runs independently under Runtime supervision.
- */
-function scheduleDailySummaries(config: RecallConfig): void {
-  if (summaryPass.__breadboardRecallSummaryPass) return;
-  summaryPass.__breadboardRecallSummaryPass = true;
-  const pass = async () => {
-    await storeRecallDailySummaries(recallDb, recallClient(config)).catch(() => undefined);
-    setTimeout(pass, 60 * 60_000).unref?.();
-  };
-  setTimeout(pass, 5 * 60_000).unref?.();
 }
 
 export interface RecallMeetingsResult {
@@ -472,7 +455,6 @@ export async function autoStartRecallCapture(
   const state = projectRecallProcessState(runtimeStatus, managed);
   const install = installState(config);
   if (config.enabled && settings.captureEnabled) {
-    scheduleDailySummaries(config);
     // Screen activity becomes short-term, then long-term memory (activity-memory.ts).
     scheduleActivityMemory(userId);
   }

@@ -30,6 +30,7 @@ export interface PlotGeometry {
   yLabelX: number;
   shapes: PlotShape[];
   labels: PlotLabel[];
+  samples: Array<{ x: number; y: number; px: number; py: number; label: string; color?: string; fallback: string }>;
 }
 
 const WIDTH = 360;
@@ -169,6 +170,7 @@ export function geometry(items: PlotItem[], bounds: { xMin?: unknown; xMax?: unk
 
   const shapes: PlotShape[] = [];
   const labels: PlotLabel[] = [];
+  const samples: PlotGeometry["samples"] = [];
   const insideX = (x: number) => Math.min(frame.x + frame.width - 4, Math.max(frame.x + 4, x));
   const insideY = (y: number) => Math.min(frame.y + frame.height - 5, Math.max(frame.y + 11, y));
   // A label keeps the side it was given unless that would push it out of the
@@ -208,6 +210,13 @@ export function geometry(items: PlotItem[], bounds: { xMin?: unknown; xMax?: unk
 
   items.slice(0, 40).forEach((item, index) => {
     const fallback = PALETTE[index % PALETTE.length];
+    // Keep source precision. SVG paths are rounded to tenths of a pixel and
+    // interpolation between samples may not reflect the original function.
+    const sample = (x: number, y: number) => {
+      if (x >= xMin && x <= xMax && y >= yMin && y <= yMax) {
+        samples.push({ x, y, px: px(x), py: py(y), label: item.label, color: item.color, fallback });
+      }
+    };
     if (item.kind === "line") {
       const ends = lineInBox(item.a, item.b, item.c, box);
       if (item.shade && (Math.abs(item.a) > 1e-12 || Math.abs(item.b) > 1e-12)) {
@@ -232,9 +241,12 @@ export function geometry(items: PlotItem[], bounds: { xMin?: unknown; xMax?: unk
         else { const [x, y] = along(1 - room); label(item.label, x - 9, y - 7, item.color, fallback, "end"); }
       }
     } else if (item.kind === "segment") {
+      sample(item.x1, item.y1);
+      sample(item.x2, item.y2);
       shapes.push({ kind: "stroke", x1: px(item.x1), y1: py(item.y1), x2: px(item.x2), y2: py(item.y2), dashed: item.dashed, color: item.color, fallback });
       label(item.label, (px(item.x1) + px(item.x2)) / 2 + 7, (py(item.y1) + py(item.y2)) / 2 - 7, item.color, fallback, "start");
     } else if (item.kind === "vector") {
+      sample(item.fromX + item.x, item.fromY + item.y);
       const fromX = px(item.fromX);
       const fromY = py(item.fromY);
       const toX = px(item.fromX + item.x);
@@ -262,17 +274,19 @@ export function geometry(items: PlotItem[], bounds: { xMin?: unknown; xMax?: unk
     } else if (item.kind === "curve") {
       const points = item.points.slice(0, 400);
       if (points.length < 2) return;
+      for (const [x, y] of points) sample(x, y);
       shapes.push({ kind: "path", points: points.map(([x, y]) => `${px(x).toFixed(1)},${py(y).toFixed(1)}`).join(" "), dashed: item.dashed, color: item.color, fallback });
       // Beside the curve's highest point inside the frame: the place least likely to be crossed by it.
       const visible = points.filter(([x, y]) => x >= xMin && x <= xMax && y >= yMin && y <= yMax);
       const top = (visible.length ? visible : points).reduce((best, point) => (point[1] > best[1] ? point : best));
       label(item.label, px(top[0]) + 6, py(top[1]) - 8, item.color, fallback);
     } else {
+      sample(item.x, item.y);
       shapes.push({ kind: "dot", cx: px(item.x), cy: py(item.y), hollow: item.hollow, color: item.color, fallback });
       label(item.label, px(item.x) + 8, py(item.y) - 8, item.color, fallback);
     }
   });
 
   // Axis names sit where a textbook puts them: at the positive end of each axis.
-  return { width: WIDTH, height, frame, range: box, grid, ticks, xLabelY: Math.max(frame.y + 12, axisY - 7), yLabelX: Math.min(frame.x + frame.width - 30, axisX + 7), shapes, labels };
+  return { width: WIDTH, height, frame, range: box, grid, ticks, xLabelY: Math.max(frame.y + 12, axisY - 7), yLabelX: Math.min(frame.x + frame.width - 30, axisX + 7), shapes, labels, samples };
 }

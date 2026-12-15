@@ -292,6 +292,56 @@ function addAnswer(
   );
 }
 
+test("Bread's discoveries and morning briefs never borrow the previous question in the toast or history", (t) => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  ensureChatNotificationBaseline(db, 1);
+  db.exec(`
+    UPDATE conversations SET title = 'Bread', origin_label = 'Primary' WHERE id = 10;
+    INSERT INTO conversation_messages (conversation_id, role, content, status, updated_at)
+    VALUES (10, 'user', 'How do I export a poster?', 'complete', '2026-12-10 15:00:00');
+  `);
+  const reply = addAnswer(db, 10, "Choose Export.", "2026-12-10 15:00:01");
+  const tip = addAnswer(db, 10, "The studio just opened a new slot.", "2026-12-10 16:00:00", "complete", '{"initiativeFindingId":42}');
+  const brief = addAnswer(db, 10, "Your train leaves at 10.", "2026-12-11 08:00:00", "complete", '{"initiativeBrief":true}');
+  for (const list of [listPendingChatNotifications, listRecentChatNotifications]) {
+    const records = new Map(list(db, 1).map(record => [record.id, record]));
+    assert.equal(records.get(`msg_${reply}`).chatTitle, "How do I export a poster?");
+    for (const id of [tip, brief]) {
+      const notice = records.get(`msg_${id}`);
+      assert.equal(notice.chatTitle, "Bread");
+      assert.equal(notice.taskPrompt, undefined);
+      assert.equal(notice.target.chatId, "conv_terminal");
+    }
+  }
+});
+
+test("an interactive answer is announced only once its companion settles, even across a reload", (t) => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  ensureChatNotificationBaseline(db, 1);
+  listUnreadChatMessages(db, 1);
+  const phase = status => JSON.stringify({ interactiveAnswer: { status, kind: "view" } });
+  const now = db.prepare("SELECT datetime('now') AS at").get().at;
+  const id = addAnswer(db, 10, "A saved answer", now, "complete", phase("routing"));
+  const update = db.prepare("UPDATE conversation_messages SET metadata = ? WHERE id = ?");
+  for (const status of ["routing", "waiting", "generating"]) {
+    update.run(phase(status), id);
+    assert.deepEqual(listPendingChatNotifications(db, 1), []);
+    assert.deepEqual(listRecentChatNotifications(db, 1), []);
+    assert.deepEqual(listUnreadChatMessages(db, 1), []);
+    dismissChatNotificationsForTarget(db, 1, { surface: "dashboard_terminal", chatId: "conv_terminal" });
+  }
+  for (const status of ["ready", "none", "failed"]) {
+    update.run(phase(status), id);
+    assert.deepEqual(listPendingChatNotifications(db, 1).map(item => item.id), [`msg_${id}`]);
+  }
+  const stale = db.prepare("SELECT datetime('now', '-1 hour') AS at").get().at;
+  addAnswer(db, 11, "Worker stopped", stale, "complete", phase("generating"));
+  addAnswer(db, 11, "Run failed", now, "failed", phase("waiting"));
+  assert.equal(listPendingChatNotifications(db, 1).length, 3);
+});
+
 test("notification polling and dismissal read identities without decoding stored tool results", (t) => {
   const db = notificationDatabase();
   t.after(() => db.close());
@@ -329,6 +379,49 @@ test("notification polling and dismissal read identities without decoding stored
   assert.equal(parse(restored).toolResults[0], toolResults[0]);
   flushConversationReads(db);
   assert.equal(db.prepare("SELECT count(*) FROM storage_conversation_activity").pluck().get(), 1);
+});
+
+test("compiled inbox polls rebind each account and see new answers, schema and receipts immediately", t => {
+  const saved = process.env.NEXT_PUBLIC_BREADBOARD_CHAT_POLL_STATEMENTS;
+  t.after(() => {
+    if (saved === undefined) delete process.env.NEXT_PUBLIC_BREADBOARD_CHAT_POLL_STATEMENTS;
+    else process.env.NEXT_PUBLIC_BREADBOARD_CHAT_POLL_STATEMENTS = saved;
+  });
+  const poll = (db, id) => [listPendingChatNotifications(db, id), listUnreadChatMessages(db, id)]
+    .map(values => values.map(v => v.id));
+  for (const mode of ["0", "1", undefined]) {
+    if (mode === undefined) delete process.env.NEXT_PUBLIC_BREADBOARD_CHAT_POLL_STATEMENTS;
+    else process.env.NEXT_PUBLIC_BREADBOARD_CHAT_POLL_STATEMENTS = mode;
+    const db = notificationDatabase(), other = notificationDatabase();
+    t.after(() => { db.close(); other.close(); });
+    const prepare = db.prepare.bind(db);
+    const polled = [];
+    db.prepare = sql => {
+      const statement = prepare(sql);
+      if (sql.includes("LIMIT @candidateLimit") || sql.includes("@notificationAfterAt")) polled.push(statement);
+      return statement;
+    };
+    for (const id of [1, 2]) assert.deepEqual(poll(db, id), [[], []]);
+    const a = addAnswer(db, 10, "First", "2026-03-08 12:00:00");
+    const b = addAnswer(db, 13, "Second", "2026-03-08 12:00:00");
+    assert.deepEqual(poll(db, 2), [[`msg_${b}`], [`msg_${b}`]]);
+    assert.deepEqual(poll(other, 1), [[], []]);
+    db.exec("CREATE INDEX test_poll_owner ON conversations(user_id)");
+    assert.deepEqual(poll(db, 1), [[`msg_${a}`], [`msg_${a}`]]);
+    assert.equal(dismissChatNotifications(db, 1, [a]), 1);
+    assert.deepEqual(poll(db, 1), [[], []]);
+    assert.deepEqual(poll(db, 2), [[`msg_${b}`], [`msg_${b}`]]);
+    assert.equal(polled.length, mode === "0" ? 12 : 2);
+    // A nested reader cannot steal the cursor of an active iterator.
+    const cursor = polled[0].iterate({ userId: 2, afterAt: "", afterId: 0, candidateLimit: 96 });
+    try {
+      assert.equal(cursor.next().value.message_id, b);
+      assert.deepEqual(poll(db, 1), [[], []]);
+      assert.equal(polled.length, mode === "0" ? 14 : 3);
+    } finally { cursor.return(); }
+    assert.deepEqual(poll(db, 2), [[`msg_${b}`], [`msg_${b}`]]);
+    assert.equal(polled.length, mode === "0" ? 16 : 3);
+  }
 });
 
 test("unread dots share canonical and Garden identities, survive reloads, and reset for a new answer", () => {

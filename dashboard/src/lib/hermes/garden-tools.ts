@@ -27,6 +27,7 @@ import type { GardenGrepJob } from "./garden-grep-worker.ts";
 import type { GardenFigureSearchJob } from "./garden-figure-search-worker.ts";
 import { pageUnderstanding } from "../page-understanding.ts";
 import type { KnowledgeNode } from "../knowledge.ts";
+import { isLearningPageMetadata, isLearningPageRelPath, readingOrderRank } from "../learning-garden.ts";
 import { gardenDocumentHref } from "../chat-markdown-links.ts";
 import {
   verifyCapabilityToken,
@@ -311,7 +312,7 @@ export async function executeGardenTool(input: {
     if (isProposalTool(input.tool)) {
       return await executeProposalTool(input.tool, cluster, token, input.args);
     }
-    const read = await executeReadTool(input.tool, cluster, input.args, token.userId, input.signal);
+    const read = await executeReadTool(input.tool, cluster, input.args, token, input.signal);
     return read;
   } catch (error) {
     return {
@@ -411,13 +412,28 @@ export function grepGardens(
   }, signal);
 }
 
+// A signed Garden capability authorizes page access. Only the current
+// non-temporary turn can opt in to adding evidence from previous chats.
+function canRecallGraphChats(token: CapabilityToken): boolean {
+  if (!token.conversationId || !token.breadboardSessionId) return false;
+  return Boolean(db.prepare(`
+    SELECT 1 FROM hermes_runs r
+    JOIN hermes_runtime_sessions s ON s.id = r.runtime_session_id
+    JOIN conversations c ON c.id = s.conversation_id
+    WHERE s.id = ? AND s.user_id = ? AND c.id = ? AND c.user_id = ?
+      AND c.temporary = 0 AND r.status = 'active'
+      AND json_type(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json END, '$.personalize') = 'true'
+  `).get(token.breadboardSessionId, token.userId, token.conversationId, token.userId));
+}
+
 async function executeReadTool(
   tool: string,
   cluster: ClusterRow,
   args: Record<string, unknown>,
-  userId?: number | null,
+  token: CapabilityToken,
   signal?: AbortSignal,
 ): Promise<GardenToolResult> {
+  const { userId } = token;
   if (tool === "garden_get_source_figure") {
     if (args.slug === undefined) return searchFigures([cluster], args, signal);
     const { gardenSourceFigures } = await import("./garden-source-figures.ts");
@@ -462,7 +478,9 @@ async function executeReadTool(
           target: overrides.target,
           // The reader's own chats only; never fall back to the owner's, whose
           // questions a shared-Garden reader must not see.
-          chatLinks: chatCocitations(userId, cluster.slug),
+          chatLinks: canRecallGraphChats(token)
+            ? chatCocitations(userId, cluster.slug, token.activeGardenId)
+            : [],
         })
       : null;
   };
@@ -489,6 +507,36 @@ async function executeReadTool(
     return searchGardens([cluster], args, signal);
   }
   if (tool === "garden_grep") return grepGardens(contentPath(), [cluster], args, signal);
+
+  if (tool === "garden_run_proposal_validation") {
+    // Validate with the same path rules as the revision writer, including
+    // Garden-prefixed paths, extensionless paths and ambiguous basenames.
+    const { node, availableMatches } = await readGardenPage(contentPath(), cluster.slug, String(args.pageSlug ?? ""), signal);
+    return {
+      ok: true,
+      tool,
+      data: {
+        pageExists: Boolean(node),
+        ...(node ? { relPath: node.relPath } : { availableMatches }),
+        notes: node ? "Target page exists. Read its current text before proposing a revision."
+          : availableMatches.length ? "No unique target. Use an exact relPath from availableMatches."
+            : "Target page not found; propose a new note instead.",
+      },
+    };
+  }
+
+  if (tool === "garden_get_recent_events") {
+    // Proposal decisions can only use proposals from this user's chat.
+    const rows = db.prepare(`
+      SELECT p.id, p.kind, p.page_slug, p.rationale, p.assistant_message_id, p.status, p.created_at
+      FROM hermes_proposals p
+      LEFT JOIN conversation_messages m ON m.id = p.assistant_message_id AND m.role = 'assistant'
+      WHERE p.garden_id = ? AND p.created_by_user_id = ?
+        AND (? IS NULL OR m.conversation_id = ?)
+      ORDER BY p.created_at DESC, p.id DESC LIMIT 20
+    `).all(cluster.slug, userId, token.conversationId ?? null, token.conversationId ?? null);
+    return { ok: true, tool, data: { events: rows } };
+  }
 
   const { scanClusterKnowledge } = await import("../knowledge.ts");
   const knowledge = scanClusterKnowledge(contentPath(), cluster.slug, { migrateSources: false });
@@ -523,7 +571,10 @@ async function executeReadTool(
     }
 
     case "garden_get_graph_neighbors": {
-      const slug = String(args.slug ?? args.pageSlug ?? args.pageId ?? "");
+      const target = String(args.slug ?? args.pageSlug ?? args.pageId ?? "");
+      const { node, availableMatches } = await readGardenPage(contentPath(), cluster.slug, target, signal);
+      if (!node) return { ok: false, tool, error: "Page not found or ambiguous. Use an exact relPath.", data: { availableMatches } };
+      const slug = node.slug;
       // A Garden still building its first topology remains readable through the
       // old links, but the response identifies that degraded representation.
       const neighbors = knowledge.edges
@@ -547,12 +598,14 @@ async function executeReadTool(
 
     case "garden_get_learning_spine": {
       const spine = knowledge.nodes
-        .filter(
-          (n) => n.type === "textbook-page" || n.breadboardType === "learning",
-        )
+        .filter((n) => isLearningPageRelPath(n.relPath) && n.internal !== "true" && n.draft !== "true" &&
+          (n.breadboardType === "learning" || isLearningPageMetadata({ knowledge_type: n.type, breadboardType: n.breadboardType })))
+        .sort((a, b) => readingOrderRank(a.relPath, a.type) - readingOrderRank(b.relPath, b.type) ||
+          a.relPath.localeCompare(b.relPath, undefined, { numeric: true }))
         .slice(0, 40)
         .map((n) => ({
           slug: n.slug,
+          relPath: n.relPath,
           title: n.title,
           locations: n.locations?.slice(0, 4),
         }));
@@ -569,33 +622,6 @@ async function executeReadTool(
             source: item.source.title,
             topics: item.topics.slice(0, 20).map((t) => t.title),
           })),
-        },
-      };
-    }
-
-    case "garden_get_recent_events": {
-      const rows = db
-        .prepare(
-          "SELECT id, kind, page_slug, rationale, assistant_message_id, status, created_at FROM hermes_proposals WHERE garden_id = ? ORDER BY created_at DESC LIMIT 20",
-        )
-        .all(cluster.slug);
-      return { ok: true, tool, data: { events: rows } };
-    }
-
-    case "garden_run_proposal_validation": {
-      // Lightweight structural validation the model can call before proposing.
-      const target = String(args.pageSlug ?? "");
-      const exists = knowledge.nodes.some(
-        (n) => n.slug === target || n.relPath === target,
-      );
-      return {
-        ok: true,
-        tool,
-        data: {
-          pageExists: exists,
-          notes: exists
-            ? "Target page exists; a revision proposal is valid."
-            : "Target page not found; propose a new note instead.",
         },
       };
     }

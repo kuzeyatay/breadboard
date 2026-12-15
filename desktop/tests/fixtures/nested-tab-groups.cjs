@@ -97,11 +97,19 @@ app.whenReady().then(async () => {
     assert.equal(await menu.executeJavaScript(`window.breadboardDesktop.tabs(${JSON.stringify({ type: "group-move", groupId: child, parentId: null, index: state(main).tabs.length - 2 })})`), true);
     assert.equal(userGroups(main).find(group => group.id === child).parentId, undefined);
     assert.equal(await command(main, { type: "group-move", groupId: child, parentId: root, index: 3 }), true);
-    const ids = host.tabs.filter(tab => inGroup(main, root).some(member => member.id === tab.id)).map(tab => tab.contents.id);
+    const movedTabs = host.tabs.filter(tab => inGroup(main, root).some(member => member.id === tab.id));
+    const ids = movedTabs.map(tab => tab.contents.id);
+    const urls = movedTabs.map(tab => tab.url).sort();
     assert.equal(await command(main, { type: "group-action", groupId: root, action: "new-window" }), true);
     const popup = windows.at(-1);
     assert.equal(userGroups(popup).length, 3);
-    for (const id of ids) assert.equal(manager.windowFor(webContents.fromId(id)), popup, "subtree window moves retain live documents");
+    if (host.unified) {
+      // A guest of one window's shell cannot move (Electron refuses to adopt
+      // it); the subtree keeps every tab's place and address and reloads there.
+      assert.deepEqual(state(popup).tabs.filter(tab => tab.groupId).map(tab => tab.url).sort(), urls, "subtree window moves keep every tab");
+    } else {
+      for (const id of ids) assert.equal(manager.windowFor(webContents.fromId(id)), popup, "subtree window moves retain live documents");
+    }
     assert.equal(await command(popup, { type: "group-action", groupId: root, action: "save-close" }), true);
     assert.equal(userGroups(popup).length, 0);
     assert.equal(state(popup).savedGroups[0].tabCount, 4);

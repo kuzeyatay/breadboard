@@ -5,12 +5,13 @@ import { parseChatTimestamp } from "../chat-time-separators.ts";
 import type { OpenUiAnswerResource } from "./contracts.ts";
 import type { PresentedArtifact } from "../hermes/artifact-types.ts";
 
+// Bound both the inbox hold and the chat's wait if a worker disappears.
+export const COMPANION_WAIT_MS = 10 * 60_000;
+
 export interface InteractiveAnswerSnapshot {
   status: "routing" | "waiting" | "generating" | "ready" | "none" | "failed" | "unknown";
   kind?: "view" | "gadget" | "photos";
   partial?: string;
-  /** Being built, but it may still be withheld: the status line works, the answer shows no card. */
-  quiet?: boolean;
   resource?: OpenUiAnswerResource;
   artifactId?: string;
   artifact?: PresentedArtifact;
@@ -67,9 +68,8 @@ export function interactiveAnswerActivity(
   // "unknown": the server never heard of this turn (an older one, or another
   // process); polling gives up on it, so it must not hold the row open.
   if (!snapshot || !answerComplete || settled(snapshot) || snapshot.status === "unknown") return null;
-  // A companion being made without a kind is one that was not announced: it
-  // may be withheld, so the row does not say anything is coming.
-  if (!snapshot.kind && snapshot.status !== "routing") return null;
+  // The router can take a second look after reading the answer. Keep the
+  // turn open without suggesting a particular component until one is chosen.
   const label =
     snapshot.status === "routing" || !snapshot.kind ? "Thinking"
       : snapshot.kind === "gadget" ? "Building a gadget"

@@ -21,6 +21,7 @@ import {
 import {
   appendBoundedBrowserOutput,
   interactiveVisualizerBrowserProfileRoot,
+  ownedBrowserWrapperInvocation,
   removeOwnedBrowserProfile,
   runInteractiveVisualizerBrowserTestsInWorker as runInteractiveVisualizerBrowserTests,
 } from "../scripts/runtime-v2-interactive-visualizer-executor.mjs";
@@ -434,6 +435,24 @@ test("browser output capture preserves DOM markers when a dump exceeds 750k", ()
   assert.match(output, /data-breadboard-webgl="ready"/);
   assert.match(output, /<\/html>$/);
   assert.ok(output.length <= 750_000);
+});
+
+test("headless Edge stays attached to its owned wrapper on Windows", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-wrapper-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const edge = path.join(root, "msedge.exe");
+  const chrome = path.join(root, "chrome.exe");
+  for (const browser of [edge, chrome]) fs.writeFileSync(browser, "not executed");
+  const flag = "--edge-skip-compat-layer-relaunch";
+  const args = ["--headless=new", "--dump-dom", "about:blank"];
+  const wrapped = (browser, flags, platform = "win32") =>
+    ownedBrowserWrapperInvocation(browser, flags, platform).args.slice(3);
+  assert.deepEqual(wrapped(edge, args), [flag, ...args]);
+  assert.deepEqual(wrapped(edge, [flag, ...args]), [flag, ...args]);
+  assert.deepEqual(wrapped(edge, ["--headless", "--screenshot=test.png"]), [flag, "--headless", "--screenshot=test.png"]);
+  assert.deepEqual(wrapped(chrome, args), args);
+  assert.deepEqual(wrapped(edge, args, "linux"), args);
+  assert.deepEqual(wrapped(edge, ["about:blank"]), ["about:blank"]);
 });
 
 test("owned browser profile cleanup retries transient Windows release races and fails closed", async () => {

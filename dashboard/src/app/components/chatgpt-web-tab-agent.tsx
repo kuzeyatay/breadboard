@@ -15,7 +15,7 @@
 // quiet — when ChatMock is down or nobody is signed in it backs off and says
 // nothing; Settings → Accounts is where that state is explained.
 
-import { getSession } from "next-auth/react";
+import { getNavigationSession } from "./navigation-session";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import {
@@ -145,7 +145,7 @@ export default function ChatgptWebTabAgent() {
     const { signal } = controller;
 
     void (async () => {
-      const session = await getSession({ broadcast: false }).catch(() => null);
+      const session = await getNavigationSession(pathname, "relay").catch(() => null);
       if (!session || signal.aborted) return;
       const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
       if (locks && typeof locks.request === "function") {

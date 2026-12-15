@@ -3,11 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DiagnosticsCollector } from "../../diagnostics";
-import { createQaEnvironment } from "../../environment";
+import { createQaEnvironment, qaDashboardEnvironment } from "../../environment";
 import { launchBreadboard } from "../../launch-breadboard";
 
 test("an arbitrary local file cannot replace the Electron dashboard", async () => {
-  const run = createQaEnvironment({ preserve: "on-failure" });
+  const run = createQaEnvironment({ preserve: "on-failure", env: qaDashboardEnvironment() });
   const evidenceDir = path.join(
     run.paths.repoRoot,
     ".qa-results",
@@ -45,34 +45,33 @@ test("an arbitrary local file cannot replace the Electron dashboard", async () =
       document.body.append(link);
     }, { href: untrustedFile, label: "Open local QA fixture" });
     const navigation = app.application.evaluate(
-      async ({ BrowserWindow }, targetUrl) => {
-        const window = BrowserWindow.getAllWindows().find(
-          (candidate: { webContents: { getURL(): string } }) =>
-            candidate.webContents.getURL().startsWith("file:") &&
-            candidate.webContents.getURL().includes("/startup/index.html"),
+      async ({ webContents }, { targetUrl, startupUrl }) => {
+        const startup = webContents.getAllWebContents().find(
+          (candidate: { getURL(): string }) => candidate.getURL() === startupUrl,
         );
-        if (!window) throw new Error("Could not find the startup BrowserWindow");
+        if (!startup) throw new Error("Could not find the startup view");
         return new Promise<{ url: string; prevented: boolean }>((resolve, reject) => {
           const timer = setTimeout(
             () => reject(new Error(`No renderer navigation event for ${targetUrl}`)),
             10_000,
           );
-          window.webContents.on(
+          startup.on(
             "will-navigate",
             (event: { defaultPrevented: boolean }, url: string) => {
-            if (url !== targetUrl) return;
-            clearTimeout(timer);
-            resolve({ url, prevented: event.defaultPrevented });
+              if (url !== targetUrl) return;
+              clearTimeout(timer);
+              resolve({ url, prevented: event.defaultPrevented });
             },
           );
         });
       },
-      untrustedFile,
+      { targetUrl: untrustedFile, startupUrl: trustedStartupUrl },
     );
-    await page
-      .getByRole("link", { name: "Open local QA fixture", exact: true })
-      .click({ noWaitAfter: true });
-    const observed = await navigation;
+    const [observed] = await Promise.all([
+      navigation,
+      page.getByRole("link", { name: "Open local QA fixture", exact: true })
+        .click({ noWaitAfter: true }),
+    ]);
 
     expect(observed.url).toBe(untrustedFile);
     expect(observed.prevented).toBe(true);
@@ -85,6 +84,7 @@ test("an arbitrary local file cannot replace the Electron dashboard", async () =
       await page.screenshot({
         path: path.join(evidenceDir, "failure-screenshot.png"),
         fullPage: true,
+        timeout: 10_000,
       }).catch(() => {});
     }
     await diagnostics.snapshotFailure();

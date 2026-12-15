@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import KnowledgeIcon from "./knowledge-icon";
 import { ChartNoAxesColumn, Clapperboard, Hand, LayoutGrid, Palette, Settings } from "lucide-react";
 import VSCodeIcon from "./vscode-icon";
@@ -18,7 +18,7 @@ import {
 } from "@/lib/desktop-browser-tabs";
 import { createPortal } from "react-dom";
 import { tabDropTarget, tabGroupDropTarget, tabSplitDropTarget, type TabDropRect, type TabDropTarget } from "@/lib/desktop-tab-drag";
-import { useDesktopTabs } from "./use-desktop-tabs";
+import { useDesktopTabs, usePersistentDesktopShell } from "./use-desktop-tabs";
 import BreadboardLoader from "./breadboard-loader";
 import { isMacPlatform } from "@/app/buzz/lib/platform";
 import { isInTabGroup, tabGroupPath } from "@/lib/desktop-tab-groups";
@@ -42,11 +42,16 @@ export default function DesktopTitleBar({ shell = false }: { shell?: boolean } =
     };
   }, []);
 
+  const persistent = usePersistentDesktopShell();
+  if (persistent && !shell) return <div className="desktop-title-bar" aria-hidden="true" />;
+  return <WindowCaption shell={shell} />;
+}
+
+function WindowCaption({ shell }: { shell: boolean }) {
   const tabs = useDesktopTabs();
   // Hidden/prepared renderers must not publish caption hit regions over the
   // visible tab's controls. An unregistered page has no window drag ownership.
   const canDragWindow = shell || (tabs?.selfId != null && tabs.selfId === tabs.activeId);
-  if (tabs?.persistentShell && !shell) return <div className="desktop-title-bar" aria-hidden="true" />;
 
   return (
     <div className="desktop-title-bar" data-window-drag={canDragWindow} aria-label="Window controls">
@@ -57,6 +62,7 @@ export default function DesktopTitleBar({ shell = false }: { shell?: boolean } =
 
 interface DragState {
   element: HTMLElement;
+  listeners: AbortController;
   id: number;
   /** Present when the group label is dragging all of its members. */
   groupId?: string;
@@ -75,6 +81,7 @@ interface DragState {
   clientX: number;
   clientY: number;
   scrollLeft: number;
+  scrollStep: number;
   stripTop: number;
   stripBottom: number;
   rects: TabDropRect[];
@@ -107,6 +114,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   const nextRef = useRef<HTMLButtonElement | null>(null);
   const stripWidthRef = useRef(0);
   const [overflow, setOverflow] = useState({ present: false, left: false, right: false });
+  const overflowRef = useRef(overflow);
   const dragRef = useRef<DragState | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const groupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -132,6 +140,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   ]), [state.tabs, groups]);
   const activeGroupId = state.tabs.find(tab => tab.id === state.activeId)?.groupId;
   const activeGroup = activeGroupId && groupPaths.get(activeGroupId)?.find(group => group.collapsed)?.id;
+  const activePosition = visibleTabs.findIndex(tab => tab.id === state.activeId);
 
   function updateDrag(next: DragState | null) {
     // Keep gesture state synchronous even before React renders its preview.
@@ -145,7 +154,9 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   }
 
   function cancelDrag() {
-    if (dragRef.current && stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false });
+    if (!dragRef.current) return;
+    dragRef.current.listeners.abort();
+    if (stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false });
     if (dragRef.current?.groupId) suppressGroupClick.current = dragRef.current.groupId;
     clearGroupTimer();
     updateDrag(null);
@@ -155,19 +166,26 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") cancelDrag(); };
     window.addEventListener("keydown", escape);
     window.addEventListener("blur", cancelDrag);
-    return () => { if (dragRef.current && stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false }); clearGroupTimer(); window.removeEventListener("keydown", escape); window.removeEventListener("blur", cancelDrag); };
+    return () => {
+      dragRef.current?.listeners.abort();
+      if (dragRef.current && stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false });
+      clearGroupTimer();
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancelDrag);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function revealActiveTab() {
     const strip = stripRef.current;
     if (!strip || dragRef.current?.dragging) return;
-    const current = stateRef.current;
-    const collapsed = tabGroupPath(current.groups ?? [], current.tabs.find(tab => tab.id === current.activeId)?.groupId)
-      .find(group => group.collapsed)?.id;
-    const active = strip.querySelector<HTMLElement>(`[data-tab-id="${current.activeId}"]`)
-      ?? Array.from(strip.querySelectorAll<HTMLElement>("[data-group-marker]"))
-        .find(marker => marker.dataset.groupMarker === collapsed);
-    active?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    // Keep keyboard navigation on the selected tab when the shell changes
+    // selection. Never take focus from an address bar, button or page.
+    const focused = document.activeElement;
+    const followFocus = focused instanceof HTMLElement && focused.dataset.tabId && strip.contains(focused) && !dragRef.current;
+    if (!overflowRef.current.present && !followFocus) return;
+    const active = strip.querySelector<HTMLElement>('[aria-selected="true"], [data-current-group]');
+    if (followFocus && active !== focused) active?.focus({ preventScroll: true });
+    if (overflowRef.current.present) active?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   }
 
   useLayoutEffect(() => {
@@ -176,7 +194,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       delete strip.dataset.pointerSelection;
     }
     revealActiveTab();
-  }, [state.activeId, activeGroup]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.activeId, activeGroup, activePosition]);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -188,32 +206,35 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       const controlsWidth = (previousRef.current?.offsetWidth ?? 0) + (nextRef.current?.offsetWidth ?? 0);
       const present = maximum > controlsWidth + 1;
       const next = { present, left: present && strip.scrollLeft > 1, right: present && strip.scrollLeft < maximum - 1 };
-      setOverflow(previous => previous.present === next.present && previous.left === next.left && previous.right === next.right ? previous : next);
+      const previous = overflowRef.current;
+      if (previous.present === next.present && previous.left === next.left && previous.right === next.right) return;
+      overflowRef.current = next;
+      setOverflow(next);
     };
     const resize = new ResizeObserver(() => {
+      measure();
       if (strip.clientWidth !== stripWidthRef.current) {
         stripWidthRef.current = strip.clientWidth;
         revealActiveTab();
       }
-      measure();
     });
     resize.observe(strip);
     for (const child of strip.children) resize.observe(child);
     strip.addEventListener("scroll", measure, { passive: true });
     measure();
     return () => { resize.disconnect(); strip.removeEventListener("scroll", measure); };
-  }, [layoutKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [layoutKey]);
 
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
     const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || strip.scrollWidth <= strip.clientWidth + 1) return;
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      // Leave horizontal touchpad momentum and browser zoom to Chromium.
+      if (event.ctrlKey || !overflowRef.current.present || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth : 1;
       event.preventDefault();
-      strip.scrollLeft += delta * unit;
+      strip.scrollLeft += event.deltaY * unit;
     };
     // React's wheel listener is passive; this one keeps tab scrolling from
     // also scrolling the document underneath the caption strip.
@@ -233,7 +254,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     if (!strip) return;
     const bounds = strip.getBoundingClientRect();
     const scrollDelta = strip.scrollLeft - current.scrollLeft;
-    const rects = current.rects.map(rect => ({ ...rect, left: rect.left - scrollDelta }));
+    const rects = scrollDelta === 0 ? current.rects : current.rects.map(rect => ({ ...rect, left: rect.left - scrollDelta }));
     const drop = clientY < bounds.top - 12 || clientY > bounds.bottom + 18 ? null
       : current.groupId ? tabGroupDropTarget(stateRef.current.tabs, rects, current.groupId, clientX, stateRef.current.groups)
       : tabDropTarget(stateRef.current.tabs, rects, current.id, clientX, stateRef.current.groups);
@@ -242,7 +263,9 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     const candidate = drop?.nestGroupId ?? drop?.groupTargetId;
     const sameCandidate = candidate !== undefined && candidate === (current.drop?.nestGroupId ?? current.drop?.groupTargetId);
     if (!sameCandidate) clearGroupTimer();
-    const next = { ...current, clientX, clientY, stripTop: bounds.top, stripBottom: bounds.bottom, offset: clientX - current.startX + scrollDelta,
+    const scrollStep = !overflowRef.current.present || clientY > bounds.bottom + 18 ? 0
+      : clientX < bounds.left + 30 ? -8 : clientX > bounds.right - 30 ? 8 : 0;
+    const next = { ...current, clientX, clientY, scrollStep, stripTop: bounds.top, stripBottom: bounds.bottom, offset: clientX - current.startX + scrollDelta,
       dragging: true, splitSide, target: drop?.index ?? current.target, drop, groupReady: sameCandidate && current.groupReady };
     updateDrag(next);
     if (candidate !== undefined && !sameCandidate) {
@@ -254,42 +277,48 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
   }
 
   useEffect(() => {
-    if (!drag?.dragging) return;
+    if (!drag?.scrollStep) return;
     let frame = 0;
     const tick = () => {
       const current = dragRef.current, strip = stripRef.current;
-      if (!current || !strip) return;
-      const bounds = strip.getBoundingClientRect();
-      const step = current.clientY > bounds.bottom + 18 ? 0 : current.clientX < bounds.left + 30 ? -8 : current.clientX > bounds.right - 30 ? 8 : 0;
-      if (step) {
-        const before = strip.scrollLeft;
-        strip.scrollLeft += step;
-        if (before !== strip.scrollLeft) previewDrop(current, current.clientX, current.clientY);
-      }
+      if (!current?.scrollStep || !strip) return;
+      const before = strip.scrollLeft;
+      strip.scrollLeft += current.scrollStep;
+      if (before === strip.scrollLeft) return;
+      previewDrop(current, current.clientX, current.clientY);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [drag?.dragging]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [drag?.scrollStep]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function onTabPointerDown(event: ReactPointerEvent<HTMLElement>, tab: DesktopTabView, groupId?: string) {
+  function onTabPointerDown(event: ReactPointerEvent<HTMLElement>, element: HTMLElement, tab: DesktopTabView, groupId?: string) {
     if (event.button !== 0 || dragRef.current) return;
     clearGroupTimer();
     suppressGroupClick.current = null;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    element.setPointerCapture(event.pointerId);
+    // Resizing the shell can retire element capture. Use the window for the
+    // duration of the press, without also processing each move on the tab.
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("pointermove", onTabPointerMove, { signal });
+    window.addEventListener("pointerup", onTabPointerUp, { signal });
+    window.addEventListener("pointercancel", event => {
+      if (event.pointerId === dragRef.current?.pointerId) cancelDrag();
+    }, { signal });
     if (state.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: true, preview: false });
     // A click only needs its pointer and destination. Measuring every tab here
     // forces the page to finish layout before it can send the activation IPC.
     // Keep the press in a ref; only a real drag needs geometry or a render.
     dragRef.current = {
-      element: event.currentTarget,
+      element, listeners,
       id: tab.id, groupId, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
       splitTargetId: state.activeId !== tab.id ? state.activeId : state.tabs.filter(candidate => candidate.id !== tab.id).find(candidate => tab.groupId && candidate.groupId === tab.groupId)?.id
         ?? state.tabs[state.tabs.indexOf(tab) - 1]?.id ?? state.tabs[state.tabs.indexOf(tab) + 1]?.id ?? null,
       splitSide: null,
       width: 0, offset: 0, dragging: false, target: -1, drop: null,
       groupReady: false, clientX: event.clientX, clientY: event.clientY,
-      scrollLeft: 0, stripTop: 0, stripBottom: 33, rects: [],
+      scrollLeft: 0, scrollStep: 0, stripTop: 0, stripBottom: 33, rects: [],
     };
     // Match native browsers: selection starts on press, without waiting for
     // the person's mouse-up. Anchor/close buttons stop propagation themselves.
@@ -320,7 +349,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     };
   }
 
-  function onTabPointerMove(event: ReactPointerEvent<HTMLElement> | PointerEvent) {
+  function onTabPointerMove(event: PointerEvent) {
     const current = dragRef.current;
     if (!current || event.pointerId !== current.pointerId) return;
     const offset = event.clientX - current.startX;
@@ -330,23 +359,26 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     previewDrop(current.dragging ? current : measureDrag(current, current.element), event.clientX, event.clientY);
   }
 
-  function onTabPointerUp(event: ReactPointerEvent<HTMLElement> | PointerEvent, tab: DesktopTabView) {
+  function onTabPointerUp(event: PointerEvent) {
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.listeners.abort();
     clearGroupTimer();
-    updateDrag(null);
+    dragRef.current = null;
+    if (drag.dragging) setDrag(null);
     if (drag.element.hasPointerCapture(event.pointerId)) drag.element.releasePointerCapture(event.pointerId);
     if (!drag.dragging) {
       if (stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false });
       return;
     }
-    if (drag.splitSide && drag.splitTargetId !== null) {
+    const tab = stateRef.current.tabs.find(tab => tab.id === drag.id);
+    if (tab && drag.splitSide && drag.splitTargetId !== null) {
       void sendDesktopTabsCommand({ type: "split-tabs", id: drag.id, targetId: drag.splitTargetId, side: drag.splitSide })
         .finally(() => { void sendDesktopTabsCommand({ type: "tab-drag", active: false }); });
       return;
     }
     if (stateRef.current.persistentShell) void sendDesktopTabsCommand({ type: "tab-drag", active: false });
-    if (!drag.drop) return;
+    if (!tab || !drag.drop) return;
     if (drag.groupId) {
       void sendDesktopTabsCommand({ type: "group-move", groupId: drag.groupId, index: drag.target,
         parentId: drag.groupReady ? drag.drop.nestGroupId ?? null : null });
@@ -360,31 +392,15 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       void sendDesktopTabsCommand({ type: "group-tabs", id: tab.id, targetId: drag.drop.groupTargetId });
       return;
     }
-    const from = state.tabs.findIndex((candidate) => candidate.id === tab.id);
+    const from = stateRef.current.tabs.indexOf(tab);
     if (drag.target !== from || (tab.groupId ?? null) !== drag.drop.groupId) {
       void sendDesktopTabsCommand({ type: "move", id: tab.id, index: drag.target, groupId: drag.drop.groupId });
     }
   }
 
-  function onTabPointerCancel() { cancelDrag(); }
-
-  // Resizing a native shell view can retire Chromium's element capture. The
-  // shell owns the full window for this gesture, so continue from its window.
-  useEffect(() => {
-    const move = (event: PointerEvent) => onTabPointerMove(event);
-    const up = (event: PointerEvent) => {
-      const tab = stateRef.current.tabs.find(tab => tab.id === dragRef.current?.id);
-      if (tab) onTabPointerUp(event, tab);
-      else if (dragRef.current) cancelDrag();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-  });
-
-  function openTabMenu(tab: DesktopTabView, x: number, y: number) {
+  function openTabMenu(id: number, x: number, y: number) {
     cancelDrag();
-    void sendDesktopTabsCommand({ type: "tab-menu", id: tab.id, x: Math.max(0, x), y: Math.max(0, y) });
+    void sendDesktopTabsCommand({ type: "tab-menu", id, x: Math.max(0, x), y: Math.max(0, y) });
   }
 
   const groupTarget = drag?.drop?.groupTargetId === undefined ? undefined : state.tabs.find(tab => tab.id === drag.drop?.groupTargetId);
@@ -409,6 +425,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       data-empty={!tab ? "true" : undefined}
       data-group-depth={path.indexOf(group)}
       data-collapsed={group.collapsed ? "true" : undefined}
+      data-current-group={group.id === activeGroup ? "true" : undefined}
       data-split={group.split ? "true" : undefined}
       data-dragging={groupDragging ? "true" : undefined}
       data-reordering={drag?.dragging ? "true" : undefined}
@@ -416,11 +433,7 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
       style={{ "--group-color": TAB_GROUP_COLORS[group.color], transform: `translateX(${groupDragging ? drag?.offset ?? 0 : shift}px)` } as CSSProperties} aria-expanded={idleAi ? undefined : !group.collapsed}
       aria-label={idleAi ? "Open AI tabs" : `${group.collapsed ? "Expand" : "Collapse"} ${group.name || "tab group"}, ${groupCounts.get(group.id) ?? 0} tabs`}
       title={group.id === AI_TAB_GROUP_ID ? "Pages opened by Breadboard · Right-click to manage" : `${path.map(group => group.name || "Tab group").join(" / ")} · Drag onto a group to nest; right-click to manage`}
-      onPointerDown={event => { if (tab && group.id !== AI_TAB_GROUP_ID) onTabPointerDown(event, tab, group.id); }}
-      onPointerMove={onTabPointerMove}
-      onPointerUp={event => { if (tab && group.id !== AI_TAB_GROUP_ID) onTabPointerUp(event, tab); }}
-      onPointerCancel={onTabPointerCancel}
-      onLostPointerCapture={() => { if (!state.persistentShell) cancelDrag(); }}
+      onPointerDown={event => { if (tab && group.id !== AI_TAB_GROUP_ID) onTabPointerDown(event, event.currentTarget, tab, group.id); }}
       onClick={event => {
         if (event.detail > 0 && suppressGroupClick.current === group.id) { suppressGroupClick.current = null; return; }
         if (idleAi) {
@@ -446,157 +459,91 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
         disabled={!overflow.left} aria-label="Scroll tabs left" title="Scroll tabs left" onClick={() => scrollTabs(-1)}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 4-4 4 4 4" {...STROKE} /></svg>
       </button>
-      <div ref={stripRef} className="bb-tabstrip-scroll" role="tablist" aria-label="Browser tabs">
+      <div ref={stripRef} className="bb-tabstrip-scroll" role="tablist" aria-label="Browser tabs"
+        onPointerDown={event => {
+          const element = (event.target as Element).closest<HTMLElement>("[data-tab-id]");
+          if (!element) return;
+          const id = Number(element.dataset.tabId);
+          const tab = visibleTabs.find(tab => tab.id === id);
+          if (tab) onTabPointerDown(event, element, tab);
+        }}
+        onLostPointerCapture={event => {
+          if (!state.persistentShell && dragRef.current?.pointerId === event.pointerId) cancelDrag();
+        }}
+        onContextMenu={event => {
+          const element = (event.target as Element).closest<HTMLElement>("[data-tab-id]");
+          if (!element) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openTabMenu(Number(element.dataset.tabId), event.clientX, event.clientY);
+        }}
+        onKeyDown={event => {
+          const element = (event.target as Element).closest<HTMLElement>("[data-tab-id]");
+          if (!element) return;
+          const id = Number(element.dataset.tabId);
+          if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = element.getBoundingClientRect();
+            openTabMenu(id, rect.left, rect.bottom);
+            return;
+          }
+          if (event.target !== element) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            void sendDesktopTabsCommand({ type: "activate", id });
+          }
+          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+            const position = visibleTabs.findIndex(tab => tab.id === id);
+            const next = event.key === "Home" ? visibleTabs[0] : event.key === "End" ? visibleTabs[visibleTabs.length - 1]
+              : visibleTabs[(position + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length];
+            event.currentTarget.querySelector<HTMLElement>(`[data-tab-id="${next.id}"]`)?.focus();
+            void sendDesktopTabsCommand({ type: "activate", id: next.id });
+          }
+        }}
+      >
       {groups.filter(group => group.id === AI_TAB_GROUP_ID && !groupCounts.has(group.id)).map(group => renderGroupMarker(group))}
       {state.tabs.map((tab, index) => {
         const path = (tab.groupId && groupPaths.get(tab.groupId)) || EMPTY_GROUPS;
         const group = path.at(-1);
         const previousId = state.tabs[index - 1]?.groupId;
         const previousPath = (previousId && groupPaths.get(previousId)) || EMPTY_GROUPS;
-        const groupStyle = group ? { "--group-color": TAB_GROUP_COLORS[group.color] } as CSSProperties : undefined;
         const dragging = drag?.dragging === true && (drag.groupId ? isInTabGroup(groups, tab.groupId, drag.groupId) : drag.id === tab.id);
         const shift = previewReorder && !dragging ? sourceIndex < drag.target && index >= sourceIndex + sourceCount && index < drag.target + sourceCount ? -draggedWidth
           : sourceIndex > drag.target && index >= drag.target && index < sourceIndex ? draggedWidth : 0 : 0;
-        const groupMarker = path.filter((group, depth) => !previousPath.some(previous => previous.id === group.id) && !path.slice(0, depth).some(parent => parent.collapsed)).map(group => {
+        const groupMarker = !group ? null : path.filter((group, depth) => !previousPath.some(previous => previous.id === group.id) && !path.slice(0, depth).some(parent => parent.collapsed)).map(group => {
           return renderGroupMarker(group, tab, shift);
         });
-        if (path.some(group => group.collapsed)) return <Fragment key={tab.id}>{groupMarker}</Fragment>;
-        const active = tab.id === state.activeId;
-        const label = `${tab.browser?.private && tab.title !== "Private Tab" ? "Private · " : ""}${tabLabel(tab.title, tab.url)}`;
+        if (group && path.some(group => group.collapsed)) return <Fragment key={tab.id}>{groupMarker}</Fragment>;
         const shortcutNumber = index < 8 ? index + 1 : index === state.tabs.length - 1 ? 9 : null;
-        const kind = tab.browser ? "browser" : describeTabUrl(tab.url).kind;
-        const learning = kind === "workspace" && tab.learnActive === true;
-        const aiOpened = tab.aiOpened === true || tab.browser?.aiOpened === true;
-        const activityDescription = aiOpened ? `${label} — AI task; closes when finished` : learning ? `${label} — Learn in progress` : label;
-        const description = tab.highlighted ? `${activityDescription} — Highlighted` : activityDescription;
-        const reportedFavicon = tab.browser?.favicon;
-        const fallbackFavicon = browserTabFaviconFallback(tab.browser?.address);
-        const favicon = tab.browser?.private ? undefined : reportedFavicon ?? fallbackFavicon;
         return (
-          <Fragment key={tab.id}>{groupMarker}<div
-            role="tab"
-            tabIndex={active ? 0 : -1}
-            onKeyDown={event => {
-              if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
-                event.preventDefault();
-                event.stopPropagation();
-                const rect = event.currentTarget.getBoundingClientRect();
-                openTabMenu(tab, rect.left, rect.bottom);
-                return;
-              }
-              if (event.target !== event.currentTarget) return;
-              if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void sendDesktopTabsCommand({ type: "activate", id: tab.id }); }
-              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-                event.preventDefault();
-                const next = event.key === "Home" ? visibleTabs[0] : event.key === "End" ? visibleTabs[visibleTabs.length - 1]
-                  : visibleTabs[(visibleTabs.indexOf(tab) + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length];
-                stripRef.current?.querySelector<HTMLElement>(`[data-tab-id="${next.id}"]`)?.focus();
-                void sendDesktopTabsCommand({ type: "activate", id: next.id });
-              }
-            }}
-            aria-selected={active}
-            aria-haspopup="menu"
-            title={description}
-            aria-keyshortcuts={shortcutNumber ? `${ariaShortcutModifier}+${shortcutNumber}` : undefined}
-            aria-label={description}
-            className="bb-tab"
-            data-tab-id={tab.id}
-            data-active={active ? "true" : undefined}
-            data-anchored={tab.anchored ? "true" : undefined}
-            data-highlighted={tab.highlighted ? "true" : undefined}
-            data-loading={tab.loading ? "true" : undefined}
-            data-learning={learning ? "true" : undefined}
-            data-ai-opened={aiOpened ? "true" : undefined}
-            data-dragging={dragging ? "true" : undefined}
-            data-reordering={drag?.dragging ? "true" : undefined}
-            data-grouped={group ? "true" : undefined}
-            data-split-visible={group?.split && activeGroupId === group.id ? "true" : undefined}
-            data-group-end={group && state.tabs[index + 1]?.groupId !== group.id ? "true" : undefined}
-            data-group-target={drag?.groupReady && drag.drop?.groupTargetId === tab.id ? "true" : undefined}
-            style={{ ...groupStyle,
-              ...(drag?.groupReady && drag.drop?.groupTargetId === tab.id ? { "--drop-color": dropColor } : {}),
-              transform: `translateX(${dragging ? drag?.offset ?? 0 : shift}px)` } as CSSProperties}
-            onPointerDown={(event) => onTabPointerDown(event, tab)}
-            onPointerMove={onTabPointerMove}
-            onPointerUp={(event) => onTabPointerUp(event, tab)}
-            onPointerCancel={onTabPointerCancel}
-            onLostPointerCapture={() => { if (!state.persistentShell) cancelDrag(); }}
-            onContextMenu={event => {
-              event.preventDefault();
-              event.stopPropagation();
-              openTabMenu(tab, event.clientX, event.clientY);
-            }}
-            onAuxClick={(event) => {
-              // The middle button closes a tab, as it does in a browser.
-              if (event.button !== 1) return;
-              event.preventDefault();
-              void sendDesktopTabsCommand({ type: "close", id: tab.id });
-            }}
-          >
-            <span className="bb-tab-selection" aria-hidden="true" />
-            <span className="bb-tab-glyph" aria-hidden="true">
-              {tab.loading && !learning ? (
-                <BreadboardLoader className="bb-tab-loader" />
-              ) : favicon ? (
-                <span className="bb-tab-favicon-frame">
-                  <TabGlyph kind="browser" />
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    key={`${reportedFavicon ?? ""}|${fallbackFavicon ?? ""}`}
-                    className="bb-tab-favicon"
-                    src={favicon}
-                    alt=""
-                    data-fallback={reportedFavicon ? undefined : "true"}
-                    onError={(event) => {
-                      const image = event.currentTarget;
-                      if (fallbackFavicon && image.dataset.fallback !== "true") {
-                        image.dataset.fallback = "true";
-                        image.src = fallbackFavicon;
-                      } else {
-                        image.hidden = true;
-                      }
-                    }}
-                  />
-                </span>
-              ) : (
-                <TabGlyph kind={kind} privateBrowsing={tab.browser?.private} />
-              )}
-            </span>
-            <span className="bb-tab-title">{label}</span>
-            <button
-              type="button"
-              className="bb-tab-anchor"
-              hidden={tab.browser?.private === true}
-              aria-label={`${tab.anchored ? "Unanchor" : "Anchor"} ${label}`}
-              aria-pressed={tab.anchored === true}
-              title={tab.anchored ? "Unanchor tab to change screens or close it" : "Anchor tab to keep this screen open"}
-              onPointerDown={(event) => event.stopPropagation()}
-              onAuxClick={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                void sendDesktopTabsCommand({ type: "anchor", id: tab.id });
-              }}
-            >
-              <svg viewBox="0 0 14 14" aria-hidden="true">
-                <circle cx="7" cy="3" r="1.5" {...STROKE} />
-                <path d="M7 4.5v8M4.5 6.5h5M2 8.5v1a5 3 0 0 0 10 0v-1M2 8.5l-1 1M12 8.5l1 1" {...STROKE} />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="bb-tab-close"
-              aria-label={`Close ${label}`}
-              disabled={tab.anchored === true}
-              title={tab.anchored ? "Unanchor tab before closing" : `Close ${label}`}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                void sendDesktopTabsCommand({ type: "close", id: tab.id });
-              }}
-            >
-              <CloseGlyph />
-            </button>
-          </div></Fragment>
+          <Fragment key={tab.id}>
+            {groupMarker}
+            <CaptionTab
+              id={tab.id}
+              title={tab.title}
+              url={tab.url}
+              loading={tab.loading}
+              learnActive={tab.learnActive}
+              anchored={tab.anchored}
+              highlighted={tab.highlighted}
+              aiOpened={tab.aiOpened || tab.browser?.aiOpened}
+              browser={!!tab.browser}
+              privateBrowsing={tab.browser?.private}
+              favicon={tab.browser?.favicon}
+              address={tab.browser?.address}
+              active={tab.id === state.activeId}
+              shortcut={shortcutNumber ? `${ariaShortcutModifier}+${shortcutNumber}` : undefined}
+              groupColor={group && TAB_GROUP_COLORS[group.color]}
+              groupEnd={group && state.tabs[index + 1]?.groupId !== group.id}
+              splitVisible={group?.split && activeGroupId === group.id}
+              dropColor={drag?.groupReady && drag.drop?.groupTargetId === tab.id ? dropColor : undefined}
+              dragging={dragging}
+              reordering={drag?.dragging}
+              offset={dragging ? drag?.offset ?? 0 : shift}
+            />
+          </Fragment>
         );
       })}
       </div>
@@ -630,6 +577,137 @@ function TabStrip({ state }: { state: DesktopTabsState }) {
     </div>
   );
 }
+
+// Shell snapshots recreate tab objects even when only a site's progress or
+// find result changed. Pass the fields the caption paints so React can reuse
+// unchanged tabs during those updates, selection, scrolling and drag previews.
+interface CaptionTabProps extends Pick<DesktopTabView,
+  "id" | "title" | "url" | "loading" | "learnActive" | "anchored" | "highlighted" | "aiOpened"> {
+  browser: boolean;
+  privateBrowsing?: boolean;
+  favicon?: string;
+  address?: string;
+  active: boolean;
+  shortcut?: string;
+  groupColor?: string;
+  groupEnd?: boolean;
+  splitVisible?: boolean;
+  dropColor?: string;
+  dragging: boolean;
+  reordering?: boolean;
+  offset: number;
+}
+
+const CaptionTab = memo(function CaptionTab(tab: CaptionTabProps) {
+  const { active, aiOpened, favicon: reportedFavicon } = tab;
+  const label = `${tab.privateBrowsing && tab.title !== "Private Tab" ? "Private · " : ""}${tabLabel(tab.title, tab.url)}`;
+  const kind = tab.browser ? "browser" : describeTabUrl(tab.url).kind;
+  const learning = kind === "workspace" && tab.learnActive === true;
+  const activityDescription = aiOpened ? `${label} — AI task; closes when finished` : learning ? `${label} — Learn in progress` : label;
+  const description = tab.highlighted ? `${activityDescription} — Highlighted` : activityDescription;
+  const fallbackFavicon = tab.privateBrowsing ? undefined : browserTabFaviconFallback(tab.address);
+  const favicon = tab.privateBrowsing ? undefined : reportedFavicon ?? fallbackFavicon;
+  return (
+    <div
+      role="tab"
+      tabIndex={active ? 0 : -1}
+      aria-selected={active}
+      aria-haspopup="menu"
+      title={description}
+      aria-keyshortcuts={tab.shortcut}
+      aria-label={description}
+      className="bb-tab"
+      data-tab-id={tab.id}
+      data-active={active ? "true" : undefined}
+      data-anchored={tab.anchored ? "true" : undefined}
+      data-highlighted={tab.highlighted ? "true" : undefined}
+      data-loading={tab.loading ? "true" : undefined}
+      data-learning={learning ? "true" : undefined}
+      data-ai-opened={aiOpened ? "true" : undefined}
+      data-dragging={tab.dragging ? "true" : undefined}
+      data-reordering={tab.reordering ? "true" : undefined}
+      data-grouped={tab.groupColor ? "true" : undefined}
+      data-split-visible={tab.splitVisible ? "true" : undefined}
+      data-group-end={tab.groupEnd ? "true" : undefined}
+      data-group-target={tab.dropColor ? "true" : undefined}
+      style={{
+        "--group-color": tab.groupColor,
+        "--drop-color": tab.dropColor,
+        transform: `translateX(${tab.offset}px)`,
+      } as CSSProperties}
+      onAuxClick={(event) => {
+        // The middle button closes a tab, as it does in a browser.
+        if (event.button !== 1) return;
+        event.preventDefault();
+        void sendDesktopTabsCommand({ type: "close", id: tab.id });
+      }}
+    >
+      <span className="bb-tab-selection" aria-hidden="true" />
+      <span className="bb-tab-glyph" aria-hidden="true">
+        {tab.loading && !learning ? (
+          <BreadboardLoader className="bb-tab-loader" />
+        ) : favicon ? (
+          <span className="bb-tab-favicon-frame">
+            <TabGlyph kind="browser" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              key={`${reportedFavicon ?? ""}|${fallbackFavicon ?? ""}`}
+              className="bb-tab-favicon"
+              src={favicon}
+              alt=""
+              data-fallback={reportedFavicon ? undefined : "true"}
+              onError={(event) => {
+                const image = event.currentTarget;
+                if (fallbackFavicon && image.dataset.fallback !== "true") {
+                  image.dataset.fallback = "true";
+                  image.src = fallbackFavicon;
+                } else {
+                  image.hidden = true;
+                }
+              }}
+            />
+          </span>
+        ) : (
+          <TabGlyph kind={kind} privateBrowsing={tab.privateBrowsing} />
+        )}
+      </span>
+      <span className="bb-tab-title">{label}</span>
+      <button
+        type="button"
+        className="bb-tab-anchor"
+        hidden={tab.privateBrowsing === true}
+        aria-label={`${tab.anchored ? "Unanchor" : "Anchor"} ${label}`}
+        aria-pressed={tab.anchored === true}
+        title={tab.anchored ? "Unanchor tab to change screens or close it" : "Anchor tab to keep this screen open"}
+        onPointerDown={(event) => event.stopPropagation()}
+        onAuxClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          void sendDesktopTabsCommand({ type: "anchor", id: tab.id });
+        }}
+      >
+        <svg viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="3" r="1.5" {...STROKE} />
+          <path d="M7 4.5v8M4.5 6.5h5M2 8.5v1a5 3 0 0 0 10 0v-1M2 8.5l-1 1M12 8.5l1 1" {...STROKE} />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="bb-tab-close"
+        aria-label={`Close ${label}`}
+        disabled={tab.anchored === true}
+        title={tab.anchored ? "Unanchor tab before closing" : `Close ${label}`}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          void sendDesktopTabsCommand({ type: "close", id: tab.id });
+        }}
+      >
+        <CloseGlyph />
+      </button>
+    </div>
+  );
+});
 
 const STROKE = {
   stroke: "currentColor",

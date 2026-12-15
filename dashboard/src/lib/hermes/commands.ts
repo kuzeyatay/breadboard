@@ -368,13 +368,14 @@ export function mcpToolSelection(
   slug: string,
 ): { selected: string[]; tools: Record<string, boolean> } {
   const prefix = `${slug.replace(/[^a-z0-9_-]+/g, "_")}_`.toLowerCase();
-  const selected = discovery.tools.filter((tool) =>
+  const available = discovery.mcpTools ?? discovery.tools;
+  const selected = available.filter((tool) =>
     tool.toLowerCase().startsWith(prefix),
   );
   const mcpPrefixes = Object.keys(discovery.mcp).map((server) =>
     `${server.replace(/[^a-z0-9_-]+/g, "_")}_`.toLowerCase(),
   );
-  const mcpTools = discovery.tools.filter((tool) =>
+  const mcpTools = available.filter((tool) =>
     mcpPrefixes.some((candidate) => tool.toLowerCase().startsWith(candidate)),
   );
   return {
@@ -394,7 +395,7 @@ function selectedMcpToolMap(
       `${server.replace(/[^a-z0-9_-]+/g, "_")}_`.toLowerCase(),
   );
   return Object.fromEntries(
-    discovery.tools
+    (discovery.mcpTools ?? discovery.tools)
       .filter((tool) =>
         prefixes.some((prefix) =>
           tool.toLowerCase().startsWith(prefix),

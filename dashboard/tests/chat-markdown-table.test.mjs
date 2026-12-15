@@ -74,6 +74,22 @@ test("Garden diagrams retain their canonical asset URL and accessible descriptio
   assert.match(markup, /decoding="async"/);
 });
 
+test("image groups stop at prose and keep the Markdown URL policy for images and source links", () => {
+  const markup = renderToStaticMarkup(React.createElement(ChatMarkdown, {
+    content: [
+      '[![Garden](/course/assets/a.png)](garden:course/notes/topic.md) ![Next](/b.png)',
+      '![](/c.png)',
+      'Before ![Inline](/d.png) after',
+      '[![Unlinked](/e.png)](javascript:bad) ![Rejected](javascript:bad)',
+    ].join('\n\n'),
+  }));
+  assert.equal((markup.match(/class="chat-image-gallery"/g) ?? []).length, 2);
+  assert.equal((markup.match(/<figure class="bb-figure"/g) ?? []).length, 4);
+  assert.match(markup, /href="\/garden\/course\?note=notes%2Ftopic"/);
+  assert.match(markup, /<p>Before <img [^>]*alt="Inline"[^>]+\/> after<\/p>/);
+  assert.doesNotMatch(markup, /javascript:/);
+});
+
 test("markdown tables keep table semantics inside a viewport-bound frame", () => {
   const markup = renderToStaticMarkup(
     React.createElement(ChatMarkdown, {

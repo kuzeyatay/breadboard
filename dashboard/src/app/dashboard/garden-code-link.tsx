@@ -10,7 +10,7 @@ export default function GardenCodeLink({ slug, name }: { slug: string; name: str
     newTab
     prefetch={false}
     data-card-action="true"
-    className="bb-garden-card-action flex w-full items-center justify-center gap-2 rounded-lg py-2 text-center text-sm font-medium"
+    className="bb-garden-card-action relative flex w-full items-center justify-center gap-2 rounded-lg py-2 text-center text-sm font-medium"
   >
     <VSCodeIcon size={16} />
     Open repo in Code

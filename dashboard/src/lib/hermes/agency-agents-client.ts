@@ -1,5 +1,7 @@
 "use client";
 
+import { catalogResponses } from "./catalog-response-cache.ts";
+
 export interface PublicAgencyAgent {
   id: string;
   slug: string;
@@ -25,13 +27,13 @@ export interface AgencyAgentsClientCatalog {
 
 export const AGENCY_AGENTS_CACHE_TTL_MS = 5 * 60_000;
 
-let cached: { value: AgencyAgentsClientCatalog; expiresAt: number } | null = null;
+const roster = catalogResponses<AgencyAgentsClientCatalog>(1);
 let inFlight: Promise<AgencyAgentsClientCatalog> | null = null;
 let cacheGeneration = 0;
 
 export function peekCachedAgencyAgentsClientCatalog(): AgencyAgentsClientCatalog | null {
-  if (!cached || cached.expiresAt <= Date.now()) return null;
-  return cached.value;
+  const cached = roster.get("agency");
+  return cached && cached.expiresAt > Date.now() ? cached.value : null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -79,7 +81,8 @@ export async function loadAgencyAgentsClientCatalog(
 ): Promise<AgencyAgentsClientCatalog> {
   const force = options.force === true;
   if (force) invalidateAgencyAgentsClientCache();
-  if (!force && cached && cached.expiresAt > Date.now()) return cached.value;
+  const cached = peekCachedAgencyAgentsClientCatalog();
+  if (cached) return cached;
   if (!force && inFlight) return inFlight;
   const requestGeneration = cacheGeneration;
   const maxAgeMs = options.maxAgeMs ?? AGENCY_AGENTS_CACHE_TTL_MS;
@@ -88,7 +91,7 @@ export async function loadAgencyAgentsClientCatalog(
       const data = await response.json().catch(() => null);
       const value = parseAgencyAgentsClientCatalog(data, response.ok);
       if (requestGeneration === cacheGeneration) {
-        cached = { value, expiresAt: Date.now() + maxAgeMs };
+        roster.set("agency", value, Date.now() + maxAgeMs);
       }
       return value;
     })
@@ -101,7 +104,7 @@ export async function loadAgencyAgentsClientCatalog(
 
 export function invalidateAgencyAgentsClientCache(): void {
   cacheGeneration += 1;
-  cached = null;
+  roster.clear();
   // Let the old request settle for its original caller without allowing a new
   // read to reuse it after an explicit invalidation.
   inFlight = null;

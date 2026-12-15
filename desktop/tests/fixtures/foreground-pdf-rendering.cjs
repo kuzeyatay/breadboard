@@ -4,6 +4,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app } = require('electron');
+const { closeTabFixture } = require('../helpers/close-tab-fixture.cjs');
 const { WindowManager } = require('../../dist/main/window-manager.js');
 const { allowBackgroundFrames } = require('../../dist/main/first-paint.js');
 const dir = process.argv.at(-1);
@@ -17,6 +18,18 @@ const until = async (probe, label) => {
   }
   throw new Error(`Timed out: ${label}`);
 };
+// Native views need a foreground frame lease. A unified shell guest keeps
+// Chromium's normal throttling setting, so check the visible frame itself.
+async function foregroundDrawing({ contents }) {
+  if (contents.getType() !== 'webview') return !contents.getBackgroundThrottling();
+  return contents.mainFrame.executeJavaScript(`new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 700);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve(document.visibilityState === 'visible');
+    });
+  })`);
+}
 app.whenReady().then(async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -45,7 +58,7 @@ app.whenReady().then(async () => {
   command({ type:'open', url:origin + '/gardens/ec-2/pdf/lecture' });
   const pdf = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => !host.pending, 'PDF first frame');
-  assert.equal(pdf.contents.getBackgroundThrottling(), false,
+  await until(() => foregroundDrawing(pdf),
     'the selected PDF must keep rendering after its first-frame probe releases');
 
   // A navigation can replace the render widget inside this same native view.
@@ -71,10 +84,10 @@ app.whenReady().then(async () => {
 
   const releasePreparation = allowBackgroundFrames(pdf.contents);
   releasePreparation();
-  assert.equal(pdf.contents.getBackgroundThrottling(), false,
+  await until(() => foregroundDrawing(pdf),
     'late background preparation cannot throttle the document being read');
   manager.tabs.setMemoryPressure('critical');
-  assert.ok(window.contentView.children.includes(pdf.view), 'memory pressure retains the selected PDF');
+  assert.ok(manager.tabs.viewChildren(window).includes(pdf.view), 'memory pressure retains the selected PDF');
   const scrollTop = await pdf.contents.executeJavaScript("document.querySelector('#pages').scrollTop=850; document.querySelector('#pages').scrollTop");
   const pixels = await pdf.contents.capturePage({x:40,y:80,width:1,height:1}, {stayHidden:true});
   assert.deepEqual([...pixels.toBitmap().subarray(0,3)], [181,203,164], 'PDF canvas still paints after scrolling');
@@ -82,20 +95,22 @@ app.whenReady().then(async () => {
   command({type:'open',url:origin + '/other'});
   const other = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => !host.pending, 'other tab selected');
-  assert.equal(pdf.contents.getBackgroundThrottling(), true, 'inactive PDF resumes normal throttling');
-  assert.equal(other.contents.getBackgroundThrottling(), false);
+  await until(() => pdf.contents.getBackgroundThrottling(), 'inactive PDF resumes normal throttling');
+  await until(() => foregroundDrawing(other), 'the new tab receives frames');
   command({type:'activate',id:pdf.id});
   await until(() => !host.pending, 'PDF selected again');
   assert.equal(await pdf.contents.executeJavaScript("document.querySelector('#pages').scrollTop"), scrollTop);
   assert.equal(await pdf.contents.executeJavaScript("document.querySelector('#annotation').value"), 'unsaved highlight');
-  assert.equal(other.contents.getBackgroundThrottling(), true);
-  assert.equal(pdf.contents.getBackgroundThrottling(), false);
+  await until(() => other.contents.getBackgroundThrottling(), 'inactive tab resumes normal throttling');
+  await until(() => foregroundDrawing(pdf), 'the reselected PDF receives frames');
   command({type:'split-tabs',id:pdf.id,targetId:other.id,side:'left'});
-  await until(() => other.contents.getBackgroundThrottling() === false, 'both split panes retain frames');
+  await until(async () => await foregroundDrawing(other) && await foregroundDrawing(pdf),
+    'both split panes retain frames');
   command({type:'activate',id:host.base.id});
   await until(() => !host.pending, 'leave split pair');
-  assert.equal(pdf.contents.getBackgroundThrottling(), true);
-  assert.equal(other.contents.getBackgroundThrottling(), true);
-  window.destroy(); server.closeAllConnections(); server.close();
+  await until(() => pdf.contents.getBackgroundThrottling() && other.contents.getBackgroundThrottling(),
+    'background frame leases release on leaving the split pair');
+  await closeTabFixture(manager.tabs, window);
+  server.closeAllConnections(); server.close();
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({passed:true}));
 }).catch(error => {console.error(error.stack || error);app.exit(1);});

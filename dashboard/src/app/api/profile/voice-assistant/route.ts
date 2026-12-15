@@ -13,6 +13,11 @@ export async function GET(request: Request) {
   try {
     const userId = await requireUserId();
     const preferences = readVoiceAssistantPreferences(db, userId);
+    // The wake listener and Settings only need the preferences. The actual
+    // voice request still resolves the current quota and fallback model.
+    if (request.headers.get('X-Breadboard-Preferences-Only') === '1') {
+      return Response.json({ userId: String(userId), preferences }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const chosen = preferences.voiceModel === GLOBAL_MODEL_SENTINEL ? getHermesUserSettings(userId).fallbackModel : preferences.voiceModel;
     const effectiveVoiceModel = await voiceModelWithQuotaFallback(chosen, resolveChatmockBaseUrl(request).baseURL);
     return Response.json({ userId: String(userId), preferences, effectiveVoiceModel }, { headers: { 'Cache-Control': 'no-store' } });

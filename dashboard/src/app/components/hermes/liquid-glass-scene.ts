@@ -16,6 +16,7 @@
 
 import { toCanvas } from "html-to-image";
 import { releaseCanvasPixels } from "@/app/components/canvas-resource";
+import { presentedWorkEnabled } from "@/lib/resource-experiments";
 
 /** Quiet period before a DOM change is worth re-rasterising for. */
 const CAPTURE_DEBOUNCE_MS = 800;
@@ -161,6 +162,7 @@ export type PageSceneSource = {
   repaint: () => void;
   /** Re-rasterise the page. Debounced and rate limited unless `now`. */
   scheduleCapture: (now?: boolean) => void;
+  setPresented: (presented: boolean) => void;
   destroy: () => void;
 };
 
@@ -202,6 +204,9 @@ export function createPageSceneSource({
   let debounceTimer: number | null = null;
   let frame = 0;
   let destroyed = false;
+  let presented = true;
+  let generation = 0;
+  let captureOnResume = false;
 
   function paint() {
     if (destroyed) return;
@@ -216,16 +221,17 @@ export function createPageSceneSource({
   }
 
   function repaint() {
-    if (destroyed || frame) return;
+    if (destroyed || !presented || (presentedWorkEnabled && document.hidden) || frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      paint();
+      if (presented && (!presentedWorkEnabled || !document.hidden)) paint();
     });
   }
 
   async function capture() {
     // A hidden tab still fires mutations; rasterising for nobody is waste.
-    if (destroyed || capturing || document.hidden) return;
+    if (destroyed || !presented || capturing || document.hidden) return;
+    const started = generation;
     capturing = true;
     lastCaptureAt = performance.now();
     try {
@@ -258,6 +264,10 @@ export function createPageSceneSource({
         releaseCanvasPixels(next);
         return;
       }
+      if (started !== generation || !presented || (presentedWorkEnabled && document.hidden)) {
+        releaseCanvasPixels(next);
+        return;
+      }
       const previous = raster;
       raster = next;
       if (previous !== next) releaseCanvasPixels(previous);
@@ -268,6 +278,7 @@ export function createPageSceneSource({
       canvas.dataset.glassScene = "ready";
       repaint();
     } catch (error) {
+      if (destroyed || started !== generation) return;
       // Keep whatever the bar is already refracting rather than blanking it.
       canvas.dataset.glassScene = "failed";
       console.warn(
@@ -277,11 +288,15 @@ export function createPageSceneSource({
       );
     } finally {
       capturing = false;
+      if (captureOnResume) {
+        captureOnResume = false;
+        scheduleCapture(true);
+      }
     }
   }
 
   function scheduleCapture(now = false) {
-    if (destroyed) return;
+    if (destroyed || !presented || (presentedWorkEnabled && document.hidden)) return;
     if (debounceTimer !== null) window.clearTimeout(debounceTimer);
     const sinceLast = performance.now() - lastCaptureAt;
     const wait = now
@@ -296,6 +311,24 @@ export function createPageSceneSource({
   return {
     repaint,
     scheduleCapture,
+    setPresented(next) {
+      if (destroyed) return;
+      presented = next;
+      if (next) {
+        // Keep the previous raster for the first frame. If an old capture is
+        // still running, coalesce all hidden changes into one fresh capture.
+        repaint();
+        if (capturing) captureOnResume = true;
+        else scheduleCapture(true);
+      } else {
+        generation++;
+        captureOnResume = false;
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+        if (frame) cancelAnimationFrame(frame);
+        debounceTimer = null;
+        frame = 0;
+      }
+    },
     destroy() {
       destroyed = true;
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);

@@ -31,24 +31,42 @@ export function BrowserSpotifyProgress({ playback, active, busy, seek, inlineCol
   const duration = Math.max(0, playback?.track.durationMs ?? 0);
   const sampledAt = playback?.sampledAtMs;
   const isPlaying = playback?.isPlaying === true;
+  const sampledPosition = playback?.positionMs ?? 0;
+  const editing = draft !== null;
 
   useEffect(() => {
-    if (!active || !isPlaying) return;
-    const tick = () => setNow(performance.now());
-    const frame = window.requestAnimationFrame(tick);
-    const timer = window.setInterval(tick, 250);
-    return () => {
+    if (!active || !isPlaying || editing || sampledAt === undefined || !duration) return;
+    let frame = 0;
+    let timer: number | undefined;
+    const tick = () => {
+      const current = performance.now();
+      setNow(current);
+      if (sampledPosition + current - sampledAt >= duration) window.clearInterval(timer);
+    };
+    const stop = () => {
       window.cancelAnimationFrame(frame);
       window.clearInterval(timer);
     };
-  }, [active, isPlaying, sampledAt]);
+    const sync = () => {
+      stop();
+      if (document.hidden) return;
+      frame = window.requestAnimationFrame(tick);
+      timer = window.setInterval(tick, 250);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [active, isPlaying, editing, duration, sampledAt, sampledPosition]);
 
   // Measure elapsed time from the received sample rather than counting timer
   // callbacks: background tabs and a busy renderer can delay those callbacks.
   const elapsed = isPlaying && sampledAt !== undefined && now !== null
     ? Math.max(0, now - sampledAt)
     : 0;
-  const position = Math.min(duration, Math.max(0, draft ?? ((playback?.positionMs ?? 0) + elapsed)));
+  const position = Math.min(duration, Math.max(0, draft ?? (sampledPosition + elapsed)));
   const progress = duration ? position / duration * 100 : 0;
   const disabled = busy || !playback || duration <= 0;
 

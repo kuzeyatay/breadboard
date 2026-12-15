@@ -2,10 +2,11 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { CalendarDays, Droplets, X } from "lucide-react";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { WeatherIcon, weatherKind } from "@/app/components/weather-icon";
 import type { DockWeatherForecast } from "./browser-dock-data";
 import styles from "./browser-dock-popovers.module.css";
+import { GlassPopupSurface, GlassRadixContract, type GlassPopup } from "@/app/components/glass-radix-popup";
 
 const forecastCache = new Map<string, { forecast: DockWeatherForecast; at: number }>();
 const CACHE_TTL = 10 * 60_000;
@@ -20,8 +21,8 @@ function subscribeViewport(onChange: () => void) {
   return () => window.removeEventListener("resize", onChange);
 }
 
-export function WeatherForecastPopover({ name, latitude, longitude, pointerOpened, listRef }: {
-  name: string; latitude: number; longitude: number; pointerOpened: boolean;
+export function WeatherForecastPopover({ open, glass, name, latitude, longitude, pointerOpened, listRef }: {
+  open: boolean; glass: GlassPopup | null; name: string; latitude: number; longitude: number; pointerOpened: boolean;
   listRef: RefObject<HTMLDivElement | null>;
 }) {
   const headingId = useId();
@@ -30,18 +31,19 @@ export function WeatherForecastPopover({ name, latitude, longitude, pointerOpene
     const spaceNeeded = 390 + 12 + 16;
     return window.innerWidth < 900 || Boolean(bounds && bounds.left < spaceNeeded && window.innerWidth - bounds.right < spaceNeeded);
   }, () => false);
-  const anchor = useMemo(() => ({ current: {
-    getBoundingClientRect: () => compact
-      ? new DOMRect(window.innerWidth / 2, 48, 0, 0)
-      : listRef.current?.closest('[data-panel="weather"]')?.getBoundingClientRect() ?? new DOMRect(),
-  } }), [compact, listRef]);
+  // Beside the panel, level with the row it came out of (the row is the anchor, WeatherRow).
+  const rowGap = () => {
+    const panel = listRef.current?.closest('[data-panel="weather"]')?.getBoundingClientRect();
+    const list = listRef.current?.getBoundingClientRect();
+    return panel && list ? Math.round(panel.right - list.right) + 12 : 12;
+  };
   const cacheKey = `${latitude},${longitude}`;
   const [forecast, setForecast] = useState(() => cachedForecast(cacheKey));
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (cachedForecast(cacheKey)) return;
+    if (!open || cachedForecast(cacheKey)) return;
     const controller = new AbortController();
     let cancelled = false;
     const timeout = window.setTimeout(() => controller.abort(), 12_000);
@@ -67,16 +69,18 @@ export function WeatherForecastPopover({ name, latitude, longitude, pointerOpene
     };
     void load();
     return () => { cancelled = true; controller.abort(); window.clearTimeout(timeout); };
-  }, [latitude, longitude, cacheKey, attempt]);
+  }, [open, latitude, longitude, cacheKey, attempt]);
+  // Opened again after the cache was filled elsewhere (another row's list).
+  const shown = forecast ?? cachedForecast(cacheKey);
 
   return <>
-    <Popover.Anchor virtualRef={anchor} />
     <Popover.Portal>
       <Popover.Content
         className={`${styles.popover} ${styles.forecastPopover}`}
-        side={compact ? "bottom" : "right"} align={compact ? "center" : "start"} sideOffset={compact ? 0 : 12}
+        side={compact ? "bottom" : "right"} align={compact ? "center" : "start"} sideOffset={compact ? 8 : rowGap()}
         collisionPadding={{ top: 48, bottom: 16, left: 16, right: 16 }}
         aria-labelledby={headingId} data-weather-forecast
+        {...(glass ? { "data-glass-popup": "", "data-glass-skip": "" } : {})}
         onOpenAutoFocus={(event) => { if (pointerOpened) event.preventDefault(); }}
         onInteractOutside={(event) => {
           // Let another city trigger switch the selection without closing the list.
@@ -86,14 +90,16 @@ export function WeatherForecastPopover({ name, latitude, longitude, pointerOpene
           if (document.querySelector('[data-weather-location-trigger][aria-expanded="true"]')) event.preventDefault();
         }}
       >
-        <header className={styles.header}>
+        {glass && <><GlassPopupSurface popup={glass} /><GlassRadixContract /></>}
+        <div className={styles.content} data-glass-list="">
+        <header className={styles.header} data-glass-item="" style={{ "--glass-i": 0 } as CSSProperties}>
           <span className={styles.headingIcon}><CalendarDays aria-hidden="true" /></span>
           <div><h2 id={headingId}>{name}</h2><p>7-day forecast</p></div>
           <Popover.Close className={styles.iconButton} aria-label={`Close forecast for ${name}`}><X aria-hidden="true" /></Popover.Close>
         </header>
-        <div className={styles.body} aria-busy={!forecast && !failed}>
-          {forecast ? <ol className={styles.forecastDays} aria-label={`Seven-day forecast for ${name}`}>
-            {forecast.days.map((day) => {
+        <div className={styles.body} aria-busy={!shown && !failed} data-glass-item="" style={{ "--glass-i": 1 } as CSSProperties}>
+          {shown ? <ol className={styles.forecastDays} aria-label={`Seven-day forecast for ${name}`}>
+            {shown.days.map((day) => {
               // Daily dates are local to the selected city; UTC formatting keeps
               // their calendar day intact regardless of the viewer's timezone.
               const date = new Date(`${day.date}T12:00:00Z`);
@@ -117,6 +123,7 @@ export function WeatherForecastPopover({ name, latitude, longitude, pointerOpene
             <button type="button" className={styles.action} onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Retry forecast</button>
           </div> : <p className={styles.note} role="status">Getting the seven-day forecast.</p>}
           <footer className={styles.footer}><span>Daily high / low · °C</span><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></footer>
+        </div>
         </div>
       </Popover.Content>
     </Popover.Portal>

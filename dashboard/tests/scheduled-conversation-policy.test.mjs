@@ -48,6 +48,7 @@ test("ordinary scheduled work still opens a chat for each useful report", () => 
 test("the private decision is required and stripped before publication", () => {
   const prompt = scheduledObjectiveEvaluationPrompt("Check ticket availability");
   assert.match(prompt, /concrete evidence/);
+  assert.match(prompt, /Lead with what changed/);
   assert.match(prompt, new RegExp(SCHEDULE_OBJECTIVE_MET_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(prompt, new RegExp(SCHEDULE_OBJECTIVE_PENDING_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
@@ -72,6 +73,7 @@ test("check-ins (orgo-teammates) speak only when something is worth saying", () 
   assert.equal(inferScheduledChatConversationPolicy("check in on the build logs"), "always_open", "only the [check-in] form is a proactive check-in");
   const prompt = scheduledObjectiveEvaluationPrompt("[check-in] my exams and the inbox");
   assert.match(prompt, /proactive check-in[\s\S]*calendar[\s\S]*focus on: my exams and the inbox[\s\S]*ONE short message/);
+  assert.match(prompt, /explain the practical consequence.*offer one specific next step/);
   assert.ok(prompt.includes(SCHEDULE_OBJECTIVE_PENDING_MARKER), "quiet check-ins stay pending, so no chat is left behind");
   assert.ok(!prompt.includes("[check-in]"), "the marker itself never reaches the model");
 });

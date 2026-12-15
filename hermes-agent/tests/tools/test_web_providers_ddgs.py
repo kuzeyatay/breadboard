@@ -296,11 +296,18 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         monkeypatch.setattr(prov, "_test_hook", "gil", raising=True)
         monkeypatch.setattr(prov, "_SEARCH_TIMEOUT_SECS", 0.5, raising=True)
         monkeypatch.setattr(prov, "_TERMINATE_GRACE_SECS", 0.5, raising=True)
-        monkeypatch.setattr("tools.interrupt.is_interrupted", lambda: False)
+        # The deadline starts in the parent's wait loop. Cold imports and
+        # creating a process on a busy Windows host can take longer than it.
+        polls = []
 
-        start = time.monotonic()
+        def _observe_poll():
+            polls.append(time.monotonic())
+            return False
+
+        monkeypatch.setattr("tools.interrupt.is_interrupted", _observe_poll)
+
         result = prov.DDGSWebSearchProvider().search("gil hold", limit=5)
-        elapsed = time.monotonic() - start
+        elapsed = time.monotonic() - polls[0]
 
         assert result["success"] is False
         assert "timed out" in result["error"].lower()
@@ -313,20 +320,19 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         import plugins.web.ddgs.provider as prov
 
         # Flip interrupt after the first poll so the wait loop observes it.
-        calls = {"n": 0}
+        polls = []
 
         def _interrupt_after_poll():
-            calls["n"] += 1
-            return calls["n"] >= 2
+            polls.append(time.monotonic())
+            return len(polls) >= 2
 
         monkeypatch.setattr(prov, "_test_hook", "sleep", raising=True)
         monkeypatch.setattr(prov, "_SEARCH_TIMEOUT_SECS", 30, raising=True)
         monkeypatch.setattr(prov, "_TERMINATE_GRACE_SECS", 0.5, raising=True)
         monkeypatch.setattr("tools.interrupt.is_interrupted", _interrupt_after_poll)
 
-        start = time.monotonic()
         result = prov.DDGSWebSearchProvider().search("interrupt me", limit=5)
-        elapsed = time.monotonic() - start
+        elapsed = time.monotonic() - polls[0]
 
         assert result["success"] is False
         assert "interrupted" in result["error"].lower()

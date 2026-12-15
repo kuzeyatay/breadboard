@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
   await until(()=>overlay.contents.executeJavaScript("notices.some(n=>n.id==='after-crash')"),'card survives renderer restart');
   assert.deepEqual(await overlay.contents.executeJavaScript('notices.map(n=>n.id)'),['after-crash']);
   assert.ok(overlay.view.getBounds().y>=0,'recovered card is on screen');
-  assert.equal(window.contentView.children.at(-1),overlay.view,'recovered card is above the page');
+  assert.equal(manager.viewChildren(window).at(-1),overlay.view,'recovered card is above the page');
 
   // A replaced/closed overlay must not keep retrying or resurrect itself.
   unavailable=true;

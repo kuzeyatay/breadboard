@@ -4,6 +4,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, webContents, ipcMain } = require('electron');
+const { closeTabFixture } = require('../helpers/close-tab-fixture.cjs');
 const { IPC_CHANNELS } = require('../../dist/shared/ipc-contract.js');
 const { TabManager } = require('../../dist/main/tab-manager.js');
 const [dir] = process.argv.slice(2);
@@ -42,6 +43,7 @@ app.whenReady().then(async () => {
   fs.writeFileSync(loading, '<!doctype html>');
   const preload = path.resolve(__dirname, '../../dist/preload/preload.js');
   const manager = new TabManager({
+    unifiedRenderer: true,
     allowed: { origins: new Set([origin]), localFiles: new Set([pathToFileURL(loading).href]) },
     preloadPath: preload, loadingHtmlPath: () => loading, recoveryHtmlPath: () => loading,
     theme: () => 'light', openWindow: () => {}, log: console.log,
@@ -51,16 +53,41 @@ app.whenReady().then(async () => {
   ipcMain.handle(IPC_CHANNELS.getBrowserDownloads, () => ({items:[],error:null}));
   const window = new BrowserWindow({ show: false, width: 1000, height: 750, webPreferences: { preload, contextIsolation: true, sandbox: true } });
   manager.attach(window, true);
+  const host = manager.hosts.get(window.id);
+  const resizeFlags = [];
+  // Electron propagates fullscreen exit to every guest, including hidden spares.
+  // This preference is observable at attachment but absent from getLastWebPreferences().
+  host.shell.contents.on('will-attach-webview', (_event, preferences) => {
+    resizeFlags.push(preferences.disableHtmlFullscreenWindowResize);
+  });
+  const readyGuests = async () => {
+    assert.ok(await host.unified.whenReady(['app', 'web'], 5000), 'app and website spares are ready');
+    const guests = webContents.getAllWebContents().filter(c => c.hostWebContents === host.shell.contents);
+    assert.ok(guests.length >= 2 && resizeFlags.length >= guests.length);
+    assert.ok(resizeFlags.every(flag => flag === true), 'the tab manager owns fullscreen for every guest');
+    for (const guest of guests) {
+      assert.equal(guest.getOwnerBrowserWindow()?.id, window.id, 'even the first spare has a window owner');
+    }
+    return guests;
+  };
+  // Warm the shell before the first dashboard document commits. Otherwise the
+  // test can fall back to a native view and skip the webview exit path entirely.
+  const initialGuests = await readyGuests();
   await manager.baseContents(window).loadURL(origin + '/dashboard');
   window.showInactive();
+  await until(() => host.shellEnabled, 'persistent shell');
   assert.equal(await manager.handleCommand(manager.baseContents(window), { type: 'browser', url: videoOrigin }), true);
   let page;
   await until(() => {
     page = webContents.getAllWebContents().find(contents => contents.getURL() === videoOrigin + '/');
     return page && !page.isLoading();
   }, 'video page');
-  const pageView = () => window.contentView.children.find(view => view.webContents?.id === page.id);
+  const pageView = () => manager.viewChildren(window).find(view => view.webContents?.id === page.id);
   await until(() => pageView() && !manager.hosts.get(window.id).pending, 'video view presented');
+  assert.equal(page.getType(), 'webview');
+  assert.ok(initialGuests.includes(page), 'the first prepared website guest hosts the video');
+  const siblings = (await readyGuests()).filter(guest => guest !== page);
+  assert.ok(siblings.length >= 2, 'fullscreen exit also reaches the replenished pool');
   const originalBounds = window.getBounds();
   const normalPageBounds = pageView().getBounds();
   assert.ok(normalPageBounds.y > 0, 'toolbar has space before fullscreen');
@@ -86,6 +113,7 @@ app.whenReady().then(async () => {
   await enter();
   await escape();
   await restored();
+  assert.ok(siblings.every(guest => !guest.isDestroyed() && !guest.isCrashed()));
   await enter();
   await page.executeJavaScript("document.getElementById('exit').click(); true", true);
   await restored();
@@ -151,6 +179,10 @@ app.whenReady().then(async () => {
   await enter();
   manager.handleCommand(shell, { type: 'close', id: activeId });
   await until(() => !window.isFullScreen(), 'closing the fullscreen tab restores the window');
+  assert.ok(resizeFlags.every(flag => flag === true), 'replacement guests keep the fullscreen guard');
+  await closeTabFixture(manager, window);
+  videos.close();
+  pages.close();
   console.log('Verified fullscreen, Escape, player exit, F11, embedded video and permissions, tab switching, navigation, terminal and maximized restoration, and close.');
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({ passed: true }));
 }).catch(error => { console.error(error.stack || error); app.exit(1); });

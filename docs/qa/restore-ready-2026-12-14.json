@@ -1,0 +1,396 @@
+{
+  "progressBar": {
+    "browser": "159.0.4402.55",
+    "observations": [
+      {
+        "pair": 0,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 135.4,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 347.3,
+        "navigationToReadyCheckMs": 430.7,
+        "renderToReadyCheckMs": 83.4,
+        "inputToReadyMs": 6
+      },
+      {
+        "pair": 0,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 141.6,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 353.1,
+        "navigationToReadyCheckMs": 420.1,
+        "renderToReadyCheckMs": 67,
+        "inputToReadyMs": 5.8
+      },
+      {
+        "pair": 1,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 139.4,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 375.3,
+        "navigationToReadyCheckMs": 442.1,
+        "renderToReadyCheckMs": 66.8,
+        "inputToReadyMs": 5.8
+      },
+      {
+        "pair": 1,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 143.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 353.3,
+        "navigationToReadyCheckMs": 420.1,
+        "renderToReadyCheckMs": 66.8,
+        "inputToReadyMs": 6.1
+      },
+      {
+        "pair": 2,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 130.8,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 373.6,
+        "navigationToReadyCheckMs": 440.6,
+        "renderToReadyCheckMs": 67,
+        "inputToReadyMs": 6
+      },
+      {
+        "pair": 2,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 139.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 411.8,
+        "navigationToReadyCheckMs": 478.8,
+        "renderToReadyCheckMs": 67,
+        "inputToReadyMs": 7.8
+      },
+      {
+        "pair": 3,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 132,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 376.6,
+        "navigationToReadyCheckMs": 442.9,
+        "renderToReadyCheckMs": 66.3,
+        "inputToReadyMs": 5.6
+      },
+      {
+        "pair": 3,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 135.8,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 364.7,
+        "navigationToReadyCheckMs": 431.4,
+        "renderToReadyCheckMs": 66.7,
+        "inputToReadyMs": 5.5
+      },
+      {
+        "pair": 4,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 134.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 374.2,
+        "navigationToReadyCheckMs": 424.3,
+        "renderToReadyCheckMs": 50.1,
+        "inputToReadyMs": 5.5
+      },
+      {
+        "pair": 4,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 133.9,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 347.2,
+        "navigationToReadyCheckMs": 430.9,
+        "renderToReadyCheckMs": 83.7,
+        "inputToReadyMs": 6.3
+      },
+      {
+        "pair": 5,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 137.5,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 351.8,
+        "navigationToReadyCheckMs": 435.1,
+        "renderToReadyCheckMs": 83.3,
+        "inputToReadyMs": 6.6
+      },
+      {
+        "pair": 5,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 130.9,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 368.9,
+        "navigationToReadyCheckMs": 418.6,
+        "renderToReadyCheckMs": 49.7,
+        "inputToReadyMs": 5
+      }
+    ]
+  },
+  "documentReadiness": {
+    "browser": "159.0.4402.55",
+    "observations": [
+      {
+        "pair": 0,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 132,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 355.3,
+        "navigationToReadyCheckMs": 440.4,
+        "renderToReadyCheckMs": 85.1,
+        "inputToReadyMs": 5.5
+      },
+      {
+        "pair": 0,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 139.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 386.4,
+        "navigationToReadyCheckMs": 450.9,
+        "renderToReadyCheckMs": 64.5,
+        "inputToReadyMs": 6.8
+      },
+      {
+        "pair": 1,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 132.2,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 373,
+        "navigationToReadyCheckMs": 456.7,
+        "renderToReadyCheckMs": 83.7,
+        "inputToReadyMs": 5.9
+      },
+      {
+        "pair": 1,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 132,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "progress"
+        ],
+        "navigationToRenderedMs": 369.3,
+        "navigationToReadyCheckMs": 469.1,
+        "renderToReadyCheckMs": 99.8,
+        "inputToReadyMs": 5.3
+      },
+      {
+        "pair": 2,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 110.4,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "progress"
+        ],
+        "navigationToRenderedMs": 327.2,
+        "navigationToReadyCheckMs": 428.3,
+        "renderToReadyCheckMs": 101.1,
+        "inputToReadyMs": 7.4
+      },
+      {
+        "pair": 2,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 130.6,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 372.9,
+        "navigationToReadyCheckMs": 423,
+        "renderToReadyCheckMs": 50.1,
+        "inputToReadyMs": 5.6
+      },
+      {
+        "pair": 3,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 135.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 356.1,
+        "navigationToReadyCheckMs": 439.8,
+        "renderToReadyCheckMs": 83.7,
+        "inputToReadyMs": 6.8
+      },
+      {
+        "pair": 3,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 109.8,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "progress"
+        ],
+        "navigationToRenderedMs": 362.8,
+        "navigationToReadyCheckMs": 463.1,
+        "renderToReadyCheckMs": 100.3,
+        "inputToReadyMs": 5.5
+      },
+      {
+        "pair": 4,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 97.3,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "progress"
+        ],
+        "navigationToRenderedMs": 356.1,
+        "navigationToReadyCheckMs": 457.1,
+        "renderToReadyCheckMs": 101,
+        "inputToReadyMs": 5.6
+      },
+      {
+        "pair": 4,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 143.1,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 356.7,
+        "navigationToReadyCheckMs": 423.6,
+        "renderToReadyCheckMs": 66.9,
+        "inputToReadyMs": 5
+      },
+      {
+        "pair": 5,
+        "readyRetry": false,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 131.9,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "scheduled"
+        ],
+        "navigationToRenderedMs": 381.3,
+        "navigationToReadyCheckMs": 464.9,
+        "renderToReadyCheckMs": 83.6,
+        "inputToReadyMs": 5.9
+      },
+      {
+        "pair": 5,
+        "readyRetry": true,
+        "generatedBytes": 21472,
+        "outcome": "usable",
+        "probeToApplyMs": 119.2,
+        "probes": [
+          "scheduled",
+          "scheduled",
+          "progress"
+        ],
+        "navigationToRenderedMs": 328.5,
+        "navigationToReadyCheckMs": 445.4,
+        "renderToReadyCheckMs": 116.9,
+        "inputToReadyMs": 5.8
+      }
+    ]
+  }
+}

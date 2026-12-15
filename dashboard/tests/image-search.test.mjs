@@ -318,24 +318,22 @@ function renderMessage(content) {
   return renderToStaticMarkup(React.createElement(ChatMarkdown, { content }));
 }
 
-test("an image-results block renders as a proportional masonry gallery, not as code", () => {
+test("an image-results block uses the same wrapping figures and source links as other chat images", () => {
   const html = renderMessage(
     ["Assuming you mean the **Grumman F-11 Tiger**:", "", "```image-results", JSON.stringify(RESULTS), "```"].join("\n"),
   );
   assert.ok(html.includes('class="chat-image-results"'));
-  assert.ok(
-    html.includes('class="columns-2 gap-2"'),
-    "the gallery keeps at most two large images across",
-  );
+  assert.ok(html.includes('class="chat-image-gallery"'));
+  assert.equal((html.match(/<figure class="bb-figure"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="bb-figure-link"/g) ?? []).length, 2);
+  assert.ok(html.includes('href="https://example.com/f11"'));
+  assert.ok(html.includes('>flugzeuginfo.net</span>'));
   assert.ok(
     html.includes('width="1200" height="800"'),
     "known source dimensions preserve the original aspect ratio before loading",
   );
   assert.ok(!html.includes("aspect-square"), "gallery cards must not force square crops");
-  assert.ok(
-    html.includes("block h-auto w-full cursor-zoom-in rounded-[18px]"),
-    "gallery images size their height from their original proportions",
-  );
+  assert.equal((html.match(/object-fit:contain/g) ?? []).length, 2, "pictures are visible in full");
   // The zoom cursor rides both the card and its img — globals.css forces
   // `cursor: default` on markdown imgs, so the img must carry its own.
   assert.equal((html.match(/<button[^>]*cursor-zoom-in/g) ?? []).length, 2, "one card per item");
@@ -343,11 +341,6 @@ test("an image-results block renders as a proportional masonry gallery, not as c
     (html.match(/neu-surface-raised/g) ?? []).length,
     0,
     "image cards have no raised white frame",
-  );
-  assert.equal(
-    (html.match(/<button[^>]*border-0[^>]*bg-transparent[^>]*p-0/g) ?? []).length,
-    2,
-    "image cards have no border or padding",
   );
   assert.ok(html.includes("https://example.com/f11-full.jpg"));
   assert.ok(html.includes("https://example.com/blue-full.jpg"));
@@ -388,7 +381,8 @@ test("ordinary fenced code still renders as a code block", () => {
 
 test("one selected picture uses a single column", () => {
   const html = renderMessage('```image-results\n' + JSON.stringify({ ...RESULTS, items: [RESULTS.items[0]] }) + '\n```');
-  assert.match(html, /max-w-lg columns-1/);
+  assert.match(html, /class="chat-image-gallery"/);
+  assert.equal((html.match(/<figure class="bb-figure"/g) ?? []).length, 1);
   assert.equal((html.match(/<button[^>]*cursor-zoom-in/g) ?? []).length, 1);
 });
 

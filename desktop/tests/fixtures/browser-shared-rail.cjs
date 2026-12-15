@@ -74,7 +74,7 @@ app.whenReady().then(async () => {
   await until(() => host.shellEnabled && !host.pending, 'persistent shell');
   manager.tabs.setBrowserUrl(origin + '/browser');
   const command = value => manager.tabs.handleCommand(base, value);
-  const inWindow = tab => window.contentView.children.includes(tab.view);
+  const inWindow = tab => manager.tabs.viewChildren(window).includes(tab.view);
   // A detached view keeps reporting "visible" under its frame lease, but gets
   // no animation frames. That is the blank rail beside a live website.
   const animates = async tab => {
@@ -103,7 +103,7 @@ app.whenReady().then(async () => {
 
   // Whatever else takes the shared view out, the tab in front gets it back on
   // the next layout instead of staying blank until another tab is selected.
-  window.contentView.removeChildView(site.view);
+  (host.unified ?? window.contentView).removeChildView(site.view);
   site.attached = false;
   manager.tabs.layout(host);
   assert.equal(inWindow(site) && site.attached, true, 'the selected browser tab reclaims its rail');

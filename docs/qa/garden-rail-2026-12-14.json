@@ -1,0 +1,789 @@
+{
+  "units": "ms",
+  "results": [
+    {
+      "sessions": 1,
+      "messages": 0,
+      "kind": "empty",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.1184,
+          "control": 0.1136
+        },
+        {
+          "control": 0.0997,
+          "indexed": 0.0937
+        },
+        {
+          "indexed": 0.1001,
+          "control": 0.0997
+        },
+        {
+          "control": 0.096,
+          "indexed": 0.0989
+        },
+        {
+          "indexed": 0.0809,
+          "control": 0.1013
+        },
+        {
+          "control": 0.2324,
+          "indexed": 0.1291
+        },
+        {
+          "indexed": 0.1053,
+          "control": 0.0932
+        },
+        {
+          "control": 0.0881,
+          "indexed": 0.0874
+        },
+        {
+          "indexed": 0.0853,
+          "control": 0.0951
+        },
+        {
+          "control": 0.1112,
+          "indexed": 0.0937
+        },
+        {
+          "indexed": 0.0844,
+          "control": 0.1053
+        },
+        {
+          "control": 0.1037,
+          "indexed": 0.1274
+        },
+        {
+          "indexed": 0.1162,
+          "control": 0.1043
+        },
+        {
+          "control": 0.1062,
+          "indexed": 0.0944
+        },
+        {
+          "indexed": 0.0894,
+          "control": 0.0894
+        },
+        {
+          "control": 0.4051,
+          "indexed": 0.08
+        },
+        {
+          "indexed": 0.0775,
+          "control": 0.0983
+        },
+        {
+          "control": 0.0863,
+          "indexed": 0.0774
+        },
+        {
+          "indexed": 0.0829,
+          "control": 0.11
+        },
+        {
+          "control": 0.0895,
+          "indexed": 0.0816
+        }
+      ],
+      "control": {
+        "p50": 0.1005,
+        "p95": 0.2324,
+        "max": 0.4051
+      },
+      "indexed": {
+        "p50": 0.09154999999999999,
+        "p95": 0.1274,
+        "max": 0.1291
+      }
+    },
+    {
+      "sessions": 1,
+      "messages": 2,
+      "kind": "short",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.0955,
+          "control": 0.1364
+        },
+        {
+          "control": 0.14,
+          "indexed": 0.0917
+        },
+        {
+          "indexed": 0.0824,
+          "control": 0.0987
+        },
+        {
+          "control": 0.0913,
+          "indexed": 0.0848
+        },
+        {
+          "indexed": 0.0888,
+          "control": 0.0996
+        },
+        {
+          "control": 0.1243,
+          "indexed": 0.0837
+        },
+        {
+          "indexed": 0.0972,
+          "control": 0.529
+        },
+        {
+          "control": 0.0943,
+          "indexed": 0.1028
+        },
+        {
+          "indexed": 0.0933,
+          "control": 0.1023
+        },
+        {
+          "control": 0.108,
+          "indexed": 0.093
+        },
+        {
+          "indexed": 0.0837,
+          "control": 0.1122
+        },
+        {
+          "control": 0.0905,
+          "indexed": 0.1063
+        },
+        {
+          "indexed": 0.0828,
+          "control": 0.1
+        },
+        {
+          "control": 0.1025,
+          "indexed": 0.0865
+        },
+        {
+          "indexed": 0.0872,
+          "control": 0.1011
+        },
+        {
+          "control": 0.0951,
+          "indexed": 0.0881
+        },
+        {
+          "indexed": 0.0857,
+          "control": 0.1026
+        },
+        {
+          "control": 0.106,
+          "indexed": 0.5743
+        },
+        {
+          "indexed": 0.0864,
+          "control": 0.1096
+        },
+        {
+          "control": 0.0926,
+          "indexed": 0.0878
+        }
+      ],
+      "control": {
+        "p50": 0.10239999999999999,
+        "p95": 0.14,
+        "max": 0.529
+      },
+      "indexed": {
+        "p50": 0.08795,
+        "p95": 0.1063,
+        "max": 0.5743
+      }
+    },
+    {
+      "sessions": 8,
+      "messages": 8,
+      "kind": "short",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.1639,
+          "control": 0.2871
+        },
+        {
+          "control": 0.2495,
+          "indexed": 0.1504
+        },
+        {
+          "indexed": 0.2821,
+          "control": 0.2899
+        },
+        {
+          "control": 0.294,
+          "indexed": 0.1767
+        },
+        {
+          "indexed": 0.1742,
+          "control": 0.2658
+        },
+        {
+          "control": 0.3004,
+          "indexed": 0.4789
+        },
+        {
+          "indexed": 0.1299,
+          "control": 0.2849
+        },
+        {
+          "control": 0.2908,
+          "indexed": 0.1386
+        },
+        {
+          "indexed": 0.142,
+          "control": 0.6102
+        },
+        {
+          "control": 0.2483,
+          "indexed": 0.1481
+        },
+        {
+          "indexed": 0.1481,
+          "control": 0.3169
+        },
+        {
+          "control": 0.354,
+          "indexed": 0.1479
+        },
+        {
+          "indexed": 0.2422,
+          "control": 0.2956
+        },
+        {
+          "control": 0.3491,
+          "indexed": 0.174
+        },
+        {
+          "indexed": 0.1932,
+          "control": 0.2757
+        },
+        {
+          "control": 0.3018,
+          "indexed": 0.2999
+        },
+        {
+          "indexed": 0.1737,
+          "control": 0.3288
+        },
+        {
+          "control": 0.2704,
+          "indexed": 0.1507
+        },
+        {
+          "indexed": 0.1448,
+          "control": 0.3388
+        },
+        {
+          "control": 0.4483,
+          "indexed": 0.1736
+        }
+      ],
+      "control": {
+        "p50": 0.29479999999999995,
+        "p95": 0.4483,
+        "max": 0.6102
+      },
+      "indexed": {
+        "p50": 0.16875,
+        "p95": 0.2999,
+        "max": 0.4789
+      }
+    },
+    {
+      "sessions": 32,
+      "messages": 32,
+      "kind": "typical",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.4138,
+          "control": 2.1176
+        },
+        {
+          "control": 2.4164,
+          "indexed": 0.5254
+        },
+        {
+          "indexed": 0.489,
+          "control": 2.4176
+        },
+        {
+          "control": 3.0112,
+          "indexed": 0.543
+        },
+        {
+          "indexed": 0.4186,
+          "control": 2.5475
+        },
+        {
+          "control": 2.45,
+          "indexed": 0.8032
+        },
+        {
+          "indexed": 0.4287,
+          "control": 2.6792
+        },
+        {
+          "control": 2.4961,
+          "indexed": 0.5132
+        },
+        {
+          "indexed": 0.4012,
+          "control": 2.9057
+        },
+        {
+          "control": 3.797,
+          "indexed": 0.9559
+        },
+        {
+          "indexed": 0.4508,
+          "control": 4.339
+        },
+        {
+          "control": 9.423,
+          "indexed": 2.5566
+        },
+        {
+          "indexed": 0.895,
+          "control": 4.0763
+        },
+        {
+          "control": 3.4965,
+          "indexed": 0.7167
+        },
+        {
+          "indexed": 0.6852,
+          "control": 3.0953
+        },
+        {
+          "control": 2.3671,
+          "indexed": 0.6672
+        },
+        {
+          "indexed": 0.5991,
+          "control": 2.7286
+        },
+        {
+          "control": 2.3697,
+          "indexed": 0.5804
+        },
+        {
+          "indexed": 0.5536,
+          "control": 2.8532
+        },
+        {
+          "control": 2.499,
+          "indexed": 0.5155
+        }
+      ],
+      "control": {
+        "p50": 2.7039,
+        "p95": 4.339,
+        "max": 9.423
+      },
+      "indexed": {
+        "p50": 0.5483,
+        "p95": 0.9559,
+        "max": 2.5566
+      }
+    },
+    {
+      "sessions": 32,
+      "messages": 256,
+      "kind": "long",
+      "repeats": 2,
+      "series": [
+        {
+          "indexed": 2.2522,
+          "control": 17.2957
+        },
+        {
+          "control": 18.6001,
+          "indexed": 2.1327
+        },
+        {
+          "indexed": 1.3536,
+          "control": 16.6404
+        },
+        {
+          "control": 18.4192,
+          "indexed": 2.293
+        },
+        {
+          "indexed": 1.8324,
+          "control": 16.5867
+        },
+        {
+          "control": 16.6516,
+          "indexed": 2.1703
+        },
+        {
+          "indexed": 1.5802,
+          "control": 16.3487
+        },
+        {
+          "control": 17.721,
+          "indexed": 2.4402
+        },
+        {
+          "indexed": 1.5134,
+          "control": 17.8609
+        },
+        {
+          "control": 16.9519,
+          "indexed": 2.7424
+        },
+        {
+          "indexed": 2.1746,
+          "control": 17.1315
+        },
+        {
+          "control": 17.158,
+          "indexed": 2.1155
+        },
+        {
+          "indexed": 1.4933,
+          "control": 16.8925
+        },
+        {
+          "control": 19.944,
+          "indexed": 3.0291
+        },
+        {
+          "indexed": 2.5861,
+          "control": 17.7216
+        },
+        {
+          "control": 18.0237,
+          "indexed": 1.9865
+        },
+        {
+          "indexed": 1.1082,
+          "control": 16.4692
+        },
+        {
+          "control": 18.7782,
+          "indexed": 3.0375
+        },
+        {
+          "indexed": 1.596,
+          "control": 16.5732
+        },
+        {
+          "control": 18.557,
+          "indexed": 2.4792
+        }
+      ],
+      "control": {
+        "p50": 17.22685,
+        "p95": 18.7782,
+        "max": 19.944
+      },
+      "indexed": {
+        "p50": 2.1515,
+        "p95": 3.0291,
+        "max": 3.0375
+      }
+    },
+    {
+      "sessions": 8,
+      "messages": 64,
+      "kind": "unanswered",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.228,
+          "control": 0.2036
+        },
+        {
+          "control": 0.2032,
+          "indexed": 0.2239
+        },
+        {
+          "indexed": 0.2425,
+          "control": 0.2003
+        },
+        {
+          "control": 0.1975,
+          "indexed": 0.2018
+        },
+        {
+          "indexed": 0.1993,
+          "control": 0.1985
+        },
+        {
+          "control": 0.2028,
+          "indexed": 0.283
+        },
+        {
+          "indexed": 0.2182,
+          "control": 0.1959
+        },
+        {
+          "control": 0.2043,
+          "indexed": 0.2413
+        },
+        {
+          "indexed": 0.2139,
+          "control": 0.58
+        },
+        {
+          "control": 0.213,
+          "indexed": 0.2142
+        },
+        {
+          "indexed": 0.2067,
+          "control": 0.1979
+        },
+        {
+          "control": 0.3365,
+          "indexed": 0.2876
+        },
+        {
+          "indexed": 0.2051,
+          "control": 0.2058
+        },
+        {
+          "control": 0.1871,
+          "indexed": 0.2367
+        },
+        {
+          "indexed": 0.2747,
+          "control": 0.1996
+        },
+        {
+          "control": 0.1982,
+          "indexed": 0.2256
+        },
+        {
+          "indexed": 0.234,
+          "control": 0.3049
+        },
+        {
+          "control": 0.2879,
+          "indexed": 0.2128
+        },
+        {
+          "indexed": 0.2116,
+          "control": 0.491
+        },
+        {
+          "control": 0.2323,
+          "indexed": 0.2118
+        }
+      ],
+      "control": {
+        "p50": 0.2034,
+        "p95": 0.491,
+        "max": 0.58
+      },
+      "indexed": {
+        "p50": 0.22105,
+        "p95": 0.283,
+        "max": 0.2876
+      }
+    },
+    {
+      "sessions": 12,
+      "messages": 64,
+      "kind": "blankTail",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 0.2442,
+          "control": 1.3857
+        },
+        {
+          "control": 1.3896,
+          "indexed": 0.2831
+        },
+        {
+          "indexed": 0.2523,
+          "control": 1.5393
+        },
+        {
+          "control": 1.4074,
+          "indexed": 0.2604
+        },
+        {
+          "indexed": 0.2651,
+          "control": 1.4313
+        },
+        {
+          "control": 1.7326,
+          "indexed": 0.3048
+        },
+        {
+          "indexed": 0.2645,
+          "control": 1.4955
+        },
+        {
+          "control": 1.5492,
+          "indexed": 0.7039
+        },
+        {
+          "indexed": 0.3159,
+          "control": 1.8417
+        },
+        {
+          "control": 1.9817,
+          "indexed": 0.2813
+        },
+        {
+          "indexed": 0.291,
+          "control": 1.8522
+        },
+        {
+          "control": 1.9365,
+          "indexed": 0.3466
+        },
+        {
+          "indexed": 0.3365,
+          "control": 2.3996
+        },
+        {
+          "control": 2.2519,
+          "indexed": 0.4355
+        },
+        {
+          "indexed": 0.3591,
+          "control": 2.0867
+        },
+        {
+          "control": 2.2164,
+          "indexed": 0.53
+        },
+        {
+          "indexed": 0.5006,
+          "control": 2.8007
+        },
+        {
+          "control": 2.7543,
+          "indexed": 1.0435
+        },
+        {
+          "indexed": 0.4321,
+          "control": 2.7805
+        },
+        {
+          "control": 3.7028,
+          "indexed": 0.6508
+        }
+      ],
+      "control": {
+        "p50": 1.8943500000000002,
+        "p95": 2.8007,
+        "max": 3.7028
+      },
+      "indexed": {
+        "p50": 0.32620000000000005,
+        "p95": 0.7039,
+        "max": 1.0435
+      }
+    },
+    {
+      "sessions": 256,
+      "messages": 4,
+      "kind": "wide",
+      "repeats": 12,
+      "series": [
+        {
+          "indexed": 3.0942,
+          "control": 5.6786
+        },
+        {
+          "control": 5.6599,
+          "indexed": 3.4248
+        },
+        {
+          "indexed": 7.3598,
+          "control": 5.932
+        },
+        {
+          "control": 7.8438,
+          "indexed": 5.5406
+        },
+        {
+          "indexed": 4.0513,
+          "control": 4.9067
+        },
+        {
+          "control": 4.872,
+          "indexed": 3.0016
+        },
+        {
+          "indexed": 3.6546,
+          "control": 5.8523
+        },
+        {
+          "control": 4.8658,
+          "indexed": 2.6961
+        },
+        {
+          "indexed": 3.0602,
+          "control": 5.5766
+        },
+        {
+          "control": 5.2757,
+          "indexed": 2.952
+        },
+        {
+          "indexed": 2.4185,
+          "control": 4.029
+        },
+        {
+          "control": 4.1728,
+          "indexed": 2.984
+        },
+        {
+          "indexed": 2.5446,
+          "control": 4.0569
+        },
+        {
+          "control": 4.2331,
+          "indexed": 2.7629
+        },
+        {
+          "indexed": 3.7495,
+          "control": 5.514
+        },
+        {
+          "control": 5.4155,
+          "indexed": 3.1441
+        },
+        {
+          "indexed": 3.2206,
+          "control": 4.6784
+        },
+        {
+          "control": 4.8159,
+          "indexed": 2.8347
+        },
+        {
+          "indexed": 2.7471,
+          "control": 4.1131
+        },
+        {
+          "control": 3.5729,
+          "indexed": 2.4746
+        }
+      ],
+      "control": {
+        "p50": 4.88935,
+        "p95": 5.932,
+        "max": 7.8438
+      },
+      "indexed": {
+        "p50": 3.0309,
+        "p95": 5.5406,
+        "max": 7.3598
+      }
+    }
+  ]
+}

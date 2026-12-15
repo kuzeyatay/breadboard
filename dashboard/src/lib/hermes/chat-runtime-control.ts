@@ -8,12 +8,14 @@ export interface ChatRuntimeControl {
   pendingClarification: ClarificationPrompt | null;
 }
 
-/** Read controls independently of the viewer that originally started the turn. */
+/** Ask Here shares the chat id but owns its own activity, Stop and questions.
+ * Exclude those runs before choosing the newest main turn, even on reload. */
 export function readChatRuntimeControl(database: Database.Database, chatSessionId: number): ChatRuntimeControl | null {
   const run = database.prepare(`
     SELECT r.id, r.runtime_session_id, r.dispatch_json, r.started_at, r.heartbeat_at
     FROM hermes_runs r JOIN hermes_runtime_sessions s ON s.id = r.runtime_session_id
     WHERE s.chat_session_id = ? AND r.status = 'active'
+      AND json_extract(CASE WHEN json_valid(s.runtime_metadata) THEN s.runtime_metadata END, '$.inlineTurnId') IS NULL
     ORDER BY r.started_at DESC LIMIT 1
   `).get(chatSessionId) as {
     id: string; runtime_session_id: number; dispatch_json: string;

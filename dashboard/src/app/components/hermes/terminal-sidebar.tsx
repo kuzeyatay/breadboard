@@ -12,6 +12,7 @@
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ActiveChatIcon, ChatHistoryLoading, UnreadChatDot } from "./history-client";
 import { useLoadingTextReveal } from "../loading-text-reveal";
+import ReloadableFetchError from "../reloadable-fetch-error";
 import { ArtifactArchiveIcon } from "./artifact-panel";
 import RailDivider from "./rail-divider";
 import type { RailResize } from "./use-rail-resize";
@@ -94,6 +95,7 @@ interface Props {
   chats: TerminalSidebarChat[];
   loading: boolean;
   error: string | null;
+  onReloadHistory?: () => void;
   activeChatId: string | null;
   openPanel: TerminalPanel | null;
   onNewChat: () => void;
@@ -1381,6 +1383,7 @@ export default function TerminalSidebar({
   chats,
   loading,
   error,
+  onReloadHistory,
   activeChatId,
   openPanel,
   onNewChat,
@@ -1711,7 +1714,10 @@ export default function TerminalSidebar({
           hidden={collapsed}
           className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
         >
-          {error ? <p className="px-2 pb-1 text-[11px] text-[#9a4438]">{error}</p> : null}
+          {error && onReloadHistory ? (
+            <ReloadableFetchError className="px-2 pb-1 text-[11px]" message={error}
+              label="Retry loading chats" disabled={loading} onReload={onReloadHistory} />
+          ) : error ? <p className="px-2 pb-1 text-[11px] text-[#9a4438]">{error}</p> : null}
 
           {showBots ? (
             <section className="pt-1">

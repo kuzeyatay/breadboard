@@ -16,6 +16,23 @@ test("recents keep searches and reject visited page addresses", () => {
   );
 });
 
+test("local path drafts stay out of predictions, suggestions and recent searches", () => {
+  for (const value of [
+    "C:\\Users\\Me\\Temp\\scratchpad\\brain-biology-fixed.md",
+    '"D:\\My Notes\\Test Paper.pdf"',
+    "C:/work in progress/",
+    "file:///C:/Users/Me/notes.md",
+    "\\\\server\\share\\notes.md",
+  ]) {
+    assert.deepEqual(searchSuggestions(value, [value], ["irrelevant"]), []);
+    assert.deepEqual(searchSuggestions("", [value, "coffee"], []), [
+      { value: "coffee", label: "coffee", source: "history" },
+    ]);
+    assert.equal(recentSearchFromInput(value), null);
+    assert.equal(recentSearchFromInput("https://www.google.com/search?q=" + encodeURIComponent(value)), null);
+  }
+});
+
 test("matching recents stay above a full set of Google suggestions", () => {
   const results = searchSuggestions(" fra ", ["Fragrant garden", "coffee", "France trip"], [
     "france", "frankrijk", "france football", "france national football team",

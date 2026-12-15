@@ -17,7 +17,7 @@ import { sweepUnreferencedStoredFileBlobs } from "@/lib/conversations/stored-fil
 import { isMarkedWebBlob, markWebPdfBlob, touchWebPdfBlob } from "@/lib/conversations/document-blob-store.ts";
 import { STORE_ONLY_HEADER, sweepOpenedFiles } from "@/lib/conversations/opened-files.ts";
 import { openedImageMimeType } from "@/lib/local-document.ts";
-import { externalRuntimeFilesystem as fs } from "@/lib/external-runtime-filesystem";
+import { fileContentResponse } from "@/lib/file-content-response";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -81,8 +81,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "file_not_found" }, { status: 404 });
     }
     touchWebPdfBlob(blob);
-    return new Response(new Uint8Array(fs.readFileSync(blob.path)), {
-      headers: { "content-type": mimeType, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" },
+    return fileContentResponse(request, blob.path, blob.byteSize, {
+      "content-type": mimeType, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff",
     });
   } catch (error) {
     return apiErrorResponse(error);

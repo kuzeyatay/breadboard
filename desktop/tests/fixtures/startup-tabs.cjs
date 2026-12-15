@@ -104,7 +104,7 @@ app.whenReady().then(async () => {
   if (process.argv[3] !== "welcome") manager.markStartupContinued();
   const overlayContents = view => view.webContents?.getURL() === origin + "/notification-overlay" ? view.webContents : undefined;
   const overlays = () => BrowserWindow.getAllWindows().flatMap(window =>
-    window.contentView.children.filter(view => overlayContents(view)),
+    manager.tabs.viewChildren(window).filter(view => overlayContents(view)),
   );
   const assertNotificationsHidden = () => {
     for (const view of overlays()) {
@@ -235,7 +235,7 @@ app.whenReady().then(async () => {
     const state = manager.tabs.stateFor(openedDuringRestore);
     assert.notEqual(state.selfId, null, "the native view must retain its tab registration");
     assert.equal(state.activeId, state.selfId, "restoring saved tabs must not steal the live selection");
-    const liveView = manager.window.contentView.children.find(view => view.webContents === openedDuringRestore);
+    const liveView = manager.tabs.viewChildren(manager.window).find(view => view.webContents === openedDuringRestore);
     assert.ok(liveView, "the selected live tab remains attached");
     manager.window.setBounds({ x: 80, y: 80, width: 1100, height: 740 });
     await until(() => {
@@ -247,8 +247,8 @@ app.whenReady().then(async () => {
     assert.equal(manager.tabs.handleCommand(openedDuringRestore, { type: "activate", id: baseId }), true);
     await until(() => manager.tabs.stateFor(manager.page(manager.window)).presentedId === baseId,
       "switching to New tab presents it above the cached previous document");
-    const baseView = manager.window.contentView.children.find(view => view.webContents === manager.page(manager.window));
-    assert.ok(manager.window.contentView.children.indexOf(baseView) > manager.window.contentView.children.indexOf(liveView));
+    const baseView = manager.tabs.viewChildren(manager.window).find(view => view.webContents === manager.page(manager.window));
+    assert.ok(manager.tabs.viewChildren(manager.window).indexOf(baseView) > manager.tabs.viewChildren(manager.window).indexOf(liveView));
   }
   for (const contents of webContents.getAllWebContents()) {
     if (contents.isDestroyed()) continue;

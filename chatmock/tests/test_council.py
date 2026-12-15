@@ -1555,7 +1555,7 @@ class CouncilDebugRouteTests(unittest.TestCase):
 
 
 # A phrase unique to the compact block, so a test can tell the two forms apart.
-COMPACT_MARKER = "Straight quotes and apostrophes only"
+COMPACT_MARKER = "Use straight quotes and apostrophes"
 
 
 class UnslopIntegrationTests(unittest.TestCase):
@@ -1622,6 +1622,9 @@ class UnslopIntegrationTests(unittest.TestCase):
         system = router.calls[0].system or ""
         self.assertIn("=== UNSLOP: humanize this final, user-facing answer ===", system)
         self.assertIn("Breadboard reply defaults", system)
+        self.assertIn("ordinary words before naming", system)
+        self.assertIn("For lessons, is each formula", system)
+        self.assertIn("Output format guard", system)
         self.assertNotIn("UNSLOP_SKILL_MARKER", system)
 
     def test_interactive_chat_can_be_given_the_full_skill_again(self) -> None:
@@ -1705,7 +1708,7 @@ class UnslopIntegrationTests(unittest.TestCase):
         full_directive = unslop_directive(compact=False) or ""
         for repair_exception in ("missing-source-formula", "VERBATIM SOURCE FORMULA COPY SHEET", "byte-for-byte"):
             self.assertIn(repair_exception, full_directive)
-        self.assertLess(len(directive), 4500, "the compact block stopped being compact")
+        self.assertLess(len(directive), 3200, "the compact block stopped being compact")
 
     def test_structured_task_type_is_never_unslopped(self) -> None:
         runtime, router = self._runtime()

@@ -6,7 +6,7 @@
 // owner, then waits through first-run installation. The server checks saved
 // capture preferences on every attempt, so switching off during setup wins.
 
-import { getSession } from "next-auth/react";
+import { getNavigationSession } from "./navigation-session";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { announceRecallAutostart, RECALL_SETTINGS_CHANGED_EVENT } from "@/app/components/recall-autostart-lifecycle";
@@ -24,7 +24,7 @@ export default function RecallAutoStart() {
     let onSettingsChanged = () => {};
 
     // Checking the owner on navigation should not wake every other tab to recheck its session.
-    void getSession({ broadcast: false })
+    void getNavigationSession(pathname, "recall")
       .then(async (session) => {
         if (!active) return;
         if (!session?.user) return;

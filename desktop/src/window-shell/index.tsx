@@ -6,6 +6,7 @@ import BrowserNavigation from "../../../dashboard/src/app/browser/browser-naviga
 import { sendDesktopTabsCommand } from "../../../dashboard/src/lib/desktop-browser-tabs";
 import { paintDocumentTheme } from "../../../dashboard/src/lib/document-theme";
 import NavigationProgressBar from "../../../dashboard/src/app/components/navigation-progress-bar";
+import { installSurfaces } from "./surfaces";
 import "./window-shell.css";
 
 
@@ -28,12 +29,18 @@ function WindowShell() {
   }, [state?.contentHeight]);
   // Mount the strip in its saved palette on the first frame.
   if (!state) return null;
+  const loading = active?.loading === true || active?.pageLoading === true;
   return <>
     <DesktopTitleBar shell />
     {toolbar && <BrowserNavigation key={toolbar.id} tab={toolbar} showFlowers
       restoreOwnerKey={state?.browserOwnerKey ?? ""} onPanel={() => {}} />}
-    <NavigationProgressBar trackedNavigationPending={state?.presentationStatus === "pending" || active?.loading === true || active?.pageLoading === true} />
+    {/* A cached page needs a paint, but flashing the loading bar for those
+        few frames made every switch look like a reload. */}
+    <NavigationProgressBar trackedNavigationPending={state.presentationStatus === "pending" || loading}
+      trackedStartDelayMs={loading || state.navigationPending ? 0 : 120} />
     {state?.presentationStatus === "failed" && <div className="shell-error" role="alert">This page stopped responding. <button onClick={() => void sendDesktopTabsCommand({type:"reload"})}>Reload</button></div>}
   </>;
 }
-createRoot(document.getElementById("root")!).render(<WindowShell />);
+const root = document.getElementById("root")!;
+installSurfaces(root);
+createRoot(root).render(<WindowShell />);

@@ -47,11 +47,26 @@ export function normalizeCityIds(value: unknown): string[] {
   ))].slice(0, MAX_WORLD_CITIES);
 }
 
+// The dock revisits the same few cities on each tick and playback update.
+// Cache the formatters, never the offset, which changes at DST boundaries.
+const clockFormats = new Map<string, { parts: Intl.DateTimeFormat; date: Intl.DateTimeFormat }>();
+function clockFormat(timezone: string) {
+  let format = clockFormats.get(timezone);
+  if (!format) {
+    format = {
+      parts: new Intl.DateTimeFormat("en-GB", {
+        timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }),
+      date: new Intl.DateTimeFormat(undefined, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" }),
+    };
+    clockFormats.set(timezone, format);
+  }
+  return format;
+}
+
 function zonedParts(now: Date, timezone: string) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(now);
+  const parts = clockFormat(timezone).parts.formatToParts(now);
   const part = (name: string) => Number(parts.find((item) => item.type === name)?.value);
   return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour"), minute: part("minute") };
 }
@@ -67,7 +82,7 @@ export function worldClock(now: Date, timezone: string, localTimezone: string) {
   const dayDifference = Math.round((dayStamp(city) - dayStamp(local)) / 86_400_000);
   return {
     time: `${String(city.hour).padStart(2, "0")}:${String(city.minute).padStart(2, "0")}`,
-    date: new Intl.DateTimeFormat(undefined, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" }).format(now),
+    date: clockFormat(timezone).date.format(now),
     daytime: city.hour >= 7 && city.hour < 19,
     difference: difference === 0 ? "Same time" : `${difference > 0 ? "+" : "−"}${hours ? `${hours}h` : ""}${minutes ? ` ${minutes}m` : ""}`,
     day: dayDifference === 0 ? "Today" : dayDifference > 0 ? "Tomorrow" : "Yesterday",

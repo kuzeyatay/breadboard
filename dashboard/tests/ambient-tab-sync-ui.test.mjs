@@ -62,7 +62,9 @@ test('Terminal lighting shares random and album palettes, blend phase, and playb
       return page;
     };
     const bg = page => page.locator('#main [data-spotify-background]');
-    const snapshot = page => page.evaluate(() => {
+    // Lights are seeked on each drawn frame (lib/ambient-frame-governor); sample one.
+    const snapshot = page => page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
       const read = root => [...document.querySelectorAll(root + ' [data-ambient-layer][data-active="true"] > span')].map(node => ({
         target: node.style.backgroundColor,
         previous: node.style.getPropertyValue('--ambient-previous-color'),
@@ -164,7 +166,9 @@ test('Terminal lighting shares random and album palettes, blend phase, and playb
       Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    await expect(bg(first)).toHaveAttribute('data-playing', 'false');
+    // A hidden page is not drawn, so it keeps its clock instead of pausing:
+    // shown again, its first frame is already in phase.
+    await expect(bg(first)).toHaveAttribute('data-playing', 'true');
     await second.evaluate(track => window.publishSource(track), track('one'));
     await expect(first.locator('output')).toHaveText('one');
     await first.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
@@ -173,6 +177,52 @@ test('Terminal lighting shares random and album palettes, blend phase, and playb
     await second.evaluate(() => window.publishSource(null));
     await expectCrossfade(first, 'spotify', 'random');
     await assertSynced([first, second, joined], 'random');
+
+    // Freeze the palette clock to skip at a known point in the song fade.
+    // The source opacity transition continues on the frame timeline.
+    const advance = ms => first.evaluate(ms => {
+      window.testNow ??= Date.now();
+      window.testNow += ms;
+      Date.now = () => window.testNow;
+    }, ms);
+    const publish = async (name, target) => {
+      await first.evaluate(track => window.publishSource(track), track(name));
+      await expect(bg(first)).toHaveAttribute('data-color-source', 'spotify');
+      await expect.poll(async () => (await snapshot(first)).main.some(light => light.target === target)).toBe(true);
+    };
+    const albumLayer = bg(first).locator('[data-ambient-layer="spotify"]');
+    await advance(5_000);
+    await publish('one', 'rgb(229, 62, 78)');
+    await expect.poll(() => albumLayer.evaluate(node => node.getAnimations().some(a => a.playState === 'paused'))).toBe(true);
+    const retained = await albumLayer.evaluate(async node => {
+      const transition = node.getAnimations()[0];
+      Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise(requestAnimationFrame);
+      const same = node.getAnimations().includes(transition);
+      delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+      return same;
+    });
+    assert(retained, 'hiding does not finish a source crossfade');
+
+    await advance(3_000);
+    await publish('two', 'rgb(234, 180, 42)');
+    await advance(700);
+    const blend = () => albumLayer.locator('span').first().evaluate(node => Number(getComputedStyle(node, '::after').opacity));
+    await expect.poll(blend).toBeCloseTo(0.129, 2); // CSS ease-in-out at 25% of 2.8 seconds
+    const beforeSkip = (await snapshot(first)).main;
+    await publish('one', 'rgb(229, 62, 78)');
+    const afterSkip = (await snapshot(first)).main;
+    const channels = color => color.match(/[\d.]+/g).map(Number);
+    beforeSkip.forEach((light, i) => {
+      const start = channels(afterSkip[i].previous);
+      const painted = channels(afterSkip[i].color);
+      channels(light.color).forEach((value, j) => {
+        assert(Math.abs(value - start[j]) < 1 && Math.abs(value - painted[j]) < 1,
+          'an interrupted fade resumes at the color on screen');
+      });
+    });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

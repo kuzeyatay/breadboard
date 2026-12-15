@@ -17,7 +17,7 @@ const BACKCHANNEL_WORDS = new Set([
 ]);
 
 /** "mm-hmm", "uh-huh", "hahaha", "ha ha": sounds rather than words. */
-const SOUND_TOKEN = /^(?:(?:m+|h+m+|u+h+|a+h+)-?h+m+|uh-?huh|(?:ha|he|hi|ho)+h?|(?:a|e|i|o)?hem|m+h?m+)$/u;
+const SOUND_TOKEN = /^(?:(?:m+|h+m+|u+h+|a+h+)-?h+m+|u+h+|u+m+|uh-?huh|(?:ha|he|hi|ho)+h?|(?:a|e|i|o)?hem|m+h?m+)$/u;
 
 /**
  * True when what was heard over a reply was a listener's noise ("mm-hmm",

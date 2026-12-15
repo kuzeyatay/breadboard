@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import db from "../db.ts";
+import { selectionClientId } from "./inline-questions.ts";
 import { normalizeChatTextSelectionReference, type AskHereThreadLevel } from "../chat-text-selection.ts";
 import {
   getConversationMessageByClientId,
@@ -30,7 +31,7 @@ export function selectionSourceAnswer(
   const byId = /^msg_([0-9]+)$/.exec(sourceMessageId);
   const message = byId
     ? getConversationMessageById(Number(byId[1]), database)
-    : getConversationMessageByClientId(conversationId, sourceMessageId, "assistant", database);
+    : getConversationMessageByClientId(conversationId, selectionClientId(sourceMessageId), "assistant", database);
   return message && message.conversation_id === conversationId && message.role === "assistant" ? message : null;
 }
 

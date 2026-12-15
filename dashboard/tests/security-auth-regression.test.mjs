@@ -26,12 +26,13 @@ test("tool authentication fails closed and accepts only the configured shared se
   t.after(() => names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; }));
   names.forEach(name => delete process.env[name]);
   const api = await bundle("src/lib/hermes/tool-service-auth.ts", {
-    "runtime-store.ts": `export const getRuntimeSessionByExternalId = () => ({ id: 1, user_id: 7, surface: "garden_chat", allowed_garden_ids: "[9]" });
+    "runtime-store.ts": `export const getRuntimeSessionByExternalId = () => ({ id: 1, user_id: 7, surface: "garden_chat", workspace_key: "fixture-session", allowed_garden_ids: "[9]" });
       export const getRuntimeSessionByHermesId = getRuntimeSessionByExternalId;
       export const runtimeExternalSessionId = () => "fixture-session";`,
     "capability-token.ts": "export const issueCapabilityToken = payload => payload;",
     "tool-scopes.ts": "export const allowedToolsForSurface = () => ['garden'];",
     "browser-terminal-context.ts": "export const getBrowserTerminalContext = () => null;",
+    "workspace-access.ts": "export const restoreStoredWorkspace = () => {};",
   });
   const request = value => new Request("http://localhost/api/hermes/tools/garden", {
     headers: { "x-agent-session-id": "fixture-session", authorization: `Bearer ${value}` },

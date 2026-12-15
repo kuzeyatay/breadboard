@@ -10,6 +10,11 @@ import { resolveTelegramSelfTarget, type SelfTargetResult } from "../messaging/s
 import { WhatsAppStore } from "../whatsapp/store.ts";
 import { normalizeWhatsAppIdentifier, senderIsAllowed as whatsAppSenderIsAllowed } from "../whatsapp/identity.ts";
 import type { MessagingNotificationSettings, NotificationChannel } from "./types.ts";
+import { isAttending } from "./presence.ts";
+
+export type NotificationSender = (
+  recipient: string, text: string, notice: ChatNotificationRecord, stillNeeded: () => boolean,
+) => Promise<void | "skipped">;
 
 interface PreferenceRow {
   enabled: number;
@@ -208,7 +213,7 @@ export class MessagingNotificationStore {
   }
 
   /** Called by the native-owned gateway loop, independent of any open browser window. */
-  async deliver(userId: number, channel: NotificationChannel, send: (recipient: string, text: string, notice: ChatNotificationRecord) => Promise<void>): Promise<void> {
+  async deliver(userId: number, channel: NotificationChannel, send: NotificationSender): Promise<void> {
     const initial = this.preference(userId, channel);
     if (initial?.enabled !== 1) return;
     const connection = this.connection(userId, channel);
@@ -217,6 +222,11 @@ export class MessagingNotificationStore {
       .filter(notice => notificationTime(notice.updatedAt) >= initial.enabled_at);
     let attempted = 0;
     for (const notice of pending) {
+      // Questions and approvals can still need a reply when the owner steps
+      // away. Leave them pending while attended. Ordinary status updates
+      // should never be replayed as a backlog when the owner leaves.
+      const needsReply = notice.kind === "chat_question" || notice.kind === "chat_approval";
+      if (needsReply && isAttending(this.db, userId)) continue;
       const current = this.preference(userId, channel);
       if (current?.enabled !== 1 || current.revision !== initial.revision) return;
       const latestConnection = this.connection(userId, channel);
@@ -232,7 +242,16 @@ export class MessagingNotificationStore {
       `).run(userId, channel, chatNotificationDeliveryId(this.db, userId, notice.id), now + 5 * 60_000, claimId, now).changes;
       if (!claimed) continue;
       try {
-        await send(initial.recipient, formatMessagingNotification(notice), notice);
+        const stillNeeded = () => !isAttending(this.db, userId);
+        const outcome = stillNeeded() ? await send(initial.recipient, formatMessagingNotification(notice), notice, stillNeeded) : "skipped";
+        if (outcome === "skipped") {
+          if (needsReply) {
+            this.db.prepare("DELETE FROM messaging_notification_deliveries WHERE claim_id = ?").run(claimId);
+          } else {
+            this.db.prepare("UPDATE messaging_notification_deliveries SET state = 'skipped' WHERE claim_id = ?").run(claimId);
+          }
+          continue;
+        }
         this.db.prepare("UPDATE messaging_notification_deliveries SET state = 'sent' WHERE claim_id = ?").run(claimId);
         this.db.prepare(`UPDATE messaging_notification_settings SET last_error = NULL, last_sent_at = ?
           WHERE user_id = ? AND channel = ? AND revision = ?`)

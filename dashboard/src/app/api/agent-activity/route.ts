@@ -12,25 +12,28 @@ const NO_STORE_HEADERS = {
   Expires: "0",
 };
 
-let cached: { at: number; payload: Awaited<ReturnType<typeof readNotchAgentActivity>> } | null = null;
-let pending: Promise<Awaited<ReturnType<typeof readNotchAgentActivity>>> | null = null;
+type ActivityRead = ReturnType<typeof readNotchAgentActivity>;
+const reads = new Map<number, { expires: number; value: ActivityRead }>();
 
-async function activity() {
+function activity(userId: number) {
   const now = Date.now();
-  if (cached && now - cached.at < 1_500) return cached.payload;
-  if (!pending) {
-    pending = readNotchAgentActivity({ now }).then((payload) => {
-      cached = { at: Date.now(), payload };
-      return payload;
-    }).finally(() => { pending = null; });
-  }
-  return pending;
+  const cached = reads.get(userId);
+  if (cached && cached.expires > now) return cached.value;
+  const entry = { expires: Infinity, value: readNotchAgentActivity({ now }) };
+  if (reads.size >= 8) reads.delete(reads.keys().next().value!);
+  reads.set(userId, entry);
+  const forget = () => { if (reads.get(userId) === entry) reads.delete(userId); };
+  entry.value.then(() => {
+    entry.expires = Date.now() + 1_500;
+    setTimeout(forget, 1_500).unref();
+  }, forget);
+  return entry.value;
 }
 
 export async function GET() {
   try {
-    await requireUserId();
-    return NextResponse.json(await activity(), { headers: NO_STORE_HEADERS });
+    const userId = await requireUserId();
+    return NextResponse.json(await activity(userId), { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof RouteError) return routeErrorResponse(error);
     return NextResponse.json(

@@ -17,6 +17,7 @@ import {
   clearGoalModeState,
   editGoalModeObjective,
   extendGoalModeBudget,
+  goalCanContinue,
   goalObjectiveUpdatedPrompt,
   presentGoalModeState,
   readGoalModeState,
@@ -89,8 +90,13 @@ async function steerObjectiveUpdate(
   }
 }
 
-function goalPayload(conversationPublicId: string) {
+function goalPayload(conversationPublicId: string, continueConversationId?: number) {
   const state = readGoalModeState(conversationPublicId);
+  // Don't queue a second database + file read on each idle card poll. The
+  // scheduler still rechecks eligibility after the handoff for live goals.
+  if (continueConversationId !== undefined && goalCanContinue(state)) {
+    scheduleGoalContinuation(continueConversationId);
+  }
   return { ok: true, goal: state ? presentGoalModeState(state) : null };
 }
 
@@ -100,8 +106,7 @@ export async function GET(_request: Request, context: RouteContext) {
     requireEnabled();
     const { sessionId } = await context.params;
     const { conversation } = authorizedSession(userId, sessionId);
-    scheduleGoalContinuation(conversation.id);
-    const payload = goalPayload(conversation.public_id);
+    const payload = goalPayload(conversation.public_id, conversation.id);
     return NextResponse.json({ ...payload,
       turn: payload.goal ? latestGoalTurn(conversation.id, payload.goal.goalId) : null,
     });

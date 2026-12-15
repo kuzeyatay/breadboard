@@ -14,6 +14,7 @@ import tailwind from '@tailwindcss/postcss';
 import { blankOfficeFile } from '../src/lib/office/blank.ts';
 import { installCanonicalQuartzReader } from '../../quartz/quartz/components/scripts/canonicalReader.mjs';
 import { GardenFileStore } from '../src/lib/garden-files/store.ts';
+import { readPrivateText } from '../src/lib/garden-files/read-private-text.ts';
 import { gardenFilePreview } from '../src/lib/garden-files/preview.ts';
 import { loadGardenFileEditor, saveGardenFileEditor, saveGardenNativeBytes } from '../src/lib/garden-files/editor.ts';
 import AdmZip from 'adm-zip';
@@ -28,7 +29,7 @@ const [spa, sourcePending, openSource] = await Promise.all(['spa.inline.ts', 'so
 const host = await build({ stdin: { resolveDir: root, loader: 'tsx', contents: `
 import React,{useRef}from'react';import{createRoot}from'react-dom/client';
 import GardenFilesBridge from './src/app/garden/garden-files-bridge';
-function Host(){const ref=useRef(null);return <><iframe data-quartz-reader ref={ref} src={"${readerOrigin}/demo/"+(new URLSearchParams(location.search).get("note")||"index")}/><GardenFilesBridge iframeRef={ref} quartzOrigin="${readerOrigin}" initialCluster="demo" onAsk={()=>{}}/></>}
+function Host(){const ref=useRef(null);return <><iframe data-quartz-reader ref={ref} src={"${readerOrigin}/demo/"+(new URLSearchParams(location.search).get("note")||"index")}/><GardenFilesBridge iframeRef={ref} quartzOrigin="${readerOrigin}" initialCluster="demo" readerOwner={1} onAsk={()=>{}}/></>}
 createRoot(document.getElementById('root')).render(<Host/>);` }, outfile: 'host.js', bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
   plugins: [{ name: 'surrounding-controls', setup(builder) {
@@ -52,12 +53,21 @@ const browserCache = path.join(os.homedir(), 'AppData/Local/ms-playwright');
 const cachedBrowsers = fs.existsSync(browserCache) ? fs.readdirSync(browserCache).filter(name => name.startsWith('chromium-')).map(name => path.join(browserCache, name, 'chrome-win64/chrome.exe')) : [];
 const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, chromium.executablePath(), ...cachedBrowsers, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(value => value && fs.existsSync(value));
 
-async function fixture(t, { word = false, originals = false } = {}) {
+async function fixture(t, { word = false, originals = false, reader = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-file-browser-')), database = new Database(':memory:');
   database.exec('CREATE TABLE users(id INTEGER PRIMARY KEY);CREATE TABLE clusters(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1);INSERT INTO clusters VALUES(1)');
   const store = new GardenFileStore(database, path.join(directory, 'files')), scope = { gardenId: 'demo', clusterId: 1, ownerId: 1, userId: 1 };
   const put = async (name, bytes) => store.import(scope, name, await store.stage(Readable.from([bytes])));
-  const text = await put('notes/Project brief.txt', 'Hello from the original.\r\nSecond line.\r\n');
+  const text = await put('notes/Project brief.txt', reader
+    ? 'First original\n' + ('A'.repeat(220) + '\n').repeat(180)
+    : 'Hello from the original.\r\nSecond line.\r\n');
+  const other = reader ? await put('notes/Second brief.txt', 'Second original\n' + 'Long line\n'.repeat(160)) : undefined;
+  const resolveContext = async (garden, ownerOnly) => {
+    assert.equal(garden, scope.gardenId);
+    assert.equal(ownerOnly, true);
+    return { store, scope };
+  };
+  const reads = [];
   await put('notes/measurements.csv', 'Name,Value\n"A, B",42\nC,8');
   await put('archive.weird', Buffer.from([0,255,10,13]));
   let docx;
@@ -112,18 +122,27 @@ async function fixture(t, { word = false, originals = false } = {}) {
         else if (!fileId && req.method() === 'POST') {
           if (req.headers()['content-type']?.startsWith('application/json')) result = { file: store.createFolder(scope, req.postDataJSON().path) };
           else result = { file: store.import(scope, decodeURIComponent(req.headers()['x-file-path']), await store.stage(Readable.from([req.postDataBuffer() ?? Buffer.alloc(0)])), req.headers()['x-file-import-key']) };
-        } else if (parts[1] === 'preview') result = await gardenFilePreview(store, scope, fileId);
+        } else if (parts[1] === 'preview') {
+          reads.push({ id: fileId, mode: 'preview' });
+          result = await gardenFilePreview(store, scope, fileId);
+        }
         else if (parts[1] === 'edit') result = req.method() === 'PUT' ? { file: body ? await saveGardenFileEditor(store, scope, fileId, body) : await saveGardenNativeBytes(store, scope, fileId, Number(req.headers()['x-file-revision']), Readable.toWeb(Readable.from([req.postDataBuffer()])), undefined, req.headers()['x-file-copy'] === '1') } : await loadGardenFileEditor(store, scope, fileId);
         else if (parts[1] === 'versions') result = { versions: store.versions(scope, fileId) };
         else if (parts[1] === 'content') { const entry = store.get(scope, fileId); return route.fulfill({ body: fs.readFileSync(store.content(scope, fileId).path), contentType: entry.mimeType, headers: { 'X-Breadboard-File-Revision': String(entry.revision), 'X-Breadboard-File-Name': encodeURIComponent(entry.name) } }); }
         else if (req.method() === 'PATCH') {
           const change = { move: () => store.move(scope, fileId, body.revision, body.path), copy: () => store.copy(scope, fileId), trash: () => store.trash(scope, fileId, body.revision), restore: () => store.restore(scope, fileId), share: () => store.share(scope, fileId, body.revision, body.visibility), 'restore-version': () => store.restoreVersion(scope, fileId, body.revision, body.version) };
           result = { file: change[body.action]() };
-        } else result = { file: store.get(scope, fileId) };
+        } else {
+          const owner = req.headers()['x-breadboard-read-owner'], version = req.headers()['x-breadboard-read-version'];
+          result = owner && reader ? await readPrivateText(scope.gardenId, fileId, new Request(req.url(), { headers: req.headers() }), resolveContext)
+            : { file: store.get(scope, fileId) };
+          reads.push({ id: fileId, mode: result.reading?.unchanged ? 'hit' : result.reading ? 'body' : 'metadata', owner, version });
+        }
         return route.fulfill({ json: result });
       }
       if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${originals ? utilityCss : ''}body{margin:0;font:14px system-ui;background:#e6f0e6;--paper-surface:#faf7ef;--ink:#13201b;--ink-muted:#50615a;--line:#d5dacf}button,input,textarea{font:inherit}button{cursor:pointer}button,a{color:inherit}button{background:none;border:0}iframe[data-quartz-reader]{width:100%;height:100vh;border:0}*{box-sizing:border-box}${hostCss}</style></head><body><div id="root"></div><script>window.process={env:{}}</script><script src="/host.js"></script></body></html>` });
+      const env = reader ? { NEXT_PUBLIC_BREADBOARD_GARDEN_READER: '1' } : {};
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${originals ? utilityCss : ''}body{margin:0;font:14px system-ui;background:#e6f0e6;--paper-surface:#faf7ef;--ink:#13201b;--ink-muted:#50615a;--line:#d5dacf}button,input,textarea{font:inherit}button{cursor:pointer}button,a{color:inherit}button{background:none;border:0}iframe[data-quartz-reader]{width:100%;height:100vh;border:0}*{box-sizing:border-box}${hostCss}</style></head><body><div id="root"></div><script>window.process={env:${JSON.stringify(env)}}</script><script src="/host.js"></script></body></html>` });
     } catch (error) { return route.fulfill({ status: error.status || 500, json: { error: error.message } }); }
   });
   const index = { 'demo/index': { slug: 'demo/index', filePath: 'demo/_index.md', title: 'My garden', links: [], tags: [], content: '' }, 'demo/notes/index': { slug: 'demo/notes/index', filePath: 'demo/notes/_index.md', title: 'Notes', links: [], tags: [], content: '' }, 'demo/notes/legacy': { slug: 'demo/notes/legacy', filePath: 'demo/notes/legacy.md', title: 'Existing garden note', links: [], tags: [], content: '' } };
@@ -146,8 +165,244 @@ async function fixture(t, { word = false, originals = false } = {}) {
   await page.goto(hostOrigin);
   const frame = page.frameLocator('[data-quartz-reader]');
   await frame.getByRole('link', { name: 'Project brief.txt' }).waitFor();
-  return { page, frame, store, scope, text, docx, errors };
+  return { page, frame, store, scope, text, other, docx, errors, reads };
 }
+
+test('Garden reader stays off by default even when the owner is known', async t => {
+  const { page, frame, reads, text, errors } = await fixture(t);
+  await frame.getByRole('link', { name: text.name }).click();
+  await expect(page.locator('[data-garden-file-viewer] pre')).toContainText('Hello from the original.');
+  assert.deepEqual(reads.map(row => row.mode), ['metadata', 'preview']);
+  assert.equal(reads[0].owner, undefined);
+  assert.equal(reads[0].version, undefined);
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader restores per-file scroll after verification and rejects stale or removed files', async t => {
+  const { page, frame, store, scope, text, other, reads, errors } = await fixture(t, { reader: true });
+  const body = page.locator('[data-garden-file-viewer] pre');
+  const open = async (file, marker) => {
+    await frame.getByRole('link', { name: file.name }).click();
+    await expect(body).toContainText(marker);
+  };
+  const position = () => body.evaluate(el => [el.scrollTop, el.scrollLeft]);
+  // Wait for the browser to dispatch scroll to React before switching.
+  const scroll = (top, left) => body.evaluate((el, [top, left]) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('The Garden preview did not scroll.')), 2000);
+    el.addEventListener('scroll', () => {
+      clearTimeout(timer);
+      resolve([el.scrollTop, el.scrollLeft]);
+    }, { once: true });
+    el.scrollTo(left, top);
+  }), [top, left]);
+  await open(text, 'First original');
+  const a = await scroll(411, 113);
+  assert(a[0] > 0 && a[1] > 0);
+  await open(other, 'Second original');
+  assert.deepEqual(await position(), [0, 0]);
+  const b = await scroll(212, 0);
+  await open(text, 'First original');
+  assert.deepEqual(await position(), a);
+  assert.deepEqual(reads.map(row => row.mode), ['body', 'body', 'hit']);
+  assert(reads.every(row => row.owner === '1'));
+  assert.equal(reads.at(-1).version, text.revision + '/' + text.version);
+  await open(other, 'Second original');
+  assert.deepEqual(await position(), b);
+
+  // A different writer saves a new revision without sending a browser event.
+  const fresh = await saveGardenFileEditor(store, scope, text.id, {
+    revision: text.revision, content: 'Replacement text\n' + 'new row\n'.repeat(150),
+  });
+  await open(text, 'Replacement text');
+  assert.deepEqual(await position(), [0, 0]);
+  assert.equal(reads.at(-1).version, text.revision + '/' + text.version);
+  assert.equal(reads.at(-1).mode, 'body');
+  await expect(body).not.toContainText('First original');
+  store.trash(scope, text.id, fresh.revision);
+  const failure = page.waitForResponse(r => r.url().endsWith('/files/' + text.id) && r.status() === 404);
+  await page.evaluate(() => dispatchEvent(new PopStateEvent('popstate')));
+  await failure;
+  await expect(body).toHaveCount(0);
+  await open(other, 'Second original');
+  assert.equal(reads.at(-1).version, undefined, 'failed verification evicts cached models');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader ignores a late B response after returning to A and clears A on lost access', async t => {
+  const { page, frame, text, other, scope, errors } = await fixture(t, { reader: true });
+  const open = file => frame.getByRole('link', { name: file.name }).click();
+  const body = page.locator('[data-garden-file-viewer] pre');
+  await open(text);
+  await expect(body).toContainText('First original');
+  // Hold a successful response after the body arrives. Even when cancellation
+  // is too late to stop the server, the old selection must never win.
+  await page.evaluate(id => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!response.url.endsWith('/files/' + id)) return response;
+      const json = await response.json();
+      window.fetch = fetch;
+      await new Promise(resolve => { window.releaseGarden = resolve; });
+      window.oldRequestAborted = init.signal.aborted;
+      return Response.json(json);
+    };
+  }, other.id);
+  await open(other);
+  await page.waitForFunction(() => typeof window.releaseGarden === 'function');
+  assert.equal(await body.evaluate(el => !!el.closest('[inert]')), true);
+  const revalidated = page.waitForResponse(r => r.url().endsWith('/files/' + text.id));
+  await open(text);
+  const hit = await revalidated;
+  assert.equal((await hit.json()).reading.unchanged, true);
+  await page.evaluate(async () => {
+    window.releaseGarden();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.evaluate(() => window.oldRequestAborted), true);
+  assert.equal(await body.evaluate(el => !!el.closest('[inert]')), false);
+  assert.equal(new URL(page.url()).searchParams.get('file'), text.id);
+  await expect(body).toContainText('First original');
+  await expect(body).not.toContainText('Second original');
+
+  scope.userId = 2;
+  const denied = page.waitForResponse(r => r.url().endsWith('/files/' + text.id) && r.status() === 403);
+  await page.evaluate(() => dispatchEvent(new PopStateEvent('popstate')));
+  await denied;
+  await expect(body).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('Sign in again');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader can cancel a slow selection while the previous file is inert', async t => {
+  const { page, frame, text, other, errors } = await fixture(t, { reader: true });
+  const open = file => frame.getByRole('link', { name: file.name }).click();
+  const body = page.locator('[data-garden-file-viewer] pre');
+  await open(text);
+  await expect(body).toContainText('First original');
+  await page.evaluate(id => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url, init) => {
+      if (!String(url).endsWith('/files/' + id)) return fetch(url, init);
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => {
+        window.readCancelled = true;
+        reject(init.signal.reason);
+      }, { once: true }));
+    };
+  }, other.id);
+  await open(other);
+  await page.getByRole('button', { name: 'Cancel open' }).click();
+  await page.waitForFunction(() => window.readCancelled);
+  await expect(body).toContainText('First original');
+  assert.equal(await body.evaluate(el => !!el.closest('[inert]')), false);
+  assert.equal(new URL(page.url()).searchParams.get('file'), text.id);
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader clears the pane and invalidates reusable models on an account change', async t => {
+  const { page, frame, text, errors } = await fixture(t, { reader: true });
+  const open = () => frame.getByRole('link', { name: text.name }).click();
+  const body = page.locator('[data-garden-file-viewer] pre');
+  await open();
+  await expect(body).toContainText('First original');
+  await page.evaluate(() => dispatchEvent(new Event('breadboard:auth-changed')));
+  await expect(body).toHaveCount(0);
+  const requested = page.waitForRequest(r => r.url().endsWith('/files/' + text.id));
+  await open();
+  assert.equal((await requested).headers()['x-breadboard-read-version'], undefined);
+  await expect(body).toContainText('First original');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader removes the prior private file when another selection reveals a changed account', async t => {
+  const { page, frame, text, other, scope, errors } = await fixture(t, { reader: true });
+  const open = file => frame.getByRole('link', { name: file.name }).click();
+  await open(text);
+  await expect(page.locator('[data-garden-file-viewer] pre')).toContainText('First original');
+  scope.userId = 2;
+  const denied = page.waitForResponse(r => r.url().endsWith('/files/' + other.id) && r.status() === 403);
+  await open(other);
+  await denied;
+  await expect(page.getByRole('alert')).toContainText('Sign in again');
+  await expect(page.locator('[data-garden-file-viewer]')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('First original');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader rechecks after Edit even without a save', async t => {
+  const { page, frame, store, scope, text, reads, errors } = await fixture(t, { reader: true });
+  const body = page.locator('[data-garden-file-viewer] pre');
+  await frame.getByRole('link', { name: text.name }).click();
+  await expect(body).toContainText('First original');
+  await saveGardenFileEditor(store, scope, text.id, { revision: text.revision, content: 'Changed elsewhere' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Edit Project brief.txt' })).toHaveValue('Changed elsewhere');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(body).toHaveText('Changed elsewhere');
+  assert.equal(reads.at(-1).mode, 'preview');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader protects draft edits, saves a new revision and clears data on close', async t => {
+  const { page, frame, store, scope, text, other, reads, errors } = await fixture(t, { reader: true });
+  const open = file => frame.getByRole('link', { name: file.name }).click();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const body = page.locator('[data-garden-file-viewer] pre');
+  await open(text);
+  await expect(body).toContainText('First original');
+  await button('Edit').click();
+  const edit = page.getByRole('textbox', { name: 'Edit Project brief.txt' });
+  await edit.fill('Edited by the reader.');
+  await expect(button('Save')).toBeEnabled();
+  let prompt;
+  page.once('dialog', async dialog => { prompt = dialog.message(); await dialog.dismiss(); });
+  await open(other);
+  await expect.poll(() => prompt).toMatch(/discard/i);
+  await expect(edit).toHaveValue('Edited by the reader.');
+  assert.equal(reads.filter(r => r.id === other.id).length, 0);
+  await button('Save').click();
+  await expect(button('Save')).toBeDisabled();
+  await expect.poll(() => store.get(scope, text.id).version).toBe(text.version + 1);
+  await button('Done').click();
+  await expect(body).toHaveText('Edited by the reader.');
+  await open(other);
+  await expect(body).toContainText('Second original');
+  await open(text);
+  await expect(body).toHaveText('Edited by the reader.');
+  assert.equal(reads.at(-1).mode, 'body');
+  assert.equal(reads.at(-1).version, undefined, 'a successful save invalidates the old reader');
+  await button('Back to garden').click();
+  await expect(body).toHaveCount(0);
+  await open(other);
+  await expect(body).toContainText('Second original');
+  assert.equal(reads.at(-1).version, undefined, 'close forgets both models');
+  assert.deepEqual(errors, []);
+});
+
+test('Garden reader leaves explicit edit and ask routes on the normal viewer', async t => {
+  const { page, text, other, reads, errors } = await fixture(t, { reader: true });
+  await page.evaluate(() => {
+    window.fixtureRequests = [];
+    addEventListener('sb:garden-file-use', event => {
+      const { file, action, instruction } = event.detail;
+      window.fixtureRequests.push([file.id, action, instruction]);
+    });
+  });
+  const visit = (file, query) => page.evaluate(({ id, query }) => {
+    history.pushState(null, '', '?' + new URLSearchParams({ file: id, fileGarden: 'demo', ...query }));
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, { id: file.id, query });
+  await visit(text, { edit: '1' });
+  await expect(page.getByRole('textbox', { name: 'Edit Project brief.txt' })).toBeVisible();
+  assert(!new URL(page.url()).searchParams.has('edit'));
+  await visit(other, { ask: 'Fixture only' });
+  await expect(page.locator('[data-garden-file-viewer] pre')).toContainText('Second original');
+  assert(!new URL(page.url()).searchParams.has('ask'));
+  assert.deepEqual(await page.evaluate(() => window.fixtureRequests), [[other.id, 'chat', 'Fixture only']]);
+  assert.deepEqual(reads.map(row => row.mode), ['metadata', 'metadata', 'preview']);
+  assert(reads.every(row => row.owner === undefined && row.version === undefined));
+  assert.deepEqual(errors, []);
+});
 
 test('the existing tree opens, edits and versions originals without replacing the garden shell', { timeout: 60000 }, async t => {
   const { page, frame, store, scope, text, errors } = await fixture(t);

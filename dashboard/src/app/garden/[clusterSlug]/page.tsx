@@ -10,6 +10,8 @@ import NewNoteButton from '@/app/components/new-note-button';
 import FastReadButton from '@/app/components/fastread-button';
 import NavbarFlowerWind from '@/app/components/navbar-flower-wind';
 import { resolveGardenNoteSlug } from '@/lib/garden-note-navigation';
+import { spacesEditHref } from '@/lib/office/types';
+import { isSpacesRootGarden } from '@/lib/spaces/root-garden';
 import { resolveQuartzBaseUrl } from '@/lib/quartz-url';
 import { ensureGardenPublicationForView } from '@/lib/quartz-publish';
 import { openQuartzViewLease } from '@/lib/quartz-view-lease';
@@ -45,11 +47,22 @@ export default async function GardenPage({
   searchParams,
 }: {
   params: Promise<{ clusterSlug: string }>;
-  searchParams: Promise<{ note?: string; chat?: string }>;
+  searchParams: Promise<{ note?: string; chat?: string; file?: string; fileGarden?: string; ask?: string }>;
 }) {
   const { clusterSlug } = await params;
-  const { note, chat } = await searchParams;
+  const { note, chat, file, fileGarden, ask } = await searchParams;
   const { userId, cluster } = await getGardenPageData(clusterSlug);
+
+  // Old bookmarks, direct file links and saved chats may still point at the
+  // owner's hidden storage Garden. Resolve these before starting Quartz.
+  if (cluster.isOwner && isSpacesRootGarden(cluster) &&
+      typeof file === 'string' && file && (!fileGarden || fileGarden === clusterSlug)) {
+    const href = spacesEditHref(
+      { id: file, gardenId: clusterSlug, gardenName: cluster.name },
+      typeof ask === 'string' ? ask : undefined,
+    );
+    redirect(chat === '1' ? `${href}&chat=1` : href);
+  }
 
   // Older search cards stored only the filename while newer cards carry the
   // full nested page path. Resolve both forms here so saved conversations and
@@ -94,6 +107,7 @@ export default async function GardenPage({
       </header>
 
       <GardenClient
+        readerOwner={process.env.NEXT_PUBLIC_BREADBOARD_GARDEN_READER === '1' && cluster.isOwner ? userId : undefined}
         clusterSlug={clusterSlug}
         clusterName={cluster.name}
         quartzBaseUrl={resolveQuartzBaseUrl()}

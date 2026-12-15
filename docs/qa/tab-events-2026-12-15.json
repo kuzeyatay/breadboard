@@ -1,0 +1,139 @@
+{
+  "electron": "43.8.10",
+  "events": 120,
+  "listeners": 5,
+  "trials": [
+    {
+      "pair": 0,
+      "shared": false,
+      "elapsedMs": 29.69,
+      "cpuMs": 45.117000000000004
+    },
+    {
+      "pair": 0,
+      "shared": true,
+      "elapsedMs": 7.51,
+      "cpuMs": 9.342000000000017
+    },
+    {
+      "pair": 1,
+      "shared": true,
+      "elapsedMs": 8.49,
+      "cpuMs": 10.068999999999996
+    },
+    {
+      "pair": 1,
+      "shared": false,
+      "elapsedMs": 30.14,
+      "cpuMs": 31.652999999999988
+    },
+    {
+      "pair": 2,
+      "shared": false,
+      "elapsedMs": 28.89,
+      "cpuMs": 30.100000000000016
+    },
+    {
+      "pair": 2,
+      "shared": true,
+      "elapsedMs": 7.94,
+      "cpuMs": 9.068999999999994
+    },
+    {
+      "pair": 3,
+      "shared": true,
+      "elapsedMs": 7.63,
+      "cpuMs": 8.524000000000004
+    },
+    {
+      "pair": 3,
+      "shared": false,
+      "elapsedMs": 27.11,
+      "cpuMs": 28.421000000000003
+    },
+    {
+      "pair": 4,
+      "shared": false,
+      "elapsedMs": 30.41,
+      "cpuMs": 32.067000000000014
+    },
+    {
+      "pair": 4,
+      "shared": true,
+      "elapsedMs": 7.58,
+      "cpuMs": 8.50500000000004
+    },
+    {
+      "pair": 5,
+      "shared": true,
+      "elapsedMs": 8.03,
+      "cpuMs": 9.006999999999987
+    },
+    {
+      "pair": 5,
+      "shared": false,
+      "elapsedMs": 28.3,
+      "cpuMs": 29.563000000000006
+    },
+    {
+      "pair": 6,
+      "shared": false,
+      "elapsedMs": 27.5,
+      "cpuMs": 28.870000000000008
+    },
+    {
+      "pair": 6,
+      "shared": true,
+      "elapsedMs": 7.57,
+      "cpuMs": 8.71999999999995
+    },
+    {
+      "pair": 7,
+      "shared": true,
+      "elapsedMs": 8.07,
+      "cpuMs": 8.937000000000028
+    },
+    {
+      "pair": 7,
+      "shared": false,
+      "elapsedMs": 27.12,
+      "cpuMs": 28.372999999999983
+    },
+    {
+      "pair": 8,
+      "shared": false,
+      "elapsedMs": 27.81,
+      "cpuMs": 29.11199999999997
+    },
+    {
+      "pair": 8,
+      "shared": true,
+      "elapsedMs": 7.75,
+      "cpuMs": 8.64699999999996
+    },
+    {
+      "pair": 9,
+      "shared": true,
+      "elapsedMs": 7.9,
+      "cpuMs": 8.830000000000005
+    },
+    {
+      "pair": 9,
+      "shared": false,
+      "elapsedMs": 29.08,
+      "cpuMs": 30.057000000000002
+    }
+  ],
+  "medians": [
+    {
+      "shared": false,
+      "elapsedMs": 28.595,
+      "cpuMs": 29.810000000000002
+    },
+    {
+      "shared": true,
+      "elapsedMs": 7.825,
+      "cpuMs": 8.883500000000016
+    }
+  ]
+}

@@ -77,7 +77,7 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(createR
 const { POST } = fixture.exports;
 
 beforeEach(() => {
-  db.exec("DELETE FROM document_skills; DELETE FROM hermes_runtime_sessions; DELETE FROM conversations; DELETE FROM users;");
+  db.exec("DELETE FROM document_skills; DELETE FROM hermes_runtime_sessions; DELETE FROM conversations; DELETE FROM clusters; DELETE FROM users;");
   db.prepare("INSERT INTO users(id, username, email, password_hash) VALUES (1, 'steer', 'steer@example.test', 'x')").run();
   const chat = conversations.createConversation({ userId: 1, title: "Steering" });
   conversations.reserveConversationTurn({ conversation: chat, clientMessageId: "original-request-01", surface: "dashboard_terminal", content: "Original" });
@@ -93,10 +93,10 @@ beforeEach(() => {
 });
 after(() => { delete globalThis.__steeringTest; db.close(); hooks.deregister(); fs.rmSync(dataRoot, { recursive: true, force: true }); });
 
-function request(clientRequestId = "correction-01", text = "Use SQLite", attachments = [], textSelection) {
+function request(clientRequestId = "correction-01", text = "Use SQLite", attachments = [], textSelection, progressNoteIndex) {
   return POST(new Request("http://test/steer", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ runId: state.run.id, clientRequestId, text, attachments, textSelection, assistantContentOffset: 7 }),
+    body: JSON.stringify({ runId: state.run.id, clientRequestId, text, attachments, textSelection, assistantContentOffset: 7, progressNoteIndex }),
   }), { params: Promise.resolve({ sessionId: "stored" }) });
 }
 
@@ -174,6 +174,40 @@ test("a file-only correction reads its stored document, stages the original, and
   assert.equal((await request("document-correction", "", [{ ...attachment, text: "Different file contents" }])).status, 409);
 });
 
+test("a file-only steer keeps uploads distinct from the captured PDF page on delivery and reload", async () => {
+  const bytes = Buffer.from('%PDF-1.4\n%%EOF');
+  const blob = await writeDocumentBlob({ userId: 1, format: "pdf", body: new Blob([bytes]).stream() });
+  storeDocumentText({ userId: 1, blobId: blob.blobId }, "[[Page 1]]\n" + "A readable revised guide for the assessment. ".repeat(50));
+  const pdfPage = { title: "Course", pageNumber: 17 };
+  const files = [
+    { type: "text", name: "PDF reading context.txt", context: "pdf", pdfPage, text: "Course page 17" },
+    { type: "image", name: "Current PDF view.png", context: "pdf", pdfPage, dataUrl: "data:image/png;base64,AAAA" },
+    { type: "document", name: "updated.pdf", blobId: blob.blobId, format: "pdf", text: "" },
+    { type: "image", name: "photo.png", dataUrl: "data:image/png;base64,AABB" },
+  ];
+  assert.equal((await request("page-with-uploads", "   ", files)).status, 200);
+  assert.equal(state.calls.length, 1);
+  assert.equal(state.calls[0].attachments[1].dataUrl, files[1].dataUrl);
+  assert.match(state.calls[0].attachments[2].text, /revised guide/);
+  const correction = conversations.listConversationMessages(state.session.row.conversation_id)[1];
+  assert.equal(correction.content, "Attached: updated.pdf, photo.png");
+  const saved = JSON.parse(correction.metadata);
+  assert.deepEqual(saved.attachmentNames, files.map(file => file.name));
+  assert.deepEqual(saved.attachments[0].pdfPage, pdfPage);
+  assert.match(saved.attachments[1].pdfViewCapture, /^[a-f0-9]{64}$/);
+  assert.equal(saved.attachments[1].dataUrl, "");
+  assert.equal(saved.attachments[2].blobId, blob.blobId);
+  assert.equal(saved.attachments[3].dataUrl, files[3].dataUrl);
+  assert.equal((await (await request("page-with-uploads", "", files)).json()).deduplicated, true);
+  assert.equal(state.calls.length, 1);
+});
+
+test("unsaveable corrections are rejected before reaching the active run", async () => {
+  assert.equal((await request("invalid request id")).status, 400);
+  assert.equal((await request("too-long", "x".repeat(100_001))).status, 400);
+  assert.equal(state.calls.length, 0);
+});
+
 test("steering accepts attachment payloads above the old text-only body limit", async () => {
   const attachment = { type: "image", name: "scan.png", dataUrl: `data:image/png;base64,${"A".repeat(300_000)}` };
   assert.equal((await request("large-image", "Inspect this", [attachment])).status, 200);
@@ -219,6 +253,44 @@ test("completion before acknowledgement retains the original run and correction 
   const retry = await request();
   assert.equal((await retry.json()).deduplicated, true);
   assert.equal(state.calls.length, 1);
+});
+
+test("a detached Garden steer keeps one correction in both histories, with its original note and quote", async () => {
+  db.prepare("INSERT INTO clusters(id, user_id, name, slug) VALUES (1, 1, 'Garden', 'garden')").run();
+  const garden = conversations.createConversation({
+    userId: 1, title: "Work", surface: "garden_chat", defaultGardenId: 1, linkToGardenWorkspace: true,
+  });
+  conversations.reserveConversationTurn({
+    conversation: garden, clientMessageId: "original-request-01", surface: "garden_chat", content: "Original",
+  });
+  Object.assign(state.session.row, {
+    conversation_id: garden.id, chat_session_id: garden.legacy_chat_session_id, surface: "garden_chat",
+  });
+  const selection = { id: "selection:one", mode: "chat", sourceMessageId: "answer:one", start: 0, end: 5, quote: "Hello" };
+  const files = [{ type: "image", name: "page.png", dataUrl: "data:image/png;base64,AAAA" }];
+  const submit = note => request("garden-redirect", "Check this", files, selection, note);
+  assert.equal((await submit(3)).status, 200);
+  assert.equal((await (await submit(6)).json()).deduplicated, true);
+  assert.equal(state.calls.length, 1);
+  const [original, correction, answer] = conversations.listConversationMessages(garden.id);
+  assert.equal(correction.client_message_id, "steer:garden-redirect");
+  const mirror = db.prepare("SELECT * FROM chat_messages WHERE session_id = ? ORDER BY order_index").all(garden.legacy_chat_session_id);
+  assert.deepEqual(mirror.map(row => row.canonical_message_id), [original.id, answer.id, correction.id]);
+  const saved = JSON.parse(mirror[2].tool_calls);
+  assert.equal(saved.courseCorrectionTargetClientMessageId, answer.client_message_id);
+  assert.equal(saved.courseCorrectionNoteIndex, 3);
+  assert.equal(saved.courseCorrectionOffset, 7);
+  assert.deepEqual(saved.textSelection, selection);
+  assert.equal(saved.attachments[0].name, "page.png");
+
+  // Compatibility sessions may have no canonical assistant checkpoint yet.
+  state.session.row.conversation_id = null;
+  assert.equal((await request("legacy-only", "One more", [], undefined, 0)).status, 200);
+  const legacy = JSON.parse(db.prepare("SELECT tool_calls FROM chat_messages WHERE session_id = ? AND content = 'One more'")
+    .get(garden.legacy_chat_session_id).tool_calls);
+  assert.equal(legacy.clientMessageId, "steer:legacy-only");
+  assert.equal(legacy.courseCorrectionNoteIndex, 0);
+  assert.equal(legacy.courseCorrectionTargetClientMessageId, answer.client_message_id);
 });
 
 test("concurrent duplicate requests deliver once", async () => {

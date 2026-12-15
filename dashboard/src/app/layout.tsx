@@ -16,6 +16,7 @@ import { bootWallpaperImage, bootWallpaperKey } from "@/lib/terminal-boot-wallpa
 import { randomAmbientPalette, RANDOM_AMBIENT_PERIOD_MS } from "@/lib/random-ambient-palette";
 import InteractionHydrationGate from "@/app/components/interaction-hydration-gate";
 import NavigationProgress from "@/app/components/navigation-progress";
+import PageRefresh from "@/app/components/page-refresh";
 import NavigationTrail from "@/app/components/navigation-trail";
 import PdfSaveStatus from "@/app/components/pdf-save-status";
 import RecallAutoStart from "@/app/components/recall-autostart";
@@ -131,6 +132,7 @@ export default function RootLayout({
         <RecallAutoStart />
         <ChatgptWebTabAgent />
         <DesktopTitleBar />
+        <PageRefresh />
         <PdfSaveStatus />
         <Suspense fallback={null}>
           <NavigationProgress />

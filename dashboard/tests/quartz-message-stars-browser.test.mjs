@@ -17,7 +17,7 @@ function visit(node) {
 }
 visit(tree);
 
-test('Quartz panel, page answers and nested Ask here stars use durable IDs and appear in their Garden', {timeout:60_000}, async t => {
+test('Quartz replies quote the full answer and panel, page and nested answers use durable star IDs', {timeout:60_000}, async t => {
   // Use the real transcript row, selection mapping, and page-answer bridge.
   // HTTP and unrelated runtime/artifact widgets are the only substitutes.
   const bundle = await build({bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',
@@ -25,7 +25,7 @@ test('Quartz panel, page answers and nested Ask here stars use durable IDs and a
     stdin:{resolveDir:root,loader:'tsx',contents:`
       import React,{memo,useMemo,useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
       import AssistantMessageActions,{MessageActionsSlot} from '@/app/components/assistant-message-actions';
-      import {SelectableAssistantMarkdown} from '@/app/components/chat-text-selection-ui';
+      import {SelectableAssistantMarkdown,SelectionComposerContext} from '@/app/components/chat-text-selection-ui';
       import {useTextSelectionController} from '@/app/components/use-text-selection-controller';
       import QuartzInlineAnswerPopover from '@/app/garden/quartz-inline-answer-popover';
       import StarredMessagesPanel from '@/app/components/hermes/starred-messages-panel';
@@ -35,10 +35,12 @@ test('Quartz panel, page answers and nested Ask here stars use durable IDs and a
       const delegatedThinkingUpdates=()=>[],delegatedAgentCompletedLabelForMessage=()=>'',messageRewriteReview=()=>undefined;
       const ActivityPanel=()=>null,ChatTimeSeparator=()=>null,InlineProposalCards=()=>null,InlineArtifactCards=()=>null;
       const AssistantRichResponse=({markdown})=>markdown;
+      const temporaryChat=false,notificationMessageKeys=()=>[],isLiveConnection=()=>false;
+      const IntermediateTurn=()=>null,MessageEditReview=()=>null;
       ${declarations.get('TranscriptRow')}
       ${declarations.get('gardenSelectionMessageId')}
       const selection={id:'nested',mode:'inline',sourceMessageId:'client:page-turn:assistant',start:0,end:4,quote:'Page'};
-      const messages=[{id:'display-main',clientMessageId:'main-turn',role:'assistant',content:'Main Quartz answer'},
+      const messages=[{id:'display-main',clientMessageId:'main-turn',role:'assistant',content:'Main Quartz answer '+('context '.repeat(700))+'last sentence'},
         {id:'display-page',clientMessageId:'page-turn',role:'assistant',content:'Page answer',inlineSelection:{requestId:'page-request'}},
         {id:'display-question',clientMessageId:'nested-turn',role:'user',content:'Explain more',textSelection:selection},
         {id:'display-nested',clientMessageId:'nested-turn',role:'assistant',content:'Nested Quartz answer',textSelection:selection}];
@@ -51,14 +53,18 @@ test('Quartz panel, page answers and nested Ask here stars use durable IDs and a
         ${declarations.get('inlineAnswerMessageIds')}
         ${declarations.get('quartzAnswerSelection')}
         const anchor={left:100,right:200,top:80,bottom:100,width:100,height:20};
-        window.control={setCanStar,showStars:()=>setShowStars(true),openNested:()=>textSelection.openAnnotation('nested',anchor),
+        window.control={setCanStar,selection:textSelection.composerSelection,showStars:()=>setShowStars(true),openNested:()=>textSelection.openAnnotation('nested',anchor),
           page:open=>window.dispatchEvent(new MessageEvent('message',{source:frame.current.contentWindow,origin:location.origin,
             data:{type:'second-brain:assistant-inline-popover',open,requestId:'page-request',highlightId:'mark',question:'Explain',answer:'Page answer',state:'complete',anchor,viewportWidth:800,viewportHeight:300}}))};
         if(showStars)return <StarredMessagesPanel gardenSlug='physics' onOpenMessage={()=>{}}/>;
         return <><iframe ref={frame} srcDoc='<p>Reader</p>' style={{width:800,height:300}}/>
-          <section aria-label='Main answer'><TranscriptRow message={messages[0]} conversationId={starConversationId} canStar={canStar}
+          <section aria-label='Main answer'><TranscriptRow message={{...messages[0],content:'Main Quartz answer'}} conversationId={starConversationId} canStar={canStar}
+            onReply={textSelection.replyToMessage}
             sourceMessageId='client:main-turn:assistant' showActions annotations={[]} onTextSelection={()=>{}} onOpenAnnotation={()=>{}}/></section>
           <QuartzInlineAnswerPopover iframeRef={frame} quartzOrigin={location.origin} answerSelection={quartzAnswerSelection}/>
+          <textarea aria-label='Composer' ref={composerRef} defaultValue='My unsent draft'/>
+          {textSelection.composerSelection && <SelectionComposerContext selection={textSelection.composerSelection}
+            onCancel={textSelection.cancelQuestion} attached/>}
           {textSelection.overlays}</>;
       }createRoot(document.getElementById('root')).render(<App/>);
     `}});
@@ -88,11 +94,24 @@ test('Quartz panel, page answers and nested Ask here stars use durable IDs and a
   await page.addStyleTag({content:'.bb-inline-answer{position:fixed;overflow:auto;background:white;border:1px solid #ccc;padding:20px;box-sizing:border-box}svg{width:16px;height:16px}'});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const main=page.getByRole('region',{name:'Main answer'});
+  await main.getByRole('button',{name:'Reply to message',exact:true}).click();
+  const composer = page.getByRole('textbox',{name:'Composer'});
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue('My unsent draft');
+  const reply=await page.evaluate(()=>window.control.selection);
+  assert.equal(reply.sourceMessageId,'client:main-turn:assistant');
+  assert.equal(reply.wholeMessage,true);
+  assert.equal(reply.mode,'chat');
+  assert.equal(reply.quote,'Main Quartz answer '+('context '.repeat(700))+'last sentence');
+  await page.getByRole('button',{name:'Cancel selected-text question'}).click();
+  await expect(page.locator('[data-composer-selection]')).toHaveCount(0);
+  await expect(composer).toHaveValue('My unsent draft');
   await main.getByRole('button',{name:'Star message',exact:true}).click();
   await expect(main.getByRole('button',{name:'Unstar message',exact:true})).toBeVisible();
   assert.deepEqual(writes[0],{conversationId:'conv_quartz',messageId:'main-turn',starred:true});
   await page.evaluate(()=>window.control.setCanStar(false));
   await expect(main.getByRole('button',{name:'Unstar message',exact:true})).toHaveCount(0);
+  await expect(main.getByRole('button',{name:'Reply to message',exact:true})).toBeVisible();
   await page.evaluate(()=>window.control.setCanStar(true));
   await page.evaluate(()=>window.control.page(true));
   const popup=page.getByRole('dialog',{name:'Answer about highlighted text'});

@@ -1,4 +1,4 @@
-import { powerMonitor, screen, type BrowserWindow, type Point, type Rectangle } from "electron";
+import { Notification, powerMonitor, screen, type BrowserWindow, type Point, type Rectangle } from "electron";
 
 /**
  * Focus alone does not mean someone is looking. With several monitors,
@@ -9,6 +9,17 @@ import { powerMonitor, screen, type BrowserWindow, type Point, type Rectangle } 
 export const ATTENDED_IDLE_SECONDS = 90;
 /** Typing in Breadboard with the pointer parked on another screen still counts. */
 export const ATTENDED_IDLE_SECONDS_POINTER_ELSEWHERE = 10;
+
+/** The owner can see a Windows toast while working in a different app.
+ * This says nothing about whether a particular Breadboard answer was read. */
+export function canReceiveDesktopAlerts(
+  enabled: boolean,
+  supported = () => process.platform === "win32" && Notification.isSupported(),
+  idleState = () => powerMonitor.getSystemIdleState(ATTENDED_IDLE_SECONDS),
+): boolean {
+  try { return enabled && supported() && idleState() === "active"; }
+  catch { return false; }
+}
 
 export interface WindowAttentionInput {
   focused: boolean;

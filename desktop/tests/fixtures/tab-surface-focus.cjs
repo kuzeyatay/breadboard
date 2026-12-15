@@ -4,6 +4,7 @@ const http = require("node:http");
 const path = require("node:path");
 const execFile = require("node:util").promisify(require("node:child_process").execFile);
 const { app, BrowserWindow, webContents } = require("electron");
+const { closeTabFixture } = require("../helpers/close-tab-fixture.cjs");
 const runtime = process.env.BREADBOARD_FOCUS_TEST_DIST || path.resolve(__dirname, "../../dist");
 const { TabManager } = require(path.join(runtime, "main/tab-manager.js"));
 const dir = process.argv.at(-1);
@@ -83,7 +84,7 @@ app.whenReady().then(async () => {
   tab.contents.focus = () => { focusRequests++; nativeFocus(); };
   manager.refreshSelectedSurfaces(host);
   assert.equal(focusRequests, 0, "ordinary layout does not request focus");
-  const order = window.contentView.children;
+  const order = manager.viewChildren(window);
   const remove = window.contentView.removeChildView.bind(window.contentView);
   let reattachments = 0;
   window.contentView.removeChildView = view => {
@@ -97,7 +98,7 @@ app.whenReady().then(async () => {
   assert.equal(window.isFocused(), false);
   window.showInactive();
   await until(() => reattachments > 0, "uncovering the inactive window reattaches the selected native view");
-  assert.deepEqual(window.contentView.children, order, "the PDF, toolbar and overlays keep their stack order");
+  assert.deepEqual(manager.viewChildren(window), order, "the PDF, toolbar and overlays keep their stack order");
   assert.equal(host.activeId, tab.id);
   assert.equal(window.isFocused(), false);
   assert.equal(await tab.contents.executeJavaScript("document.querySelector('#search').value"), "my Xsearch");
@@ -118,7 +119,7 @@ app.whenReady().then(async () => {
   window.setOpacity(1);
   await execFile(probe, [window.getNativeWindowHandle().readBigUInt64LE().toString()], { timeout: 8000 });
   assert.equal(reattachments, afterShow, "covering and uncovering never reattaches the selected tab");
-  window.destroy();
+  await closeTabFixture(manager, window);
   server.closeAllConnections();
   server.close();
   fs.writeFileSync(path.join(dir, "passed.json"), JSON.stringify({ passed: true }));

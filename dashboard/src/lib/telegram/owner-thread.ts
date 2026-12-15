@@ -46,10 +46,12 @@ export async function tellOwnerOnTelegram(input: {
   userId: number;
   note: OwnerNote;
   kind: OwnerMessageKind;
+  stillNeeded?: () => boolean;
   /** Kept on the transcript row; never shown to the owner. */
   metadata?: Record<string, unknown>;
-}): Promise<OwnerMessageResult> {
+}): Promise<OwnerMessageResult & { skipped?: true }> {
   const result = await writeForOwner(input.userId, input.note);
+  if (input.stillNeeded && !input.stillNeeded()) return { ...result, skipped: true };
   await sendOwnerText({
     channel: "telegram",
     userId: input.userId,

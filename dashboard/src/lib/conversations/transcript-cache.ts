@@ -13,13 +13,18 @@ export function transcriptsToRelease(
   recent: readonly number[],
   pinned: ReadonlySet<number>,
   limit: number,
+  budget?: { bytes: number; weight: (id: number) => number },
 ): number[] {
   let kept = 0;
+  let remaining = budget?.bytes ?? Infinity;
   const released: number[] = [];
   for (const id of recent) {
     if (pinned.has(id)) continue;
-    if (kept < limit) kept += 1;
-    else released.push(id);
+    const bytes = budget?.weight(id) ?? 0;
+    if (kept < limit && bytes <= remaining) {
+      kept += 1;
+      remaining -= bytes;
+    } else released.push(id);
   }
   return released;
 }

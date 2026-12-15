@@ -176,7 +176,7 @@ import {
   supersededDelegationAssistantIndices,
   continuedAssistantIndices,
 } from "@/lib/hermes/super-agent-activity";
-import { isClarificationAnswerMessage, type CourseCorrectionBoundary } from "@/lib/steered-response";
+import { indexCourseCorrections, unansweredPrompt, type CourseCorrectionBoundary } from "@/lib/steered-response";
 import { useSteerOnSend } from "@/app/components/hermes/use-steer-on-send";
 import { interactiveVisualizerCommandForArtifact } from "@/lib/hermes/interactive-visualizer-skills";
 import ChatJumpToBottom from "@/app/components/chat-jump-to-bottom";
@@ -217,12 +217,14 @@ import {
 import DocumentIngestionTokenUsage from "@/app/components/document-ingestion-token-usage";
 import DocumentIngestionVisionError from "@/app/components/document-ingestion-vision-error";
 import { useGardenUploadRecoveries } from "@/app/components/use-garden-upload-recoveries";
+import { useGardenDocumentListing } from "@/app/components/use-garden-document-listing";
 import { useGardenRestoredUploads } from "@/app/components/use-garden-restored-uploads";
 import { RestoredGardenUploadRows } from "@/app/components/restored-garden-upload-rows";
 import GardenVideoImport from "@/app/components/garden-video-import";
 import GardenSpacesSection from "@/app/components/garden-spaces-section";
 import OverflowMarquee from "@/app/components/overflow-marquee";
 import {
+  HANDWRITING_FILE_RE,
   VLM_PARSE_FILE_RE,
   VlmParseOption,
   useVlmOcrAvailability,
@@ -623,6 +625,16 @@ import {
   saveGardenChatSession,
 } from "@/lib/conversations/garden-turn-client";
 import { touchRecent, transcriptsToRelease } from "@/lib/conversations/transcript-cache";
+import { cacheWeight } from "@/lib/cache-weight";
+import { highlightsSettled } from "@/lib/text-highlight-client";
+import { onAuthChangeHint } from "@/lib/auth-events";
+import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
+import { cacheBoundsEnabled, gardenCatalogOnReturn, parallelChatReadEnabled } from "@/lib/resource-experiments";
+import { useTabLifecycle } from "@/app/components/use-tab-lifecycle";
+import type { TabRecord } from "@/lib/tab-lifecycle";
+import {
+  chatWindowEnabled, currentGardenWindow, MIN_WINDOW_CHAT_ROWS, windowAnchor, type GardenWindow,
+} from "@/lib/conversations/garden-chat-window";
 import { gardenDocumentHref } from "@/lib/garden-document-route";
 import {
   isPlayableVideoFormat,
@@ -661,6 +673,7 @@ interface Message {
   clarificationAnswer?: boolean;
   /** A steer sent while a turn ran; drawn inside that turn, not as its own row. */
   courseCorrection?: boolean;
+  courseCorrectionTargetClientMessageId?: string;
   /** A steer drawn at once that the runtime has not taken yet. */
   courseCorrectionPending?: boolean;
   /** Progress notes the turn had written when this steer was sent. */
@@ -1515,6 +1528,8 @@ interface MarkdownTagUpdateResult {
 }
 
 interface Props {
+  viewerUserId?: number;
+  gardenId?: number;
   clusterSlug: string;
   clusterName: string;
   initialChatId?: string | null;
@@ -1550,7 +1565,7 @@ const LEARN_USER_INSTRUCTION_EXAMPLES = [
     text: "Redo only the topics after Maxwell's equations. Keep everything before that unchanged.",
   },
 ] as const;
-const HANDWRITING_FILE_RE = /\.(pdf|jpg|jpeg|png|webp)$/i;
+const CHAT_HANDWRITING_FILE_RE = /\.(pdf|jpg|jpeg|png|webp)$/i;
 const EMPTY_MESSAGES: Message[] = [];
 
 function formatLearnTotalTokenCount(value: number): string {
@@ -2049,7 +2064,45 @@ function hasRunningExternalAgent(message: Message): boolean {
   );
 }
 
+type ReadingWindow = { record: TabRecord; value: GardenWindow };
+
+// A transient read-only view of ordinary text. No action handlers, agent
+// observers, editor state, or persistence ever receive the partial rows.
+function GardenReadingWindow({ record, value }: ReadingWindow) {
+  const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pane = container.current;
+    const anchor = windowAnchor(record.anchor);
+    if (!pane || !anchor) return;
+    if (anchor.position === "end") pane.scrollTop = pane.scrollHeight;
+    else {
+      const row = pane.querySelector<HTMLElement>("[data-reading-anchor]");
+      if (row) pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - (record.offset ?? 0);
+    }
+  }, [record, value]);
+  return (
+    <div ref={container} inert aria-hidden="true" className="flex-1 min-h-0 overflow-hidden">
+      <div className="relative w-full max-w-5xl mx-auto flex flex-col gap-6">
+        {value.rows.map((row, i) => (
+          <div key={row.id} data-reading-anchor={record.anchor === `${value.first + i}.${row.id}` ? "" : undefined}>
+            {row.role === "user" ? (
+              <div className="neu-chat-message neu-chat-message-user ml-auto w-fit max-w-[80%] rounded-2xl rounded-tr-sm px-4 py-3 text-sm">
+                <span className="whitespace-pre-wrap break-words">{row.content}</span>
+              </div>
+            ) : (
+              <div className="w-full text-sm leading-relaxed text-gray-200">
+                <span className="whitespace-pre-wrap break-words">{row.content}</span>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface ChatTranscriptProps {
+  pendingSteers?: readonly CourseCorrectionBoundary[];
   onImplementPlan?: () => void;
   onReply: (sourceMessageId: string, content: string) => void;
   /** Set in an organization's workspace: messages read like a room, named and left-aligned. */
@@ -2075,6 +2128,7 @@ interface ChatTranscriptProps {
   chatSessionId: number | null;
   isStreaming: boolean;
   loadingChats: boolean;
+  readingWindow?: ReadingWindow | null;
   /** Set when this chat's transcript could not be read; offers another try. */
   onRetryLoad?: (() => void) | null;
   messages: Message[];
@@ -2150,35 +2204,10 @@ const transcriptRowHeight = (row: TranscriptRow) =>
  * turns dropped here are exactly what makes a row index differ from a message
  * index.
  */
-/** A steer sent mid-turn (saved as `steer:<id>`), shown inside the turn it steered. */
-function isSteerMessage(message: Message | undefined): boolean {
-  return Boolean(
-    message?.role === "user" &&
-      (message.courseCorrection === true || message.clientMessageId?.startsWith("steer:")),
-  );
-}
-
-/**
- * The steers that belong to the assistant row at `index`: the run of steer
- * messages directly before it (inserted while it streamed) and directly after
- * it (where the saved transcript orders them), oldest first.
- */
-function turnCorrections(messages: readonly Message[], index: number): CourseCorrectionBoundary[] {
-  const found: Array<{ message: Message; at: number }> = [];
-  for (let at = index - 1; at >= 0 && isSteerMessage(messages[at]); at -= 1) found.unshift({ message: messages[at], at });
-  for (let at = index + 1; at < messages.length && isSteerMessage(messages[at]); at += 1) found.push({ message: messages[at], at });
-  return found.map(({ message, at }) => ({
-    bubbleRef: sentBubbleRef(message),
-    id: message.clientMessageId ?? message.id ?? `steer-${at}`,
-    content: message.content,
-    offset: 0,
-    ...(message.courseCorrectionPending ? { pending: true } : {}),
-    ...(typeof message.courseCorrectionNoteIndex === "number" ? { noteIndex: message.courseCorrectionNoteIndex } : {}),
-    ...(message.textSelection ? { textSelection: message.textSelection } : {}),
-  }));
-}
-
-function buildTranscriptRows(messages: readonly Message[]): TranscriptRow[] {
+function buildTranscriptRows(
+  messages: readonly Message[],
+  corrections = indexCourseCorrections(messages),
+): TranscriptRow[] {
   const rows: TranscriptRow[] = [];
   const supersededDelegationAssistants =
     supersededDelegationAssistantIndices(messages);
@@ -2190,11 +2219,7 @@ function buildTranscriptRows(messages: readonly Message[]): TranscriptRow[] {
     if (
       (storedMessage.role === "user" &&
         storedMessage.internalAgentContinuation === true) ||
-      (storedMessage.role === "user" &&
-        isClarificationAnswerMessage(storedMessage)) ||
-      // Steers are drawn inside the turn they steered (turnCorrections).
-      (isSteerMessage(storedMessage) &&
-        messages.some((candidate) => candidate.role === "assistant")) ||
+      corrections.hiddenMessageIndices.has(index) ||
       // An "Ask here" turn is read inside its highlight's popover, not as
       // transcript rows.
       storedMessage.textSelection?.mode === "inline" ||
@@ -2220,6 +2245,7 @@ function buildTranscriptRows(messages: readonly Message[]): TranscriptRow[] {
 }
 
 const ChatTranscript = memo(function ChatTranscript({
+  pendingSteers,
   onReply,
   sharedAuthor,
   temporaryChat,
@@ -2238,6 +2264,7 @@ const ChatTranscript = memo(function ChatTranscript({
   chatSessionId,
   isStreaming: turnStreaming,
   loadingChats,
+  readingWindow,
   onRetryLoad,
   messages,
   gardenSourceAttachments,
@@ -2327,6 +2354,7 @@ const ChatTranscript = memo(function ChatTranscript({
   // turn is over and the same companion flow after the answer.
   const {
     snapshot: interactiveAnswer,
+    onMounted: companionMounted,
     activity: interactiveActivity,
     answerDone: newestAnswerDone,
     building: companionBuilding,
@@ -2356,7 +2384,8 @@ const ChatTranscript = memo(function ChatTranscript({
   // The worker result belongs to the hidden observer, not to the Super Agent's
   // visible assistant message — resolved there so a row's measured height and
   // its drawn height come from the same text.
-  const transcriptRows = buildTranscriptRows(messages);
+  const corrections = indexCourseCorrections(messages, pendingSteers);
+  const transcriptRows = buildTranscriptRows(messages, corrections);
   // Answers a task-recovery turn carries on: one reply, one action row at its end.
   const continuedAssistants = continuedAssistantIndices(messages);
   const maxResearchProgress = useMaxResearchProgress(messages);
@@ -2453,6 +2482,7 @@ const ChatTranscript = memo(function ChatTranscript({
     );
   }
   if (loadingChats) {
+    if (readingWindow) return <GardenReadingWindow {...readingWindow} />;
     return (
       <div className="flex items-center justify-center py-28 text-gray-700">
         <Spinner className="h-5 w-5" />
@@ -3002,7 +3032,7 @@ const ChatTranscript = memo(function ChatTranscript({
                               }
                               notes={msg.progressNotes}
                               answer={storedAssistantContent}
-                              corrections={turnCorrections(messages, i)}
+                              corrections={corrections.byAssistantIndex.get(i)}
                               renderPanel={(hideNotes, notesOnly) => (
                             <ActivityPanel
                               activities={
@@ -3933,6 +3963,7 @@ const ChatTranscript = memo(function ChatTranscript({
                               existingResourceIds={(msg.uiResources ?? []).map((resource) => resource.id)}
                               onFollowUp={onGenerativeUiFollowUp}
                               answerDone={newestAnswerDone}
+                              onMounted={companionMounted}
                             />
                           ) : null}
                           {chatSessionId ? (
@@ -4153,6 +4184,8 @@ function persistPrompts(prompts: SavedPrompt[]) {
 }
 
 export default function WorkspaceClient({
+  viewerUserId,
+  gardenId,
   clusterSlug,
   clusterName,
   initialChatId = null,
@@ -4172,8 +4205,9 @@ export default function WorkspaceClient({
   // the host below the header prevents the viewer from covering Garden nav.
 
   // Documents sidebar
-  const [documents, setDocuments] = useState<DocInfo[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
+  const showInternalConceptGraph = false;
+  const { documents, setDocuments, folders, loadingDocs, fetchDocuments } =
+    useGardenDocumentListing<DocInfo>(clusterSlug, showInternalConceptGraph);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     new Set(),
   );
@@ -4181,7 +4215,6 @@ export default function WorkspaceClient({
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [movingSlug, setMovingSlug] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const [loadingDocs, setLoadingDocs] = useState(true);
   const documentsReveal = useLoadingTextReveal(loadingDocs);
   // Failed uploads the server kept (bytes + request) so they can be resumed
   // without uploading again; listed above the source documents.
@@ -4251,7 +4284,6 @@ export default function WorkspaceClient({
     [],
   );
   const documentColorClickTimersRef = useRef<Map<string, number>>(new Map());
-  const showInternalConceptGraph = false;
   const [openFlagPaletteSlug, setOpenFlagPaletteSlug] = useState<string | null>(
     null,
   );
@@ -4337,6 +4369,9 @@ export default function WorkspaceClient({
     new Map(),
   );
   const chatPersistenceVersionsRef = useRef<Map<number, number>>(new Map());
+  // A rejected PATCH can leave the only updated copy in this renderer.
+  // Keep the transcript until a later full save or delete is acknowledged.
+  const failedChatWritesRef = useRef(new Set<number>());
   // Chats whose delete has been sent but not yet acknowledged. The epoch guard
   // above only drops answers to requests that were already in flight; a reload
   // that starts while a delete is working would still list the chat and put its
@@ -4535,11 +4570,14 @@ export default function WorkspaceClient({
     runtimeControl: activityChat?.isOwn === false ? null : activityChat?.runtimeControl,
   });
   const inlineQuestionRunsRef = useRef(new Map<string, { clientMessageId: string; controller: AbortController }>());
-  const activeGardenTurnRef = useRef<{
+  // Several chats can stream in this workspace. Keep Stop and each steer
+  // attached to the turn that owns that chat, even across a tab switch.
+  const steerContextsRef = useRef(new Map<number, {
     sessionId: number;
     clientMessageId: string;
     conversationId: string | null;
-  } | null>(null);
+    messages: Message[];
+  }>());
   const stoppingGardenChatsRef = useRef(new Set<number | null>());
   const [stoppingGardenChats, setStoppingGardenChats] = useState(new Set<number | null>());
   const stoppedExternalLaunchesRef = useRef(new Set<number>());
@@ -4680,10 +4718,6 @@ export default function WorkspaceClient({
       composer.setSelectionRange(composer.value.length, composer.value.length);
     }, 0);
   }, []);
-  const activeSteerContextRef = useRef<{
-    sessionId: number;
-    messages: Message[];
-  } | null>(null);
 
   useEffect(() => {
     const apply = ({ artifact, prompt }: ArtifactAiEditDetail) => {
@@ -4916,39 +4950,6 @@ export default function WorkspaceClient({
   useEffect(() => {
     setPrompts(loadPrompts());
   }, []);
-
-  const fetchDocuments = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({ clusterSlug });
-      if (showInternalConceptGraph) params.set("includeInternalConcepts", "1");
-      // The document/folder listing is derived live from the filesystem and
-      // changes whenever a folder or note is added, moved, or removed. Never let
-      // the browser serve a cached response, or newly created folders and pages
-      // (and folders synced in from disk) stay invisible until a hard refresh.
-      const res = await fetch(`/api/documents?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setDocuments(data.documents ?? []);
-        setFolders(Array.isArray(data.folders) ? data.folders : []);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setLoadingDocs(false);
-    }
-  }, [clusterSlug, showInternalConceptGraph]);
-
-  useEffect(() => {
-    fetchDocuments();
-  }, [fetchDocuments]);
-
-  useEffect(() => {
-    const refreshUnderstanding = () => { void fetchDocuments(); };
-    window.addEventListener("focus", refreshUnderstanding);
-    return () => window.removeEventListener("focus", refreshUnderstanding);
-  }, [fetchDocuments]);
 
   useEffect(() => {
     const handleGardenDocumentsChanged = (raw: Event) => {
@@ -5351,6 +5352,48 @@ export default function WorkspaceClient({
     learnState?.humanizer?.status,
   ]);
 
+  // The initial selection, the rail and live-turn reconciliation ask for
+  // identical rows. Share only concurrent reads in this verified workspace.
+  const summaryReads = useRef(new Map<string, {
+    controller: AbortController;
+    result: Promise<{ sessions?: ChatSessionSummary[]; linkedChats?: unknown }>;
+  }>());
+  useEffect(() => {
+    const reads = summaryReads.current;
+    return () => {
+      for (const read of reads.values()) read.controller.abort();
+      reads.clear();
+    };
+  }, [clusterSlug, viewPublicChats, canViewPublicChats, viewerUserId]);
+  const readSummary = useCallback((params: URLSearchParams): Promise<{
+    sessions?: ChatSessionSummary[]; linkedChats?: unknown;
+  }> => {
+    const url = `/api/chat-sessions?${params.toString()}`;
+    const key = `${chatHistoryEpoch.current}:${url}`;
+    const pending = summaryReads.current.get(key);
+    if (pending) return pending.result;
+    const controller = new AbortController();
+    // Keep the deadline through response.json(). A stalled body must not
+    // permanently occupy the shared entry and swallow every future retry.
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    const result = fetch(url, { cache: "no-store", signal })
+      .then(async response => {
+        if (!response.ok) throw new Error("Chats could not be loaded.");
+        const data = await response.json();
+        signal.throwIfAborted();
+        return data;
+      })
+      .catch(error => {
+        signal.throwIfAborted();
+        throw error;
+      })
+      .finally(() => {
+        if (summaryReads.current.get(key)?.controller === controller) summaryReads.current.delete(key);
+      });
+    summaryReads.current.set(key, { result, controller });
+    return result;
+  }, []);
+
   const fetchChatSessions = useCallback(async () => {
     const epoch = chatHistoryEpoch.current;
     try {
@@ -5359,15 +5402,12 @@ export default function WorkspaceClient({
       const params = new URLSearchParams({ clusterSlug, summary: "1" });
       if (canViewPublicChats && viewPublicChats)
         params.set("includePublicChats", "1");
-      const res = await fetch(`/api/chat-sessions?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error("Failed to load chats");
-      const data = await res.json();
+      const data = await readSummary(params);
       const sessions = ((data.sessions ?? []) as ChatSessionSummary[]).filter(
         (session) => !deletingChatIds.current.has(session.id),
       );
       if (chatHistoryEpoch.current !== epoch || archivingChatIds.current.size > 0) return;
+      setRailError(null);
       const linked = parseLinkedGardenChats(data.linkedChats);
       if (linked) setLinkedChats(linked);
       setChatSessions((previous) => {
@@ -5400,12 +5440,71 @@ export default function WorkspaceClient({
       if (open !== null && loadedTranscriptsRef.current.has(open)) {
         void loadChatTranscriptRef.current(open, true);
       }
-    } catch {
-      addToast("Failed to load chats");
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setRailError("Chats could not be loaded.");
     } finally {
       setLoadingChats(false);
     }
-  }, [addToast, canViewPublicChats, clusterSlug, selectChat, temporaryChat, viewPublicChats]);
+  }, [canViewPublicChats, clusterSlug, readSummary, selectChat, temporaryChat, viewPublicChats]);
+
+  // Keep at most one unclaimed read, shared by a direct link and rail hover.
+  // Only selection can consume it or fall back to a normal, worker-aware GET.
+  const requestedTranscript = useRef<{
+    id: number; userId: number; response: Promise<Response | null>; signal: AbortSignal;
+    cancel: () => void;
+  } | null>(null);
+  const preparedReads = useRef(new Set<() => void>());
+  const prepareChatTranscript = useCallback((chatId: string) => {
+    if (!parallelChatReadEnabled || !isOwner || clusterVisibility !== "private" || !viewerUserId ||
+        viewPublicChats || chatHistoryEpoch.current || !/^[1-9]\d*$/.test(chatId) ||
+        !Number.isSafeInteger(Number(chatId))) return;
+    const id = Number(chatId);
+    const known = chatSessionsRef.current.find(row => row.id === id);
+    if ((known && (!known.isOwn || known.active || known.temporary || known.archived)) || transcriptLoadsRef.current.has(id) ||
+        deletingChatIds.current.has(id) || failedChatWritesRef.current.has(id) ||
+        (known && loadedTranscriptsRef.current.get(id) === known.updated_at)) return;
+    const previous = requestedTranscript.current;
+    if (previous && (previous.id === id || previous.id === activeChatIdRef.current)) return;
+    previous?.cancel();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    const params = new URLSearchParams({ clusterSlug, sessionId: chatId, prepareTranscript: "1" });
+    // The effect that opens the rail runs later in this same commit. Give
+    // that small request the first place in the local server's queue.
+    const response = Promise.resolve().then(() => signal.aborted ? null : fetch(
+      `/api/chat-sessions?${params}`, { cache: "no-store", signal },
+    )).catch(() => null);
+    // The consumer may already have taken the promise while the body is
+    // streaming. Invalidate that read on account changes too.
+    const invalidate = () => {
+      if (requestedTranscript.current?.signal === signal) requestedTranscript.current = null;
+      preparedReads.current.delete(invalidate);
+      controller.abort();
+    };
+    preparedReads.current.add(invalidate);
+    requestedTranscript.current = { id, userId: viewerUserId, response, signal, cancel: invalidate };
+    const timeout = window.setTimeout(() => {
+      if (requestedTranscript.current?.signal === signal) invalidate();
+    }, 5_000);
+    const stopAuth = onAuthChangeHint(invalidate);
+    controller.signal.addEventListener("abort", () => {
+      stopAuth();
+      window.clearTimeout(timeout);
+    }, { once: true });
+  }, [clusterSlug, clusterVisibility, isOwner, viewerUserId, viewPublicChats]);
+
+  useEffect(() => {
+    const reads = preparedReads.current;
+    if (initialChatId) prepareChatTranscript(initialChatId);
+    return () => { for (const cancel of reads) cancel(); };
+  }, [initialChatId, prepareChatTranscript]);
+
+  const prefetchChatTranscript = useCallback((chatId: string) => {
+    const id = Number(chatId);
+    if (activeChatIdRef.current !== id && chatSessionsRef.current.some(row => row.id === id)) {
+      prepareChatTranscript(chatId);
+    }
+  }, [prepareChatTranscript]);
 
   /**
    * Re-read one server-owned transcript without loading every chat in the
@@ -5413,7 +5512,9 @@ export default function WorkspaceClient({
    * checkpoint is visible immediately, and its finalized answer replaces that
    * checkpoint as soon as the background pump persists it.
    */
-  const refreshChatSession = useCallback(async (sessionId: number) => {
+  const refreshChatSession = useCallback(async (sessionId: number, prepared?: {
+    response: Promise<Response | null>; userId: number; signal: AbortSignal;
+  }) => {
     try {
       const params = new URLSearchParams({
         clusterSlug,
@@ -5421,13 +5522,32 @@ export default function WorkspaceClient({
       });
       if (canViewPublicChats && viewPublicChats)
         params.set("includePublicChats", "1");
-      const res = await fetch(`/api/chat-sessions?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { sessions?: ChatSession[] };
-      const refreshed = data.sessions?.[0];
-      if (!refreshed || deletingChatIds.current.has(refreshed.id)) return;
+      let refreshed: ChatSession | undefined;
+      if (prepared) {
+        const res = await prepared.response;
+        const data = res?.ok ? await res.json().catch(() => null) as { sessions?: ChatSession[] } | null : null;
+        if (prepared.signal.aborted) return;
+        const row = data?.sessions?.[0];
+        const current = chatSessionsRef.current.find(session => session.id === sessionId);
+        if (!current?.isOwn || prepared.userId !== viewerUserId || activeChatIdRef.current !== sessionId) return;
+        if (row?.id === sessionId && row.isOwn && row.user_id === prepared.userId &&
+            row.conversationId === current.conversationId && !row.archived && !row.temporary &&
+            !current.archived && !current.temporary &&
+            row.updated_at === current.updated_at && row.latestAssistantVersion === current.latestAssistantVersion &&
+            !row.active && !current.active && !chatHistoryEpoch.current) refreshed = row;
+      }
+      if (!refreshed) {
+        const res = await fetch(`/api/chat-sessions?${params.toString()}`, {
+          cache: "no-store", signal: prepared?.signal ?? AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { sessions?: ChatSession[] };
+        refreshed = data.sessions?.[0];
+      }
+      if (!refreshed || refreshed.id !== sessionId || deletingChatIds.current.has(sessionId) ||
+          failedChatWritesRef.current.has(sessionId) || prepared?.signal.aborted ||
+          (refreshed.isOwn && viewerUserId && refreshed.user_id !== viewerUserId) ||
+          (prepared && (!refreshed.isOwn || !chatSessionsRef.current.some(row => row.id === sessionId && row.isOwn)))) return;
       const observer = gardenTurnObserversRef.current.get(refreshed.id);
       if (observer && gardenTurnCompletedOnServer(refreshed, observer.clientMessageId)) {
         // The saved terminal turn also retires a viewer that missed [DONE].
@@ -5457,7 +5577,7 @@ export default function WorkspaceClient({
       // The rail keeps polling. A transient reconciliation failure must not
       // turn a healthy background run into a visible chat error.
     }
-  }, [canViewPublicChats, clusterSlug, viewPublicChats]);
+  }, [canViewPublicChats, clusterSlug, viewPublicChats, viewerUserId]);
 
   /**
    * Make one chat's transcript resident. Resolves true once its messages are in
@@ -5467,12 +5587,23 @@ export default function WorkspaceClient({
   const loadChatTranscript = useCallback((sessionId: number, force = false): Promise<boolean> => {
     const loadedAt = loadedTranscriptsRef.current.get(sessionId);
     const row = chatSessionsRef.current.find((session) => session.id === sessionId);
+    const request = requestedTranscript.current?.id === sessionId ? requestedTranscript.current : null;
     if (!force && loadedAt !== undefined && (!row || row.updated_at === loadedAt)) {
+      request?.cancel();
       return Promise.resolve(true);
     }
     const pending = transcriptLoadsRef.current.get(sessionId);
-    if (pending) return pending;
-    const load = refreshChatSession(sessionId)
+    if (pending) {
+      request?.cancel();
+      return pending;
+    }
+    // The rail can identify a live turn after the early read has started.
+    // Abort that speculative request before issuing a fresh authoritative read.
+    const prepared = request && !force && row?.isOwn && !row.active &&
+      !chatHistoryEpoch.current && !viewPublicChats ? request : undefined;
+    if (prepared) requestedTranscript.current = null;
+    else request?.cancel();
+    const load = refreshChatSession(sessionId, prepared)
       .then((refreshed) => {
         if (!refreshed) return loadedTranscriptsRef.current.has(sessionId);
         // refreshChatSession only writes chats already in the list; one that
@@ -5482,10 +5613,15 @@ export default function WorkspaceClient({
         }
         return loadedTranscriptsRef.current.has(sessionId);
       })
-      .finally(() => transcriptLoadsRef.current.delete(sessionId));
+      .finally(() => {
+        // Release the cross-window subscription even when the workspace
+        // stays mounted for the rest of the session.
+        prepared?.cancel();
+        transcriptLoadsRef.current.delete(sessionId);
+      });
     transcriptLoadsRef.current.set(sessionId, load);
     return load;
-  }, [refreshChatSession]);
+  }, [refreshChatSession, viewPublicChats]);
   loadChatTranscriptRef.current = loadChatTranscript;
   useEffect(() => {
     const onGoalTurn = (event: Event) => {
@@ -5500,11 +5636,13 @@ export default function WorkspaceClient({
   }, [loadChatTranscript]);
 
   /** Drop the transcripts of chats not used lately, keeping any with live work. */
-  const releaseIdleTranscripts = useCallback(() => {
+  const releaseIdleTranscripts = useCallback((limit = WARM_TRANSCRIPTS) => {
     const pinned = new Set<number>([
       ...streamingChatIdsRef.current,
       ...inFlightChatMessagesRef.current.keys(),
       ...transcriptLoadsRef.current.keys(),
+      ...chatPersistenceChainsRef.current.keys(),
+      ...failedChatWritesRef.current,
     ]);
     if (activeChatIdRef.current !== null) pinned.add(activeChatIdRef.current);
     for (const key of inlineQuestionRunsRef.current.keys()) pinned.add(Number(key.split(":")[0]));
@@ -5513,7 +5651,11 @@ export default function WorkspaceClient({
         message.pending || hasRunningExternalAgent(message))) pinned.add(session.id);
     }
     const recent = recentTranscriptsRef.current.filter((id) => loadedTranscriptsRef.current.has(id));
-    const released = new Set(transcriptsToRelease(recent, pinned, WARM_TRANSCRIPTS));
+    const weights = cacheBoundsEnabled ? new Map(chatSessionsRef.current.map(chat => [chat.id, chat.messages])) : null;
+    const released = new Set(transcriptsToRelease(recent, pinned, limit, weights ? {
+      bytes: 8 * 1024 * 1024,
+      weight: id => cacheWeight(weights.get(id)),
+    } : undefined));
     recentTranscriptsRef.current = recent.filter((id) => !released.has(id));
     if (released.size === 0) return;
     for (const id of released) loadedTranscriptsRef.current.delete(id);
@@ -5534,14 +5676,6 @@ export default function WorkspaceClient({
     });
   }, [activeChatId, loadChatTranscript, loadingChats, releaseIdleTranscripts, temporaryChat]);
 
-  // Hovering a row reads that transcript ahead of the click.
-  const prefetchChatTranscript = useCallback((chatId: string) => {
-    const sessionId = Number(chatId);
-    if (!Number.isInteger(sessionId) || loadedTranscriptsRef.current.has(sessionId)) return;
-    recentTranscriptsRef.current = touchRecent(recentTranscriptsRef.current, sessionId);
-    void loadChatTranscript(sessionId).then(releaseIdleTranscripts);
-  }, [loadChatTranscript, releaseIdleTranscripts]);
-
   /**
    * The rail's own feed: rows only, polled.
    *
@@ -5556,11 +5690,7 @@ export default function WorkspaceClient({
       const params = new URLSearchParams({ clusterSlug, summary: "1" });
       if (canViewPublicChats && viewPublicChats)
         params.set("includePublicChats", "1");
-      const res = await fetch(`/api/chat-sessions?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error("Chats could not be loaded.");
-      const data = (await res.json()) as { sessions?: ChatSessionSummary[]; linkedChats?: unknown };
+      const data = await readSummary(params);
       if (chatHistoryEpoch.current !== epoch || archivingChatIds.current.size > 0) return;
       const rows = Array.isArray(data.sessions) ? data.sessions : [];
       const linked = parseLinkedGardenChats(data.linkedChats);
@@ -5577,26 +5707,20 @@ export default function WorkspaceClient({
           : visible;
       });
       setRailError(null);
-    } catch {
-      setRailError("Chats could not be loaded.");
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setRailError("Chats could not be loaded.");
     }
-  }, [canViewPublicChats, clusterSlug, viewPublicChats]);
+  }, [canViewPublicChats, clusterSlug, readSummary, viewPublicChats]);
 
   useEffect(() => {
-    // Once on arrival, so the marks are on the rows at first paint rather than
-    // ten seconds into looking at them.
-    void refreshRail();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refreshRail();
-    }, 10_000);
+    // The initial summary already populates the rail.
+    const poll = presentedInterval(refreshRail, 10_000);
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void refreshRail();
+      if (pageWorkAllowed()) void refreshRail();
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener(HERMES_SESSIONS_CHANGED_EVENT, onVisibilityChange);
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      poll.stop();
       window.removeEventListener(HERMES_SESSIONS_CHANGED_EVENT, onVisibilityChange);
     };
   }, [refreshRail]);
@@ -5929,17 +6053,18 @@ export default function WorkspaceClient({
     // stream, but the rail can prove the durable runtime is still active. Draw
     // the same pending assistant row from the last user's original timestamp
     // so Thinking continues instead of looking interrupted or restarting.
-    const lastSelectedMessage = selectedMessages.at(-1);
-    const recoveredAssistantMessage: Message | null =
-      activeChat?.active === true && lastSelectedMessage?.role === "user"
-        ? {
-            role: "assistant",
-            content: "",
-            createdAt: lastSelectedMessage.createdAt,
-            sources: [],
-            thinking: "",
-          }
-        : null;
+    const prompt = activeChat?.active ? unansweredPrompt(selectedMessages) : undefined;
+    const recoveredAssistantMessage: Message | null = prompt
+      ? {
+          role: "assistant",
+          content: "",
+          clientMessageId: prompt.clientMessageId,
+          pending: true,
+          createdAt: prompt.createdAt,
+          sources: [],
+          thinking: "",
+        }
+      : null;
     return recoveredAssistantMessage
       ? [...selectedMessages, recoveredAssistantMessage]
       : selectedMessages;
@@ -6060,7 +6185,7 @@ export default function WorkspaceClient({
   const pendingGoalTurn = messages.findLast(message => message.role === "assistant" && message.textSelection?.mode !== "inline");
   const visibleAgentConnection: ConnectionState =
     (pendingGoalTurn?.goalContinuation && pendingGoalTurn.pending) ||
-    (activeChat?.active === true && agentActivity.connection === "idle")
+    (chatTurnStreaming && agentActivity.connection === "idle")
       ? "streaming"
       : agentActivity.connection;
   const transcriptVirtual = useChatVirtualBridge();
@@ -6115,6 +6240,10 @@ export default function WorkspaceClient({
     useState<ChatTextSelectionCandidate | null>(null);
   const [composerSelection, setComposerSelection] =
     useState<ChatTextSelectionReference | null>(null);
+  const composerDraftRef = useRef({ input, chatAttachments, composerSelection });
+  useLayoutEffect(() => {
+    composerDraftRef.current = { input, chatAttachments, composerSelection };
+  }, [input, chatAttachments, composerSelection]);
   const [savedInlineSelections, setSavedInlineSelections, inlineHighlightSaveError] = useTextHighlights(
     activeChatId === null ? null : `${INLINE_SELECTION_STORAGE_PREFIX}${activeChatId}`, normalizeInlineSelections,
   );
@@ -6642,7 +6771,7 @@ export default function WorkspaceClient({
       void handleSubmit(undefined, undefined, undefined, false, undefined, { voice });
       return;
     }
-    const question = input.trim();
+    const question = input.trim() || attachmentOnlyMessageText(chatAttachments);
     if (!question || chatContentLoading) return;
     const selection = composerSelection;
     setComposerSelection(null);
@@ -6656,7 +6785,7 @@ export default function WorkspaceClient({
       return;
     }
     if (isStreaming || externalRunHoldsQueue || stoppingGardenChat) {
-      queueFollowUp(question, chatAttachments, selection);
+      queueFollowUp(question, chatAttachments, selection, { steer: steerOnSend });
       setInput("");
       setChatAttachments([]);
       return;
@@ -7061,8 +7190,7 @@ export default function WorkspaceClient({
     stoppingGardenChatsRef.current.add(sessionId);
     setStoppingGardenChats(new Set(stoppingGardenChatsRef.current));
     setExternalAgentStatus("");
-    const turn = activeGardenTurnRef.current?.sessionId === sessionId
-      ? activeGardenTurnRef.current : null;
+    const turn = sessionId === null ? undefined : steerContextsRef.current.get(sessionId);
     const conversationId = activeChat?.conversationId ?? turn?.conversationId;
     // Stop also discards this conversation's pending delegations and handbacks.
     // Other chats' queues and transports keep their own ownership.
@@ -7097,9 +7225,8 @@ export default function WorkspaceClient({
     };
     // A turn started after this Stop owns the chat; nothing here may touch it.
     const supersededByNewTurn = () => {
-      const current = activeGardenTurnRef.current;
-      return current !== null && current.sessionId === sessionId &&
-        current.clientMessageId !== turn?.clientMessageId;
+      const current = sessionId === null ? undefined : steerContextsRef.current.get(sessionId);
+      return Boolean(current && current !== turn);
     };
     if (sessionId === null) {
       try {
@@ -7153,14 +7280,12 @@ export default function WorkspaceClient({
     }
   }
   const steerOnSend = useSteerOnSend();
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader } =
+  const { queueFollowUp, headerContent: queuedFollowUpsHeader, pendingSteers } =
     useQueuedFollowUps({
       conversationKey: activeChatId === null ? null : String(activeChatId),
-      runInFlight: isStreaming || externalRunHoldsQueue || stoppingGardenChat,
+      runInFlight: isStreaming || externalRunHoldsQueue || stoppingGardenChat || activeTranscriptPending,
+      messages,
       steerableRunActive: steerableTurnActive,
-      // While this view streams the turn, a steer is drawn in the transcript
-      // the moment it goes out, so its queued row steps aside.
-      steerHolds: activeChatId !== null && streamingChatIds.has(activeChatId),
       stopping: stoppingGardenChat,
       externalRunActive: externalRunHoldsQueue,
       onSteer: steerActiveResponse,
@@ -7170,7 +7295,7 @@ export default function WorkspaceClient({
         setComposerSelection(selection ?? null);
       },
       onSendQueued: async (text, attachments, textSelection) => {
-        await handleSubmit(text, undefined, attachments, false, undefined, { textSelection });
+        await handleSubmit(text, undefined, attachments, false, undefined, { textSelection, queued: true });
       },
     });
 
@@ -7311,6 +7436,125 @@ export default function WorkspaceClient({
       hasRunningExternalAgent(message) || (message.textSelection?.mode === "inline" && message.pending)))
     .map((session) => session.id);
   const activeServerChatKey = activeServerChatIds.join(",");
+  const [reading, setReading] = useState<ReadingWindow | null>(null);
+  const windowRead = useRef<AbortController | null>(null);
+  const windowEligible = chatWindowEnabled &&
+    isOwner && clusterVisibility === "private" && !!viewerUserId && !!gardenId &&
+    !temporaryChat && !viewPublicChats && !linkedChatId && !activeServerChatKey &&
+    !transcriptLoadFailed && !!initialChatId && (loadingChats || activeTranscriptPending) &&
+    (activeChatId == null || String(activeChatId) === initialChatId);
+  // Stop the small read as soon as the full one wins, the owner changes or
+  // another chat takes over. Never delay the authoritative load for this.
+  useLayoutEffect(() => () => {
+    windowRead.current?.abort();
+  }, [windowEligible, viewerUserId, gardenId, initialChatId, clusterSlug]);
+  const readingWindow = windowEligible && !loadingChats && reading && viewerUserId && gardenId &&
+    currentGardenWindow(reading.value, reading.record, viewerUserId, gardenId, activeChat) ? reading : null;
+  useTabLifecycle(viewerUserId && gardenId ? {
+    canDiscard() {
+      // This guard is also used when the desktop has no restore feature
+      // enabled. A clean, empty workspace has no transcript to snapshot.
+      return !(activeChat?.temporary || temporaryChat || chatContentLoading || transcriptLoadFailed || activeServerChatKey ||
+          canStopGardenChat || steerableTurnActive || pendingSteers.length || queuedFollowUpsHeader ||
+          messages.some(message => message.pending) || agentActivity.pendingClarification || agentActivity.pendingPermission ||
+          savingResponseBranchRef.current || regeneratingIndex !== null || chatPersistenceChainsRef.current.size ||
+          failedChatWritesRef.current.size || streamingChatIdsRef.current.size || transcriptLoadsRef.current.size ||
+          deletingChatIds.current.size || archivingChatIds.current.size || inFlightChatMessagesRef.current.size ||
+          stoppingGardenChatsRef.current.size || pendingNotificationReplyRef.current || inlineQuestionRunsRef.current.size ||
+          input || chatAttachments.length || extractingAttachments || attachmentDistillStatus ||
+          composerSelection || draftMessages || pendingNewChatRef.current ||
+          learnTabActive || learnOperationActive || learnPanelOpen || gardenSettingsOpen || productPanel || sidePanel ||
+          isGenerating || isSavingNote || isUploading || uploadFiles.length || isForking || creatingFolder ||
+          movingSlug || showNewNote || linkDialogOpen || mediaDialogOpen || savingLink || savingFlagSlug ||
+          linkImportTasks.some(task => task.status === "importing") || !highlightsSettled() ||
+          document.querySelector("[data-side-chat-pane], iframe, [contenteditable=true]") ||
+          Array.from(document.querySelectorAll("textarea")).some(node => node.value));
+    },
+    snapshot() {
+      const scroller = transcriptScrollRef.current;
+      if (!scroller || !transcriptVirtual.activeRef.current || !activeChat || !activeChatId ||
+          !isOwner || !activeChat.isOwn || activeChat.user_id !== viewerUserId || activeChatIdRef.current !== activeChatId ||
+          activeChat.id !== activeChatId || linkedChatId ||
+          new URL(location.href).searchParams.get("chat") !== String(activeChatId) ||
+          new URL(location.href).searchParams.has("message") ||
+          loadedTranscriptsRef.current.get(activeChatId) !== activeChat.updated_at ||
+          viewPublicChats || !this.canDiscard?.()) return null;
+      // Only durable metadata crosses the renderer boundary. Do not retain
+      // chat text, selection, or the user's input in the restore record.
+      const stamp = [activeChat.updated_at, activeChat.latestAssistantVersion ?? "", starredJumpRows.length].join(":").replaceAll(" ", "T");
+      const bounds = scroller.getBoundingClientRect();
+      const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-chat-virtual-list] > [data-index]"))
+        .find(node => node.getBoundingClientRect().bottom > bounds.top);
+      if (!row?.dataset.index) return null;
+      const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
+      let anchor = atEnd ? "end" : row.dataset.index;
+      if (chatWindowEnabled && clusterVisibility === "private" &&
+          starredJumpRows.length >= MIN_WINDOW_CHAT_ROWS && messages.length === starredJumpRows.length &&
+          !Object.keys(activeChat.branchGroups ?? {}).length) {
+        const id = starredJumpRows[atEnd ? starredJumpRows.length - 1 : Number(anchor)]?.message.id;
+        if (id && /^msg_[1-9]\d*$/.test(id)) anchor += "." + id;
+      }
+      return {
+        version: 1, revision: `chat:${viewerUserId}:${gardenId}:${stamp}`,
+        panel: "chat", thread: String(activeChatId), anchor,
+        offset: atEnd ? 0 : row.getBoundingClientRect().top - bounds.top,
+        ...(document.activeElement === textareaRef.current ? { focus: "composer" } : {}),
+      };
+    },
+    prepareRestore: !windowEligible ? undefined : (record, lifetime) => {
+      if (lifetime.aborted || record.panel !== "chat" || !record.thread || record.thread !== initialChatId ||
+          !record.revision.startsWith(`chat:${viewerUserId}:${gardenId}:`) ||
+          !record.anchor || !windowAnchor(record.anchor) || record.offset == null ||
+          new URL(location.href).searchParams.get("chat") !== record.thread ||
+          new URL(location.href).searchParams.has("message") || chatHistoryEpoch.current ||
+          loadedTranscriptsRef.current.has(Number(record.thread))) return;
+      const controller = new AbortController();
+      windowRead.current = controller;
+      const signal = AbortSignal.any([controller.signal, lifetime, AbortSignal.timeout(4_000)]);
+      const unsubscribe = onAuthChangeHint(() => controller.abort());
+      signal.addEventListener("abort", () => {
+        unsubscribe();
+        if (windowRead.current !== controller) return;
+        windowRead.current = null;
+        setReading(null);
+      }, { once: true });
+      const params = new URLSearchParams({ clusterSlug, sessionId: record.thread, windowAt: record.anchor });
+      void fetch(`/api/chat-sessions?${params}`, { signal, cache: "no-store",
+        headers: { "x-breadboard-chat-revision": record.revision } })
+        .then(async response => {
+          if (!response.ok || signal.aborted || loadedTranscriptsRef.current.has(Number(record.thread))) return;
+          const data = await response.json() as { window?: GardenWindow | null };
+          if (data.window && !signal.aborted && windowRead.current === controller && !chatHistoryEpoch.current &&
+              !loadedTranscriptsRef.current.has(Number(record.thread))) {
+            setReading({ record, value: data.window });
+          }
+        }).catch(() => { /* The full chat request owns recovery and errors. */ });
+    },
+    restore(record) {
+      const scroller = transcriptScrollRef.current;
+      if (!scroller || record.panel !== "chat" || !record.anchor || record.offset == null) return false;
+      const saved = record.anchor.includes(".") ? windowAnchor(record.anchor) : null;
+      if (saved && starredJumpRows[saved.position === "end" ? starredJumpRows.length - 1 : saved.position]?.message.id !== saved.id) return false;
+      const anchor = saved ? String(saved.position) : record.anchor;
+      if (anchor === "end") transcriptVirtual.scrollToEnd("auto");
+      else {
+        if (!/^\d+$/.test(anchor)) return false;
+        const index = Number(anchor);
+        if (!Number.isInteger(index) || index < 0 || index >= starredJumpRows.length) return false;
+        if (transcriptVirtual.getRowStart(index) == null) return false;
+        scrollToMessage(index);
+        // The bridge's estimate omits list padding and saturates near the
+        // bottom. Only accept the position after the requested row mounts.
+        // The host retries an unmounted row, subject to the same input guard.
+        const row = scroller.querySelector<HTMLElement>(`[data-chat-virtual-list] > [data-index="${index}"]`);
+        if (!row) return false;
+        scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - record.offset;
+      }
+      if (record.focus === "composer") textareaRef.current?.focus({ preventScroll: true });
+      return true;
+    },
+    sleep: () => releaseIdleTranscripts(0),
+  } : null);
   useEffect(() => {
     if (!activeServerChatKey) return;
     // A whole transcript every 2 s was 7.5 MB per tick for a long chat. The
@@ -7322,9 +7566,7 @@ export default function WorkspaceClient({
       try {
         const params = new URLSearchParams({ clusterSlug, summary: "1" });
         if (canViewPublicChats && viewPublicChats) params.set("includePublicChats", "1");
-        const res = await fetch(`/api/chat-sessions?${params.toString()}`, { cache: "no-store" });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { sessions?: ChatSessionSummary[] };
+        const data = await readSummary(params);
         return new Map((data.sessions ?? []).map((row) =>
           [row.id, `${row.updated_at}|${row.latestAssistantVersion ?? ""}|${row.active ? 1 : 0}`]));
       } catch {
@@ -7332,7 +7574,7 @@ export default function WorkspaceClient({
       }
     };
     const reconcile = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (!pageWorkAllowed()) return;
       tick += 1;
       const rows = tick % 5 === 1 ? null : await changedRows();
       for (const sessionId of activeServerChatIds) {
@@ -7343,23 +7585,15 @@ export default function WorkspaceClient({
       }
     };
     void reconcile();
-    const timer = window.setInterval(() => void reconcile(), 2_000);
-    document.addEventListener("visibilitychange", reconcile);
-    window.addEventListener("focus", reconcile);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", reconcile);
-      window.removeEventListener("focus", reconcile);
-    };
+    return presentedInterval(reconcile, 2_000, { focus: true }).stop;
     // The key is the stable identity of the active set. Depending on the array
     // itself would tear down this poll on every transcript delta.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeServerChatKey, canViewPublicChats, clusterSlug, refreshChatSession, viewPublicChats]);
+  }, [activeServerChatKey, canViewPublicChats, clusterSlug, readSummary, refreshChatSession, viewPublicChats]);
 
   useEffect(() => {
     if (!linkImportTasks.some((task) => task.status === "importing")) return;
-    const id = window.setInterval(() => setLinkImportClock(Date.now()), 1_000);
-    return () => window.clearInterval(id);
+    return presentedInterval(() => setLinkImportClock(Date.now()), 1_000).stop;
   }, [linkImportTasks]);
 
   // ── New markdown note ────────────────────────────────────────────────────────
@@ -7824,7 +8058,7 @@ export default function WorkspaceClient({
       const extracted = await extractChatAttachments(files, {
         onStatus: status => { if (preparation.isCurrent()) setAttachmentDistillStatus(status); },
         isHandwriting: (file) =>
-          isHandwriting && HANDWRITING_FILE_RE.test(file.name),
+          isHandwriting && CHAT_HANDWRITING_FILE_RE.test(file.name),
       });
       errors = extracted.errors;
       if (!preparation.isCurrent()) return;
@@ -8092,6 +8326,9 @@ export default function WorkspaceClient({
     const write = previous.catch(() => false).then(async () => {
       try {
         await saveGardenChatSession(sessionId, body);
+        if (chatPersistenceVersionsRef.current.get(sessionId) === version) {
+          failedChatWritesRef.current.delete(sessionId);
+        }
         if (
           options.updateLocal !== false &&
           chatPersistenceVersionsRef.current.get(sessionId) === version
@@ -8113,6 +8350,7 @@ export default function WorkspaceClient({
         }
         return true;
       } catch (error) {
+        if (chatPersistenceVersionsRef.current.get(sessionId) === version) failedChatWritesRef.current.add(sessionId);
         const reason = error instanceof Error ? error.message : "Please try again.";
         addToast(`${saveFailureLabel}. ${reason}`, "error", "Chat was not saved", String(sessionId));
         return false;
@@ -8235,6 +8473,7 @@ export default function WorkspaceClient({
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Failed to delete chat");
+      failedChatWritesRef.current.delete(targetId);
       // The chat is really gone, so its local traces can go too. Doing this
       // only on success keeps a failed delete from taking the unsent draft
       // with it.
@@ -9428,7 +9667,7 @@ export default function WorkspaceClient({
   ): Promise<boolean> {
     const correction = text.trim() || attachmentOnlyMessageText(attachments);
     const sessionId = activeChatId;
-    const context = activeSteerContextRef.current?.sessionId === sessionId ? activeSteerContextRef.current : null;
+    const context = sessionId === null ? undefined : steerContextsRef.current.get(sessionId);
     if (!correction) return false;
     if (agentActivity.pendingClarification && attachments.length === 0 && !textSelection) {
       return agentActivity.respondToClarification(correction);
@@ -9438,17 +9677,23 @@ export default function WorkspaceClient({
     // saved with this turn) uses the same id, so the two are one message.
     const steerRequestId = requestId?.trim() || crypto.randomUUID();
     const steerClientMessageId = `steer:${steerRequestId}`;
-    // When this view owns the turn's stream the steer is drawn at once, like
-    // the Terminal, and reads as waiting until the runtime takes it. The
-    // runtime may hold it for a moment (a tool batch just returned); a steer
-    // that is not applied is withdrawn and sent as the next turn instead.
-    if (context) {
+    const alreadySent = (message: Message) =>
+      message.clientMessageId === steerClientMessageId && !message.courseCorrectionPending;
+    if (messages.some(alreadySent) || context?.messages.some(alreadySent)) return true;
+    const assistant = messages.findLast(message =>
+      message.role === "assistant" && message.textSelection?.mode !== "inline" &&
+      (!context || message.clientMessageId === context.clientMessageId));
+    const noteIndex = (assistant?.progressNotes ?? []).filter(note => note.trim()).length
+      + (assistant?.content.trim() ? 1 : 0);
+    if (context && !context.messages.some(message => message.clientMessageId === steerClientMessageId)) {
       const correctionMessage: Message = {
         role: "user",
         content: correction,
         clientMessageId: steerClientMessageId,
         courseCorrection: true,
         courseCorrectionPending: true,
+        courseCorrectionTargetClientMessageId: context.clientMessageId,
+        courseCorrectionNoteIndex: noteIndex,
         ...(textSelection ? { textSelection } : {}),
         createdAt: new Date().toISOString(),
         ...(attachments.length > 0
@@ -9458,32 +9703,14 @@ export default function WorkspaceClient({
             }
           : {}),
       };
-      // One object for the transcript and for the stream, which republishes
-      // this turn's list with every delta, however often the update runs.
-      let placed: Message | null = null;
+      markMessageSent(correctionMessage);
+      context.messages.push(correctionMessage);
       updateChatMessages(context.sessionId, (current) => {
-        let pendingAssistantIndex = current.length - 1;
-        while (
-          pendingAssistantIndex >= 0 &&
-          current[pendingAssistantIndex]?.role !== "assistant"
-        ) {
-          pendingAssistantIndex -= 1;
-        }
-        if (!placed) {
-          // Where the steer falls among the notes, so it is drawn between them.
-          const noteIndex = pendingAssistantIndex < 0 ? 0
-            : (current[pendingAssistantIndex]?.progressNotes ?? []).filter((note) => note.trim()).length;
-          placed = { ...correctionMessage, courseCorrectionNoteIndex: noteIndex };
-          markMessageSent(placed);
-          context.messages.push(placed);
-        }
         if (current.some((message) => message.clientMessageId === steerClientMessageId)) return current;
-        if (pendingAssistantIndex < 0) return [...current, placed];
-        return [
-          ...current.slice(0, pendingAssistantIndex),
-          placed,
-          ...current.slice(pendingAssistantIndex),
-        ];
+        const index = current.findLastIndex(message =>
+          message.role === "assistant" && message.clientMessageId === context.clientMessageId);
+        if (index < 0) return [...current, correctionMessage];
+        return [...current.slice(0, index), correctionMessage, ...current.slice(index)];
       });
     }
     const settleSteerMessage = (accepted: boolean) => {
@@ -9506,19 +9733,20 @@ export default function WorkspaceClient({
               delete taken.courseCorrectionPending;
               return taken;
             })
-          : current.filter((message) => message.clientMessageId !== steerClientMessageId));
+          : current.filter((message) => message.clientMessageId !== steerClientMessageId || !message.courseCorrectionPending));
     };
 
     let accepted = false;
     try {
-      accepted = await agentActivity.steer(correction, attachments, textSelection, steerRequestId);
+      accepted = await agentActivity.steer(correction, attachments, textSelection, steerRequestId, noteIndex);
     } catch {
       // Not an error for the person: the message stays queued and is sent as
       // the next turn.
     }
     settleSteerMessage(accepted);
     if (!accepted) return false;
-    if (!context && sessionId !== null) await refreshChatSession(sessionId);
+    // A failed refresh cannot turn an accepted steer into another user turn.
+    if (!context && sessionId !== null) await refreshChatSession(sessionId).catch(() => undefined);
     return true;
   }
 
@@ -10419,7 +10647,7 @@ async function selectCareerOps(): Promise<ExternalAgentSelection | null> {
       retryBranchRef.current = null;
       return null;
     }
-    agentActivity.bindSession(session.conversationId ?? null);
+    agentActivity.bindSession(session.conversationId ?? null, launchSignal);
     updateChatMessages(session.id, [
       ...transcriptForRetriedTurn(session),
       ...pendingTurn,
@@ -14202,6 +14430,8 @@ async function launchCareerOps(task: string) {
       focusedDocumentSlugs?: string[];
       /** A composer draft held while the preceding inline answer stops. */
       fromComposer?: boolean;
+      /** Failed pre-dispatch sends return to the queue, preserving newer drafts. */
+      queued?: boolean;
     },
   ) {
     const textSelection = turnOptions?.textSelection;
@@ -14221,6 +14451,7 @@ async function launchCareerOps(task: string) {
       }
     } catch (error) {
       setExternalAgentStatus(error instanceof Error ? error.message : "This workflow could not be selected.");
+      if (turnOptions?.queued) throw error;
       return;
     }
     // Capture the switches with the send, before preparing the chat or files.
@@ -14236,25 +14467,29 @@ async function launchCareerOps(task: string) {
     // as that engine's own command, so its launcher below runs unchanged.
     const videoRoute = !planChat && videoCapabilityRoute(text);
     if (videoRoute) {
-      setInput("");
-      void handleSubmit(videoRoute, historyOverride, attachmentOverride, internalAgentContinuation, onTurnStarted, { ...turnOptions, fromComposer: composerSend });
+      if (composerSend) setInput("");
+      await handleSubmit(videoRoute, historyOverride, attachmentOverride, internalAgentContinuation, onTurnStarted, { ...turnOptions, fromComposer: composerSend });
       return;
     }
     if (text && agentActivity.pendingClarification && !internalAgentContinuation && !textSelection && pendingAttachments.length === 0) {
       const answered = await agentActivity.respondToClarification(text);
       if (answered && composerSend) setInput(current => current.trim() === text ? "" : current);
+      if (!answered && turnOptions?.queued) throw new Error("The clarification could not be delivered.");
       return;
     }
     if (
       (!text && pendingAttachments.length === 0) ||
       (internalAgentContinuation ? steerableTurnActive : isStreaming) ||
       launchingExternalAgent
-    )
+    ) {
+      if (turnOptions?.queued) throw new Error("This chat is still busy.");
       return;
+    }
     // A turn appends to the transcript on screen; without it there is nothing
     // to append to, and saving would replace the chat with this one turn.
     if (activeChat && !temporaryChat && !loadedTranscriptsRef.current.has(activeChat.id)) {
       addToast("This chat is still loading. Try again in a moment.");
+      if (turnOptions?.queued) throw new Error("This chat is still loading.");
       return;
     }
 
@@ -14942,6 +15177,7 @@ if (careerOpsAgent) {
     if (!internalAgentContinuation && (!historyOverride || messages[historyOverride.length]?.content !== displayText)) {
       markMessageSent(userMsg);
     }
+    const submittedDraft = composerDraftRef.current;
     if (composerSend) {
       setInput("");
       setChatAttachments([]);
@@ -14966,13 +15202,24 @@ if (careerOpsAgent) {
       // A draft is only used while the new chat does not exist yet. The local
       // abort signal still lets Stop win that creation race; the exact durable
       // turn identity is bound as soon as the session/checkpoint is returned.
-      activeGardenTurnRef.current = null;
       agentSignal = agentActivity.start();
     }
     const abandonTurn = (restoreDraft = true) => {
       if (showedDraft) setDraftMessages(null);
       if (agentSignal) agentActivity.finish(false, agentSignal);
-      if (composerSend && restoreDraft) {
+      if (!restoreDraft) return;
+      if (turnOptions?.queued) throw new Error("The queued message could not be saved.");
+      if (composerSend) {
+        const draft = composerDraftRef.current;
+        const newerDraft = draft !== submittedDraft &&
+          (draft.input.trim() || draft.chatAttachments.length || draft.composerSelection);
+        if (session && (activeChatIdRef.current !== session.id || newerDraft)) {
+          // A delayed checkpoint failure must never replace a newer draft
+          // or put this chat's files into a different chat's composer.
+          retainFollowUp(String(session.id), { id: clientMessageId, conversationKey: String(session.id),
+            text, attachments: pendingAttachments, textSelection, sendFailed: true }, "first");
+          return;
+        }
         setInput(text);
         setChatAttachments(pendingAttachments);
         setComposerSelection(textSelection ?? null);
@@ -14986,16 +15233,10 @@ if (careerOpsAgent) {
     }
 
     const sessionId = session.id;
-    activeGardenTurnRef.current = {
-      sessionId,
-      clientMessageId,
-      conversationId: session.conversationId ?? null,
-    };
-    agentActivity.bindSession(session.conversationId ?? null);
+    if (agentSignal) agentActivity.bindSession(session.conversationId ?? null, agentSignal);
     // Stop may have been clicked while a new chat was being created. There is
     // no checkpoint to cancel yet, and the aborted viewer must not dispatch it.
     if (agentSignal?.aborted) {
-      activeGardenTurnRef.current = null;
       abandonTurn();
       return;
     }
@@ -15018,8 +15259,13 @@ if (careerOpsAgent) {
     // returned by its dedicated plain-LLM request. Do not race it with a
     // browser-side heuristic when this transcript is persisted.
     const title: string | undefined = undefined;
-    const steerContext = { sessionId, messages: [] as Message[] };
-    activeSteerContextRef.current = steerContext;
+    const steerContext = {
+      sessionId, clientMessageId, conversationId: session.conversationId ?? null, messages: [] as Message[],
+    };
+    steerContextsRef.current.set(sessionId, steerContext);
+    const releaseTurn = () => {
+      if (steerContextsRef.current.get(sessionId) === steerContext) steerContextsRef.current.delete(sessionId);
+    };
 
     const nextMessages = [...history, userMsg];
     const assistantMsg: Message = {
@@ -15061,8 +15307,8 @@ if (careerOpsAgent) {
     };
     let finalMessages = messagesWithAssistant();
 
-    setInput("");
-    setChatAttachments([]);
+    // The composer was cleared at submit. The user may already be drafting
+    // another message by the time a queued send or chat creation gets here.
     setChatStreaming(sessionId, true);
     chatHistoryEpoch.current += 1;
     updateChatMessages(sessionId, finalMessages);
@@ -15084,15 +15330,8 @@ if (careerOpsAgent) {
       );
       userMsg.id = checkpoint.userMessageId;
       assistantMsg.id = checkpoint.assistantMessageId;
-      activeGardenTurnRef.current = {
-        sessionId,
-        clientMessageId,
-        conversationId:
-          checkpoint.conversationId ?? session.conversationId ?? null,
-      };
-      agentActivity.bindSession(
-        checkpoint.conversationId ?? session.conversationId ?? null,
-      );
+      steerContext.conversationId = checkpoint.conversationId ?? session.conversationId ?? null;
+      agentActivity.bindSession(steerContext.conversationId, agentSignal);
       checkpointSaved = true;
     } catch (error) {
       // Stop during the save is not a failed save: the turn stays on screen as
@@ -15114,20 +15353,12 @@ if (careerOpsAgent) {
       updateChatMessages(sessionId, messagesWithAssistant());
       setChatStreaming(sessionId, false);
       if (showedDraft) setDraftMessages(null);
-      if (activeSteerContextRef.current === steerContext) {
-        activeSteerContextRef.current = null;
-      }
-      if (activeGardenTurnRef.current?.clientMessageId === clientMessageId) {
-        activeGardenTurnRef.current = null;
-      }
+      releaseTurn();
       return;
     }
     if (!checkpointSaved) {
       setChatStreaming(sessionId, awaitedLaunchesRef.current.size > 0);
-      if (activeGardenTurnRef.current?.clientMessageId === clientMessageId) activeGardenTurnRef.current = null;
-      if (activeSteerContextRef.current === steerContext) {
-        activeSteerContextRef.current = null;
-      }
+      releaseTurn();
       if (turnConflict && !internalAgentContinuation) {
         // Keep the queue held while restoring the automatic turn that won the reservation.
         setChatStreaming(sessionId, true);
@@ -15155,12 +15386,7 @@ if (careerOpsAgent) {
       updateChatMessages(sessionId, messagesWithAssistant());
       setChatStreaming(sessionId, false);
       if (showedDraft) setDraftMessages(null);
-      if (activeSteerContextRef.current === steerContext) {
-        activeSteerContextRef.current = null;
-      }
-      if (activeGardenTurnRef.current?.clientMessageId === clientMessageId) {
-        activeGardenTurnRef.current = null;
-      }
+      releaseTurn();
       return;
     }
     try {
@@ -15225,10 +15451,8 @@ if (careerOpsAgent) {
         updateChatMessages(sessionId, finalMessages);
         await persistChatSession(sessionId, finalMessages, title);
         setChatStreaming(sessionId, false);
-        if (activeSteerContextRef.current === steerContext) {
-          activeSteerContextRef.current = null;
-        }
-        textareaRef.current?.focus();
+        releaseTurn();
+        if (activeChatIdRef.current === sessionId) textareaRef.current?.focus();
       }
       return;
     }
@@ -15271,10 +15495,8 @@ if (careerOpsAgent) {
         updateChatMessages(sessionId, finalMessages);
         await persistChatSession(sessionId, finalMessages, title);
         setChatStreaming(sessionId, false);
-        if (activeSteerContextRef.current === steerContext) {
-          activeSteerContextRef.current = null;
-        }
-        textareaRef.current?.focus();
+        releaseTurn();
+        if (activeChatIdRef.current === sessionId) textareaRef.current?.focus();
       }
       return;
     }
@@ -15325,7 +15547,7 @@ if (careerOpsAgent) {
           reasoningEffort: turnOptions?.voice?.reasoningEffort ?? reasoningEffort,
           attachments: pendingAttachments,
           selectedDocumentSlugs: focusedDocumentSlugs,
-          ...(textSelection
+          ...(textSelection?.wholeMessage ? { textSelection } : textSelection
             ? {
                 selectedTextContext: {
                   requestId: textSelection.id,
@@ -15596,13 +15818,8 @@ if (careerOpsAgent) {
           activeChatId: activeChatIdRef.current,
         });
       }
-      if (activeSteerContextRef.current === steerContext) {
-        activeSteerContextRef.current = null;
-      }
-      if (activeGardenTurnRef.current?.clientMessageId === clientMessageId) {
-        activeGardenTurnRef.current = null;
-      }
-      textareaRef.current?.focus();
+      releaseTurn();
+      if (activeChatIdRef.current === sessionId) textareaRef.current?.focus();
     }
   }
 
@@ -19179,6 +19396,10 @@ if (careerOpsAgent) {
           chats={railChats}
           loading={loadingChats}
           error={railError}
+          onReloadHistory={() => {
+            if (!activeChat) setLoadingChats(true);
+            void fetchChatSessions();
+          }}
           activeChatId={
             linkedChatId ??
             (pendingChatVisible
@@ -19629,6 +19850,7 @@ if (careerOpsAgent) {
                 onRequestRevision={prompt => queueFollowUp(prompt, [])}
               >
               <ChatTranscript
+                pendingSteers={pendingSteers}
                 sharedAuthor={clusterVisibility === "organization" ? sharedAuthor : null}
                 modelChangesFor={modelChangesFor}
                 naturalRewriteFor={naturalRewriteFor}
@@ -19650,10 +19872,16 @@ if (careerOpsAgent) {
                 chatSessionId={activeChatId}
                 isStreaming={transcriptResponding || delegationInFlight}
                 loadingChats={chatContentLoading}
+                readingWindow={readingWindow}
                 onRetryLoad={activeTranscriptFailed && activeChatId !== null
                   ? () => {
                       const sessionId = activeChatId;
                       setTranscriptLoadFailed(null);
+                      if (!activeChat) {
+                        setLoadingChats(true);
+                        void fetchChatSessions();
+                        return;
+                      }
                       void loadChatTranscript(sessionId, true).then((loaded) => {
                         if (!loaded && activeChatIdRef.current === sessionId) setTranscriptLoadFailed(sessionId);
                       });
@@ -19839,6 +20067,13 @@ if (careerOpsAgent) {
               capabilitySessionId={activeChat?.conversationId ?? null}
               capabilitySurface="garden_chat"
               capabilityGardenSlug={clusterSlug}
+              deferHiddenCatalog={gardenCatalogOnReturn ? (
+                isOwner && clusterVisibility === "private" && !!viewerUserId && !!gardenId &&
+                !initialChatId && !linkedChatId && !viewPublicChats && !temporaryChat &&
+                !chatContentLoading && !railError && !chatSessions.length && activeChatId === null &&
+                !messages.length && !draftMessages && !composerSelection && !chatAttachments.length &&
+                !canStopGardenChat && !queuedFollowUpsHeader && !learnOperationActive
+              ) : undefined}
               className="mx-auto w-full max-w-5xl"
               value={input}
               onChange={setInput}
@@ -21177,6 +21412,7 @@ onClearCareerOps={() => {
               {/* Parse using VLM (local HunyuanOCR GGUF) */}
               {!isViewingUploadTask && hasVlmCompatibleFile && !allDoneOrError && (
                 <VlmParseOption
+                  includesZip={uploadFiles.some((file) => /\.zip$/i.test(file.name))}
                   onInstalled={refreshVlmStatus}
                   checked={parseWithVlm}
                   onChange={(next) => {
@@ -21216,7 +21452,7 @@ onClearCareerOps={() => {
                     <span className="block text-[11px] text-gray-600 mt-0.5">
                       {vlmUploadEnabled
                         ? "Not used while Parse using VLM is on — the VLM already reads the pages."
-                        : "The model OCRs every page or image instead of using the file's own text. Use it for handwriting, scans, or text that copies out wrong."}
+                        : "The model reads PDF pages and images, including those inside ZIPs. Use it for handwriting, scans, or text that copies incorrectly."}
                     </span>
                   </span>
                 </label>

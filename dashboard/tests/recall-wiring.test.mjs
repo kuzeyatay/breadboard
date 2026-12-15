@@ -177,7 +177,7 @@ test("engine arguments carry the privacy choices through to the recorder", () =>
   assert.equal(args[0], "record");
   assert.ok(args.includes("--disable-audio"), "audio off must reach the recorder");
   assert.deepEqual(args.slice(args.indexOf("--retention-days"), args.indexOf("--retention-days") + 2),
-    ["--retention-days", "0"], "Recall never deletes; compact-history.ts shrinks past data instead");
+    ["--retention-days", "0"], "Screenpipe must not expire text, images or audio");
   assert.ok(!args.includes("--retention-mode"));
   // The Runtime starts the recorder from the manifest, not from this function.
   const launch = JSON.parse(fs.readFileSync(path.join(repoRoot, "desktop", "runtime-v2", "manifests", "services.json"), "utf8"))
@@ -185,6 +185,10 @@ test("engine arguments carry the privacy choices through to the recorder", () =>
   assert.deepEqual(launch.slice(launch.indexOf("--retention-days"), launch.indexOf("--retention-days") + 2),
     ["--retention-days", "0"], "the manifest must carry the same retention");
   assert.ok(!launch.includes("--retention-mode"));
+  const expected = ["--visual-check-interval-ms", "10000", "--video-quality", "low",
+    "--min-capture-interval-ms", "1000", "--prioritize-input-latency", "--retention-days", "0"];
+  assert.deepEqual(launch.slice(5, -1), expected);
+  assert.deepEqual(args.slice(5, 5 + expected.length), expected);
   // One flag per exclusion, each as its own argv item (never shell-joined).
   const flags = args.filter((arg) => arg === "--ignored-windows");
   assert.equal(flags.length, 2);

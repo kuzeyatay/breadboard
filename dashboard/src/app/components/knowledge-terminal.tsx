@@ -25,7 +25,9 @@ import ChatDisclaimer from '@/app/components/chat/chat-disclaimer';
 import ChatGreetingEmptyState from '@/app/components/hermes/chat-greeting-empty-state';
 import { SuggestionEmptyStatePresence } from '@/app/components/hermes/suggestion-presence';
 import { useChatGreeting } from '@/app/components/hermes/use-chat-greeting';
-import AssistantMessageActions from '@/app/components/assistant-message-actions';
+import AssistantMessageActions, { MessageActionsSlot } from '@/app/components/assistant-message-actions';
+import { QuotedChatSelection, SelectionComposerContext } from '@/app/components/chat-text-selection-ui';
+import { wholeMessageReply, type ChatTextSelectionReference } from '@/lib/chat-text-selection';
 import AssistantResponseMeta from '@/app/components/assistant-response-meta';
 import { isDirectModeEnabled } from '@/app/components/use-direct-mode';
 import { isPersonalizeEnabled } from '@/app/components/use-personalize';
@@ -85,6 +87,7 @@ interface ChatMessage {
   createdAt?: string;
   sources?: string[];
   attachmentNames?: string[];
+  textSelection?: ChatTextSelectionReference;
   usage?: ChatTokenUsage;
   responseDurationMs?: number;
   responseCompletedAt?: string;
@@ -191,6 +194,7 @@ type TranscriptRowProps = {
   /** True only for the newest answer while it is still being written. */
   responding: boolean;
   onRetry?: () => void;
+  onReply: () => void;
   onEditAssistant?: (text: string) => boolean;
 };
 
@@ -204,6 +208,7 @@ const TranscriptRow = memo(function TranscriptRow({
   separatorLabel,
   responding,
   onRetry,
+  onReply,
   onEditAssistant,
 }: TranscriptRowProps) {
   const [editing, setEditing] = useState(false);
@@ -218,6 +223,8 @@ const TranscriptRow = memo(function TranscriptRow({
       <div className={message.role === 'user' ? 'flex justify-end' : 'group/assistant-message'}>
         <div className={message.role === 'user' ? 'w-fit max-w-[80%]' : 'w-full'}>
         {message.role === 'user' ? (
+          <>
+          {message.textSelection ? <QuotedChatSelection selection={message.textSelection} /> : null}
           <div ref={sentBubbleRef(message)} className="neu-chat-message neu-chat-message-user w-fit max-w-full rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-6">
             <CollapsibleUserMessage messageKey={messageKey}>
               <UserMessageText content={message.content} />
@@ -228,6 +235,7 @@ const TranscriptRow = memo(function TranscriptRow({
               </p>
             ) : null}
           </div>
+          </>
         ) : (
           <div className="text-sm leading-7 text-gray-200">
             <AssistantResponseMeta
@@ -244,6 +252,7 @@ const TranscriptRow = memo(function TranscriptRow({
               </>
             )}
             {!responding ? (
+              <MessageActionsSlot onReply={message.content.trim() ? onReply : undefined}>
               <AssistantMessageActions
                 verification={message.verification}
                 content={message.content || 'Response unavailable'}
@@ -253,6 +262,7 @@ const TranscriptRow = memo(function TranscriptRow({
                 onRetry={onRetry}
                 onEdit={onEditAssistant && message.content.trim() && !editing ? () => setEditing(true) : undefined}
               />
+              </MessageActionsSlot>
             ) : null}
           </div>
         )}
@@ -337,6 +347,14 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
   );
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
+  const [reply, setReply] = useState<ChatTextSelectionReference | undefined>();
+  const replyToMessage = useCallback((message: ChatMessage, index: number) => {
+    const selection = wholeMessageReply(chatRowKey(message, index), message.content);
+    if (!selection) return;
+    setReply(selection);
+    window.getSelection()?.removeAllRanges();
+    window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
+  }, []);
   // The chat this terminal minted out of its own blank state, so an unsent
   // draft can follow it there and nowhere else. See useChatDraft.
   const [createdId, setCreatedId] = useState<number | null>(null);
@@ -353,12 +371,13 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
       conversationKey: activeId === null ? null : String(activeId),
       runInFlight: isStreaming,
       steerableRunActive: false,
-      onRestoreDraft: (text, attachments) => {
+      onRestoreDraft: (text, attachments, selection) => {
+        setReply(selection);
         restoreQueuedFollowUpDraft(text, setInput, composerTextareaRef);
         setChatAttachments([...attachments]);
       },
-      onSendQueued: async (text, attachments) => {
-        await sendMessage(text, undefined, attachments);
+      onSendQueued: async (text, attachments, selection) => {
+        await sendMessage(text, undefined, attachments, undefined, undefined, selection);
       },
     });
   // The newest answer's text is revealed at a readable pace rather than drawn
@@ -418,6 +437,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
   // that scope's history and clears the open chat so its welcome screen shows.
   useEffect(() => {
     setSessions(loadSessions(scope));
+    setReply(undefined);
     setActiveId(null);
     setCreatedId(null);
     setMessages([]);
@@ -504,6 +524,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
       return next;
     });
     setActiveId(session.id);
+    setReply(undefined);
     setCreatedId(session.id);
     setMessages([]);
     return session;
@@ -521,6 +542,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     if (isStreaming) return;
     setConfirmDeleteId(null);
     setActiveId(session.id);
+    setReply(undefined);
     // An existing chat, so nothing typed in the blank composer belongs to it.
     setCreatedId(null);
     setMessages(session.messages ?? []);
@@ -535,6 +557,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
       persistSessions(scope, next);
       if (activeId === sessionId) {
         setActiveId(next[0]?.id ?? null);
+        setReply(undefined);
         setCreatedId(null);
         setMessages(next[0]?.messages ?? []);
       }
@@ -549,7 +572,9 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     voice?: import('@/lib/speech/voice-request').VoiceRequestOptions,
     /** Regenerating an earlier answer: the messages after it stay, and the old answer returns if this fails. */
     keep?: { original: ChatMessage; tail: ChatMessage[] },
+    selection?: ChatTextSelectionReference,
   ) {
+    const textSelection = textOverride === undefined ? reply : selection;
     const text = (textOverride ?? input).trim();
     const tail = keep?.tail ?? [];
     const pendingAttachments = attachmentOverride
@@ -583,6 +608,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
       content: displayText,
       createdAt: turnCreatedAt,
       attachmentNames,
+      textSelection,
     };
     if (!keep) markMessageSent(userMessage);
     const nextMessages = [...history, userMessage];
@@ -594,9 +620,12 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     };
     const responseStartedAt = performance.now();
 
-    setInput('');
-    setChatAttachments([]);
-    setAttachmentStatus('');
+    if (textOverride === undefined) {
+      setInput('');
+      setReply(undefined);
+      setChatAttachments([]);
+      setAttachmentStatus('');
+    }
     setIsStreaming(true);
     setMessages([...nextMessages, assistantMessage, ...tail]);
     const controller = new AbortController();
@@ -614,6 +643,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
           voice: voice?.voice,
           voiceOpener: voice?.voiceOpener,
           attachments: [...(voice?.attachments ?? []), ...pendingAttachments],
+          textSelection,
           scope,
           adhdMode: isDirectModeEnabled(),
           personalize: !privateBrowser && scope !== "public" && isPersonalizeEnabled(),
@@ -748,7 +778,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     const keep = messageIndex === messages.length - 1
       ? undefined
       : { original: messages[messageIndex], tail: messages.slice(messageIndex + 1) };
-    void sendMessage(previousUser.content, messages.slice(0, userIndex), undefined, undefined, keep);
+    void sendMessage(previousUser.content, messages.slice(0, userIndex), undefined, undefined, keep, previousUser.textSelection);
   }
 
   function editAssistantMessage(messageIndex: number, content: string): boolean {
@@ -773,6 +803,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
           messageKey={chatRowKey(message, index)}
           separatorLabel={timeSeparators[index] ?? null}
           responding={isStreaming && isNewest}
+          onReply={() => replyToMessage(message, index)}
           onRetry={isStreaming ? undefined : () => retryAssistantMessage(index)}
           onEditAssistant={isStreaming ? undefined : (text) => editAssistantMessage(index, text)}
         />
@@ -782,7 +813,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     },
     // `retryAssistantMessage` and `editAssistantMessage` read `messages`, a dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [messages, timeSeparators, isStreaming, revealedAssistantContent, modelChangesFor],
+    [messages, timeSeparators, isStreaming, revealedAssistantContent, modelChangesFor, replyToMessage],
   );
 
   async function addAttachmentFiles(files: File[]) {
@@ -1131,8 +1162,14 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
               placeholder={isPublic ? 'Ask anything across all public gardens.' : 'Ask anything.'}
               isSending={isStreaming}
               runState={isStreaming ? 'running' : 'idle'}
-              onQueueSteer={queueFollowUp}
-              headerContent={queuedFollowUpsHeader}
+              onQueueSteer={(text, attachments) => {
+                queueFollowUp(text, attachments, reply);
+                setReply(undefined);
+              }}
+              headerContent={queuedFollowUpsHeader || reply ? <>
+                {queuedFollowUpsHeader}
+                {reply ? <SelectionComposerContext selection={reply} onCancel={() => setReply(undefined)} attached /> : null}
+              </> : undefined}
               onStop={() => streamControllerRef.current?.abort()}
               canSubmit={Boolean(input.trim() || chatAttachments.length > 0)}
               model={model}

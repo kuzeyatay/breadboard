@@ -9,9 +9,10 @@
 // a·x + b·y + c = 0, the vector (2, 1), the point (1, −1)) and the plane does
 // the geometry: scaling, clipping, axes, ticks, arrowheads, label placement.
 import { defineComponent } from "@openuidev/react-lang";
-import { useId } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useId, useMemo, useState, type PointerEvent } from "react";
 import { z } from "zod/v4";
-import { geometry, type PlotItem } from "./plot-geometry";
+import { geometry, tidy, type PlotItem } from "./plot-geometry";
 
 const color = z.string().optional();
 const COLORS: Record<string, string> = {
@@ -120,14 +121,33 @@ interface PlotProps { children?: unknown; xMin?: number; xMax?: number; yMin?: n
 
 function PlotFigure({ props }: { props: PlotProps }) {
   const clip = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const g = geometry(itemsOf(props.children), { xMin: props.xMin, xMax: props.xMax, yMin: props.yMin, yMax: props.yMax, stretch: props.stretch, xLabel: props.xLabel, yLabel: props.yLabel });
+  const g = useMemo(() => geometry(itemsOf(props.children), props), [props]);
   const title = typeof props.label === "string" ? props.label.trim() : "";
-  return (
+  const [index, setIndex] = useState(-1);
+  const count = g.samples.length;
+  const inspectable = count > 1;
+  const selected = inspectable ? g.samples[index] : undefined;
+  const inspect = (event: PointerEvent<SVGSVGElement>) => {
+    const matrix = event.currentTarget.getScreenCTM();
+    if (!matrix) return;
+    const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const { frame } = g;
+    if (x < frame.x || x > frame.x + frame.width || y < frame.y || y > frame.y + frame.height) return;
+    let best = Infinity, nearest = 0;
+    g.samples.forEach((point, i) => {
+      const distance = (x - point.px) ** 2 + (y - point.py) ** 2;
+      if (distance < best) { best = distance; nearest = i; }
+    });
+    setIndex(nearest);
+  };
+  const drawing = (
     <svg
       className="openui-intelligent-svg bb-openui-plot"
       viewBox={`0 0 ${g.width} ${g.height}`}
       style={{ width: "100%", maxWidth: `${Math.round(g.width * 1.6)}px`, height: "auto", display: "block", marginInline: "auto", overflow: "visible" }}
-      {...(title ? { role: "img", "aria-label": title } : { "aria-hidden": true })}
+      role="img" aria-label={title || "Coordinate plot"}
+      onPointerMove={inspectable ? event => { if (event.pointerType === "mouse") inspect(event); } : undefined}
+      onPointerUp={inspectable ? inspect : undefined}
     >
       <defs>
         <clipPath id={clip}><rect x={g.frame.x} y={g.frame.y} width={g.frame.width} height={g.frame.height} /></clipPath>
@@ -166,7 +186,33 @@ function PlotFigure({ props }: { props: PlotProps }) {
         <text key={`l${index}`} x={label.x} y={label.y} fontSize={11.5} fontWeight={500} textAnchor={label.anchor} fill={paint(label.color, label.fallback)}
           stroke="var(--openui-intelligent-canvas, #fff)" strokeWidth={3} paintOrder="stroke" strokeLinejoin="round">{label.text}</text>
       ))}
+      {selected && (
+        <g pointerEvents="none" stroke={paint(selected.color, selected.fallback)}>
+          <path d={`M${g.frame.x} ${selected.py} H${selected.px} V${g.frame.y + g.frame.height}`} strokeDasharray="3 3" fill="none" />
+          <circle cx={selected.px} cy={selected.py} r={5} strokeWidth={2.5} fill="var(--openui-intelligent-canvas, #fff)" />
+        </g>
+      )}
     </svg>
+  );
+  if (!inspectable) return drawing;
+  const x = (typeof props.xLabel === "string" && props.xLabel.trim()) || "x";
+  const y = (typeof props.yLabel === "string" && props.yLabel.trim()) || "y";
+  return (
+    <div className="bb-plot">
+      {drawing}
+      <div className="bb-plot-inspector">
+        <output>
+          {selected ? <>
+            {selected.label && <strong>{selected.label}</strong>}
+            <span>{x} = {tidy(selected.x)}</span>
+            <span>{y} = {tidy(selected.y)}</span>
+          </> : "Point or tap to inspect values"}
+        </output>
+        {selected && <button type="button" aria-label="Clear selection" onClick={() => setIndex(-1)}><X size={15} /></button>}
+        <button type="button" aria-label="Previous point" onClick={() => setIndex(selected ? (index + count - 1) % count : count - 1)}><ChevronLeft size={17} /></button>
+        <button type="button" aria-label="Next point" onClick={() => setIndex(selected ? (index + 1) % count : 0)}><ChevronRight size={17} /></button>
+      </div>
+    </div>
   );
 }
 

@@ -86,11 +86,36 @@ test('a missing tail keeps recovery at the first unread sentence',()=>{
   const {guard}=reading(script,'The file is saved.');
   assert.equal(guard.resumeAt,'The file is saved. '.length);assert.ok(guard.remainingWords>0);
 });
+test('hesitation spellings do not interrupt a reply or count as its next sentence',()=>{
+  const script = 'I would go with, uh, the smaller one. Do not pack the other bag.';
+  for (const sound of ['uhh', 'umm', 'um', '']) {
+    assert.ok(reading(script, script.replace('uh', sound)).accepted);
+  }
+  const { guard, accepted } = reading(script, 'I would go with the smaller one. Umm, ');
+  assert.equal(accepted, false);
+  assert.equal(guard.resumeAt, script.indexOf('Do not'));
+  assert.equal(reading(script, script.replace('uh', 'uhh').replace('not ', '')).accepted, false);
+});
+test('hesitation tolerance preserves answers, acronyms, and lexical uses of like',()=>{
+  for (const word of ['Uh-uh', 'Uh-huh', 'UM', 'UHH']) {
+    assert.equal(reading('The file is ready.', word + '. The file is ready.').accepted, false);
+  }
+  assert.equal(reading('I like this bag.', 'I, uh, this bag.').accepted, false);
+});
 test('unsupported languages retain the strict guard',()=>{
   const result=reading('Het bestand is klaar.','Het bestand is klaar.','nl');assert.equal(result.accepted,true);
   assert.equal(reading('Verwijder het bestand niet.','Verwijder het bestand.','nl').accepted,false);
 });
 
+test('a short opening sound does not cut off a complete multi-sentence Cove reply',()=>{
+ const script="I'd go with, uh, the smaller one. It'll fit in your bag. You can leave the bigger one at home.";
+ for (const start of [' Ah. ', 'Hmm, ']) {
+   assert.equal(reading(script, start+script).accepted, true);
+   assert.equal(reading(script, start+script.replace('smaller','bigger')).accepted, false);
+   assert.equal(reading(script, start+script.split(' You can')[0]).accepted, false);
+   assert.equal(reading(script, start+start+script).accepted, false);
+ }
+});
 test('one leading mm-hmm preserves all facts and every sentence',()=>{
  const script='The red notebook is for Alice. The answer is 28. Do not delete the backup.';
  assert.equal(reading(script,'Mm-hmm. '+script).accepted,true);

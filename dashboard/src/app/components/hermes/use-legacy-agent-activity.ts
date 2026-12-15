@@ -72,7 +72,11 @@ export function useLegacyAgentActivity(restored?: {
   const lastAutomatic = useRef<string | null>(null);
 
   const restoredReference = restored?.sessionReference;
-  const restoredControl = restored?.runtimeControl;
+  // Polling can return a fresh object for the same run. Only reset the
+  // activity when the control values actually change.
+  const restoredSessionId = restored?.runtimeControl?.sessionId ?? null;
+  const restoredRunId = restored?.runtimeControl?.runId ?? null;
+  const restoredQuestion = restored?.runtimeControl?.pendingClarification;
   useEffect(() => {
     if (restoredReference === undefined) return;
     // The live stream is newer than a history poll. Once the selected chat
@@ -80,19 +84,19 @@ export function useLegacyAgentActivity(restored?: {
     if (requestController.current && pendingSessionReference.current === restoredReference) return;
     requestController.current = null;
     pendingSessionReference.current = restoredReference;
-    runtimeSessionId.current = restoredControl?.sessionId ?? null;
-    runtimeRunId.current = restoredControl?.runId ?? null;
-    setActiveRunId(restoredControl?.runId ?? null);
-    const question = readPendingClarification(restoredControl?.pendingClarification);
-    const key = question ? `${restoredControl?.sessionId}:${question.requestId}` : null;
+    runtimeSessionId.current = restoredSessionId;
+    runtimeRunId.current = restoredRunId;
+    setActiveRunId(restoredRunId);
+    const question = readPendingClarification(restoredQuestion);
+    const key = question ? `${restoredSessionId}:${question.requestId}` : null;
     const pending = key && !resolvedClarifications.current.has(key) && clarificationInFlight.current !== key ? question : null;
     setPendingClarification(pending);
     setPendingPermission(null);
-    setConnection(pending ? "waiting" : restoredControl ? "streaming" : "idle");
+    setConnection(pending ? "waiting" : restoredRunId ? "streaming" : "idle");
     setActivities(pending ? [{ id: `clarify-${pending.requestId}`, kind: "permission",
       label: "Waiting for your answer", detail: pending.question,
       status: "permission_required", startedAt: new Date().toISOString() }] : []);
-  }, [restoredReference, restoredControl, setPendingClarification]);
+  }, [restoredReference, restoredSessionId, restoredRunId, restoredQuestion, setPendingClarification, setPendingPermission]);
 
   const start = useCallback((sessionReference?: string | number | null) => {
     const controller = new AbortController();
@@ -116,8 +120,10 @@ export function useLegacyAgentActivity(restored?: {
     return controller.signal;
   }, [setPendingClarification]);
 
-  const bindSession = useCallback((reference: string | number | null) => {
+  const bindSession = useCallback((reference: string | number | null, ownerSignal?: AbortSignal) => {
     if (!requestController.current || reference === null) return;
+    // A checkpoint for the previous conversation can resolve after a new start.
+    if (ownerSignal && (ownerSignal.aborted || requestController.current.signal !== ownerSignal)) return;
     pendingSessionReference.current = reference;
   }, []);
 
@@ -399,6 +405,7 @@ export function useLegacyAgentActivity(restored?: {
     // The Garden draws its own copy of the steer under `steer:<id>`; sending
     // that id makes the server's saved steer the same message, not a second one.
     clientRequestId: string = crypto.randomUUID(),
+    progressNoteIndex?: number,
   ): Promise<boolean> => {
     const sessionId = runtimeSessionId.current;
     const runId = runtimeRunId.current;
@@ -411,6 +418,8 @@ export function useLegacyAgentActivity(restored?: {
       attachments: attachmentsForRequest(attachments),
       textSelection,
       clientRequestId,
+      assistantContentOffset: 0,
+      progressNoteIndex,
     });
     // The server holds the request until the runtime takes the correction or
     // the run ends. Nothing here is an error for the person: a steer that is

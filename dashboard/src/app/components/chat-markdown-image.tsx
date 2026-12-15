@@ -89,6 +89,90 @@ export function ChatImageViewer({ src, alt, onClose, onError }: { src: string; a
   );
 }
 
+interface FigureProps {
+  src: string;
+  alt: string;
+  caption?: string;
+  source?: string;
+  href?: string | null;
+  /** Smaller preview when a website blocks the original. */
+  thumbnail?: string;
+  /** Higher resolution version offered by a found picture. */
+  full?: string | null;
+  fit?: 'cover' | 'contain';
+  width?: number;
+  height?: number;
+  eager?: boolean;
+  onOpen?: () => void;
+}
+
+/** One presentation for Garden diagrams, found photos and Markdown image blocks. */
+export function ChatFigure({
+  src, alt, caption = alt, source, href, thumbnail, full, fit = 'contain', width, height, eager = false, onOpen,
+}: FigureProps) {
+  const [preview, setPreview] = useState(src);
+  const [loaded, setLoaded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [fullFailed, setFullFailed] = useState(false);
+  const description = alt || caption;
+  const label = description ? `Enlarge image: ${description}` : 'Enlarge image';
+  const words = (
+    <>
+      {caption ? <span className="bb-figure-caption">{caption}</span> : null}
+      {source ? <span className="bb-figure-source">{source}</span> : null}
+    </>
+  );
+  return (
+    <figure className="bb-figure" data-selection-exclude>
+      {preview ? (
+        <button
+          type="button"
+          className="bb-figure-frame bb-figure-enlarge cursor-zoom-in"
+          aria-busy={!loaded}
+          aria-haspopup="dialog"
+          aria-label={label}
+          title="Click to enlarge"
+          onClick={onOpen ?? (() => setOpen(true))}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={preview}
+            alt={description}
+            className="chat-markdown-image max-w-full cursor-zoom-in"
+            style={{ objectFit: fit }}
+            width={width}
+            height={height}
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={() => setLoaded(true)}
+            onError={() => setPreview(preview === src && thumbnail && thumbnail !== src ? thumbnail : '')}
+          />
+        </button>
+      ) : (
+        <button type="button" className="bb-figure-frame" disabled={!src} onClick={() => setPreview(src)}>
+          {src ? 'Retry image' : 'Image unavailable'}
+        </button>
+      )}
+      {caption || source || href ? (
+        <figcaption>
+          {href ? (
+            <a className="bb-figure-link" href={href} target={/^\/(?!\/)/.test(href) || href.startsWith('#') ? undefined : '_blank'}
+              rel="noopener noreferrer" title={source ? `Open ${source}` : 'Open the source'}>
+              {caption || source ? words : 'Open source'}
+            </a>
+          ) : words}
+        </figcaption>
+      ) : null}
+      {open && preview ? (
+        <ChatImageViewer src={full && !fullFailed ? full : preview} alt={description} onClose={() => setOpen(false)}
+          onError={full && !fullFailed ? () => setFullFailed(true) : undefined} />
+      ) : null}
+    </figure>
+  );
+}
+
+/** An image embedded in prose, a list or a table cannot contain block markup. */
 export default function ChatMarkdownImage({ alt, src }: ComponentProps<'img'>) {
   const [open, setOpen] = useState(false);
   const imageSrc = typeof src === 'string' ? src : undefined;
@@ -100,7 +184,7 @@ export default function ChatMarkdownImage({ alt, src }: ComponentProps<'img'>) {
       <img
         alt={alt ?? ''}
         src={imageSrc}
-        className="chat-markdown-image max-w-full rounded-xl border border-gray-800/80 shadow-lg my-3"
+        className="chat-markdown-image max-w-full rounded-xl my-3"
         // Mounted messages may initially be hidden in a restored tab.
         loading="eager"
         decoding="async"

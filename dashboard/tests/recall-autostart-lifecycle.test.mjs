@@ -132,7 +132,11 @@ test("the root mount rechecks authentication after client navigation", () => {
   );
 
   assert.match(component, /const pathname = usePathname\(\)/);
-  assert.match(component, /getSession\(\{ broadcast: false \}\)/);
+  assert.match(component, /getNavigationSession\(pathname, "recall"\)/);
+  const session = fs.readFileSync(
+    path.join(repoRoot, "dashboard", "src", "app", "components", "navigation-session.ts"), "utf8",
+  );
+  assert.match(session, /getSession\(\{ broadcast: false \}\)/);
   assert.match(component, /announceRecallAutostart\(\{/);
   assert.match(component, /\}, \[pathname\]\)/);
 });

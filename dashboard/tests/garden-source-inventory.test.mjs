@@ -68,9 +68,9 @@ test("the supplied Garden inventory identifies existing material and directs sou
 
 test("the inventory reaches the turn without the whole Garden topology packet", () => {
   const adapter = source("src/lib/hermes/garden-chat-adapter.ts");
-  assert.match(adapter, /const gardenSourceInventory = await gardenSourceInventoryContext\(clusterSlug\)/);
+  assert.match(adapter, /const gardenSourceInventory = gardenSourceInventoryContext\(clusterSlug\)/);
   const additional = adapter.slice(adapter.indexOf("additional: ["));
-  assert.ok(additional.includes("gardenSourceInventory,"), "the inventory is passed into the composed prompt");
+  assert.ok(additional.includes("await gardenSourceInventory,"), "the inventory resolves before the prompt is composed");
   assert.doesNotMatch(additional, /gardenTopologyContext\(clusterSlug/);
 });
 

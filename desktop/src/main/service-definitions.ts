@@ -839,9 +839,11 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
   const devStandaloneBuildRoot = paths.qaMode
     ? path.join(paths.appRoot, "dashboard")
     : paths.dashboardServerDir;
+  // A QA run can serve its own build (BREADBOARD_DASHBOARD_OUTPUT), never the one a running app serves.
+  const devStandaloneOutput = process.env["BREADBOARD_DASHBOARD_OUTPUT"]?.trim() || ".next-desktop";
   const devStandaloneServer = path.join(
     devStandaloneBuildRoot,
-    ".next-desktop",
+    devStandaloneOutput,
     "standalone",
     "server.js",
   );
@@ -853,7 +855,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
   }
   // build-dashboard.mjs writes the manifest only after the static assets are
   // copied beside server.js. Without it every /_next/static request 404s.
-  const devStandaloneManifest = path.join(devStandaloneBuildRoot, ".next-desktop", "breadboard-build-manifest.json");
+  const devStandaloneManifest = path.join(devStandaloneBuildRoot, devStandaloneOutput, "breadboard-build-manifest.json");
   if (useDevStandalone && !fs.existsSync(devStandaloneManifest)) {
     throw new Error(
       "Fast desktop dashboard build is incomplete (a build may still be running). Wait for it to finish or run `npm run desktop:dev:fast` from the repository root.",

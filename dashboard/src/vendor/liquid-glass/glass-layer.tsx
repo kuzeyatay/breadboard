@@ -107,6 +107,8 @@ export type GlassOptics = {
   bendMode?: 'edge' | 'radial' | 'bezel'
   /** × how far in from the rim the bend reaches (default 1). */
   bendDepth?: number
+  /** BREADBOARD PATCH: limit a card's bevel to this many CSS px and its corner radius. */
+  bezelLimit?: number
   /** How sharply the bend falls off from the rim inwards, an exponent (default 1.6; higher = tighter to the rim). */
   bendCurve?: number
   /** Colour split at the rim (default 0.12). */
@@ -243,6 +245,47 @@ const PULSE_BEND = { amount: 0.5, in: 30, out: 5, even: 4, back: 12 }
  * take theirs on the same frame: `apart` ms lie between one and the next.
  */
 const SETTLE = { after: 120, apart: 50 }
+
+// BREADBOARD PATCH: follow theme changes. The glass reads its colours (the page's surface, its
+// tint and tone) and takes its picture of the page only when something tells it to: a resize,
+// its host's own class, a pointer. A theme lives on <html>, so a switch left the glass in the old
+// theme until it was hovered, and the page fading under it was pictured at most every 120 ms —
+// shades in steps instead of the fade. While a theme changes, every glass reads both again on
+// every frame, for the CSS fade (200 ms, see paintDocumentTheme) and a little after it settles.
+const THEME_FOLLOW_MS = 450
+const themeWatchers = new Set<() => void>()
+let themeObserver: MutationObserver | null = null
+let themeFrame = 0
+let themeUntil = 0
+function followTheme() {
+  themeFrame = 0
+  for (const poke of themeWatchers) poke()
+  if (performance.now() < themeUntil && themeWatchers.size) themeFrame = requestAnimationFrame(followTheme)
+}
+function themeChanged() {
+  themeUntil = performance.now() + THEME_FOLLOW_MS
+  if (!themeFrame) themeFrame = requestAnimationFrame(followTheme)
+}
+function watchTheme(poke: () => void): () => void {
+  themeWatchers.add(poke)
+  if (!themeObserver && typeof document !== 'undefined') {
+    themeObserver = new MutationObserver((records) => {
+      for (const r of records) {
+        const now = r.target instanceof Element ? r.target.getAttribute(r.attributeName ?? '') : null
+        // A `dark` class (Tailwind's class strategy) or the theme attribute itself.
+        if (r.attributeName !== 'class' || /(^|\s)dark(\s|$)/.test(r.oldValue ?? '') !== /(^|\s)dark(\s|$)/.test(now ?? '')) {
+          themeChanged()
+          return
+        }
+      }
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeOldValue: true, attributeFilter: ['data-theme', 'class'] })
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeChanged)
+  }
+  return () => {
+    themeWatchers.delete(poke)
+  }
+}
 /** When the next of those pictures may be taken, and when glass with room in its picture last moved. */
 let settleFrom = 0
 let movedAt = 0
@@ -873,7 +916,8 @@ export function GlassLayer({
         const below = ((swell ? 22 : 22 * 0.5) * Math.max(0, tuned?.shadowOffset ?? 1) * 1.6 + softly) / DESIGN_HEIGHT
         const beside = cast && (tuned?.shadowSoftness ?? 1) > 1 ? Math.ceil((sh * softly) / DESIGN_HEIGHT) + 8 : 0
         // A bezel (see GlassOptics.bendMode): its bevel's width and the pull at the very edge, in px.
-        const bevelWidth = tuned?.bendMode !== 'bezel' ? 0 : tuned.bendDepth === undefined ? Math.min(0.3 * Math.min(w, h), 36) : (clamp(tuned.bendDepth) * Math.min(w, h)) / 2
+        const depth = tuned?.bendMode !== 'bezel' ? 0 : tuned.bendDepth === undefined ? Math.min(0.3 * Math.min(w, h), 36) : (clamp(tuned.bendDepth) * Math.min(w, h)) / 2
+        const bevelWidth = tuned?.bezelLimit === undefined ? depth : Math.min(depth, tuned.bezelLimit, corner ?? depth)
         const bezel = bevelWidth > 0 ? { depth: bevelWidth, bend: (tuned?.refraction ?? 2) * 0.5 * bevelWidth, zoom: tuned?.zoom, split: 0.2 * Math.max(0, tuned?.dispersion ?? 0.6), shine: tuned?.rimShine } : undefined
         // (One that bends the other way reads the page past its own edge: room for that.)
         const outward = bezel && bezel.bend < 0 ? Math.ceil(-bezel.bend) + 2 : 0
@@ -993,6 +1037,8 @@ export function GlassLayer({
           },
           refraction: clear
             ? {
+                // BREADBOARD PATCH: this backdrop consists solely of the live wallpaper.
+                wallpaper: backdrop === '[data-combined-home]',
                 paint: (back) => {
                   back.translate(padX, padTop)
                   const fill = rgbCss(surface)
@@ -1184,6 +1230,12 @@ export function GlassLayer({
       engine.wake()
     }
     pokeRef.current = dirty
+    // BREADBOARD PATCH: a theme switch reads colours and the page again (see watchTheme).
+    const unwatchTheme = watchTheme(() => {
+      if (!view.visible) return
+      page.stale = true
+      dirty()
+    })
     // The nod: a hover's swell alone, for PULSE seconds. A droplet melting in swells once it is
     // in: pushed while it is still out, its end would stick out past the body's.
     nodRef.current = () => {
@@ -1195,7 +1247,8 @@ export function GlassLayer({
     // The pulse (see `pulse`): the glass swells as under a hover and a press at once, and lets
     // go. Hovered, its hover swell is at rest already: those springs are pushed, so it wobbles.
     pulseRef.current = () => {
-      if (!swell || host.matches(':disabled')) return
+      // BREADBOARD PATCH: a pulse plays on still glass too (a panel opening wobbles once).
+      if (host.matches(':disabled')) return
       if (hovered) {
         growX.v += PULSE_KICK.x
         growY.v += PULSE_KICK.y
@@ -1265,6 +1318,9 @@ export function GlassLayer({
       if (!box) page.scrolled = true
       else if (box.contains(host)) page.stale = true
       else {
+        // BREADBOARD PATCH: the wallpaper is the only backdrop. Scrolling
+        // a separate menu cannot change the image under these lenses.
+        if (backdrop === '[data-combined-home]') return
         const a = box.getBoundingClientRect()
         const b = canvas.getBoundingClientRect()
         if (!(a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)) return
@@ -1295,6 +1351,7 @@ export function GlassLayer({
       for (const b of buds) for (const name of ['--glass-drop-x', '--glass-drop-size', '--glass-drop-out']) b.el.style.removeProperty(name)
       canvas.style.scale = ''
       pokeRef.current = null
+      unwatchTheme()
       pulseRef.current = null
       nodRef.current = null
       unlit()

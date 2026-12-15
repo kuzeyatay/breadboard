@@ -58,13 +58,15 @@ test('continuous voice interrupts greetings and streamed replies for local and s
         }`,
         'livekit-turn-client': `export async function connectLiveKitTurnDetector(options){
           if(location.search.includes('delay-detector'))await new Promise(resolve=>window.releaseDetector=resolve);
-          let ready=true;window.recoverDetector=()=>{ready=true;options.onReady?.();};window.failDetector=()=>{ready=false;options.onError(new Error('Delayed inference'));};
+          if(location.search.includes('missing-detector'))throw new Error('LiveKit speech detection could not start.');
+          let ready=true;window.recoverDetector=()=>{ready=true;options.onReady?.();};window.failDetector=()=>{ready=false;options.onError(new Error('LiveKit speech detection lost its connection.'));};
           let closed=false;window.detect=type=>{if(!closed)options.onEvent({type,sample:1024});};
           return{get ready(){return ready;},push(){window.frames++;},close(){if(!closed)window.detectorCloses++;closed=true;}};
         }`,
         'subscription-live': `export const subscriptionSelected=async()=>window.cloud;export async function connectSubscriptionVoice(){let finish;return{
           isHealthy:()=>true,setDuplex:v=>window.duplex=v,setListening:v=>window.listening=v,resetTranscript(){},
-          prepareSpeaker:async()=>{window.preparations++;},close:async()=>{},finishTranscript:async()=>window.transcript,
+          prepareSpeaker:async()=>{window.preparations++;},close:async()=>{},finishTranscript:async()=>window.delayTranscript
+            ?new Promise(resolve=>window.releaseTranscript=()=>resolve(window.transcript)):window.transcript,
           stopSpeaking(){window.playbackStoppedAt=performance.now();finish?.();},hold(held){if(held)window.playbackStoppedAt=performance.now();},speak(text){if(!window.duplex)window.listening=false;window.played.push(text);return new Promise(resolve=>{finish=resolve;window.finishAudio=resolve;});}
         };}`,
       };
@@ -81,6 +83,11 @@ test('continuous voice interrupts greetings and streamed replies for local and s
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const executablePath=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].find(p=>fs.existsSync(p));
+  const assertNoDetectorNote=async page=>{
+    // Let React commit while the detector is still down, before recovery can clear a flash.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('.voice-note').count(),0,'detector issues must never flash a status note');
+  };
   let browser;
   try {
     browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
@@ -105,6 +112,16 @@ test('continuous voice interrupts greetings and streamed replies for local and s
       await abandoned.waitForFunction(()=>window.detectorCloses===1);
       assert.equal(await abandoned.evaluate(()=>window.tracks.every(t=>t.readyState==='ended')),true);
       await abandoned.close();
+
+      const missing=await browser.newPage();missing.setDefaultTimeout(6000);
+      await missing.goto(`http://127.0.0.1:${server.address().port}/?${provider}&delay-detector&missing-detector`);
+      await missing.locator('.voice-stage[data-stage="listening"]').waitFor();
+      await missing.evaluate(()=>window.releaseDetector());
+      await assertNoDetectorNote(missing);
+      await missing.evaluate(()=>{for(let i=0;i<12;i++)window.frame();for(let i=0;i<27;i++)window.frame(0.001);});
+      await missing.waitForFunction(()=>window.sent.length===1);
+      await missing.getByRole('button',{name:'Close voice mode',exact:true}).click();
+      await missing.close();
 
       const page=await browser.newPage();page.setDefaultTimeout(6000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -147,6 +164,7 @@ test('continuous voice interrupts greetings and streamed replies for local and s
       await fallback.evaluate(()=>window.answer('This is an answer which can be interrupted.',true));
       await fallback.waitForFunction(()=>window.played.length===1);
       await fallback.evaluate(()=>{window.failDetector();window.frame();window.frame(0);});
+      await assertNoDetectorNote(fallback);
       assert.equal(await fallback.locator('.voice-stage').getAttribute('data-stage'),'speaking','a click cannot interrupt');
       await fallback.evaluate(()=>{for(let i=0;i<8;i++)window.frame();});
       await fallback.locator('.voice-stage[data-stage="listening"]').waitFor();
@@ -192,6 +210,34 @@ test('continuous voice interrupts greetings and streamed replies for local and s
       await greeting.getByRole('button',{name:'Close voice mode',exact:true}).click();
       await greeting.close();
     }
+    const overlap=await browser.newPage();overlap.setDefaultTimeout(6000);
+    await overlap.goto(`http://127.0.0.1:${server.address().port}/?cloud`);
+    await overlap.locator('.voice-stage[data-stage="listening"]').waitFor();
+    await overlap.evaluate(()=>window.say());
+    await overlap.waitForFunction(()=>window.sent.length===1);
+    const first='The first sentence is ready to play.';
+    const last='The next sentence should play once.';
+    await overlap.evaluate(first=>window.answer(first+' The next'),first);
+    await overlap.waitForFunction(()=>window.played.length===1);
+    await overlap.evaluate(()=>{window.transcript='Mm-hmm';window.delayTranscript=true;window.say();});
+    await overlap.locator('.voice-stage[data-stage="transcribing"]').waitFor();
+    await overlap.evaluate(text=>{window.finishAudio();window.answer(text,true);},first+' '+last);
+    await overlap.evaluate(()=>window.releaseTranscript());
+    await overlap.waitForFunction(()=>window.played.length===2);
+    assert.deepEqual(await overlap.evaluate(()=>window.played),[first,last]);
+    // The final track may also finish while the mic is still classifying a sound.
+    await overlap.evaluate(()=>{window.transcript='uhh';window.say();});
+    await overlap.locator('.voice-stage[data-stage="transcribing"]').waitFor();
+    await overlap.evaluate(()=>window.finishAudio());
+    await overlap.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await overlap.locator('.voice-stage').getAttribute('data-stage'),'transcribing');
+    await overlap.evaluate(()=>window.releaseTranscript());
+    await overlap.locator('.voice-stage[data-stage="listening"]').waitFor();
+    assert.equal(await overlap.evaluate(()=>window.stops),0);
+    assert.equal(await overlap.evaluate(()=>window.sent.length),1);
+    await overlap.getByRole('button',{name:'Close voice mode',exact:true}).click();
+    await overlap.close();
+
     const continued=await browser.newPage();continued.setDefaultTimeout(6000);
     await continued.goto(`http://127.0.0.1:${server.address().port}/?local`);
     await continued.locator('.voice-stage[data-stage="listening"]').waitFor();

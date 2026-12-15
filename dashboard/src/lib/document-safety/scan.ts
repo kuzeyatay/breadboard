@@ -195,6 +195,29 @@ export function scanDocumentForHiddenContent(
     layers.push(...MISSING_CHECKS.map((check) => `not-checked: ${check}`));
   }
 
+  return summarizeScan(input.filename, findings, layers, hiddenText);
+}
+
+/** Keep structural findings from individual files when a ZIP is saved as one source. */
+export function archiveSafetyReport(
+  filename: string,
+  members: Array<{ path: string; report: DocumentSafetyReport }>,
+): DocumentSafetyReport {
+  const findings = members.flatMap(({ path, report }) =>
+    report.findings.map((finding) => ({ ...finding, where: `${path} · ${finding.where}` })),
+  );
+  const layers = [...new Set(members.flatMap(({ report }) => report.layers))];
+  const hiddenText = members.map(({ report }) => report.hiddenText)
+    .filter(Boolean).join("\n").slice(0, MAX_HIDDEN_TEXT);
+  return summarizeScan(filename, findings, layers, hiddenText);
+}
+
+function summarizeScan(
+  filename: string,
+  findings: SafetyFinding[],
+  layers: string[],
+  hiddenText: string,
+): DocumentSafetyReport {
   const deduped = dedupe(findings).sort(
     (left, right) => SEVERITY_ORDER[left.severity] - SEVERITY_ORDER[right.severity],
   );
@@ -212,7 +235,7 @@ export function scanDocumentForHiddenContent(
     criticalCount: counts.critical,
     warningCount: counts.warning,
     infoCount: counts.info,
-    message: messageFor(input.filename, verdict, counts, deduped),
+    message: messageFor(filename, verdict, counts, deduped),
     layers,
     hiddenText,
   };

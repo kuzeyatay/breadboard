@@ -146,6 +146,9 @@ test("memory planning and synthesis use their owner's live instruction", async (
 
 async function bundleRoute(relative, extraStubs = {}, testExports = [], testCode = "") {
   const stubs = {
+    // The conversation store lazily dispatches session hooks. These prompt
+    // fixtures don't launch sessions or need the hook's agent runtimes.
+    "../hooks/lifecycle.ts": "export function fireLifecycleHooks(){}",
     "next/server": "export const NextResponse = Response;",
     "@/lib/server-auth": "export class RouteError extends Error{constructor(status,message){super(message);this.status=status;}} export async function requireUserId(){return globalThis.__featurePromptFixture.userId;} export function routeErrorResponse(e){return Response.json({error:e.message},{status:e.status||500});}",
     "@/lib/server-auth.ts": "export async function requireUserId(){return globalThis.__featurePromptFixture.userId;}",
@@ -195,6 +198,7 @@ test("tone, skill creation and Word routes use authenticated live overrides", as
     "@/lib/hermes/runtime-store.ts": "export function recordAuditEvent(){} export function recordSkillDecision(){}",
   });
   const word = await bundleRoute("src/app/api/hermes/artifacts/[artifactId]/genoffice/ai/route.ts", {
+    "@/lib/personal-context/suggestions.ts": "export async function documentContext(userId){if(userId!==globalThis.__featurePromptFixture.userId)throw Error('wrong owner'); return '';}",
     "openai": "export default class OpenAI {constructor(){return globalThis.__featurePromptFixture.client;}}",
     "@/lib/hermes/artifact-store.ts": "export class ArtifactStoreError extends Error {} export function getArtifactForUser({userId}){if(userId!==globalThis.__featurePromptFixture.userId)throw Error('wrong owner'); return {id:'doc',filename:'document.docx',renderer_id:'document-file'};}",
     "@/lib/hermes/session-service.ts": "export function authorizeGardenAccess(){}",
@@ -375,6 +379,7 @@ test("recommendation edits invalidate cached results and reject an old generatio
     "../db.ts": "export default globalThis.__featurePromptFixture.db;",
     "../hermes/runtime-store.ts": "export function getHermesUserSettings(){return {composerSwitches:{personalize:true},defaultModel:'test',fallbackModel:'test'};}",
     "../recall/settings.ts": "export function getRecallSettings(){return {};}",
+    "../personal-context/suggestions.ts": "export async function learnedEvidence(){return [];} export async function selectionLessons(){throw Error('unexpected document lookup');}",
     "./sources.ts": "export async function readRecommendationEvidence(){return globalThis.__featurePromptFixture.evidence;}",
     "./generate.ts": "export async function generateRecommendations(input){return globalThis.__featurePromptFixture.generate(input);}",
   });
@@ -672,6 +677,7 @@ test("delegated persona requests use authenticated session ownership and reject 
     token: { userId: 801, conversationId: 701, breadboardSessionId: "901", hermesSessionId: "runtime-a" },
     session: { id: 901, user_id: 801, conversation_id: 701 }, conversation: { id: 701, user_id: 801 } };
   const route = await bundleRoute("src/app/api/hermes/tools/system-prompts/route.ts", {
+    "@/lib/bots/mention-context.ts": "export function recordBotDelegation(){throw Error('an agency persona must not record a bot delegation');}",
     "@/lib/hermes/tool-service-auth.ts": "export const capabilityForInternalToolRequest=()=> 'fixture-token';",
     "@/lib/hermes/capability-token.ts": "export const verifyCapabilityToken=()=>({ok:globalThis.__featurePromptFixture.verified,token:globalThis.__featurePromptFixture.token});",
     "@/lib/hermes/runtime-store.ts": "export const getRuntimeSessionById=id=>id===901?globalThis.__featurePromptFixture.session:null; export const runtimeExternalSessionId=()=> 'runtime-a';",

@@ -14,12 +14,29 @@ export interface QueuedFollowUp {
    * most once.
    */
   steerRequestId?: string;
+  /** A rejected dispatch needs a deliberate retry, even after a reload. */
+  sendFailed?: boolean;
 }
 
 const queues = new Map<string, QueuedFollowUp[]>();
 const listeners = new Set<() => void>();
 export const emptyFollowUps: QueuedFollowUp[] = [];
 const storageKey = (key: string) => `breadboard:queued-follow-ups:${key}`;
+
+/** A replacement WebContents loses sessionStorage, including queues belonging
+ * to another conversation. Never require opening those conversations first. */
+export function hasQueuedFollowUps(): boolean {
+  for (const items of queues.values()) if (items.length) return true;
+  try {
+    const storage = window.sessionStorage;
+    for (let index = 0; index < storage.length; index++) {
+      if (storage.key(index)?.startsWith(storageKey(""))) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 export function subscribeFollowUps(listener: () => void) {
   listeners.add(listener);
@@ -53,7 +70,11 @@ export function updateFollowUps(key: string, update: (current: QueuedFollowUp[])
     } else {
       window.sessionStorage.removeItem(storageKey(key));
     }
-  } catch { /* Keep large attachments in memory if the tab's quota is full. */ }
+  } catch {
+    // A failed write leaves the previous value in storage. Never replay a
+    // deleted row or a spent steer after a reload. Keep the live queue intact.
+    try { window.sessionStorage.removeItem(storageKey(key)); } catch { /* Storage is disabled. */ }
+  }
   listeners.forEach(notify => notify());
 }
 

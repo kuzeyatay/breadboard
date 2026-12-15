@@ -148,7 +148,6 @@ class TestRegistration:
              patch("tools.computer_use.cua_backend.cua_driver_binary_available", return_value=False):
             assert cu_tool.check_computer_use_requirements() is False
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX user-local path regression")
     def test_check_fn_finds_user_local_cua_driver_when_path_omits_it(self, tmp_path, monkeypatch):
         """Desktop/TUI launched from Finder/Dock can omit ~/.local/bin from PATH.
 
@@ -157,28 +156,27 @@ class TestRegistration:
         """
         from tools.computer_use import tool as cu_tool
 
-        driver = tmp_path / ".local" / "bin" / "cua-driver"
+        driver = tmp_path / ".local" / "bin" / ("cua-driver.exe" if sys.platform == "win32" else "cua-driver")
         driver.parent.mkdir(parents=True)
         driver.write_text("#!/bin/sh\nexit 0\n")
         driver.chmod(0o755)
 
         monkeypatch.delenv("HERMES_CUA_DRIVER_CMD", raising=False)
         monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("PATH", str(tmp_path))
 
-        with patch("tools.computer_use.tool.sys.platform", "darwin"), \
-             patch("tools.computer_use.cua_backend.sys.platform", "darwin"):
-            assert cu_tool.check_computer_use_requirements() is True
+        assert cu_tool.check_computer_use_requirements() is True
 
     def test_cua_driver_cmd_env_override_is_resolved_dynamically(self, tmp_path, monkeypatch):
         from tools.computer_use import cua_backend
 
-        driver = tmp_path / "custom-cua-driver"
+        driver = tmp_path / ("custom-cua-driver.exe" if sys.platform == "win32" else "custom-cua-driver")
         driver.write_text("#!/bin/sh\nexit 0\n")
         driver.chmod(0o755)
 
         monkeypatch.setenv("HERMES_CUA_DRIVER_CMD", str(driver))
-        monkeypatch.setenv("PATH", "/usr/bin:/bin")
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 
         assert cua_backend.resolve_cua_driver_cmd() == str(driver)
         assert cua_backend.cua_driver_binary_available() is True
@@ -1688,8 +1686,11 @@ class TestCuaDriverSessionReconnect:
             returncode = 0
             stderr = ""
             # Daemon returns a path, not inline base64.
-            stdout = ('{"element_count": 7, "tree_markdown": "- [0] AXButton",'
-                      ' "screenshot_file_path": "%s"}' % str(shot))
+            stdout = json.dumps({
+                "element_count": 7,
+                "tree_markdown": "- [0] AXButton",
+                "screenshot_file_path": str(shot),
+            })
 
         import subprocess as _sp
         orig_run = _sp.run
@@ -1918,7 +1919,9 @@ class TestCaptureAppFilterNoMatch:
              "structuredContent": None},
         ]
 
-        backend.capture(mode="ax")
+        with patch.object(sys, "platform", "linux"), \
+             patch("tools.computer_use.cua_backend._linux_x11_active_window_id", return_value=None):
+            backend.capture(mode="ax")
 
         assert backend._active_pid == 200
         assert backend._active_window_id == 2

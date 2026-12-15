@@ -15,6 +15,7 @@
  */
 
 import { beginInteraction } from "./performance/client.ts";
+import { listenToTabState } from "./desktop-tab-events.ts";
 import type { InteractionHandle } from "./performance/interaction-trace.ts";
 
 export interface DesktopTabView {
@@ -83,6 +84,8 @@ export interface DesktopTabsState {
   windowFocused?: boolean;
   /** Focused and someone is actually there (recent input, or pointer on this window's screen). */
   windowAttended?: boolean;
+  /** Windows can show this account's notifications while the PC is in use. */
+  desktopNotificationsActive?: boolean;
   /** The Profile switch. Off, the strip is empty and every shortcut is inert. */
   enabled: boolean;
   activeId: number | null;
@@ -112,6 +115,7 @@ export interface DesktopTabsState {
   selfId?: number | null;
   /** Initialize the next Terminal's widgets without selecting or focusing it. */
   preparingNewTab?: boolean;
+  restoreTicket?: number;
   tabs: DesktopTabView[];
   extensions: DesktopBrowserExtension[];
   browserPreferences?: { organizationSidebarEnabled?: boolean; railHidden?: boolean; aiFlagConfirm?: boolean; notificationsEnabled: boolean; sites: Record<string, "granted" | "denied">; mediaSites?: Record<string, Partial<Record<"microphone" | "camera" | "location", "granted" | "denied">>>; translationLanguage: string; appLinks?: Record<string, string[]> };
@@ -152,6 +156,7 @@ type DesktopTabsAction =
   | { type: "browser-adblock-site-enabled"; enabled: boolean; site: string }
   | { type: "browser-shell-context"; ownerKey: string }
   | { type: "page-loading"; id: number; documentGeneration: number; pending: boolean }
+  | { type: "restore-ready"; id: number; documentGeneration: number; ticket: number }
   | { type: "auth-sync" }
   | { type: "navigation-check"; url: string }
   | { type: "notification-targets"; urls: string[] }
@@ -198,6 +203,8 @@ type DesktopTabsAction =
   | { type: "browser-agent"; runId: string; url?: string }
   | { type: "browser-agent-close"; runId: string }
   | { type: "browser-navigate"; input: string }
+  | { type: "open-local-document"; input: string }
+  | { type: "local-document-ready" }
   | { type: "browser-google-attachment"; query?: string }
   | { type: "browser-stop" }
   | { type: "browser-menu"; x: number; y: number; profileLabel: string }
@@ -213,7 +220,7 @@ type DesktopTabsAction =
   | { type: "browser-selection-resize"; height: number }
   | { type: "browser-selection-close" }
   | { type: "browser-selection-action"; action: "highlight" | "note" | "remove" | "chat" | "inline"; value?: string | null }
-  | { type: "browser-selection-conversation"; id: string; url: string; conversationId: string }
+  | { type: "browser-selection-conversation"; id: string; url: string; conversationId: string; requestId?: string }
   | { type: "browser-selection-delete"; id: string; url: string }
   | { type: "browser-answer-ready" }
   | { type: "browser-answer-state"; state: import("./browser-inline-answer").BrowserInlineAnswerState }
@@ -572,7 +579,7 @@ function connectDesktopTabsBridge(): void {
   clearBridgeRetry();
   const generation = ++connectionGeneration;
   try {
-    detach = desktop.onTabsState((state) => {
+    detach = listenToTabState(desktop, (state) => {
       if (generation !== connectionGeneration) return;
       pushedStateRevision += 1;
       publish(state);
@@ -616,11 +623,16 @@ export function getDesktopTabsSnapshot(): DesktopTabsState | null {
   return snapshot;
 }
 
+/** A site can be in front while its original Terminal remains mounted. */
+export function isTerminalBrowsing(state = getDesktopTabsSnapshot()): boolean {
+  return state?.tabs.find(tab => tab.id === state.selfId)?.browser?.terminalOrigin === true;
+}
+
 /** Electron can keep an unpresented, prewarmed document visible to Chromium. */
 export function isAmbientTabPresented(): boolean {
   if (!desktopTabsBridge()) return true;
   const state = getDesktopTabsSnapshot();
-  if (!state || state.preparingNewTab) return false;
+  if (!state || state.preparingNewTab || isTerminalBrowsing(state)) return false;
   if (!state.enabled) return true;
   if (state.selfId == null) return state.notificationPageVisible ?? true;
   if (state.visibleIds) return state.visibleIds.includes(state.selfId);

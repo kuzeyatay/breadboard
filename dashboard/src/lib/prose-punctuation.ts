@@ -1,22 +1,5 @@
-/**
- * The assistant never writes an em dash. The rule lives in the system prompts
- * (`hermes-config/system/response-style.md` and ChatMock's council system), but
- * a prompt is a request, not a guarantee: every model slips, and the user sees
- * the slip. This module is the deterministic net applied to assistant prose on
- * its way to the browser.
- *
- * Fenced code blocks are passed through untouched — a command, a diff, or a
- * quoted file is content, not the assistant's own writing, and rewriting its
- * punctuation would corrupt it. Inline code spans are deliberately not tracked:
- * a backtick pair is far too easy to confuse with an apostrophe-heavy sentence,
- * and an em dash inside one is rarer than the false positives that tracking
- * would cause.
- */
-
+/** Keep the assistant's prose preference out of code, math and link targets. */
 const EM_DASH = "—";
-/** One em dash run plus the spaces that belong to it. */
-const EM_DASH_RUN = /[ \t]*—+[ \t]*/g;
-const FENCE = /```/g;
 
 /** Openers after which a dash is dropped rather than turned into a comma. */
 const OPENERS = new Set(["(", "[", "{", '"', "'", "“", "‘"]);
@@ -33,56 +16,6 @@ function replacementFor(previous: string, next: string): string {
   return ", ";
 }
 
-/**
- * Rewrite em dashes in one prose segment. `leftContext` supplies the character
- * before the segment so a streamed chunk boundary cannot change the result.
- */
-function rewriteSegment(segment: string, leftContext = ""): string {
-  if (!segment.includes(EM_DASH)) return segment;
-  return segment.replace(EM_DASH_RUN, (match, offset: number) => {
-    const before = offset > 0 ? segment[offset - 1] : leftContext.slice(-1);
-    const next = segment[offset + match.length] ?? "";
-    return replacementFor(before ?? "", next);
-  });
-}
-
-/**
- * Split `text` on ``` fences and rewrite only the prose between them.
- * `startInFence` continues a block that an earlier chunk left open.
- */
-function rewriteOutsideFences(
-  text: string,
-  startInFence: boolean,
-  leftContext: string,
-): { output: string; inFence: boolean } {
-  let inFence = startInFence;
-  let cursor = 0;
-  let output = "";
-  let context = leftContext;
-  FENCE.lastIndex = 0;
-  for (
-    let fence = FENCE.exec(text);
-    fence !== null;
-    fence = FENCE.exec(text)
-  ) {
-    const segment = text.slice(cursor, fence.index);
-    output += inFence ? segment : rewriteSegment(segment, context);
-    output += fence[0];
-    context = "";
-    cursor = fence.index + fence[0].length;
-    inFence = !inFence;
-  }
-  const tail = text.slice(cursor);
-  output += inFence ? tail : rewriteSegment(tail, context);
-  return { output, inFence };
-}
-
-/** Rewrite a complete assistant message. */
-export function stripEmDashes(text: string): string {
-  if (!text || !text.includes(EM_DASH)) return text;
-  return rewriteOutsideFences(text, false, "").output;
-}
-
 export interface EmDashFilter {
   /** Rewrite what can be decided now; hold back what needs the next chunk. */
   push(chunk: string): string;
@@ -91,51 +24,96 @@ export interface EmDashFilter {
 }
 
 /**
- * Streaming form of {@link stripEmDashes}. Feeding a message through `push` in
- * any chunking produces exactly what `stripEmDashes` produces for the whole
- * message, because two things are held back: a trailing dash whose following
- * character is still unknown, and one or two trailing backticks that may still
- * grow into a fence.
+ * Markup may split anywhere between chunks. Emit delimiters immediately and
+ * count their run until the next character tells us which span opens/closes.
+ * Only spaces and dashes in prose ever need to wait for right-hand context.
  */
 export function createEmDashFilter(): EmDashFilter {
+  let marker = "";
+  let literal = "";
+  let linkDepth = 0;
+  let inUrl = false;
+  let tail = "";
   let pending = "";
-  let inFence = false;
-  let lastEmitted = "";
+  let left = "";
 
-  const holdbackIndex = (text: string): number => {
-    // One or two trailing backticks may still become a fence; three already are
-    // one, so holding them would stall the stream on every code block.
-    const backticks = /`+$/.exec(text);
-    if (backticks && backticks[0].length < 3) return backticks.index;
-    const dash = /[ \t]*—+[ \t]*$/.exec(text);
-    if (dash) return dash.index;
-    // Trailing spaces are held too: the next chunk may open with a dash, and
-    // "answers — then" must not emit its space before that is known.
-    const spaces = /[ \t]+$/.exec(text);
-    if (spaces) return spaces.index;
-    return text.length;
-  };
+  function inLiteral(text: string, index: number): boolean {
+    const char = text[index];
+    const previous = text[index - 1];
+    if (linkDepth) {
+      if (char === "(" && previous !== "\\") linkDepth++;
+      if (char === ")" && previous !== "\\") linkDepth--;
+      if (char === "\n") linkDepth = 0;
+      return true;
+    }
+    if (inUrl) {
+      if (!/[\s<>]/.test(char)) return true;
+      inUrl = false;
+    }
+
+    if (marker && char !== marker[0]) {
+      if (literal) {
+        const fence = literal.length >= 3 && marker[0] === literal[0];
+        if (marker === literal || (fence && marker.length >= literal.length)) literal = "";
+      } else if (marker[0] === "`" || (marker[0] === "~" && marker.length >= 3)) {
+        literal = marker;
+      } else if (marker === "$$" || (marker === "$" && !/[\s\d]/.test(char))) {
+        // A price like $10 should not hide punctuation in the rest of the line.
+        literal = marker;
+      }
+      marker = "";
+    }
+    if (char === "\n" && (literal === "`" || literal === "``" || literal === "$")) literal = "";
+    if (literal === ")" || literal === "]") {
+      if (char === literal && previous === "\\") literal = "";
+      return true;
+    }
+    if (char === "`" || char === "~" || char === "$") {
+      if (previous !== "\\" || literal.startsWith("`") || literal.startsWith("~")) marker += char;
+      return true;
+    }
+    if (literal) return true;
+    if (previous === "\\" && (char === "(" || char === "[")) {
+      literal = char === "(" ? ")" : "]";
+    } else if (previous === "]" && char === "(") {
+      linkDepth = 1;
+    } else if (char === "/" && previous === "/") {
+      inUrl = /https?:\/\/$/i.test(text.slice(Math.max(0, index - 7), index + 1));
+    }
+    return false;
+  }
+
+  function settle(next: string): string {
+    const result = pending.includes(EM_DASH) ? replacementFor(left, next) : pending;
+    pending = "";
+    return result;
+  }
 
   return {
     push(chunk: string): string {
       if (!chunk) return "";
-      const work = pending + chunk;
-      const cut = holdbackIndex(work);
-      pending = work.slice(cut);
-      const ready = work.slice(0, cut);
-      if (!ready) return "";
-      const result = rewriteOutsideFences(ready, inFence, lastEmitted);
-      inFence = result.inFence;
-      if (result.output) lastEmitted = result.output.slice(-1);
-      return result.output;
+      const text = tail + chunk;
+      let output = "";
+      for (let i = tail.length; i < text.length; i++) {
+        const char = text[i];
+        if (!inLiteral(text, i) && (char === EM_DASH || char === " " || char === "\t")) {
+          if (!pending) left = text[i - 1] ?? "";
+          pending += char;
+          continue;
+        }
+        if (pending) output += settle(char);
+        output += char;
+      }
+      tail = text.slice(-7); // "https:/" before a split URL
+      return output;
     },
-    flush(): string {
-      if (!pending) return "";
-      const result = rewriteOutsideFences(pending, inFence, lastEmitted);
-      pending = "";
-      inFence = result.inFence;
-      if (result.output) lastEmitted = result.output.slice(-1);
-      return result.output;
-    },
+    flush: () => settle(""),
   };
+}
+
+/** Completion and streaming share the same punctuation decisions. */
+export function stripEmDashes(text: string): string {
+  if (!text || !text.includes(EM_DASH)) return text;
+  const filter = createEmDashFilter();
+  return filter.push(text) + filter.flush();
 }

@@ -32,6 +32,8 @@ import { withCouncil } from "@/lib/system-prompts/council.ts";
 import { requireUserId, routeErrorResponse } from '@/lib/server-auth';
 import { systemPromptText } from '@/lib/system-prompts/service.ts';
 import { chatCorePrompt } from '@/lib/hermes/system-prompts.ts';
+import { replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
+import { chatTextSelectionQuestionPrompt, normalizeChatTextSelectionReference } from '@/lib/chat-text-selection.ts';
 import { parseBrowserTerminalAccess } from '@/lib/browser-terminal.ts';
 import { browserTerminalPrompt } from '@/lib/hermes/browser-terminal-context.ts';
 import { personalTurnPrompt } from '@/lib/personal-context/resolve.ts';
@@ -166,8 +168,9 @@ export async function POST(request: Request) {
   try {
     const { baseURL } = resolveChatmockBaseUrl(request);
     const userId = await requireUserId();
-    const { messages, model, thinking, reasoningEffort, attachments, scope, organization, adhdMode, browserAccess, voice, voiceOpener, personalize, pageTitle, temporary } =
+    const { messages, model, thinking, reasoningEffort, attachments, scope, organization, adhdMode, browserAccess, voice, voiceOpener, personalize, pageTitle, temporary, textSelection } =
       await request.json();
+    const selection = normalizeChatTextSelectionReference(textSelection);
 
     if (!Array.isArray(messages)) {
       return NextResponse.json({ error: 'messages are required' }, { status: 400 });
@@ -320,6 +323,9 @@ export async function POST(request: Request) {
     }
 
 
+    const replyStyle = voice === true || adhdMode === true ? '' : replyDepthPolicy(lastUserMessage?.content,
+      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content));
+    if (replyStyle) systemPrompt += '\n\n' + replyStyle;
     const client = new OpenAI({
       baseURL,
       apiKey: process.env.OPENAI_API_KEY || 'local',
@@ -331,7 +337,10 @@ export async function POST(request: Request) {
       model: selectedModel,
       instructions: systemPrompt,
       input: buildResponsesInput(chatMessages.map((message, index) => index === chatMessages.length - 1 && message.role === 'user'
-        ? { ...message, content: voiceReplyWithOpener(message.content, voice === true && personalize !== false && !publicScope ? voiceOpener : undefined) }
+        ? { ...message, content: voiceReplyWithOpener(
+          selection?.wholeMessage ? chatTextSelectionQuestionPrompt(message.content, selection) : message.content,
+          voice === true && personalize !== false && !publicScope ? voiceOpener : undefined,
+        ) }
         : message), chatAttachments),
       stream: true,
       store: false,

@@ -639,6 +639,8 @@ export interface SkillContinuation {
 }
 
 export interface AgentSendOptions {
+  /** The caller already owns a queued row and can recover a failed dispatch. */
+  queued?: boolean;
   model?: string;
   /** Spoken requests use the agent runtime even when typed chat has tools off. */
   voice?: boolean;
@@ -829,8 +831,7 @@ export function normalizeRestoredMessages(value: unknown): AgentMessage[] {
       if (Array.isArray(message.attachmentNames)) {
         const attachmentNames = message.attachmentNames
           .filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
-          .map((name) => name.trim().slice(0, 240))
-          .slice(0, 12);
+          .map((name) => name.trim().slice(0, 240));
         if (attachmentNames.length) normalized.attachmentNames = attachmentNames;
         else delete normalized.attachmentNames;
       } else {
@@ -1506,6 +1507,7 @@ export interface UseAgentSessionResult {
     attachments?: readonly ChatAttachment[],
     textSelection?: ChatTextSelectionReference,
     requestId?: string,
+    prepareAttachments?: AgentSendOptions["prepareAttachments"],
   ) => Promise<boolean>;
   /**
    * Remove one exchange — a message and the answer it produced. Resolves false
@@ -1695,8 +1697,8 @@ export function useAgentSession(
   const attachedDelegatedExternalTurnIdsRef = useRef(new Set<string>());
   const delegatedExternalTurnReasonsRef = useRef(new Map<string, string>());
   const activeStreamRef = useRef<Promise<StreamOutcome> | null>(null);
-  /** Tail of the steer deliveries in flight; steers are applied in order. */
-  const steerChainRef = useRef<Promise<void>>(Promise.resolve());
+  /** Keep each turn ordered without waiting for a previous turn's network response. */
+  const steerChainsRef = useRef(new Map<string, Promise<void>>());
   /**
    * Steer bubbles shown before the runtime has taken them, by request id. A
    * transcript restored from the server while one is held does not know it
@@ -1880,6 +1882,7 @@ export function useAgentSession(
     if (stoppedRunIdsRef.current.has(run.id) || (clientMessageId && stoppedTurnIdsRef.current.has(clientMessageId))) return false;
     pendingHistoryOverrideRef.current = null;
     activeRunIdRef.current = run.id;
+    activeTurnClientMessageIdRef.current = clientMessageId ?? null;
     setActiveRunId(run.id);
     setActiveInstruction(run.instruction);
     setError(null);
@@ -3137,17 +3140,19 @@ export function useAgentSession(
         ? parsedStartedAt
         : Date.now();
       activeSuperAgentRef.current = superAgentEnabled;
-      const restoredAssistant = [...messages]
-        .reverse()
-        .find(
-          (message) =>
-            message.role === "assistant" &&
-            (clientMessageId
-              ? message.clientMessageId === clientMessageId
-              : !message.content),
-        );
+      // History may have landed while waiting for the old stream to close.
+      // Reuse that turn's pending row, including legacy rows without a client
+      // id, and never adopt a finished answer or an unrelated inline question.
+      const currentMessages = messagesRef.current;
+      const restoredAssistant = (clientMessageId ? currentMessages.findLast(message =>
+        message.role === "assistant" && message.clientMessageId === clientMessageId) : undefined)
+        ?? currentMessages.findLast(message =>
+          message.role === "assistant" && message.textSelection?.mode !== "inline" &&
+          !message.modelChange && !message.failed && !message.interrupted &&
+          !message.responseCompletedAt && (message.pending || !message.content) &&
+          (!clientMessageId || !message.clientMessageId));
       const assistant: AgentMessage = restoredAssistant
-        ? { ...restoredAssistant, sources: [], tools: [] }
+        ? { ...restoredAssistant, clientMessageId: clientMessageId ?? restoredAssistant.clientMessageId, sources: [], tools: [] }
         : {
             id: crypto.randomUUID(),
             clientMessageId,
@@ -3324,7 +3329,7 @@ export function useAgentSession(
         }
       }
     },
-    [messages, streamEvents, surface, transition],
+    [streamEvents, surface, transition],
   );
 
   useEffect(() => {
@@ -4182,9 +4187,15 @@ export function useAgentSession(
   const send = useCallback(
     async (text: string, options?: AgentSendOptions) => {
       const trimmed = text.trim();
-      // A reply typed while the model is waiting on its question is the
-      // answer, not a new turn; the composer routes it here on Enter.
-      if (trimmed && pendingClarificationRef.current) {
+      // A server-started turn or a chat switch can arrive between queue drain
+      // and dispatch. Let the original queue keep the item exactly once.
+      if (options?.queued && (loadingSessionRef.current || isActiveAgentRunState(runStateRef.current))) {
+        throw new Error("The conversation is not ready to send the queued message.");
+      }
+      // A clarification accepts plain text only. Never swallow a quoted
+      // reply or uploaded file as a text answer to an unrelated question.
+      if (trimmed && pendingClarificationRef.current && !options?.queued &&
+          !options?.textSelection && !options?.attachments?.some(file => !file.context)) {
         const prompt = pendingClarificationRef.current;
         if (!clarificationExpired(prompt)) {
           await respondToClarification(trimmed);
@@ -4990,6 +5001,7 @@ export function useAgentSession(
       // The queue's identity for this steer. A steer asked for again after a
       // page reload reuses it, and the server applies one identity once.
       requestId?: string,
+      prepareAttachments?: AgentSendOptions["prepareAttachments"],
     ): Promise<boolean> => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
       if (!trimmed) return false;
@@ -5018,9 +5030,8 @@ export function useAgentSession(
       // arbitrary character of that new answer.
       const assistantContentOffset = 0;
       const steerAnchor = () => {
-        const activeAssistant = [...messagesRef.current]
-          .reverse()
-          .find((message) => message.role === "assistant");
+        const activeAssistant = messagesRef.current.findLast(message =>
+          message.role === "assistant" && !message.modelChange && message.textSelection?.mode !== "inline");
         return {
           activeAssistant,
           // Where the steer falls among the progress notes, so the transcript
@@ -5087,11 +5098,17 @@ export function useAgentSession(
         if (!sameTurn()) return false;
         const activeSessionId = sessionRef.current;
         const runId = activeRunIdRef.current;
-        const { progressNoteIndex } = steerAnchor();
+        // PDF preparation can outlive a turn. Begin it only after publishing
+        // the bubble, in delivery order, and never steer its successor.
+        const files = prepareAttachments
+          ? await prepareAttachments(abortRef.current?.signal ?? new AbortController().signal)
+          : attachments;
+        if (!sameTurn() || activeRunIdRef.current !== runId) return false;
+        const progressNoteIndex = shown.progressNoteIndex;
         const requestBody = JSON.stringify({
           runId,
           text: trimmed,
-          attachments: attachmentsForRequest(attachments),
+          attachments: attachmentsForRequest(files),
           textSelection,
           clientRequestId,
           assistantContentOffset,
@@ -5149,13 +5166,13 @@ export function useAgentSession(
             };
           }),
         );
-        setActiveInstruction(trimmed);
+        if (sameTurn() && activeRunIdRef.current === runId) setActiveInstruction(trimmed);
         return true;
       };
 
-      // Steers are delivered one at a time, in the order they were sent; each
-      // one's bubble is already on screen while it waits its turn.
-      const earlier = steerChainRef.current;
+      // New chats have a stable turn id even before the session and run exist.
+      const chainKey = startingTurnId ?? activeRunIdRef.current ?? startingSessionId ?? "";
+      const earlier = steerChainsRef.current.get(chainKey);
       const delivery = (async () => {
         await earlier;
         try {
@@ -5168,7 +5185,10 @@ export function useAgentSession(
           return false;
         }
       })();
-      steerChainRef.current = delivery.then(() => undefined);
+      const tail = delivery.then(() => {
+        if (steerChainsRef.current.get(chainKey) === tail) steerChainsRef.current.delete(chainKey);
+      });
+      steerChainsRef.current.set(chainKey, tail);
       return delivery;
     },
     [stopWasRequested],

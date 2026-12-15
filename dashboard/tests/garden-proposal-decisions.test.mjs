@@ -57,7 +57,8 @@ test("chat approvals apply every independent revision, retry safely, and preserv
     const result = await decideGardenProposals({ ...input, proposalIds: [1, 2, 3, 4, 5, 6, 7] });
     assert.equal(result.complete, false);
     assert.deepEqual(result.results.map(r => r.status), ["applied", "applied", "applied", "failed", "failed", "failed", "failed"]);
-    const expected = "# Filters\nLow pass explained\nHigh pass explained\nBand pass explained\n";
+    const body = "# Filters\nLow pass explained\nHigh pass explained\nBand pass explained\n";
+    const expected = `---\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai ${body.length}"\n---\n\n${body}`;
     assert.equal(fs.readFileSync(file, "utf8"), expected);
     assert.equal((await decideGardenProposals({ ...input, proposalIds: [1, 2, 3, 3] })).complete, true);
     assert.equal(fs.readFileSync(file, "utf8"), expected);

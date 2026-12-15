@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { wholeMessageReply, chatTextSelectionQuestionPrompt } from "../src/lib/chat-text-selection.ts";
 import {
   quartzAssistantSelectionPromptContext,
   quartzAssistantSelectionQuestionPrompt,
@@ -84,6 +85,19 @@ test("Quartz retry keeps the question and treats document instructions as quoted
   assert.ok(prompt.includes(JSON.stringify({pageSlug:'',contextBefore:'',highlightedText:text,contextAfter:''})));
   assert.ok(prompt.endsWith(question));
   assert.equal(quartzAssistantSelectionQuestionPrompt(question, null), question);
+});
+
+test("Quartz whole-message replies use the Terminal context without expanding the reader selection limit", () => {
+  const quote = "An earlier answer. ".repeat(1200) + "Final detail.";
+  const question = "What does the last sentence mean?";
+  const reply = wholeMessageReply("client:source:assistant", quote);
+  const prompt = quartzAssistantSelectionQuestionPrompt(question, quote.slice(0, 4000), reply);
+  assert.equal(prompt, chatTextSelectionQuestionPrompt(question, reply));
+  assert.ok(prompt.includes(JSON.stringify(quote)));
+  const excerpt = quartzAssistantSelectionRequest({
+    type: "second-brain:assistant-ask-here", requestId: "reader", text: quote,
+  });
+  assert.equal(excerpt.text, quote.slice(0, 4000).trim());
 });
 
 test("Quartz validates inline stop requests before they reach Garden", () => {
@@ -254,10 +268,13 @@ test("Quartz selection actions bridge grounded chat and inline answers through t
   assert.match(assistant, /publishInlineAnswer/);
   assert.match(assistant, /questions\.get\(selection\.requestId\)/);
   assert.match(assistant, /selectedText,/);
-  assert.match(gardenAdapter, /quartzAssistantSelectionPromptContext/);
+});
+
+test("the Garden adapter sends the selection once with the current question", () => {
+  assert.doesNotMatch(gardenAdapter, /quartzAssistantSelectionPromptContext/, "keep the quoted selection out of the system prompt");
   assert.match(
     gardenAdapter,
-    /quartzAssistantSelectionPromptContext\(payload\.selectedText\)/,
+    /quartzAssistantSelectionQuestionPrompt\([\s\S]*?normalizeQuartzAssistantSelection\(payload\.selectedTextContext\) \?\? payload\.selectedText/,
   );
 });
 

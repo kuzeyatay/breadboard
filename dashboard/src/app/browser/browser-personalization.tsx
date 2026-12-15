@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { browserDailyQuote, browserQuoteAuthor, BROWSER_DAILY_QUOTES } from "./browser-daily-quotes";
 import { BrowserSketchOutline } from "./browser-home-widgets";
 import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
-export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
+export const BrowserDailyQuote = memo(function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
   const quoteRef = useRef<HTMLElement | null>(null);
   const [today, setToday] = useState<Date | null>(null);
 
@@ -14,7 +14,7 @@ export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
     const schedule = () => {
       window.clearTimeout(timer);
       const now = new Date();
-      setToday(now);
+      setToday(previous => previous?.toDateString() === now.toDateString() ? previous : now);
       const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
       timer = window.setTimeout(schedule, tomorrow.getTime() - now.getTime() + 1_000);
     };
@@ -34,7 +34,7 @@ export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
 
   return (
     <figure ref={quoteRef} className="browser-daily-quote" aria-label="Daily quote">
-      <TerminalGlass />
+      <TerminalGlass swell />
       <BrowserSketchOutline targetRef={quoteRef} index={2} />
       <blockquote className="browser-daily-quote-full">“{daily.quote}”</blockquote>
       <figcaption className="browser-daily-quote-full">— {browserQuoteAuthor(daily)}</figcaption>
@@ -42,4 +42,4 @@ export function BrowserDailyQuote({ ownerKey }: { ownerKey: string }) {
       <figcaption className="browser-daily-quote-compact">— {browserQuoteAuthor(compactDaily)}</figcaption>
     </figure>
   );
-}
+});

@@ -12,6 +12,28 @@ export function isSpacesRootGarden(garden: { name: string }): boolean {
 
 export const SPACES_WORKSPACE_KEY = "breadboard:office:workspace";
 
+export function isSpacesWorkspace(value: unknown): value is { slug: string; name: string } {
+  return value !== null && typeof value === "object" &&
+    "slug" in value && typeof value.slug === "string" && value.slug.length > 0 &&
+    "name" in value && typeof value.name === "string";
+}
+
+/** The server reuses the owner's existing Root when two first saves overlap. */
+export async function createSpacesRoot(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(30_000);
+  const response = await fetch("/api/clusters", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: SPACES_ROOT_NAME, description: SPACES_ROOT_DESCRIPTION }),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || typeof body?.slug !== "string" || !body.slug) {
+    throw new Error(body?.error || "The workspace could not be created.");
+  }
+  return { slug: body.slug, name: SPACES_ROOT_NAME };
+}
+
 /** Older versions stored the selected slug directly and used "none" for no workspace. */
 export function readSpacesDestination(stored: string | null): string | null {
   if (stored === "none") return "";

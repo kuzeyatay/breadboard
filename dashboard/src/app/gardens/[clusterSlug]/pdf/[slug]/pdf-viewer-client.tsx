@@ -14,11 +14,16 @@ import NavbarPath from "@/app/components/navbar-path";
 import { GARDENS } from "@/lib/navbar-path";
 import { startNavigationProgress } from "@/app/components/navigation-progress";
 import { usePageLoading } from "@/app/components/use-page-loading";
+import { useTabLifecycle } from "@/app/components/use-tab-lifecycle";
+import { highlightsSettled } from "@/lib/text-highlight-client";
+import { fastReturnEnabled, trimSleepingPdfCache } from "@/lib/resource-experiments";
+import { trimSleepingPdfPages, type PdfPageCache } from "@/lib/pdf-page-cache";
 import { beginInteraction } from "@/lib/performance/client";
 import type { PendingStamp } from "@/app/components/pdf-tools-panel";
 import { currentPdfDocumentBytes } from "@/lib/pdf-preparation";
 import { pdfAssistantDocumentKey } from "@/lib/pdf-assistant";
-import { pdfSaveQueue, PdfSaveSession } from "@/lib/pdf-save-client";
+import { usePublishGardenPdfView } from "@/app/garden/garden-pdf-view";
+import { pdfBlob, pdfSaveQueue, PdfSaveSession } from "@/lib/pdf-save-client";
 import { loadPdfReadingPosition, savePdfReadingPosition } from "@/lib/pdf-reading-position-client";
 import { startPdfReadingDwell } from "@/lib/pdf-reading-dwell-client";
 import {
@@ -82,8 +87,7 @@ type FindControllerLike = {
   setDocument(pdfDocument: PDFDocumentProxy | null): void;
 };
 
-type PdfViewerLike = {
-  currentPageNumber: number;
+type PdfViewerLike = PdfPageCache & {
   currentScale: number;
   currentScaleValue: string;
   pagesCount: number;
@@ -100,6 +104,7 @@ type PdfViewerLike = {
 };
 
 type PdfViewerModule = {
+  RenderingStates?: { FINISHED: number };
   EventBus: new () => EventBusLike;
   PDFFindController: new (options: {
     updateMatchesCountOnProgress: boolean;
@@ -130,6 +135,7 @@ const PDFJS_WORKER_URL = "/api/pdfjs/pdf.worker.mjs";
 const PDFJS_IMAGE_RESOURCES_PATH = "/api/pdfjs/images/";
 
 interface Props {
+  viewerUserId?: number;
   fileRevision?: number;
   clusterSlug?: string;
   clusterName?: string;
@@ -196,15 +202,8 @@ function createPdfWorkerSrc(workerUrl: string): string {
   );
 }
 
-function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
-}
-
 function downloadBytes(bytes: Uint8Array, fileName: string) {
-  const blob = new Blob([bytesToArrayBuffer(bytes)], { type: "application/pdf" });
+  const blob = pdfBlob(bytes);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -218,7 +217,7 @@ function downloadBytes(bytes: Uint8Array, fileName: string) {
 // Chromium's PDF viewer honours print() from inside a hidden iframe, which
 // keeps the print flow on this page instead of opening the file in a tab.
 function printBytes(bytes: Uint8Array): Promise<void> {
-  const blob = new Blob([bytesToArrayBuffer(bytes)], { type: "application/pdf" });
+  const blob = pdfBlob(bytes);
   const url = URL.createObjectURL(blob);
   return new Promise((resolve, reject) => {
     const frame = document.createElement("iframe");
@@ -359,6 +358,7 @@ function OutlineItem({
 }
 
 export default function PdfViewerClient({
+  viewerUserId,
   fileRevision,
   clusterSlug = "",
   clusterName,
@@ -383,8 +383,10 @@ export default function PdfViewerClient({
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const eventBusRef = useRef<EventBusLike | null>(null);
   const pdfViewerRef = useRef<PdfViewerLike | null>(null);
+  const finishedPageState = useRef<number | undefined>(undefined);
   const pdfjsRef = useRef<PdfJsModule | null>(null);
   const pdfDocumentRef = useRef<PDFDocumentProxy | null>(null);
+  const pendingReloadRef = useRef<PdfDocumentLoadingTask | null>(null);
   const linkServiceRef = useRef<LinkServiceLike | null>(null);
   const findControllerRef = useRef<FindControllerLike | null>(null);
   const saveSessionRef = useRef<PdfSaveSession | null>(null);
@@ -394,6 +396,7 @@ export default function PdfViewerClient({
   );
   const saveEditedPdfRef = useRef<() => Promise<boolean>>(async () => true);
   const hasInMemoryUndoRef = useRef(false);
+  const hasInMemoryRedoRef = useRef(false);
   const serverUndoRef = useRef<() => Promise<void>>(async () => {});
   const restoredPageRef = useRef(false);
   const restorePageRef = useRef<number | null>(null);
@@ -414,6 +417,9 @@ export default function PdfViewerClient({
   const [outlineLoading, setOutlineLoading] = useState(false);
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   const [collapsedOutlineKeys, setCollapsedOutlineKeys] = useState<Set<string>>(new Set());
+  // The default outline can have many collapsed nodes. Only custom expansion
+  // state would be lost by reopening it from the document.
+  const outlineChangedRef = useRef(false);
   const [exporting, setExporting] = useState(false);
   const [printPreviewBytes, setPrintPreviewBytes] = useState<Uint8Array | null>(null);
   const printPreparingRef = useRef(false);
@@ -458,8 +464,75 @@ export default function PdfViewerClient({
   }, [clusterSlug, documentSlug, sourceUrl]);
 
   const identity = documentIdentity || pdfUrl;
+  usePublishGardenPdfView(framed && documentReady && pageReady, documentTitle || browserTitle || title,
+    pageNumber, pageCount, containerRef, pdfDocumentRef);
 
   const saveQueue = useMemo(() => pdfSaveQueue(pdfUrl, title, fileRevision), [pdfUrl, title, fileRevision]);
+  useTabLifecycle(viewerUserId && Number.isSafeInteger(viewerUserId) && viewerUserId > 0 &&
+    !sourceUrl && !temporary && !embeddedInBrowser && !framed ? {
+    snapshot() {
+      const pdf = pdfDocumentRef.current;
+      const viewer = pdfViewerRef.current;
+      const container = containerRef.current;
+      if (!pdf?.fingerprints?.[0] || !viewer || !container || !restoredPageRef.current ||
+          opening || error || mode !== "select" || pageNumberDraft != null || saveState !== "saved" ||
+          saveTimeoutRef.current || pointerSaveTimersRef.current.size || saveQueue.snapshot.state !== "saved" ||
+          hasInMemoryUndoRef.current || hasInMemoryRedoRef.current || pendingStamp || toolsOpen || toolRunning || fastReadLoading ||
+          fastReadNote || editingTitle || savingTitle || printPreparingRef.current || printPreviewBytes ||
+          exporting || artifactReviewOpen || artifactReview || outlineChangedRef.current ||
+          (!readOnly && (!saveSessionRef.current || saveSessionRef.current.dirty)) || !highlightsSettled() ||
+          !document.querySelector('[data-pdf-assistant-idle="true"]')) return null;
+      const page = viewer.currentPageNumber;
+      const rendered = viewerRef.current?.querySelector(`.page[data-page-number="${page}"]`);
+      if (!rendered) return null;
+      const rotation = viewer.pagesRotation;
+      const left = Math.round(container.scrollLeft);
+      if (![0, 90, 180, 270].includes(rotation) || !Number.isSafeInteger(left) || Math.abs(left) >= 1e8) return null;
+      return {
+        version: 1, revision: `pdf:${viewerUserId}:${pdf.fingerprints.join(":")}`,
+        panel: outlineOpen ? "outline" : "page", page, zoom: viewer.currentScale,
+        ...(rotation || left ? { anchor: `${rotation}:${left}` } : {}),
+        offset: rendered.getBoundingClientRect().top - container.getBoundingClientRect().top,
+        ...(document.activeElement === container ? { focus: "viewer" } : {}),
+      };
+    },
+    sleep() {
+      if (!trimSleepingPdfCache) return;
+      const pdf = pdfDocumentRef.current;
+      const viewer = pdfViewerRef.current;
+      const container = containerRef.current;
+      const root = viewerRef.current;
+      if (pdf && !pdf.isPureXfa && pdf.annotationStorage.size === 0 && viewer && container && root) {
+        trimSleepingPdfPages(viewer, container, root, finishedPageState.current);
+      }
+    },
+    restore(record) {
+      const viewer = pdfViewerRef.current;
+      const container = containerRef.current;
+      const page = record.page;
+      if (!viewer || !container || !page || page > viewer.pagesCount || record.zoom == null ||
+          !["outline", "page"].includes(record.panel ?? "")) return false;
+      const position = /^(0|90|180|270):(-?\d{1,8})$/.exec(record.anchor ?? "0:0");
+      if (!position) return false;
+      const target = viewerRef.current?.querySelector(`.page[data-page-number="${page}"]`);
+      if (!target) return false;
+      if (outlineOpen !== (record.panel === "outline")) {
+        setOutlineOpen(record.panel === "outline");
+        // The panel changes the width used for fitting a page. Measure the
+        // final geometry on the next guarded probe, never in a late callback.
+        return false;
+      }
+      if (viewer.pagesRotation !== Number(position[1])) viewer.pagesRotation = Number(position[1]);
+      if (Math.abs(viewer.currentScale - record.zoom) > 0.0001) viewer.currentScaleValue = String(record.zoom);
+      viewer.currentPageNumber = page;
+      container.scrollLeft = Number(position[2]);
+      if (record.offset != null) {
+        container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - record.offset;
+      }
+      if (record.focus === "viewer") container.focus({ preventScroll: true });
+      return true;
+    },
+  } : null);
 
   const historyUrl = useMemo(() => {
     if (readOnly || sourceUrl) return null;
@@ -552,6 +625,8 @@ export default function PdfViewerClient({
 
   const wireDocument = useCallback(
     (pdfDocument: PDFDocumentProxy) => {
+      hasInMemoryUndoRef.current = false;
+      hasInMemoryRedoRef.current = false;
       saveSessionRef.current = new PdfSaveSession(pdfDocument, saveQueue);
       pdfDocument.annotationStorage.onSetModified = () => {
         scheduleAutoSave();
@@ -561,19 +636,29 @@ export default function PdfViewerClient({
   );
 
   const loadOutline = useCallback(async (pdfDocument: PDFDocumentProxy) => {
+    outlineChangedRef.current = false;
     setOutlineLoading(true);
     setCollapsedOutlineKeys(new Set());
     try {
       const nextOutline = await pdfDocument.getOutline();
+      if (pdfDocumentRef.current !== pdfDocument) return;
       const items = nextOutline ?? [];
       setOutline(items);
       // Start with every section collapsed so only top-level entries show.
       setCollapsedOutlineKeys(new Set(collectCollapsibleKeys(items)));
     } catch {
-      setOutline([]);
+      if (pdfDocumentRef.current === pdfDocument) setOutline([]);
     } finally {
-      setOutlineLoading(false);
+      if (pdfDocumentRef.current === pdfDocument) setOutlineLoading(false);
     }
+  }, []);
+
+  // Only an unpublished replacement belongs to this slot. Once published,
+  // its document (and any pending save) owns the same PDF.js worker.
+  const cancelPendingReload = useCallback(() => {
+    const task = pendingReloadRef.current;
+    pendingReloadRef.current = null;
+    void task?.destroy().catch(() => console.warn("Could not stop the discarded PDF worker."));
   }, []);
 
   const reloadFromBytes = useCallback(
@@ -582,8 +667,22 @@ export default function PdfViewerClient({
       const pdfViewer = pdfViewerRef.current;
       const linkService = linkServiceRef.current;
       const findController = findControllerRef.current;
-      if (!pdfjs || !pdfViewer || !linkService || !findController) return;
+      if (!pdfjs || !pdfViewer || !linkService || !findController) return false;
 
+      // Another edit can arrive after the initial flush while the history
+      // or tool request is in flight. Its worker still owns serialization.
+      const session = saveSessionRef.current;
+      if (session && pdfDocumentRef.current) {
+        pdfViewer._layerProperties?.annotationEditorUIManager?.unselectAll();
+        if (session.dirty) {
+          clearScheduledSave();
+          void session.save();
+          return false;
+        }
+        if (session.queue.snapshot.state !== "saved") return false;
+      }
+
+      cancelPendingReload();
       clearScheduledSave();
       setSaveState("saved");
       setError("");
@@ -594,15 +693,27 @@ export default function PdfViewerClient({
       const oldDoc = pdfDocumentRef.current;
       pdfDocumentRef.current = null;
       if (oldDoc) {
+        saveSessionRef.current = null;
+        oldDoc.annotationStorage.onSetModified = null;
+        oldDoc.annotationStorage.onResetModified = null;
         linkService.setDocument(null, null);
         findController.setDocument(null);
         pdfViewer.setDocument(null);
         void oldDoc.destroy();
       }
 
+      let pending: PdfDocumentLoadingTask | null = null;
       try {
-        const loadingTask = pdfjs.getDocument({ data: bytes });
-        const newDoc = await loadingTask.promise;
+        pending = pdfjs.getDocument({ data: bytes });
+        pendingReloadRef.current = pending;
+        const newDoc = await pending.promise;
+        if (pendingReloadRef.current !== pending) return false;
+        if (pdfViewerRef.current !== pdfViewer) {
+          cancelPendingReload();
+          return false;
+        }
+        pendingReloadRef.current = null;
+        pending = null;
         pdfDocumentRef.current = newDoc;
         if (!readOnly) wireDocument(newDoc);
         linkService.setDocument(newDoc, null);
@@ -611,18 +722,23 @@ export default function PdfViewerClient({
         setPageCount(newDoc.numPages);
         setPageNumber(reloadPage && reloadPage <= newDoc.numPages ? reloadPage : 1);
         await loadOutline(newDoc);
+        return pdfDocumentRef.current === newDoc;
       } catch (loadError) {
+        if (pending && pendingReloadRef.current !== pending) return false;
+        if (pending) cancelPendingReload();
         setError(loadError instanceof Error ? loadError.message : "Could not reload PDF.");
+        return false;
       }
     },
-    [clearScheduledSave, loadOutline, readOnly, wireDocument],
+    [cancelPendingReload, clearScheduledSave, loadOutline, readOnly, wireDocument],
   );
 
   const serverUndo = useCallback(async () => {
     // PDF-02: undo may only reach back into saved versions once the history
     // read has actually answered. "Not loaded yet" is not "no history".
     if (!historyUrl || historyState !== "ready" || serverHistoryCount <= 0) return;
-    if (!await saveEditedPdfToServer()) return;
+    const targetDocument = pdfDocumentRef.current;
+    if (!targetDocument || !await saveEditedPdfToServer() || pdfDocumentRef.current !== targetDocument) return;
     setSaveState("saving");
     try {
       const response = await fetch(historyUrl, { method: "DELETE" });
@@ -630,13 +746,17 @@ export default function PdfViewerClient({
         const body = await response.json().catch(() => ({}));
         throw new Error(typeof body.error === "string" ? body.error : "Could not undo.");
       }
+      // The server already consumed this history entry on success, even
+      // if the replacement worker cannot render the returned bytes.
+      if (pdfDocumentRef.current !== targetDocument) return;
+      setServerHistoryCount((c) => Math.max(0, c - 1));
       const bytes = new Uint8Array(await response.arrayBuffer());
-      await reloadFromBytes(bytes);
-      setServerHistoryCount((c) => c - 1);
+      if (pdfDocumentRef.current !== targetDocument || !await reloadFromBytes(bytes)) return;
       setLastSavedAt(
         new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       );
     } catch (undoError) {
+      if (pdfDocumentRef.current !== targetDocument) return;
       setSaveState("error");
       setError(undoError instanceof Error ? undoError.message : "Could not undo.");
     }
@@ -837,11 +957,21 @@ export default function PdfViewerClient({
     if (!containerRef.current || !viewerRef.current) return;
 
     let cancelled = false;
+    const viewerLifetime = new AbortController();
     let disposeFind: (() => void) | undefined;
     let loadingTask: PdfDocumentLoadingTask | null = null;
     let workerBlobUrl: string | null = null;
     let pdfDocument: PDFDocumentProxy | null = null;
     let initialPage: number | null = null;
+    let optionalWork: (() => void) | null = null;
+    let optionalFallback: number | undefined;
+    const startOptionalWork = () => {
+      if (cancelled || !optionalWork) return;
+      window.clearTimeout(optionalFallback);
+      const start = optionalWork;
+      optionalWork = null;
+      start();
+    };
     citationPageRef.current = pdfCitationPage(window.location.hash);
     const savedPage = citationPageRef.current === null ? readSavedPage() : null;
 
@@ -913,6 +1043,7 @@ export default function PdfViewerClient({
           linkService,
         });
         const pdfViewer = new viewerModule.PDFViewer({
+          abortSignal: viewerLifetime.signal,
           annotationEditorHighlightColors:
             "yellow=#ffff98,green=#53ffbc,blue=#80ebff,pink=#ffcbe6",
           annotationEditorMode: pdfjs.AnnotationEditorType.NONE,
@@ -931,6 +1062,7 @@ export default function PdfViewerClient({
         linkService.setViewer(pdfViewer);
         eventBusRef.current = eventBus;
         pdfViewerRef.current = pdfViewer;
+        finishedPageState.current = viewerModule.RenderingStates?.FINISHED;
         linkServiceRef.current = linkService;
         findControllerRef.current = findController;
 
@@ -951,6 +1083,7 @@ export default function PdfViewerClient({
           if (rendered !== wanted) return;
           setPageReady(true);
           requestedPage.end("usable");
+          startOptionalWork();
         });
         onViewerEvent("pagesinit", () => {
           const viewer = pdfViewerRef.current;
@@ -1006,7 +1139,12 @@ export default function PdfViewerClient({
           }
         });
         onViewerEvent("annotationeditorstateschanged", (event) => {
-          hasInMemoryUndoRef.current = Boolean(event.hasSomethingToUndo);
+          // PDF.js dispatches these flags inside details. Selection-only
+          // updates must not release an existing undo or redo stack.
+          const flags = event.details && typeof event.details === "object"
+            ? event.details as Record<string, unknown> : event;
+          if (typeof flags.hasSomethingToUndo === "boolean") hasInMemoryUndoRef.current = flags.hasSomethingToUndo;
+          if (typeof flags.hasSomethingToRedo === "boolean") hasInMemoryRedoRef.current = flags.hasSomethingToRedo;
           if (!readOnly) {
             // Ignore selection-only events; save actual annotation content changes.
             scheduleAutoSave();
@@ -1036,12 +1174,14 @@ export default function PdfViewerClient({
         requestedPage.mark("document-open");
         setDocumentReady(true);
 
-        // PDF-02: the outline and the edit history are optional. They start
-        // here, after the readable document, and each fails on its own. A
-        // slow or broken one used to hold the whole viewer in its cover.
-        void loadOutline(pdfDocument);
-        if (historyUrl) {
-          void fetch(historyUrl)
+        // Let the requested page have the worker first. Do not lose the
+        // outline or history controls if the renderer never fires its event.
+        const opened = pdfDocument;
+        optionalWork = () => {
+          if (pdfDocumentRef.current !== opened) return;
+          void loadOutline(opened);
+          if (!historyUrl) return;
+          void fetch(historyUrl, { priority: "low" })
             .then((response) => (response.ok ? response.json() : null))
             .catch(() => null)
             .then((histData) => {
@@ -1052,7 +1192,9 @@ export default function PdfViewerClient({
               // there are some (PDF-02).
               setHistoryState("ready");
             });
-        }
+        };
+        if (fastReturnEnabled) optionalFallback = window.setTimeout(startOptionalWork, 2_000);
+        else startOptionalWork();
       } catch (loadError: unknown) {
         firstPage.end(cancelled ? "cancelled" : "failed");
         requestedPage.end(cancelled ? "cancelled" : "failed");
@@ -1110,6 +1252,10 @@ export default function PdfViewerClient({
 
     return () => {
       cancelled = true;
+      cancelPendingReload();
+      viewerLifetime.abort();
+      window.clearTimeout(optionalFallback);
+      optionalWork = null;
       // A document replaced or closed before its page arrived is a real
       // outcome for this measurement, not a missing sample.
       disposeFind?.();
@@ -1138,6 +1284,7 @@ export default function PdfViewerClient({
       viewer?.setDocument(null);
       viewer?.cleanup();
       pdfViewerRef.current = null;
+      finishedPageState.current = undefined;
       pdfDocumentRef.current = null;
       saveSessionRef.current = null;
       clearScheduledSave();
@@ -1145,13 +1292,17 @@ export default function PdfViewerClient({
       findControllerRef.current = null;
       const release = async () => {
         await currentDocument?.destroy();
-        if (!currentDocument || pdfDocument !== currentDocument) await loadingTask?.destroy();
+        if (loadingTask && !loadingTask.destroyed && (!currentDocument || pdfDocument !== currentDocument)) {
+          await loadingTask.destroy();
+        }
         if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
       };
-      // Keep the worker alive through serialization, including a failed save's retry.
-      void (session?.queue.whenIdle() ?? Promise.resolve()).then(release);
+      // Uploads and their retries own captured bytes. Only this viewer's
+      // unfinished serialization (including a retry) needs its worker.
+      void (session?.whenCaptured() ?? Promise.resolve()).then(release);
     };
   }, [
+    cancelPendingReload,
     clearScheduledSave,
     historyUrl,
     loadOutline,
@@ -1237,6 +1388,7 @@ export default function PdfViewerClient({
   }, [readOnly]);
 
   const toggleOutlineItem = useCallback((key: string) => {
+    outlineChangedRef.current = true;
     setCollapsedOutlineKeys((current) => {
       const next = new Set(current);
       if (next.has(key)) {

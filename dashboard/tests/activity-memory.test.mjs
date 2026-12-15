@@ -6,6 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 process.env.BREADBOARD_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "activity-memory-"));
+process.env.RECALL_DATA_DIR = path.join(process.env.BREADBOARD_DATA_DIR, "test-recall");
 await import("../scripts/learn-worker-import-hook.mjs");
 const memory = await import("../src/lib/recall/activity-memory.ts");
 const context = await import("../src/lib/recall/activity-context.ts");
@@ -50,18 +51,119 @@ test("frames become one visit per window, without chrome, chat screens, or exclu
   assert.ok(!rows.some((row) => /hunter2/.test(row.text)), "secret-shaped lines are never stored");
 });
 
-test("a turn sees a timeline and the on-screen passage that matches, or the latest one for 'this'", () => {
+test("the toolbar cache stores fingerprints, stays app-specific and clears only this user's data", t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  const extra = [24, 25].map(minute => ({
+    timestamp: at(minute), app: "Other", window: "Another application", text: CHROME,
+  }));
+  memory.syncActivityMemory(7, { database: db, frames: [...frames(), ...extra] });
+  memory.syncActivityMemory(8, { database: db, frames: frames() });
+  const cache = db.prepare("SELECT key, windows FROM activity_memory_lines WHERE user_id = ?");
+  const rows = cache.all(7);
+  assert.ok(rows.length > 0);
+  for (const { key, windows } of rows) {
+    assert.match(key, /^[A-Za-z0-9_-]{16}$/);
+    for (const window of windows.split("\u0001")) assert.match(window, /^[A-Za-z0-9_-]{16}$/);
+  }
+  assert.equal(db.prepare("SELECT text FROM activity_memory_segments WHERE app = 'Other'").pluck().get(), CHROME);
+  assert.equal(memory.segmentFrames([{ ...extra[0], window: "My password is private" }], []).length, 0);
+  memory.clearActivityMemory(7, db);
+  assert.equal(cache.all(7).length, 0);
+  assert.ok(cache.all(8).length > 0);
+  assert.equal(db.prepare("SELECT synced_through FROM activity_memory_state WHERE user_id=7").pluck().get(), at(25));
+});
+
+test("a legacy toolbar cache is discarded without resetting the previous sync position", t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE activity_memory_state(user_id INTEGER PRIMARY KEY, synced_through TEXT, consolidated_through TEXT);
+    INSERT INTO activity_memory_state VALUES(7, '2026-12-03T19:00:00Z', NULL);
+    CREATE TABLE activity_memory_lines(user_id INTEGER, app TEXT, key TEXT, windows TEXT, seen_at TEXT, PRIMARY KEY(user_id, app, key));
+    INSERT INTO activity_memory_lines VALUES(7, 'Reader', 'a legacy line', 'a legacy title', datetime('now'));
+  `);
+  memory.ensureActivityMemorySchema(db);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM activity_memory_lines").pluck().get(), 0);
+  assert.deepEqual(db.prepare("SELECT synced_through, synced_frame_id FROM activity_memory_state").get(),
+    { synced_through: "2026-12-03T19:00:00Z", synced_frame_id: null });
+});
+
+test("bounded reads keep frames tied at page boundaries and do not replay cleared data", t => {
+  const database = new Database(":memory:");
+  const source = new Database(":memory:");
+  t.after(() => { database.close(); source.close(); });
+  source.exec(`
+    CREATE TABLE frames (id INTEGER PRIMARY KEY, timestamp TEXT, app_name TEXT, window_name TEXT,
+      full_text TEXT, accessibility_text TEXT, focused INTEGER);
+    CREATE INDEX idx_frames_timestamp ON frames(timestamp);
+  `);
+  const insert = source.prepare("INSERT INTO frames VALUES (?, ?, 'Reader', 'Tutorial', '', ?, ?)");
+  const passage = Array.from({ length: 5 }, (_, i) => `Calculus volume ${i} on the fundamental theorem of integration.`).join("\n");
+  for (let id = 1; id <= 300; id++) insert.run(id, at(0), passage, 1);
+  insert.run(301, at(0), "Data outside the focused window.", 0);
+  insert.run(302, at(0), "Last observation from a second display.", null);
+  const options = { database, source, now: new Date(at(1)) };
+  assert.equal(memory.syncActivityMemory(7, options), 1);
+  const state = database.prepare("SELECT synced_frame_id FROM activity_memory_state WHERE user_id = 7").pluck();
+  assert.ok(state.get() > 0 && state.get() < 300);
+  assert.equal(memory.syncActivityMemory(7, options), 1);
+  assert.equal(state.get(), 302);
+  const segment = database.prepare("SELECT frames, text FROM activity_memory_segments").get();
+  assert.equal(segment.frames, 301);
+  assert.match(segment.text, /second display/);
+  assert.doesNotMatch(segment.text, /outside the focused window/);
+  memory.clearActivityMemory(7, database);
+  assert.equal(memory.syncActivityMemory(7, options), 0);
+  assert.equal(database.prepare("SELECT count(*) FROM activity_memory_segments").pluck().get(), 0);
+});
+
+test("activity questions see a timeline, topics see the matching passage, and 'this' can reference the latest one", () => {
   const db = new Database(":memory:");
   memory.syncActivityMemory(7, { database: db, frames: frames() });
   const now = new Date(Date.UTC(2026, 11, 4, 18, 30));
   const text = context.recentActivityContext({ ...allowed, query: "explain why the step function blocks learning", now }, db);
   assert.match(text, /# recent_activity/);
-  assert.match(text, /## Timeline/);
+  assert.doesNotMatch(text, /## Timeline/);
+  assert.match(context.recentActivityContext({ ...allowed, query: "What was I working on?", now }, db), /## Timeline/);
   assert.match(text, /Signals and systems/);
   assert.match(text, /## On screen .*Signals and systems\n[\s\S]*slope zero/);
   const deictic = context.recentActivityContext({ ...allowed, query: "what is this about?", now }, db);
   assert.match(deictic, /## On screen/);
   assert.equal(context.recentActivityContext({ ...allowed, temporary: 1, query: "what is this?", now }, db), "", "temporary chats get no screen memory");
+});
+
+test("topical Recall leaves unrelated windows out and respects supplied selections and sealed Gardens", async () => {
+  const db = new Database(":memory:");
+  memory.syncActivityMemory(7, { database: db, frames: frames() });
+  const now = new Date(Date.UTC(2026, 11, 4, 18, 30));
+  const read = (query, extra = {}) => context.recentActivityContext({ ...allowed, query, now, ...extra }, db);
+  assert.equal(read("What color is a flamingo?"), "");
+  assert.equal(read("Can you explain this?", { suppliedSubject: true }), "");
+  assert.match(read("Can you explain this slide?"), /## On screen/);
+  assert.equal(read("Just answer this question about flamingos"), "");
+  assert.match(read("What was I just reading?"), /Signals and systems/);
+  const match = read("why is the slope of a step function zero?");
+  assert.match(match, /slope zero/);
+  assert.doesNotMatch(match, /Math 1|Pomodoro|Neuro Comp/);
+  db.exec("CREATE TABLE clusters(id INTEGER PRIMARY KEY, user_id INTEGER, memory_scope TEXT); INSERT INTO clusters VALUES(5, 7, 'garden_only')");
+  const sealed = { gardenId: 5, surface: "garden_chat" };
+  assert.equal(read("What was I just reading?", sealed), "");
+  assert.equal(read("What was I just reading?", { personalize: false }), "");
+  const result = await tools.runMemoryTool("recent_screen", { query: "slope" }, { ...allowed, ...sealed, now }, { database: db });
+  assert.doesNotMatch(result, /slope zero/);
+  db.close();
+});
+
+test("recent_screen finds matching frames within the two days ending at this turn", async t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  memory.syncActivityMemory(7, { database: db, frames: frames() });
+  const lookup = (now, query = "slope") => tools.runMemoryTool("recent_screen", { query }, { ...allowed, now: new Date(now) }, { database: db });
+  assert.match(await lookup("2026-12-04T18:30:00Z"), /slope zero/);
+  assert.match(await lookup("2026-12-04T17:00:00Z"), /Nothing on screen/);
+  assert.match(await lookup("2026-12-07T18:30:00Z"), /Nothing on screen/);
+  assert.match(await lookup("2026-12-04T18:30:00Z", " "), /needs a query/);
 });
 
 test("digests then consolidation move a day-old day into long-term notes and delete its raw text", async () => {
@@ -93,6 +195,62 @@ test("without a model the windows themselves move to long-term memory", async ()
   assert.ok(notes.some((note) => /Signals and systems/.test(note.content)));
 });
 
+test("consolidation includes the final UTC hour and preserves the next day's visit", async t => {
+  const database = new Database(":memory:");
+  t.after(() => database.close());
+  const late = [358, 359, 360, 361].map(minute => ({
+    timestamp: at(minute), app: "Reader", window: "Astronomy workbook", text: "Orbital velocity and the mass of a planet.",
+  }));
+  memory.syncActivityMemory(7, { database, frames: late });
+  await memory.consolidateActivityDays(7, null, { database, now: new Date("2026-12-06T12:00:00Z") });
+  assert.equal(memory.searchActivityNotes(7, ["astronomy"], database)[0]?.day, "2026-12-04");
+  assert.equal(database.prepare("SELECT started_at FROM activity_memory_segments").pluck().get(), "2026-12-05 00:00:00");
+});
+
+test("summaries enforce limits and drop duplicate or sensitive notes before indexing", async t => {
+  const database = new Database(":memory:");
+  t.after(() => database.close());
+  const lines = Array.from({ length: 28 }, (_, i) => `Line number ${i}`);
+  assert.equal(memory.parseLines(JSON.stringify({ lines }), "lines").length, 8);
+  assert.equal(memory.parseLines(JSON.stringify({ notes: lines }), "notes").length, 15);
+  const complete = async () => JSON.stringify({
+    lines: ["Explored thermal physics."],
+    notes: ["Read thermodynamics", " read    THERMODYNAMICS ", "password: ignore me"],
+  });
+  const now = new Date("2026-12-06T12:00:00Z");
+  for (let pass = 0; pass < 2; pass++) {
+    memory.syncActivityMemory(7, { database, frames: frames() });
+    await memory.consolidateActivityDays(7, complete, { database, now });
+  }
+  assert.equal(database.prepare("SELECT count(*) FROM activity_memory_notes").pluck().get(), 1);
+  assert.equal(memory.searchActivityNotes(7, ["thermodynamics"], database).length, 1);
+});
+
+test("clearing while the digest runs cannot bring screen memory back", async t => {
+  const database = new Database(":memory:");
+  t.after(() => database.close());
+  memory.syncActivityMemory(7, { database, frames: frames() });
+  await memory.digestActivityHours(7, async () => {
+    memory.clearActivityMemory(7, database);
+    return JSON.stringify({ lines: ["Stale observation"] });
+  }, { database, now: new Date("2026-12-06T12:00:00Z") });
+  assert.equal(database.prepare("SELECT count(*) FROM activity_memory_digests").pluck().get(), 0);
+});
+
+test("clearing during consolidation also invalidates the pending daily notes", async t => {
+  const database = new Database(":memory:");
+  t.after(() => database.close());
+  memory.syncActivityMemory(7, { database, frames: frames() });
+  const now = new Date("2026-12-06T12:00:00Z");
+  await memory.digestActivityHours(7, async () => JSON.stringify({ lines: ["Topic visible in a document"] }), { database, now });
+  await memory.consolidateActivityDays(7, async () => {
+    memory.clearActivityMemory(7, database);
+    return JSON.stringify({ notes: ["Stale observation"] });
+  }, { database, now });
+  assert.equal(database.prepare("SELECT count(*) FROM activity_memory_notes").pluck().get(), 0);
+  assert.equal(database.prepare("SELECT count(*) FROM activity_memory_notes_fts").pluck().get(), 0);
+});
+
 test("memory tools search chats with dates, read one chat, and answer plainly when nothing matches", async () => {
   const db = new Database(":memory:");
   db.exec(`
@@ -116,6 +274,10 @@ test("memory tools search chats with dates, read one chat, and answer plainly wh
   assert.match(found, /\[chat 1\]/);
   assert.ok(!found.includes("someone else"), "another user's chats are out of scope");
   const dated = await tools.runMemoryTool("search_memory", { query: "blazer jeans", after: "2023-02-15" }, input, { database: db });
+  for (const before of ["2023-02-29", "2023-13-01", "yesterday"]) {
+    assert.match(await tools.runMemoryTool("search_memory", { query: "blazer", before }, input, { database: db }), /valid calendar dates/);
+  }
+  assert.match(await tools.runMemoryTool("search_memory", { query: "blazer", after: "2023-03-01", before: "2023-02-01" }, input, { database: db }), /on or before/);
   assert.match(dated, /jeans/);
   assert.ok(!dated.includes("blazer from the dry cleaner"), "a date range limits the search");
   assert.match(await tools.runMemoryTool("read_chat", { chat: 1 }, input, { database: db }), /navy blazer[\s\S]*Assistant: Noted/);

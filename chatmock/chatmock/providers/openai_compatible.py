@@ -111,6 +111,86 @@ def _normalized_tools(tools: Any) -> Any:
     return normalized
 
 
+# Local OpenAI-compatible servers (llama.cpp, and Ollama or LM Studio built on
+# it) compile tool schemas into a grammar that constrains tool calls. Two parts
+# of otherwise valid JSON Schema fail that compile, and the server then rejects
+# the whole request: regex shorthand classes, which the converter copies through
+# as escapes its grammar parser does not know, and length or count bounds of
+# 2000 or more, which become repetitions the parser refuses. Each tool still
+# enforces its real limits when it runs; the grammar only needs to be parseable.
+_GRAMMAR_SAFE_PROVIDERS = frozenset({"custom"})
+_GRAMMAR_MAX_REPETITION = 2000
+_GRAMMAR_BOUND_KEYWORDS = ("maxLength", "minLength", "maxItems", "minItems")
+_SHORTHAND_CLASS_BODIES = {"d": "0-9", "w": "A-Za-z0-9_", "s": " \\t\\n\\r\\x0B\\x0C"}
+# Values, not schemas: a "pattern" key inside them is data.
+_SCHEMA_VALUE_KEYWORDS = frozenset({"enum", "const", "default", "examples"})
+
+
+def _expand_shorthand_classes(pattern: str) -> str:
+    out: List[str] = []
+    in_class = False
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            escaped = pattern[index + 1]
+            body = _SHORTHAND_CLASS_BODIES.get(escaped.lower())
+            if body is not None and in_class and escaped.islower():
+                out.append(body)
+            elif body is not None and not in_class:
+                out.append(f"[{body}]" if escaped.islower() else f"[^{body}]")
+            else:
+                # A negated shorthand inside a class has no explicit spelling.
+                out.append(pattern[index:index + 2])
+            index += 2
+            continue
+        if char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _grammar_safe_schema(node: Any) -> Any:
+    if isinstance(node, list):
+        return [_grammar_safe_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    safe: Dict[str, Any] = {}
+    for key, value in node.items():
+        if key in _SCHEMA_VALUE_KEYWORDS:
+            safe[key] = value
+        elif key == "pattern" and isinstance(value, str):
+            safe[key] = _expand_shorthand_classes(value)
+        elif (
+            key in _GRAMMAR_BOUND_KEYWORDS
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+            and value >= _GRAMMAR_MAX_REPETITION
+        ):
+            continue
+        else:
+            safe[key] = _grammar_safe_schema(value)
+    return safe
+
+
+def _grammar_safe_tools(tools: Any) -> Any:
+    if not isinstance(tools, list):
+        return tools
+    safe = []
+    for tool in tools:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+            tool = {
+                **tool,
+                "function": {**function, "parameters": _grammar_safe_schema(function["parameters"])},
+            }
+        safe.append(tool)
+    return safe
+
+
 _IMAGE_PART_TYPES = frozenset({"image_url", "image", "input_image"})
 
 
@@ -262,6 +342,8 @@ def build_payload(
         out.pop("stream_options", None)
     if "tools" in out:
         out["tools"] = _normalized_tools(out["tools"])
+        if provider_id in _GRAMMAR_SAFE_PROVIDERS:
+            out["tools"] = _grammar_safe_tools(out["tools"])
     if "messages" in out:
         out["messages"] = _hoist_tool_result_images(out["messages"])
     _cap_output_tokens(out, output_token_cap(provider_id))

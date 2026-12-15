@@ -1,6 +1,6 @@
 /* The Crumbs side panel. Paper surfaces, botanical accent, quiet type. */
 .panel {
-  position: absolute; z-index: 7; top: calc(var(--breadboard-navbar-height) + 34px); right: 0; bottom: 0;
+  position: absolute; z-index: 7; top: var(--browser-chrome-top, calc(var(--breadboard-navbar-height) + 34px)); right: 0; bottom: 0;
   width: min(var(--crumbs-width, 360px), calc(100% - 49px)); display: flex; flex-direction: column;
   color: var(--ink); background: var(--neu-surface, var(--paper-surface)); border-left: 1px solid var(--neu-border, var(--line));
   box-shadow: var(--neu-sidebar-right-shadow, -10px 0 28px color-mix(in srgb, var(--ink) 6%, transparent));

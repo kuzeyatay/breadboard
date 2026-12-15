@@ -45,7 +45,7 @@ visit(tree);
 assert.ok(threads && received && receiveEffect && resetEffect && deleteSelection);
 
 test('first-chat Ask here stays open through conversation creation, keeps its source, and fits the native drawer', {timeout:60000}, async t => {
-  const bundle = await build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},logLevel:'silent',
+  const bundle = await build({bundle:true,write:false,outfile:'web-selection-fixture.js',platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},loader:{'.css':'empty'},logLevel:'silent',
     stdin:{resolveDir:root,loader:'tsx',contents:`
       import React,{useState,useRef,useCallback,useEffect,useMemo} from 'react';
       import {createRoot} from 'react-dom/client';
@@ -101,7 +101,10 @@ test('first-chat Ask here stays open through conversation creation, keeps its so
   await page.route('http://web-selection.test/',route=>route.fulfill({contentType:'text/html',body:'<html><body><div id="root"></div></body></html>'}));
   await page.goto('http://web-selection.test/'); await page.addStyleTag({content:css}); await page.addScriptTag({content:bundle.outputFiles[0].text});
   const dialog = page.getByRole('dialog',{name:'Answer about highlighted text'});
-  await dialog.waitFor({state:'visible'});
+  await dialog.waitFor({state:'visible'}).catch(error => {
+    if (errors.length) throw new Error(errors.join('\n'));
+    throw error;
+  });
   const editor = dialog.locator('textarea'); await editor.fill('Explain the passage');
   const send = dialog.getByRole('button',{name:'Ask',exact:true});
   await send.click();

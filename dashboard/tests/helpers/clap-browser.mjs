@@ -43,6 +43,7 @@ export async function clapBrowser() {
     }
     createRoot(document.getElementById('root')).render(<StrictMode><App/></StrictMode>);
   ` }, bundle: true, write: false, outdir: path.join(root, 'node_modules/.cache/clap-browser'), format: 'iife', platform: 'browser', define: { 'process.env.NODE_ENV': '"development"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
     plugins: [{ name: 'fixture-services', setup(build) {
       const stubs = {
         'next/navigation': `import{useState,useEffect}from'react';const router={push:path=>{window.navigated.push(path);history.pushState({},'',path);window.dispatchEvent(new Event('test-route'));},replace:path=>{window.navigated.push(path);history.replaceState({},'',path);window.dispatchEvent(new Event('test-route'));},prefetch:()=>{}};export const useRouter=()=>router;export function usePathname(){const[p,s]=useState(location.pathname);useEffect(()=>{const f=()=>s(location.pathname);window.addEventListener('test-route',f);return()=>window.removeEventListener('test-route',f);},[]);return p;}`,

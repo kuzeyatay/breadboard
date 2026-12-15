@@ -274,13 +274,14 @@ async function pollOnce(): Promise<void> {
     const { queueMessagingNotifications } = await import("../messaging-notifications/instance.ts");
     // Said in Breadboard's own words and kept in the thread, so a reply such
     // as "send it" is answered by an agent that knows what it just told them.
-    queueMessagingNotifications(owner, "telegram", async (_chatId, _text, notice) => {
+    queueMessagingNotifications(owner, "telegram", async (_chatId, _text, notice, stillNeeded) => {
       const [{ tellOwnerOnTelegram }, { noticeNote }] = await Promise.all([
         import("./owner-thread.ts"),
         import("./notices.ts"),
       ]);
-      await tellOwnerOnTelegram({
+      const delivery = await tellOwnerOnTelegram({
         userId: owner,
+        stillNeeded,
         note: noticeNote(notice),
         kind: "notification",
         metadata: {
@@ -290,6 +291,7 @@ async function pollOnce(): Promise<void> {
           noticeKind: notice.kind ?? "chat_response",
         },
       });
+      if (delivery.skipped) return "skipped";
     });
   }
 }

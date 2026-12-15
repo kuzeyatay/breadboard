@@ -9,15 +9,24 @@ const IMAGE_TYPES: Record<string, string> = {
 };
 // Only containers a browser <video> plays; see VIDEO_ATTACHMENT_FORMATS.
 const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "webm"];
+const TEXT_EXTENSIONS = ["md", "markdown", "txt"];
+// Bound both the restored page payload and the Markdown parser's input.
+export const MAX_LOCAL_TEXT_BYTES = 2 * 1024 * 1024;
 
 export const LOCAL_DOCUMENT_ACCEPT = [".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp",
-  ...Object.keys(IMAGE_TYPES).map(ext => `.${ext}`), ...VIDEO_EXTENSIONS.map(ext => `.${ext}`)].join(",");
+  ...[...Object.keys(IMAGE_TYPES), ...VIDEO_EXTENSIONS, ...TEXT_EXTENSIONS].map(ext => `.${ext}`)].join(",");
 
 const extension = (name: string) => name.toLowerCase().split(".").pop() ?? "";
 
 export function openedImageMimeType(name: string): string | null { return IMAGE_TYPES[extension(name)] ?? null; }
 
-export function localFileKind(name: string): "image" | "video" | "document" {
+export function openedTextFormat(name: string): string | null {
+  const ext = extension(name);
+  return name.lastIndexOf(".") > 0 && TEXT_EXTENSIONS.includes(ext) ? ext : null;
+}
+
+export function localFileKind(name: string): "image" | "video" | "document" | "text" {
+  if (openedTextFormat(name)) return "text";
   return openedImageMimeType(name) ? "image" : VIDEO_EXTENSIONS.includes(extension(name)) ? "video" : "document";
 }
 

@@ -38,7 +38,7 @@ test('Terminal color motion stays smooth in a visible, unfocused window', {timeo
     return page;
   };
   try {
-    await t.test('blur and inactivity do not freeze a visible background; hidden pages still pause', async () => {
+    await t.test('blur, inactivity and hiding never pause the background clock', async () => {
       const page = await open();
       try {
         const bg = page.locator('[data-spotify-background]');
@@ -54,11 +54,10 @@ test('Terminal color motion stays smooth in a visible, unfocused window', {timeo
         const before = await light.evaluate(node => node.getAnimations({subtree: true})[0].currentTime);
         await expect.poll(() => light.evaluate(node => node.getAnimations({subtree: true})[0].currentTime)).toBeGreaterThan(before + 100);
         await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'}); document.dispatchEvent(new Event('visibilitychange')); });
-        await expect(bg).toHaveAttribute('data-playing', 'false');
-        await light.evaluate(async node => { await Promise.all(node.getAnimations({subtree: true}).map(animation => animation.ready)); });
-        const paused = await light.evaluate(node => node.getAnimations({subtree: true})[0].currentTime);
+        // Not drawn while hidden, so nothing runs; never paused, so a page shown
+        // again is in phase from its first frame.
         await page.waitForTimeout(150);
-        assert.equal(await light.evaluate(node => node.getAnimations({subtree: true})[0].currentTime), paused);
+        await expect(bg).toHaveAttribute('data-playing', 'true');
         await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
         await expect(bg).toHaveAttribute('data-playing', 'true');
       } finally { await page.close(); }

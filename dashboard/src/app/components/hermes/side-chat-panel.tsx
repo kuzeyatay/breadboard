@@ -15,6 +15,10 @@ import { CHAT_ATTACHMENT_ACCEPT, attachmentOnlyMessageText, extractChatAttachmen
 import { captureWorkspaceView } from "@/lib/workspace-view";
 import { useChatNotificationView } from "@/lib/use-chat-notification-view";
 
+function userUploads(files: readonly ComposerAttachment[]) {
+  return files.filter(file => !file.context);
+}
+
 async function discardSideChat(id: string, keepalive = false) {
   const response = await fetch(`/api/hermes/sessions/${encodeURIComponent(id)}?discardSideChat=1`, {
     method: "DELETE", keepalive,
@@ -133,14 +137,19 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
     const marker = files.find(file => queuedViews.current.has(file));
     const view = await (marker ? queuedViews.current.get(marker) : captureWorkspaceView());
     if (!disposed.current) setViewUnavailable(!view);
-    const uploads = files.filter(file => file !== marker && !file.context);
-    return [...uploads, view ?? unavailableWorkspaceView()];
+    return [...userUploads(files), view ?? unavailableWorkspaceView()];
   }, []);
 
-  const send = useCallback(async (text: string, sentAttachments: readonly ComposerAttachment[] = [], textSelection?: ChatTextSelectionReference, voice?: import('@/lib/speech/voice-request').VoiceRequestOptions) => {
-    const uploads = sentAttachments.filter(file => !queuedViews.current.has(file) && !file.context);
+  const send = useCallback(async (
+    text: string, sentAttachments: readonly ComposerAttachment[] = [], textSelection?: ChatTextSelectionReference,
+    voice?: import('@/lib/speech/voice-request').VoiceRequestOptions, queued = false,
+  ) => {
+    const uploads = userUploads(sentAttachments);
     const question = text.trim() || attachmentOnlyMessageText(uploads);
-    if (!question || sending.current || disposed.current) return;
+    if (!question || sending.current || disposed.current) {
+      if (queued) throw new Error("Could not start this queued message.");
+      return;
+    }
     setError(null);
     const prepared = withWorkspaceView(sentAttachments);
     const task = (async () => {
@@ -155,19 +164,21 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
         setCreating(false);
         // A selected quote is shown on the first message; the main-chat
         // snapshot travels as model context only.
-        const selection = textSelection
-          ?? (quote ? wholeMessageReply("side-chat-selection", quote) ?? undefined : undefined)
+        // A queued message owns its selection. The composer may already hold a new draft.
+        const selection = queued ? textSelection
+          : (quote ? wholeMessageReply("side-chat-selection", quote) ?? undefined : undefined)
           ?? (context ? wholeMessageReply(SIDE_CHAT_CONTEXT_SOURCE, context) ?? undefined : undefined);
         await session.send(question, {
           model: intelligence.model, reasoningEffort: intelligence.reasoningEffort,
-          ...voice,
+          ...voice, queued,
           attachments: uploads, textSelection: selection, prepareAttachments: () => prepared,
-          onTurnStarted: () => {
+          onTurnStarted: queued ? undefined : () => {
             setInput(""); setQuote(""); setContext("");
             setAttachments(current => current.filter(item => !sentAttachments.includes(item)));
           },
         });
       } catch (cause) {
+        if (queued) throw cause;
         if (!disposed.current) setError(cause instanceof Error ? cause.message : "Could not send this message.");
       } finally {
         setCreating(false);
@@ -218,7 +229,8 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
       steerError={session.steerError} error={session.error} activities={session.activities}
       pendingPermission={session.pendingPermission} pendingClarification={session.pendingClarification}
       input={input} onInputChange={setInput} composerTextareaRef={composerRef}
-      onSubmit={voice => void send(input, attachments, undefined, voice)} onSendQueued={send}
+      onSubmit={voice => void send(input, attachments, undefined, voice)}
+      onSendQueued={(text, files, selection) => send(text, files, selection, undefined, true)}
       onAskSelection={askSelection}
       onAddDocuments={() => fileInputRef.current?.click()} onPasteFiles={addFiles}
       isAddingDocuments={addingAttachments > 0} attachmentUploadError={attachmentError || undefined}
@@ -230,7 +242,7 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
         queuedViews.current.set(marker, captureWorkspaceView());
         return [marker];
       }}
-      onRestoreQueuedAttachments={restored => setAttachments(restored.filter(file => !queuedViews.current.has(file)))}
+      onRestoreQueuedAttachments={restored => setAttachments(userUploads(restored))}
       onSelectBranch={session.setMessages}
       onEditMessage={(messageIndex, text, branchGroupId, detached = []) => void session.send(text, {
         model: intelligence.model, reasoningEffort: intelligence.reasoningEffort,
@@ -238,7 +250,9 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
         attachments: reusableChatAttachments(session.messages[messageIndex]?.attachments?.filter(item => item.context || !detached.includes(item.name))),
         textSelection: session.messages[messageIndex]?.textSelection,
       })}
-      onSteer={async (text, attachments, textSelection, requestId) => session.steer(text, await withWorkspaceView(attachments), textSelection, requestId)}
+      onSteer={(text, files, textSelection, requestId) => session.steer(
+        text, userUploads(files), textSelection, requestId, () => withWorkspaceView(files),
+      )}
       steerableRun={Boolean(session.activeRunId)}
       onAbort={() => void session.abort()} onPermissionDecision={(decision) => void session.respondToPermission(decision)}
       onClarificationAnswer={(answer) => void session.respondToClarification(answer)}

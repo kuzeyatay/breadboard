@@ -1,0 +1,704 @@
+{
+  "browser": "159.0.4402.55",
+  "generatedBytes": 21472,
+  "summary": [
+    {
+      "trimPdf": false,
+      "beforeMiB": {
+        "p50": 24.3,
+        "max": 24.3
+      },
+      "afterMiB": {
+        "p50": 24.3,
+        "max": 24.3
+      },
+      "sleepMs": {
+        "p50": 0.3,
+        "max": 0.7
+      },
+      "nextMs": {
+        "p50": 4.9,
+        "max": 6.1
+      },
+      "jumpMs": {
+        "p50": 4,
+        "max": 5.9
+      }
+    },
+    {
+      "trimPdf": true,
+      "beforeMiB": {
+        "p50": 24.3,
+        "max": 24.3
+      },
+      "afterMiB": {
+        "p50": 12.1,
+        "max": 12.1
+      },
+      "sleepMs": {
+        "p50": 1.2,
+        "max": 1.6
+      },
+      "nextMs": {
+        "p50": 4.6,
+        "max": 5.1
+      },
+      "jumpMs": {
+        "p50": 44.5,
+        "max": 51.1
+      }
+    }
+  ],
+  "samples": [
+    {
+      "pair": 1,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.5,
+      "nextMs": 5.2,
+      "jumpMs": 4.1
+    },
+    {
+      "pair": 1,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 0.9,
+      "nextMs": 5.1,
+      "jumpMs": 43
+    },
+    {
+      "pair": 2,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.6,
+      "nextMs": 5,
+      "jumpMs": 43.8
+    },
+    {
+      "pair": 2,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 5.1,
+      "jumpMs": 3.7
+    },
+    {
+      "pair": 3,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 4.9,
+      "jumpMs": 3.9
+    },
+    {
+      "pair": 3,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.1,
+      "nextMs": 5,
+      "jumpMs": 42.7
+    },
+    {
+      "pair": 4,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.4,
+      "nextMs": 4.5,
+      "jumpMs": 45.3
+    },
+    {
+      "pair": 4,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 4.7,
+      "jumpMs": 3.6
+    },
+    {
+      "pair": 5,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.7,
+      "nextMs": 6.1,
+      "jumpMs": 4.3
+    },
+    {
+      "pair": 5,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.1,
+      "nextMs": 3.8,
+      "jumpMs": 51.1
+    },
+    {
+      "pair": 6,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.2,
+      "nextMs": 4.2,
+      "jumpMs": 50.4
+    },
+    {
+      "pair": 6,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 5,
+      "jumpMs": 4
+    },
+    {
+      "pair": 7,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 4.4,
+      "jumpMs": 5.9
+    },
+    {
+      "pair": 7,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.2,
+      "nextMs": 4.3,
+      "jumpMs": 51.1
+    },
+    {
+      "pair": 8,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.5,
+      "nextMs": 4.9,
+      "jumpMs": 44.5
+    },
+    {
+      "pair": 8,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 4.6,
+      "jumpMs": 4.9
+    },
+    {
+      "pair": 9,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.3,
+      "nextMs": 4.5,
+      "jumpMs": 4.8
+    },
+    {
+      "pair": 9,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.4,
+      "nextMs": 4.7,
+      "jumpMs": 44
+    },
+    {
+      "pair": 10,
+      "trimPdf": true,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 5,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 12.1,
+      "sleepMs": 1.2,
+      "nextMs": 4.6,
+      "jumpMs": 45.4
+    },
+    {
+      "pair": 10,
+      "trimPdf": false,
+      "before": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "after": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "released": 0,
+      "distant": 6,
+      "beforeMiB": 24.3,
+      "afterMiB": 24.3,
+      "sleepMs": 0.4,
+      "nextMs": 5,
+      "jumpMs": 3.7
+    }
+  ]
+}

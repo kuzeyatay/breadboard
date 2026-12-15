@@ -107,7 +107,10 @@ test('spoken prompt reduces repeated instructions without changing tools, author
   const full = composeHermesSystemPrompt(input);
   const spoken = composeHermesSystemPrompt({ ...input, voice: true });
   assert.deepEqual(decision, original);
-  assert.ok(spoken.length < full.length * 0.6, `${spoken.length} / ${full.length}`);
+  // Both variants are compact. Independent ceilings also catch growth when
+  // the typed prompt grows alongside the voice prompt.
+  assert.ok(spoken.length < 16_000 && spoken.length < full.length, `${spoken.length} / ${full.length}`);
+  assert.ok(full.length < 20_000, `typed prompt ${full.length}`);
   for (const text of ['C:/authorized', '2030-01-01T00:00:00Z', 'Exact current correction.', 'Speak Dutch when asked.', 'weather_forecast', 'chat_search', 'garden_import_source', 'breadboard_process_status']) assert.ok(spoken.includes(text), text);
   assert.ok(spoken.indexOf('# voice_conversation') > spoken.indexOf('Exact current correction.'));
   assert.match(spoken, /same query|reference_ids/);

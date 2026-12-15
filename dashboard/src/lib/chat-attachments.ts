@@ -787,7 +787,10 @@ export function normalizeChatMessageAttachments(
   value: unknown,
 ): ChatMessageAttachment[] {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 12).flatMap<ChatMessageAttachment>((item) => {
+  // The transport bounds bytes, not file count. Automatic reader context can
+  // occupy several entries before the user's first file. Validate every entry
+  // in order so reopened messages and Uploads retain the same file indices.
+  return value.flatMap<ChatMessageAttachment>((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
     const record = item as Record<string, unknown>;
     const name = safeAttachmentName(record.name);

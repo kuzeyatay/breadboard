@@ -2,7 +2,7 @@
 // policy.ts, which stays free of the database so they can be tested directly;
 // this file is only the storage around them.
 
-import db from "@/lib/db";
+import db from "../db.ts";
 
 import {
   applyRecallSettingsPatch,

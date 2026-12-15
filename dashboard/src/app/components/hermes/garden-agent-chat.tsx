@@ -1,5 +1,6 @@
 "use client";
 
+import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
 import { useLoadingTextReveal } from "../loading-text-reveal";
 
 // Garden chat backed by the Hermes `breadboard-garden` agent.
@@ -356,13 +357,14 @@ export default function GardenAgentChat({
     let inFlight = false;
     const historyController = new AbortController();
     const refreshHistory = (force = false) => {
-      if (inFlight || document.visibilityState === "hidden") return;
+      if (inFlight || !pageWorkAllowed()) return;
       inFlight = true;
       void loadHermesSessionSummaries("garden_chat", {
         force,
         signal: historyController.signal,
       })
         .then((sessions) => {
+          poll.settled(true);
           if (cancelled) return;
           setHistory(
             sessions
@@ -387,7 +389,7 @@ export default function GardenAgentChat({
               }),
           );
         })
-        .catch(() => undefined)
+        .catch(() => poll.settled(false))
         .finally(() => {
           inFlight = false;
           if (!cancelled) setHistoryLoading(false);
@@ -395,22 +397,17 @@ export default function GardenAgentChat({
     };
     setHistoryLoading(true);
     refreshHistory();
-    const timer = window.setInterval(() => refreshHistory(true), 10_000);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") refreshHistory(true);
-    };
+    const poll = presentedInterval(() => refreshHistory(true), 10_000);
     const onSessionsChanged = (event: Event) => {
       const changedSurface = (event as CustomEvent<{ surface?: string }>).detail
         ?.surface;
       if (changedSurface === "garden_chat") refreshHistory(true);
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener(HERMES_SESSIONS_CHANGED_EVENT, onSessionsChanged);
     return () => {
       cancelled = true;
       historyController.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      poll.stop();
       window.removeEventListener(
         HERMES_SESSIONS_CHANGED_EVENT,
         onSessionsChanged,
@@ -647,7 +644,7 @@ export default function GardenAgentChat({
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
       if (!trimmed) return;
       if (textSelection) {
-        await session.send(trimmed, { model, reasoningEffort, attachments: [...attachments], textSelection });
+        await session.send(trimmed, { queued: true, model, reasoningEffort, attachments: [...attachments], textSelection });
         return;
       }
       if (routeDeepResearchCommand(trimmed)) return;
@@ -655,7 +652,7 @@ export default function GardenAgentChat({
         await deepResearch.launch(trimmed);
         return;
       }
-      await session.send(trimmed, { model, reasoningEffort, attachments: [...attachments] });
+      await session.send(trimmed, { queued: true, model, reasoningEffort, attachments: [...attachments] });
     },
     [deepResearch, model, reasoningEffort, routeDeepResearchCommand, session],
   );

@@ -59,7 +59,7 @@ function policy(userId: number) {
   const settings = getHermesUserSettings(userId);
   const recall = getRecallSettings(userId);
   return { enabled: settings.composerSwitches.personalize !== false, model: settings.fallbackModel,
-    key: JSON.stringify(['personal-suggestions-v4', settings.composerSwitches.personalize, recall, systemPromptRevision("personal-recommendations", userId)]) };
+    key: JSON.stringify(['personal-suggestions-v7', settings.composerSwitches.personalize, recall, systemPromptRevision("personal-recommendations", userId)]) };
 }
 
 export function invalidateRecommendations(userId: number, {preserveHistory=false}: {preserveHistory?:boolean} = {}) {

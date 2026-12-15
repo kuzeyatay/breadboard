@@ -4,6 +4,14 @@ import Database from "better-sqlite3";
 import { inlineCompletion, normalizeSearchHistory, newTabSearchSuggestions, webActivityCompletion, webSearchUrl, webDestinationUrl } from "../src/lib/new-tab-search-suggestions.ts";
 import { readSearchHistory, updateSearchHistory } from "../src/lib/new-tab-search-history.ts";
 
+test("local file addresses are not offered as searches or saved as queries", () => {
+  const path = '"C:\\Study notes\\Biology.md"';
+  const history = [{ query: path, scope: "web" }, { query: path, scope: "breadboard" }];
+  assert.deepEqual(normalizeSearchHistory(history), []);
+  assert.deepEqual(newTabSearchSuggestions(path, history, []), []);
+  assert.deepEqual(newTabSearchSuggestions("", history, []), []);
+});
+
 test("history preserves search destinations and filenames, while bounding and cleaning entries", () => {
   assert.deepEqual(normalizeSearchHistory([
     { query: " lecture.pdf ", scope: "breadboard" }, { query: "LECTURE.pdf", scope: "breadboard" },

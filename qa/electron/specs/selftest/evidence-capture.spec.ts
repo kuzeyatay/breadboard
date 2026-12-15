@@ -361,6 +361,15 @@ test.describe("fault category D: meaningful HTTP failure", () => {
 
 test.describe("fault category E: required service unavailable", () => {
   test(
+    "a Chromium source filename cannot masquerade as a failed runtime service",
+    withCollector(async ({ collector, application }) => {
+      application.childProcess.stderr.emit("data", "[ERROR:net/dns/dns_config_service.cc:273] DNS config watch failed.\n");
+      expect(eventsNamed(collector, "service-startup-failure")).toHaveLength(0);
+      expect(eventsNamed(collector, "main-stderr")).toHaveLength(1);
+    }),
+  );
+
+  test(
     "a service startup failure is recorded and classified as an environment blocker",
     withCollector(async ({ collector, application }) => {
       application.childProcess.stderr.emit(

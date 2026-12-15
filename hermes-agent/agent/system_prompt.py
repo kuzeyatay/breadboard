@@ -180,6 +180,10 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
 
     # ── Stable tier ────────────────────────────────────────────────
     stable_parts: List[str] = []
+    platform_key = (agent.platform or "").lower().strip()
+    # Breadboard supplies identity, tool policy and verification rules via its
+    # own runtime prompt. Retain a short fallback for an empty/custom prompt.
+    breadboard = platform_key == "breadboard"
 
     # Try SOUL.md as primary identity unless the caller explicitly skipped it.
     # Some execution modes (cron) still want HERMES_HOME persona while keeping
@@ -193,10 +197,17 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
 
     if not _soul_loaded:
         # Fallback to hardcoded identity
-        stable_parts.append(DEFAULT_AGENT_IDENTITY)
+        stable_parts.append(
+            "You are Bread, the Breadboard assistant. Hermes Agent by Nous Research "
+            "is the runtime. Report the resolved model separately when asked."
+            if breadboard else DEFAULT_AGENT_IDENTITY
+        )
 
     # Pointer to the hermes-agent skill + docs for user questions about Hermes itself.
-    stable_parts.append(HERMES_AGENT_HELP_GUIDANCE)
+    if breadboard and "skill_view" not in agent.valid_tool_names:
+        stable_parts.append("For Hermes runtime help use https://hermes-agent.nousresearch.com/docs.")
+    else:
+        stable_parts.append(HERMES_AGENT_HELP_GUIDANCE)
 
     # Universal task-completion / no-fabrication guidance.  Applied to ALL
     # models regardless of tool_use_enforcement gating — the failure modes
@@ -205,7 +216,17 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # config.yaml ``agent.task_completion_guidance`` (default True) so
     # users who want a leaner prompt can turn it off.
     if getattr(agent, "_task_completion_guidance", True) and agent.valid_tool_names:
-        stable_parts.append(TASK_COMPLETION_GUIDANCE)
+        if breadboard:
+            completion = (
+                "Carry out requested actions, verify results and report only what happened. "
+                "After a failure, try a different authorized approach. If blocked, say "
+                "what you tried and what remains. Never invent output."
+            )
+            if "clarify" in agent.valid_tool_names:
+                completion += " For required user action, use clarify, then recheck and resume."
+            stable_parts.append(completion)
+        else:
+            stable_parts.append(TASK_COMPLETION_GUIDANCE)
 
     # Universal parallel-tool-call guidance.  Tells the model to batch
     # independent tool calls into one assistant turn rather than emitting one
@@ -216,7 +237,10 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # conversation.  Gated by config.yaml ``agent.parallel_tool_call_guidance``
     # (default True) and only injected when tools are actually loaded.
     if getattr(agent, "_parallel_tool_call_guidance", True) and agent.valid_tool_names:
-        stable_parts.append(PARALLEL_TOOL_CALL_GUIDANCE)
+        stable_parts.append(
+            "Batch independent reads and searches in one turn. Wait for prerequisites."
+            if breadboard else PARALLEL_TOOL_CALL_GUIDANCE
+        )
 
     # Tool-aware behavioral guidance: only inject when the tools are loaded
     tool_guidance = []
@@ -340,7 +364,12 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # Environment hints (WSL, Termux, etc.) — tell the agent about the
     # execution environment so it can translate paths and adapt behavior.
     # Stable for the lifetime of the process.
-    _env_hints = _r.build_environment_hints()
+    # Breadboard's terminal_execute_command runs PowerShell on Windows.
+    # The native terminal's Git Bash instructions contradict that tool.
+    if "terminal_execute_command" in agent.valid_tool_names and "terminal" not in agent.valid_tool_names:
+        _env_hints = _r.build_environment_hints(native_terminal=False)
+    else:
+        _env_hints = _r.build_environment_hints()
     if _env_hints:
         stable_parts.append(_env_hints)
 
@@ -415,7 +444,6 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
             f"after explicit direction."
         )
 
-    platform_key = (agent.platform or "").lower().strip()
     # Resolve the built-in/plugin default hint for this platform, then apply
     # any per-platform override from config (platform_hints.<platform>).
     _default_hint = ""

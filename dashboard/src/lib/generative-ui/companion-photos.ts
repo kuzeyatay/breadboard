@@ -75,15 +75,25 @@ export interface GardenFigure {
   description?: string;
   /** Text read off the figure itself (labels, axis names). */
   visibleText?: string;
+  /** Preserve the source's labels when a later description rewrote them. */
+  sourceCaption?: string;
+  sourceVisibleText?: string;
   type: string;
   availability: string;
   /** The Garden page the figure is on. */
   href?: string;
 }
 
-const stem = (word: string) => (word.length > 4 ? word.replace(/(?:es|s)$/, "") : word);
+const stem = (word: string) => word.length <= 3 ? word
+  : word.replace(/ies$/, "y").replace(/(ch|sh|ss|x|z)es$/, "$1").replace(/(?<![siu])s$/, "");
+const photoKey = (url: string) => url.split("#", 1)[0].replaceAll(" ", "%20");
 const STOP = new Set(["the", "and", "for", "with", "from", "that", "this", "its", "their", "look", "looks", "like", "how", "what", "why"]);
-const subjectTerms = (subject: string) => [...new Set(words(subject).filter((word) => !STOP.has(word)).map(stem))];
+// Two-letter technical terms distinguish RC from RL and AC from DC.
+// Normalize accents and typographic variants before comparing OCR labels.
+const figureTerms = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+  .split(/[^\p{L}\p{N}]+/u)
+  .filter((word) => word.length > 1 && !STOP.has(word) && !/^(?:an|of|to|on|in|by|is|it|at|or|as|be|do|my)$/.test(word))
+  .map(stem);
 
 /**
  * How well a Garden figure's own text matches a subject, 0 when it should not
@@ -99,12 +109,14 @@ const subjectTerms = (subject: string) => [...new Set(words(subject).filter((wor
 export function gardenFigureMatch(figure: GardenFigure, subject: string): number {
   if (figure.availability !== "available" || figure.type === "full_page_fallback") return 0;
   if (!figure.imagePath || !figure.imagePath.startsWith(`/${figure.gardenId}/assets/`) || figure.imagePath.includes("..")) return 0;
-  const terms = subjectTerms(subject);
+  const terms = [...new Set(figureTerms(subject))];
   if (!terms.length) return 0;
-  const caption = ` ${words(figure.caption).map(stem).join(" ")} `;
-  const rest = ` ${words(`${figure.description ?? ""} ${figure.visibleText ?? ""}`).map(stem).join(" ")} `;
-  const inCaption = terms.filter((term) => caption.includes(` ${term} `)).length;
-  const matched = terms.filter((term) => caption.includes(` ${term} `) || rest.includes(` ${term} `)).length;
+  const caption = new Set(figureTerms([figure.caption, figure.sourceCaption].join(" ")));
+  const rest = new Set(figureTerms([figure.description, figure.visibleText, figure.sourceVisibleText].join(" ")));
+  const inCaption = terms.filter((term) => caption.has(term)).length;
+  const matches = (term: string) => caption.has(term) || rest.has(term);
+  if (terms.some((term) => term.length === 2 && !matches(term))) return 0;
+  const matched = terms.filter(matches).length;
   const needed = terms.length <= 2 ? terms.length : Math.ceil((terms.length * 2) / 3);
   // A caption that names the subject outranks a description that mentions it.
   return matched >= needed ? matched * 8 + inCaption * 4 : 0;
@@ -184,31 +196,34 @@ export async function findPhotos(input: {
   const found = new Map<string, PhotoCandidate[]>();
   const add = (subject: string, candidate: PhotoCandidate) => found.set(subject, [...(found.get(subject) ?? []), candidate]);
 
-  // The Gardens and Wikipedia are asked at the same time; they do not depend on each other.
-  const [inventory, leads] = await Promise.all([
-    input.gardenSearch ? withTimeout(input.gardenSearch(), GARDEN_SEARCH_TIMEOUT_MS, [] as GardenFigure[]) : Promise.resolve([] as GardenFigure[]),
-    Promise.all(input.names.map((name) => lead(name).catch(() => null))),
-  ]);
-  for (const subject of inventory.length ? [...figures, ...input.names] : []) {
+  // Do not send a name to an external service if a Garden already has it.
+  const inventory = input.gardenSearch ? await withTimeout(input.gardenSearch(), GARDEN_SEARCH_TIMEOUT_MS, [] as GardenFigure[]) : [];
+  for (const subject of inventory.length ? new Set([...figures, ...input.names]) : []) {
     const ranked = inventory
       .map((figure) => ({ figure, score: gardenFigureMatch(figure, subject) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score);
     // An idea may be worth a few figures to choose from; a named thing needs one.
-    for (const { figure } of ranked.slice(0, figures.includes(subject) ? 3 : 1)) {
+    const distinct = new Set<string>();
+    for (const { figure } of ranked) {
+      const key = photoKey(figure.imagePath!);
+      if (distinct.has(key)) continue;
+      distinct.add(key);
       add(subject, {
         subject, from: "garden", name: figure.caption.replace(/\s+/g, " ").trim().slice(0, 140) || subject, url: figure.imagePath!,
         source: `${figure.pageTitle} · ${figure.gardenName}`.slice(0, 120), ...(figure.href ? { href: figure.href } : {}),
-        ...(figure.description ? { detail: figure.description.replace(/\s+/g, " ").slice(0, 300) } : {}),
+        detail: [figure.sourceCaption, figure.description, figure.visibleText, figure.sourceVisibleText]
+          .filter(Boolean).join(" · ").replace(/\s+/g, " ").slice(0, 400),
       });
+      if (distinct.size === (figures.includes(subject) ? 3 : 1)) break;
     }
   }
-  input.names.forEach((name, index) => {
-    const hit = leads[index];
-    if (!hit || found.has(name)) return;
+  await Promise.all(input.names.filter((name) => !found.has(name)).map(async (name) => {
+    const hit = await lead(name).catch(() => null);
+    if (!hit) return;
     const { url, href, full } = typeof hit === "string" ? { url: hit, href: undefined, full: undefined } : hit;
     add(name, { subject: name, from: "wikipedia", name, url, source: "Wikipedia", ...(href ? { href } : {}), ...(full ? { full } : {}) });
-  });
+  }));
 
   const usedSites = new Set<string>();
   let searches = 0;
@@ -234,8 +249,9 @@ export async function findPhotos(input: {
   }
   const urls = new Set<string>();
   return [...figures, ...input.names].flatMap((subject) => found.get(subject) ?? []).filter((candidate) => {
-    if (urls.has(candidate.url)) return false;
-    urls.add(candidate.url);
+    const key = photoKey(candidate.full || candidate.url);
+    if (urls.has(key)) return false;
+    urls.add(key);
     return true;
   });
 }

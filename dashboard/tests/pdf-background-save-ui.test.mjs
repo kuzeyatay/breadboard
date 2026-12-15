@@ -60,6 +60,9 @@ test("Back leaves the real PDF viewer while saves and retries continue, and reop
         response.setHeader("content-type", "text/javascript");
         response.end(`export * from '/api/pdfjs/pdf-real.mjs';import {getDocument as load} from '/api/pdfjs/pdf-real.mjs';
           export function getDocument(options){const task=load(options);task.promise.then(doc=>{
+            const destroy=doc.destroy.bind(doc);doc.destroy=async()=>{
+              await destroy();window.releasedDocuments=(window.releasedDocuments||0)+1;
+            };
             const getPage=doc.getPage.bind(doc);doc.getPage=async(...args)=>{
               const page=await getPage(...args);const render=page.render.bind(page);
               page.render=(...args)=>{const task=render(...args);const painted=task.promise.then(()=>{
@@ -128,6 +131,7 @@ test("Back leaves the real PDF viewer while saves and retries continue, and reop
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Reopen PDF" }).waitFor();
   assert.equal(requests[0].writableEnded, false, "Back must not wait for the upload");
+  await page.waitForFunction(() => window.releasedDocuments === 1);
   await page.getByRole("button", { name: "Reopen PDF" }).click();
   await input.waitFor();
   assert.equal(await input.inputValue(), "First edit", "reopen must use pending bytes");
@@ -135,6 +139,7 @@ test("Back leaves the real PDF viewer while saves and retries continue, and reop
   await input.press("Tab");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Reopen PDF" }).waitFor();
+  await page.waitForFunction(() => window.releasedDocuments === 2);
   accept(0);
   await waitUploads(2);
   assert.equal(await textIn(uploads[1]), "Second edit");
@@ -156,9 +161,11 @@ test("Back leaves the real PDF viewer while saves and retries continue, and reop
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Reopen PDF" }).waitFor();
   assert.equal(uploads.length, 4, "navigation also works while serialization is pending");
+  assert.equal(await page.evaluate(() => window.releasedDocuments), 2, "unfinished serialization still owns the worker");
   await page.evaluate(() => { window.finishSerialize(); });
   await waitUploads(5);
   assert.equal(await textIn(uploads[4]), "Last edit");
+  await page.waitForFunction(() => window.releasedDocuments === 3);
   accept(4);
   await page.waitForFunction(() => !document.body.textContent.includes("in the background"));
   assert.deepEqual(errors, []);

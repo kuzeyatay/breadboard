@@ -325,6 +325,11 @@ function BreadboardVoiceConversation({
     narrationRef.current = null;
     stopSpeechPlayback();
     subscriptionRef.current?.stopSpeaking();
+    if (holdRef.current) {
+      holdRef.current.release();
+      holdRef.current = null;
+      subscriptionRef.current?.hold?.(false);
+    }
   }, []);
 
   const beginTurn = useCallback((preserveTranscript = false) => {
@@ -360,10 +365,13 @@ function BreadboardVoiceConversation({
       streamAnswers: true,
       ...range,
       async speak({ text, kind }, signal) {
+        const waitForOverlap = async () => {
+          while (holdRef.current && !signal.aborted) await holdRef.current.released;
+        };
         const spoken = await speakableText(text, signal);
-        signal.throwIfAborted();
         // Someone is talking over the reply: the next passage waits for their words.
-        while (holdRef.current) { await holdRef.current.released; signal.throwIfAborted(); }
+        await waitForOverlap();
+        signal.throwIfAborted();
         if (!spoken) {
           if (kind === 'answer') setReply(text);
           return;
@@ -386,7 +394,12 @@ function BreadboardVoiceConversation({
           const stop = () => voice.stopSpeaking();
           signal.addEventListener('abort', stop, { once: true });
           try { await voice.speak(spoken, true, onProgress); }
-          finally { signal.removeEventListener('abort', stop); }
+          finally {
+            signal.removeEventListener('abort', stop);
+            // A live track can drain during an overlap. Let recognition
+            // decide who has the floor before onIdle resets the microphone.
+            await waitForOverlap();
+          }
           return;
         }
         await playVoicePassages(spoken, {
@@ -500,7 +513,7 @@ function BreadboardVoiceConversation({
     catch { deliveryFailed(); }
   }, [beginTurn, captureFrames, clearWatchdog, enterStage, startNarration]);
 
-  /** Pause the reply where it is: a sound over it is not yet an interruption. */
+  /** Pause buffered audio or lower live audio until we know who has the floor. */
   const holdReply = useCallback(() => {
     if (holdRef.current) return;
     let release = () => {};
@@ -510,7 +523,7 @@ function BreadboardVoiceConversation({
     subscriptionRef.current?.hold?.(true);
   }, []);
 
-  /** The words were a backchannel, a cough or nothing: carry on from the same place. */
+  /** A backchannel or a cough lets the same reply continue. */
   const resumeReply = useCallback(() => {
     const hold = holdRef.current;
     if (!hold) return false;
@@ -518,6 +531,7 @@ function BreadboardVoiceConversation({
     listeningRef.current = false;
     chunksRef.current = [];
     setLiveHeard('');
+    subscriptionRef.current?.resetTranscript();
     holdSpeechPlayback(false);
     subscriptionRef.current?.hold?.(false);
     enterStage(hold.from === 'speaking' && !narrationRef.current?.speaking ? 'thinking' : hold.from);
@@ -530,12 +544,11 @@ function BreadboardVoiceConversation({
     const hold = holdRef.current;
     holdRef.current = null;
     hold?.release();
-    holdSpeechPlayback(false);
-    subscriptionRef.current?.hold?.(false);
     playVoiceCue('stop');
     awaitingRef.current = false;
     clearWatchdog();
     stopNarration();
+    subscriptionRef.current?.hold?.(false);
     if (!clarificationRef.current && !permissionRef.current) {
       interruptedRunRef.current = Promise.resolve().then(() => interruptRef.current?.()).catch(() => {});
     }
@@ -839,7 +852,7 @@ function BreadboardVoiceConversation({
         const interruptingReply = stageRef.current === 'speaking' || stageRef.current === 'thinking';
         const interrupting = stageRef.current === 'speaking' || stageRef.current === 'thinking' || Boolean(greetingAbortRef.current);
         if (interrupting && interruptingReply && !greetingAbortRef.current) {
-          // A sound over the reply pauses it in place. Its words decide in
+          // A sound over the reply is tentative. Its words decide in
           // finishTurn: a backchannel or cough carries on, anything else cuts.
           holdReply();
           beginTurn(true);
@@ -983,15 +996,9 @@ function BreadboardVoiceConversation({
             }
           },
           onError() {
+            // The acoustic fallback keeps the mic usable during retries.
+            // Detector health must never overwrite or flash a voice note.
             nativeUtterance = false;
-            if (session === sessionRef.current && !detectorController.signal.aborted) {
-              setNote(current => current || 'Using basic speech detection while voice reconnects. You can keep speaking.');
-            }
-          },
-          onReady() {
-            if (session === sessionRef.current && !detectorController.signal.aborted) {
-              setNote(current => current === 'Using basic speech detection while voice reconnects. You can keep speaking.' ? null : current);
-            }
           },
         });
         if (session !== sessionRef.current || detectorController.signal.aborted) { detector.close(); return; }
@@ -1003,8 +1010,7 @@ function BreadboardVoiceConversation({
         }
       } catch (error) {
         if (detectorController.signal.aborted || session !== sessionRef.current) return;
-        // Existing providers remain usable if a packaged native model is missing.
-        setNote(current => current || `${speechErrorMessage(error, 'Automatic interruptions are unavailable.')} Tap the ring to interrupt.`);
+        console.debug('[voice] Using acoustic detection after detector setup failed.', error);
       }
       })();
       if (cloud) {
@@ -1459,7 +1465,8 @@ function BreadboardVoiceConversation({
       return;
     }
     if (stage === 'listening') {
-      playVoiceCue('stop');
+      if (holdRef.current) cutReply();
+      else playVoiceCue('stop');
       subscriptionRef.current?.setListening(false);
       listeningRef.current = false;
       chunksRef.current = [];
@@ -1729,20 +1736,22 @@ export default function VoiceConversationOverlay(props: Props) {
   // Keep our intention to resume visible to the dictation connection cache;
   // it must release its slot instead of retaining an idle connection.
   useEffect(() => open && dictationPaused ? holdForegroundAudio() : undefined, [open, dictationPaused]);
-  const [mode, setMode] = useState<'deciding' | 'chatgpt' | 'breadboard'>('deciding');
+  // Only a desktop call can use ChatGPT's own page. Forget its choice on
+  // close so reopening never starts the old microphone before settings load.
+  const desktop = open && (chatgptWebTabRelayAvailable() || Boolean(voiceCompanionBridge()));
+  const [desktopMode, setDesktopMode] = useState<'deciding' | 'chatgpt' | 'breadboard'>('deciding');
+  if (!desktop && desktopMode !== 'deciding') setDesktopMode('deciding');
+  const mode = desktop ? desktopMode : 'breadboard';
   useEffect(() => {
-    if (!open) { setMode('deciding'); return; }
-    // ChatGPT's voice runs in the desktop app's chatgpt.com page.
-    const desktop = chatgptWebTabRelayAvailable() || Boolean(voiceCompanionBridge());
+    if (!desktop) return;
     // The setting wins in every chat; one that cannot save the exchanges
     // (no onRecord) still gets ChatGPT's voice, just no copies.
-    if (!desktop) { setMode('breadboard'); return; }
     let alive = true;
     loadSpeechSettings()
-      .then(({ settings }) => { if (alive) setMode(settings.chatgptVoiceMode ? 'chatgpt' : 'breadboard'); })
-      .catch(() => { if (alive) setMode('breadboard'); });
+      .then(({ settings }) => { if (alive) setDesktopMode(settings.chatgptVoiceMode ? 'chatgpt' : 'breadboard'); })
+      .catch(() => { if (alive) setDesktopMode('breadboard'); });
     return () => { alive = false; };
-  }, [open]);
+  }, [desktop]);
   return <>
     <BreadboardVoiceConversation {...props} open={open && mode === 'breadboard'} dictationPaused={dictationPaused} />
     {open && mode === 'chatgpt'

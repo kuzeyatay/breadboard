@@ -14,14 +14,18 @@ import { normalizeQuartzAssistantSelection, quartzAssistantSelectionPromptContex
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = fs.readFileSync(path.join(root, 'src/app/garden/garden-assistant.tsx'), 'utf8');
 const tree = ts.createSourceFile('garden.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let assistantPanelOpening;
+let assistantPanelOpening, rowConnection;
 function findAssistantPanel(node) {
+  if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === 'TranscriptRow') {
+    rowConnection = node.attributes.properties.find(prop => prop.name?.text === 'connection')?.initializer.expression.getText(tree);
+  }
   if (ts.isJsxOpeningElement(node) && node.tagName.getText(tree) === 'aside' &&
       node.getText(tree).includes('chatPanelStyle')) assistantPanelOpening = node.getText(tree);
   ts.forEachChild(node, findAssistantPanel);
 }
 findAssistantPanel(tree);
 assert.ok(assistantPanelOpening);
+assert.ok(rowConnection);
 const declarations = new Map();
 for (const node of tree.statements) {
   if (ts.isFunctionDeclaration(node) && node.name) declarations.set(node.name.text, node.getText(tree));
@@ -37,6 +41,9 @@ const bundle = await build({ bundle: true, write: false, outfile: 'quartz-select
   stdin: { resolveDir: root, loader: 'tsx', contents: `
     import React,{memo,useState,useRef} from 'react'; import {createRoot} from 'react-dom/client';
     import {useTextSelectionController} from '@/app/components/use-text-selection-controller';
+    import {IntermediateTurn, isLiveConnection} from '@/app/components/hermes/inline-progress-notes';
+    import {answerSaved} from '@/lib/generative-ui/turn-flow';
+    import {sentBubbleRef} from '@/lib/sent-message-entrance';
     import {SelectableAssistantMarkdown,SelectionComposerContext,QuotedChatSelection} from '@/app/components/chat-text-selection-ui';
     import AssistantRichResponse from '@/app/components/assistant-rich-response';
     import UserMessageControls from '@/app/components/chat/user-message-controls';
@@ -54,7 +61,7 @@ const bundle = await build({ bundle: true, write: false, outfile: 'quartz-select
     ${['gardenAssistantVisibleContent','visibleGardenChatMessages','gardenSelectionMessageId','withRecoveredAssistant','TranscriptRow'].map(name => declarations.get(name)).join('\n')}
     function Panel({children}) {
       if (!window.fixtureAssistantPanel) return <>{children}</>;
-      const chatPanelStyle={'--assistant-panel-width':'520px'},temporaryChat=false;
+      const chatPanelStyle={'--assistant-panel-width':'520px'},temporaryChat=false,knowledge=null;
       return ${assistantPanelOpening}{children}</aside>;
     }
     function App(){
@@ -63,6 +70,15 @@ const bundle = await build({ bundle: true, write: false, outfile: 'quartz-select
         {id:'response-1',role:'assistant',content:'Quartz response **selected passage** continues with context. Another **sentence to remember**.'}
       ]);
       const [input,setInput]=useState(''),[busy,setBusy]=useState(false),[showSource,setShowSource]=useState(true);
+      const [chatIsStreaming,setMainStreaming]=useState(false);
+      // Simulate a history poll or cached session that still reports a live connection.
+      const visibleAgentConnection=busy||chatIsStreaming?'streaming':'idle',isNewest=true;
+      window.setMainActivity=(streaming,completed)=>{
+        setMainStreaming(streaming);
+        setMessages(current=>current.map((message,index)=>index?message:{...message,
+          progressNotes:['Checking the diagram on the previous page.'],
+          responseCompletedAt:completed?'2026-12-12T10:14:30Z':undefined}));
+      };
       const composerRef=useRef(null);
       const save=next=>{setMessages(next);localStorage.setItem('fixture-messages',JSON.stringify(next));};
       const mapped=messages.map((m,i)=>({...m,id:gardenSelectionMessageId(m,i)}));
@@ -76,6 +92,7 @@ const bundle = await build({ bundle: true, write: false, outfile: 'quartz-select
       const controls=useTextSelectionController({scope,persistDraft:!window.fixtureTemporary,messages:mapped,busy,composerRef,onAsk:ask,onStop:()=>setBusy(false),onBeginQuestion:()=>{},onOpenChatQuestion:id=>{window.openedQuestion=id;}});
       window.switchScope=setScope;window.finish=()=>setBusy(false);window.showSource=setShowSource;
       return <Panel><main>{showSource&&visibleGardenChatMessages(messages).map((message,index)=><TranscriptRow key={gardenSelectionMessageId(message,index)}
+        connection={${rowConnection}}
         message={message} userRequest="Explain Quartz" sourceMessageId={gardenSelectionMessageId(message,index)}
         annotations={controls.annotations.get(gardenSelectionMessageId(message,index))||[]}
         onTextSelection={controls.receiveSelection} onOpenAnnotation={controls.openAnnotation} onSend={()=>{}} />)}</main>
@@ -121,11 +138,36 @@ async function fixture(t, {assistantPanel=false,temporary=false}={}) {
     await page.evaluate(value=>{window.fixtureTemporary=value;},temporary);
     await page.addStyleTag({content:css});
     await page.addScriptTag({content:bundle.outputFiles[0].text});
-    await page.locator('[data-chat-selectable-message]').first().waitFor();
+    await page.locator('[data-chat-selectable-message]').first().waitFor().catch(error => {
+      if (errors.length) throw new Error(errors.join('\n'));
+      throw error;
+    });
   };
   await mount();
   return {page,mount,stores};
 }
+
+test('Ask here leaves the main thought closed and only a live main answer pulses',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(()=>window.setMainActivity(false,true));
+  await select(page,'selected passage');
+  await page.getByRole('button',{name:'Ask here',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Answer about highlighted text'});
+  const editor=dialog.getByRole('textbox',{name:'Edit question about highlighted text'});
+  await editor.fill('Explain this passage');
+  await editor.press('Enter');
+  await expect(dialog.getByRole('button',{name:'Stop this answer',exact:true})).toBeVisible();
+  const progress=page.locator('main [data-inline-progress]');
+  await expect(progress).toHaveCount(0);
+  await expect(page.locator('main [data-thinking-locked]')).toHaveCount(0);
+  // A concurrent main answer may show progress. Its completion wins even
+  // before the next poll clears the main run flag.
+  await page.evaluate(()=>window.setMainActivity(true,false));
+  await expect(progress.locator('[data-progress-note] span[aria-hidden]')).toHaveClass(/animate-pulse/);
+  await page.evaluate(()=>window.setMainActivity(true,true));
+  await expect(progress).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'Stop this answer',exact:true})).toBeVisible();
+});
 
 test('Ask here opens above the Quartz assistant panel and remains clickable after reopening and nesting',async t=>{
   const {page}=await fixture(t,{assistantPanel:true});
@@ -203,7 +245,7 @@ test('Ask here drafts survive dismissal, switching chats and reload, and stay se
   await mount();
   await mark('selected passage').click();
   await expect(editor).toHaveCount(0);
-  await expect(dialog.getByRole('button',{name:'Edit this question',exact:true})).toContainText('First unfinished question');
+  await expect(dialog.locator('.bb-inline-answer-question')).toContainText('First unfinished question');
   await page.mouse.click(20,20);
   await mark('sentence to remember').click();
   await expect(editor).toHaveValue('Second unfinished question');
@@ -258,6 +300,8 @@ test('Ask here stays visible when a transcript refresh removes its source row du
 
 async function select(page, quote, within=page.locator('main'), toolbar=true) {
   const target=within.getByText(quote,{exact:true});
+  // The drawer can still be sliding in. A drag needs fixed screen coordinates.
+  await target.hover({trial:true});
   const points=await target.evaluate(element=>{
     const text=document.createTreeWalker(element,NodeFilter.SHOW_TEXT).nextNode(),range=document.createRange();
     range.setStart(text,0);range.setEnd(text,1);const a=range.getBoundingClientRect();
@@ -566,7 +610,7 @@ test('Garden page Ask here uses the shared popup across the iframe boundary', as
   const scripts = await Promise.all([
     build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
       entryPoints:[path.join(root,'../quartz/quartz/components/scripts/highlighter.inline.ts')]}),
-    build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
+    build({bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',outfile:'quartz-inline-fixture.js',
       alias:{'@':path.join(root,'src')},loader:{'.css':'empty'},
       stdin:{resolveDir:root,loader:'tsx',contents:`
         import React,{useRef} from 'react';import {createRoot} from 'react-dom/client';
@@ -661,13 +705,14 @@ test('Garden page Ask here uses the shared popup across the iframe boundary', as
   },{request,state,content});
   await publish('pending','');
   await dialog.waitFor();
-  await dialog.getByTitle('Show thinking updates').click();
-  await expect(dialog.getByRole('list',{name:'Thinking updates'})).toContainText('I will relate the selected field to the force on a moving charge.');
-  await dialog.getByTitle('Hide thinking updates').click();
+  await expect(dialog.locator('[data-thinking-locked] .assistant-response-trigger')).toHaveCSS('pointer-events','none');
   assert.equal(await frame.locator('.bb-highlight-answer').isVisible(),false,'the old page popup stays hidden');
   await dialog.getByRole('button',{name:'Stop this answer',exact:true}).click();
   await page.waitForFunction(()=>requests.some(r=>r.type==='second-brain:assistant-inline-stop'));
   await publish('complete');
+  await dialog.getByTitle('Show thinking updates').click();
+  await expect(dialog.getByRole('list',{name:'Thinking updates'})).toContainText('I will relate the selected field to the force on a moving charge.');
+  await dialog.getByTitle('Hide thinking updates').click();
   assert.equal(await dialog.locator('strong').first().innerText(),'magnetic field');
   assert.equal(await dialog.locator('ol li').count(),1);
   assert.equal(await dialog.locator('pre code').innerText(),'magnetic force = sideways push\n');

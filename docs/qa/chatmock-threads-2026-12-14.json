@@ -1,0 +1,2056 @@
+{
+  "startedAt": "2026-12-14T09:15:52.140Z",
+  "elapsedMs": 112779,
+  "snapshot": "52398278842ec682c6f32300af41344b1c0b0bb2",
+  "threads": 2,
+  "summary": {
+    "AA": {
+      "pairs": 5,
+      "control": {
+        "effectiveThreads": 16,
+        "importMs": {
+          "n": 5,
+          "p50": 606.8,
+          "p95": 1308.7,
+          "max": 1308.7
+        },
+        "loadMs": {
+          "n": 5,
+          "p50": 167.5,
+          "p95": 317.7,
+          "max": 317.7
+        },
+        "firstMs": {
+          "n": 5,
+          "p50": 5.8,
+          "p95": 13,
+          "max": 13
+        },
+        "startupMs": {
+          "n": 5,
+          "p50": 780.1,
+          "p95": 1639.4,
+          "max": 1639.4
+        },
+        "batchMs": {
+          "n": 15,
+          "p50": 292.3,
+          "p95": 451.9,
+          "max": 451.9
+        },
+        "concurrentBatchMs": {
+          "n": 15,
+          "p50": 313.4,
+          "p95": 425.2,
+          "max": 425.2
+        },
+        "concurrentQueryMs": {
+          "n": 15,
+          "p50": 9.8,
+          "p95": 13.3,
+          "max": 13.3
+        },
+        "initial": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 10.2,
+            "p95": 10.3,
+            "max": 10.3
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 19,
+            "p95": 19,
+            "max": 19
+          }
+        },
+        "numpy": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 500.7,
+            "p95": 500.8,
+            "max": 500.8
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 30.1,
+            "p95": 30.2,
+            "max": 30.2
+          }
+        },
+        "fastembed": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 546.9,
+            "p95": 547.4,
+            "max": 547.4
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 86.8,
+            "p95": 87.2,
+            "max": 87.2
+          }
+        },
+        "first": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 668.9,
+            "p95": 669.8,
+            "max": 669.8
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 213.2,
+            "p95": 213.4,
+            "max": 213.4
+          }
+        },
+        "final": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 707.8,
+            "p95": 708,
+            "max": 708
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 241.8,
+            "p95": 242,
+            "max": 242
+          }
+        },
+        "afterConcurrent": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 708.2,
+            "p95": 708.4,
+            "max": 708.4
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 242.3,
+            "p95": 242.5,
+            "max": 242.5
+          }
+        }
+      },
+      "repeat": {
+        "effectiveThreads": 16,
+        "importMs": {
+          "n": 5,
+          "p50": 626.9,
+          "p95": 739.6,
+          "max": 739.6
+        },
+        "loadMs": {
+          "n": 5,
+          "p50": 173.1,
+          "p95": 209.6,
+          "max": 209.6
+        },
+        "firstMs": {
+          "n": 5,
+          "p50": 5.7,
+          "p95": 6.7,
+          "max": 6.7
+        },
+        "startupMs": {
+          "n": 5,
+          "p50": 788.5,
+          "p95": 954.8,
+          "max": 954.8
+        },
+        "batchMs": {
+          "n": 15,
+          "p50": 293.4,
+          "p95": 422.2,
+          "max": 422.2
+        },
+        "concurrentBatchMs": {
+          "n": 15,
+          "p50": 354.8,
+          "p95": 528.6,
+          "max": 528.6
+        },
+        "concurrentQueryMs": {
+          "n": 15,
+          "p50": 10.7,
+          "p95": 14.5,
+          "max": 14.5
+        },
+        "initial": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 10.2,
+            "p95": 10.3,
+            "max": 10.3
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 18.9,
+            "p95": 19,
+            "max": 19
+          }
+        },
+        "numpy": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 500.6,
+            "p95": 500.8,
+            "max": 500.8
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 30,
+            "p95": 30.2,
+            "max": 30.2
+          }
+        },
+        "fastembed": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 547,
+            "p95": 547.1,
+            "max": 547.1
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 87,
+            "p95": 87.1,
+            "max": 87.1
+          }
+        },
+        "first": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 668.7,
+            "p95": 670.7,
+            "max": 670.7
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 212.9,
+            "p95": 213.7,
+            "max": 213.7
+          }
+        },
+        "final": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 707.8,
+            "p95": 708.9,
+            "max": 708.9
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 241.8,
+            "p95": 242.3,
+            "max": 242.3
+          }
+        },
+        "afterConcurrent": {
+          "commitMiB": {
+            "n": 5,
+            "p50": 708.4,
+            "p95": 708.9,
+            "max": 708.9
+          },
+          "workingSetMiB": {
+            "n": 5,
+            "p50": 242.4,
+            "p95": 243.1,
+            "max": 243.1
+          }
+        }
+      },
+      "slowerPairs": {
+        "importMs": 3,
+        "loadMs": 3,
+        "firstMs": 2,
+        "startupMs": 3,
+        "batchMs": 3,
+        "concurrentBatchMs": 5,
+        "concurrentQueryMs": 2
+      }
+    },
+    "AB": {
+      "pairs": 10,
+      "control": {
+        "effectiveThreads": 16,
+        "importMs": {
+          "n": 10,
+          "p50": 592.6,
+          "p95": 712.3,
+          "max": 712.3
+        },
+        "loadMs": {
+          "n": 10,
+          "p50": 172.05,
+          "p95": 287,
+          "max": 287
+        },
+        "firstMs": {
+          "n": 10,
+          "p50": 5.95,
+          "p95": 11.6,
+          "max": 11.6
+        },
+        "startupMs": {
+          "n": 10,
+          "p50": 766.25,
+          "p95": 1010.9,
+          "max": 1010.9
+        },
+        "batchMs": {
+          "n": 30,
+          "p50": 301.4,
+          "p95": 449.9,
+          "max": 473.4
+        },
+        "concurrentBatchMs": {
+          "n": 30,
+          "p50": 313.5,
+          "p95": 654.9,
+          "max": 742.8
+        },
+        "concurrentQueryMs": {
+          "n": 30,
+          "p50": 9.25,
+          "p95": 11.1,
+          "max": 11.2
+        },
+        "initial": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 10.2,
+            "p95": 10.3,
+            "max": 10.3
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 18.9,
+            "p95": 19,
+            "max": 19
+          }
+        },
+        "numpy": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 500.6,
+            "p95": 500.8,
+            "max": 500.8
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 30.1,
+            "p95": 30.2,
+            "max": 30.2
+          }
+        },
+        "fastembed": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 547.15,
+            "p95": 547.4,
+            "max": 547.4
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 87.05,
+            "p95": 87.2,
+            "max": 87.2
+          }
+        },
+        "first": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 669.4,
+            "p95": 670.2,
+            "max": 670.2
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 213.35,
+            "p95": 213.7,
+            "max": 213.7
+          }
+        },
+        "final": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 707.9,
+            "p95": 708.4,
+            "max": 708.4
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 241.85,
+            "p95": 242.3,
+            "max": 242.3
+          }
+        },
+        "afterConcurrent": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 708.55,
+            "p95": 709.2,
+            "max": 709.2
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 242.45,
+            "p95": 243,
+            "max": 243
+          }
+        }
+      },
+      "candidate": {
+        "effectiveThreads": 2,
+        "importMs": {
+          "n": 10,
+          "p50": 643.8,
+          "p95": 836,
+          "max": 836
+        },
+        "loadMs": {
+          "n": 10,
+          "p50": 173.3,
+          "p95": 309.9,
+          "max": 309.9
+        },
+        "firstMs": {
+          "n": 10,
+          "p50": 6.55,
+          "p95": 7.6,
+          "max": 7.6
+        },
+        "startupMs": {
+          "n": 10,
+          "p50": 823.65,
+          "p95": 1153.5,
+          "max": 1153.5
+        },
+        "batchMs": {
+          "n": 30,
+          "p50": 308.75,
+          "p95": 376.8,
+          "max": 390.3
+        },
+        "concurrentBatchMs": {
+          "n": 30,
+          "p50": 306.1,
+          "p95": 367,
+          "max": 372.2
+        },
+        "concurrentQueryMs": {
+          "n": 30,
+          "p50": 8.9,
+          "p95": 12.9,
+          "max": 13
+        },
+        "initial": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 10.3,
+            "p95": 10.3,
+            "max": 10.3
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 19,
+            "p95": 19,
+            "max": 19
+          }
+        },
+        "numpy": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 50.55,
+            "p95": 50.7,
+            "max": 50.7
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 29.1,
+            "p95": 29.2,
+            "max": 29.2
+          }
+        },
+        "fastembed": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 96.9,
+            "p95": 97.4,
+            "max": 97.4
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 85.8,
+            "p95": 86.5,
+            "max": 86.5
+          }
+        },
+        "first": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 218.9,
+            "p95": 220.6,
+            "max": 220.6
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 212.2,
+            "p95": 212.7,
+            "max": 212.7
+          }
+        },
+        "final": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 257.95,
+            "p95": 258.7,
+            "max": 258.7
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 240.85,
+            "p95": 241.3,
+            "max": 241.3
+          }
+        },
+        "afterConcurrent": {
+          "commitMiB": {
+            "n": 10,
+            "p50": 258.7,
+            "p95": 259.2,
+            "max": 259.2
+          },
+          "workingSetMiB": {
+            "n": 10,
+            "p50": 241.65,
+            "p95": 242.3,
+            "max": 242.3
+          }
+        }
+      },
+      "slowerPairs": {
+        "importMs": 7,
+        "loadMs": 5,
+        "firstMs": 7,
+        "startupMs": 7,
+        "batchMs": 6,
+        "concurrentBatchMs": 3,
+        "concurrentQueryMs": 4
+      }
+    }
+  },
+  "rows": [
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.7,
+        "workingSetMiB": 30.2
+      },
+      "fastembed": {
+        "commitMiB": 547.3,
+        "workingSetMiB": 87.2
+      },
+      "importMs": 1308.7,
+      "effectiveThreads": 16,
+      "loadMs": 317.7,
+      "firstMs": 13,
+      "first": {
+        "commitMiB": 668.8,
+        "workingSetMiB": 213.1
+      },
+      "batchMs": [
+        335,
+        397.2,
+        325.6
+      ],
+      "final": {
+        "commitMiB": 707.6,
+        "workingSetMiB": 241.8
+      },
+      "concurrentQueryMs": [
+        11.5,
+        13.3,
+        7.9
+      ],
+      "concurrentBatchMs": [
+        324.3,
+        377.7,
+        313.4
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.4,
+        "workingSetMiB": 242.5
+      },
+      "pair": 1,
+      "series": "AA",
+      "arm": "control",
+      "startupMs": 1639.4
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 546.9,
+        "workingSetMiB": 87
+      },
+      "importMs": 739.6,
+      "effectiveThreads": 16,
+      "loadMs": 209.6,
+      "firstMs": 5.6,
+      "first": {
+        "commitMiB": 668.6,
+        "workingSetMiB": 212.8
+      },
+      "batchMs": [
+        319,
+        324.7,
+        422.2
+      ],
+      "final": {
+        "commitMiB": 708.3,
+        "workingSetMiB": 242.3
+      },
+      "concurrentQueryMs": [
+        13,
+        12.5,
+        11.5
+      ],
+      "concurrentBatchMs": [
+        528.6,
+        354.8,
+        331.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.9,
+        "workingSetMiB": 243.1
+      },
+      "pair": 1,
+      "series": "AA",
+      "arm": "repeat",
+      "startupMs": 954.8
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 547.2,
+        "workingSetMiB": 87
+      },
+      "importMs": 574,
+      "effectiveThreads": 16,
+      "loadMs": 170.7,
+      "firstMs": 5.2,
+      "first": {
+        "commitMiB": 669.1,
+        "workingSetMiB": 213.1
+      },
+      "batchMs": [
+        294.5,
+        428.9,
+        355
+      ],
+      "final": {
+        "commitMiB": 707.7,
+        "workingSetMiB": 241.7
+      },
+      "concurrentQueryMs": [
+        8.8,
+        9.6,
+        8.2
+      ],
+      "concurrentBatchMs": [
+        334.5,
+        307.6,
+        348.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 707.8,
+        "workingSetMiB": 241.9
+      },
+      "pair": 2,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 749.9
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.6,
+        "workingSetMiB": 29.2
+      },
+      "fastembed": {
+        "commitMiB": 96.9,
+        "workingSetMiB": 85.8
+      },
+      "importMs": 689.2,
+      "effectiveThreads": 2,
+      "loadMs": 180.6,
+      "firstMs": 5.6,
+      "first": {
+        "commitMiB": 218.2,
+        "workingSetMiB": 211.6
+      },
+      "batchMs": [
+        356.1,
+        326.1,
+        317.7
+      ],
+      "final": {
+        "commitMiB": 257.6,
+        "workingSetMiB": 240.8
+      },
+      "concurrentQueryMs": [
+        12.2,
+        12.9,
+        9.8
+      ],
+      "concurrentBatchMs": [
+        367,
+        348.8,
+        364.2
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.2,
+        "workingSetMiB": 241.4
+      },
+      "pair": 2,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 875.4
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 50.5,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 96.6,
+        "workingSetMiB": 85.6
+      },
+      "importMs": 690.6,
+      "effectiveThreads": 2,
+      "loadMs": 174.9,
+      "firstMs": 6,
+      "first": {
+        "commitMiB": 218.6,
+        "workingSetMiB": 211.7
+      },
+      "batchMs": [
+        309.6,
+        356.8,
+        325.9
+      ],
+      "final": {
+        "commitMiB": 257.7,
+        "workingSetMiB": 240.7
+      },
+      "concurrentQueryMs": [
+        7.3,
+        10.2,
+        6.8
+      ],
+      "concurrentBatchMs": [
+        338.1,
+        360.8,
+        298.3
+      ],
+      "afterConcurrent": {
+        "commitMiB": 259,
+        "workingSetMiB": 242
+      },
+      "pair": 3,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 871.5
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.7,
+        "workingSetMiB": 30.2
+      },
+      "fastembed": {
+        "commitMiB": 547.3,
+        "workingSetMiB": 87.2
+      },
+      "importMs": 590.5,
+      "effectiveThreads": 16,
+      "loadMs": 177.5,
+      "firstMs": 5.8,
+      "first": {
+        "commitMiB": 668.8,
+        "workingSetMiB": 213.1
+      },
+      "batchMs": [
+        296.5,
+        292.5,
+        274.6
+      ],
+      "final": {
+        "commitMiB": 707.5,
+        "workingSetMiB": 241.6
+      },
+      "concurrentQueryMs": [
+        7.8,
+        6.4,
+        9.2
+      ],
+      "concurrentBatchMs": [
+        314.3,
+        286.4,
+        302
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.7,
+        "workingSetMiB": 242.4
+      },
+      "pair": 3,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 773.8
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.5,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 546.9,
+        "workingSetMiB": 86.8
+      },
+      "importMs": 588.6,
+      "effectiveThreads": 16,
+      "loadMs": 142.7,
+      "firstMs": 5.8,
+      "first": {
+        "commitMiB": 669.8,
+        "workingSetMiB": 213.4
+      },
+      "batchMs": [
+        255.3,
+        258.6,
+        258.6
+      ],
+      "final": {
+        "commitMiB": 708,
+        "workingSetMiB": 241.7
+      },
+      "concurrentQueryMs": [
+        7.2,
+        9,
+        10.1
+      ],
+      "concurrentBatchMs": [
+        280.2,
+        316.2,
+        312
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.1,
+        "workingSetMiB": 242.2
+      },
+      "pair": 4,
+      "series": "AA",
+      "arm": "control",
+      "startupMs": 737.1
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.4,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547,
+        "workingSetMiB": 87
+      },
+      "importMs": 594.4,
+      "effectiveThreads": 16,
+      "loadMs": 158.2,
+      "firstMs": 5.7,
+      "first": {
+        "commitMiB": 668.9,
+        "workingSetMiB": 213
+      },
+      "batchMs": [
+        283.6,
+        292.1,
+        300.9
+      ],
+      "final": {
+        "commitMiB": 707.7,
+        "workingSetMiB": 241.6
+      },
+      "concurrentQueryMs": [
+        8.9,
+        13,
+        10.7
+      ],
+      "concurrentBatchMs": [
+        386.2,
+        405.3,
+        332.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.3,
+        "workingSetMiB": 242.2
+      },
+      "pair": 4,
+      "series": "AA",
+      "arm": "repeat",
+      "startupMs": 758.3
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.5,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 546.5,
+        "workingSetMiB": 86.7
+      },
+      "importMs": 575.2,
+      "effectiveThreads": 16,
+      "loadMs": 173.4,
+      "firstMs": 6.7,
+      "first": {
+        "commitMiB": 668.9,
+        "workingSetMiB": 212.9
+      },
+      "batchMs": [
+        294.3,
+        302.6,
+        302.7
+      ],
+      "final": {
+        "commitMiB": 707.9,
+        "workingSetMiB": 241.9
+      },
+      "concurrentQueryMs": [
+        8.5,
+        8.5,
+        11.1
+      ],
+      "concurrentBatchMs": [
+        316.2,
+        306.7,
+        313.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.5,
+        "workingSetMiB": 242.4
+      },
+      "pair": 5,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 755.3
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.6,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 96.7,
+        "workingSetMiB": 85.8
+      },
+      "importMs": 582.7,
+      "effectiveThreads": 2,
+      "loadMs": 168.4,
+      "firstMs": 6.5,
+      "first": {
+        "commitMiB": 219.8,
+        "workingSetMiB": 212.7
+      },
+      "batchMs": [
+        293.7,
+        376.8,
+        318.9
+      ],
+      "final": {
+        "commitMiB": 257.9,
+        "workingSetMiB": 240.8
+      },
+      "concurrentQueryMs": [
+        7.3,
+        8.5,
+        8.7
+      ],
+      "concurrentBatchMs": [
+        305.6,
+        292,
+        303.9
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.5,
+        "workingSetMiB": 241.5
+      },
+      "pair": 5,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 757.6
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.7,
+        "workingSetMiB": 29.2
+      },
+      "fastembed": {
+        "commitMiB": 96.7,
+        "workingSetMiB": 85.6
+      },
+      "importMs": 588.5,
+      "effectiveThreads": 2,
+      "loadMs": 158.5,
+      "firstMs": 5.6,
+      "first": {
+        "commitMiB": 218.6,
+        "workingSetMiB": 211.8
+      },
+      "batchMs": [
+        294.6,
+        307.7,
+        290.9
+      ],
+      "final": {
+        "commitMiB": 258.3,
+        "workingSetMiB": 241.1
+      },
+      "concurrentQueryMs": [
+        7,
+        6.9,
+        8.1
+      ],
+      "concurrentBatchMs": [
+        295,
+        282.1,
+        285
+      ],
+      "afterConcurrent": {
+        "commitMiB": 259,
+        "workingSetMiB": 241.8
+      },
+      "pair": 6,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 752.6
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 547.1,
+        "workingSetMiB": 87.1
+      },
+      "importMs": 602.1,
+      "effectiveThreads": 16,
+      "loadMs": 160.1,
+      "firstMs": 6,
+      "first": {
+        "commitMiB": 669.4,
+        "workingSetMiB": 213.5
+      },
+      "batchMs": [
+        288,
+        279.7,
+        277.2
+      ],
+      "final": {
+        "commitMiB": 708,
+        "workingSetMiB": 242.1
+      },
+      "concurrentQueryMs": [
+        7.2,
+        8.4,
+        8.7
+      ],
+      "concurrentBatchMs": [
+        277.3,
+        291.7,
+        307
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.6,
+        "workingSetMiB": 242.5
+      },
+      "pair": 6,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 768.2
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.7,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 546.7,
+        "workingSetMiB": 86.6
+      },
+      "importMs": 634.6,
+      "effectiveThreads": 16,
+      "loadMs": 172.1,
+      "firstMs": 6.4,
+      "first": {
+        "commitMiB": 668.9,
+        "workingSetMiB": 213.2
+      },
+      "batchMs": [
+        269.2,
+        259.7,
+        292.3
+      ],
+      "final": {
+        "commitMiB": 707.8,
+        "workingSetMiB": 242
+      },
+      "concurrentQueryMs": [
+        10.6,
+        9.1,
+        9.8
+      ],
+      "concurrentBatchMs": [
+        297.2,
+        303.9,
+        319.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.2,
+        "workingSetMiB": 242.5
+      },
+      "pair": 7,
+      "series": "AA",
+      "arm": "control",
+      "startupMs": 813.1
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 500.4,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547,
+        "workingSetMiB": 86.7
+      },
+      "importMs": 574.7,
+      "effectiveThreads": 16,
+      "loadMs": 173.1,
+      "firstMs": 6.7,
+      "first": {
+        "commitMiB": 668.7,
+        "workingSetMiB": 212.9
+      },
+      "batchMs": [
+        297.7,
+        280.9,
+        282.7
+      ],
+      "final": {
+        "commitMiB": 707.5,
+        "workingSetMiB": 241.6
+      },
+      "concurrentQueryMs": [
+        10.6,
+        9.5,
+        9.4
+      ],
+      "concurrentBatchMs": [
+        318,
+        307.3,
+        302.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.2,
+        "workingSetMiB": 242.4
+      },
+      "pair": 7,
+      "series": "AA",
+      "arm": "repeat",
+      "startupMs": 754.5
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.7,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547.3,
+        "workingSetMiB": 87.1
+      },
+      "importMs": 594.7,
+      "effectiveThreads": 16,
+      "loadMs": 143.2,
+      "firstMs": 6.4,
+      "first": {
+        "commitMiB": 669.7,
+        "workingSetMiB": 213.7
+      },
+      "batchMs": [
+        267.1,
+        261.5,
+        277.6
+      ],
+      "final": {
+        "commitMiB": 707.9,
+        "workingSetMiB": 241.9
+      },
+      "concurrentQueryMs": [
+        10.9,
+        9.4,
+        11.2
+      ],
+      "concurrentBatchMs": [
+        288.1,
+        283.2,
+        307.3
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.5,
+        "workingSetMiB": 242.5
+      },
+      "pair": 8,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 744.3
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.5,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 96.6,
+        "workingSetMiB": 85.6
+      },
+      "importMs": 607.3,
+      "effectiveThreads": 2,
+      "loadMs": 170.9,
+      "firstMs": 6.9,
+      "first": {
+        "commitMiB": 219.1,
+        "workingSetMiB": 212.2
+      },
+      "batchMs": [
+        285.7,
+        270.7,
+        286.8
+      ],
+      "final": {
+        "commitMiB": 258,
+        "workingSetMiB": 240.9
+      },
+      "concurrentQueryMs": [
+        6.8,
+        10.3,
+        8.5
+      ],
+      "concurrentBatchMs": [
+        306.6,
+        283.7,
+        286
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.1,
+        "workingSetMiB": 241.2
+      },
+      "pair": 8,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 785.1
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.6,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 97.3,
+        "workingSetMiB": 86.5
+      },
+      "importMs": 674.6,
+      "effectiveThreads": 2,
+      "loadMs": 193,
+      "firstMs": 6.9,
+      "first": {
+        "commitMiB": 219.2,
+        "workingSetMiB": 212.6
+      },
+      "batchMs": [
+        326.8,
+        342.6,
+        339.2
+      ],
+      "final": {
+        "commitMiB": 258.1,
+        "workingSetMiB": 241.3
+      },
+      "concurrentQueryMs": [
+        8.4,
+        11,
+        10.6
+      ],
+      "concurrentBatchMs": [
+        341.9,
+        316.5,
+        372.2
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.6,
+        "workingSetMiB": 241.8
+      },
+      "pair": 9,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 874.5
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.8,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 547,
+        "workingSetMiB": 86.9
+      },
+      "importMs": 642.6,
+      "effectiveThreads": 16,
+      "loadMs": 192.8,
+      "firstMs": 5.9,
+      "first": {
+        "commitMiB": 669.6,
+        "workingSetMiB": 213.3
+      },
+      "batchMs": [
+        278.2,
+        303,
+        316.7
+      ],
+      "final": {
+        "commitMiB": 708.4,
+        "workingSetMiB": 242.3
+      },
+      "concurrentQueryMs": [
+        8.6,
+        9.3,
+        10.1
+      ],
+      "concurrentBatchMs": [
+        295.5,
+        307.4,
+        313.8
+      ],
+      "afterConcurrent": {
+        "commitMiB": 709.2,
+        "workingSetMiB": 243
+      },
+      "pair": 9,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 841.3
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 500.5,
+        "workingSetMiB": 29.9
+      },
+      "fastembed": {
+        "commitMiB": 547.4,
+        "workingSetMiB": 87.2
+      },
+      "importMs": 600.4,
+      "effectiveThreads": 16,
+      "loadMs": 157.8,
+      "firstMs": 5.7,
+      "first": {
+        "commitMiB": 669.2,
+        "workingSetMiB": 213.3
+      },
+      "batchMs": [
+        288.8,
+        300.2,
+        288.6
+      ],
+      "final": {
+        "commitMiB": 707.8,
+        "workingSetMiB": 241.8
+      },
+      "concurrentQueryMs": [
+        11.3,
+        9.1,
+        9
+      ],
+      "concurrentBatchMs": [
+        291.6,
+        294.7,
+        278.8
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.1,
+        "workingSetMiB": 242.2
+      },
+      "pair": 10,
+      "series": "AA",
+      "arm": "control",
+      "startupMs": 763.9
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.8,
+        "workingSetMiB": 30.2
+      },
+      "fastembed": {
+        "commitMiB": 546.9,
+        "workingSetMiB": 87.1
+      },
+      "importMs": 628.2,
+      "effectiveThreads": 16,
+      "loadMs": 181.7,
+      "firstMs": 6.4,
+      "first": {
+        "commitMiB": 670.7,
+        "workingSetMiB": 213.7
+      },
+      "batchMs": [
+        301,
+        289.8,
+        285.3
+      ],
+      "final": {
+        "commitMiB": 708.9,
+        "workingSetMiB": 242
+      },
+      "concurrentQueryMs": [
+        8.6,
+        14.5,
+        7.9
+      ],
+      "concurrentBatchMs": [
+        316.7,
+        460.1,
+        326.9
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.9,
+        "workingSetMiB": 242.7
+      },
+      "pair": 10,
+      "series": "AA",
+      "arm": "repeat",
+      "startupMs": 816.3
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.7,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 546.8,
+        "workingSetMiB": 86.8
+      },
+      "importMs": 584.2,
+      "effectiveThreads": 16,
+      "loadMs": 168.1,
+      "firstMs": 5.5,
+      "first": {
+        "commitMiB": 669.4,
+        "workingSetMiB": 213.4
+      },
+      "batchMs": [
+        296.3,
+        300.6,
+        389.6
+      ],
+      "final": {
+        "commitMiB": 707.8,
+        "workingSetMiB": 241.8
+      },
+      "concurrentQueryMs": [
+        9.2,
+        10.3,
+        10.5
+      ],
+      "concurrentBatchMs": [
+        313.5,
+        742.8,
+        511.7
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.8,
+        "workingSetMiB": 242.7
+      },
+      "pair": 11,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 757.8
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 50.5,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 97.2,
+        "workingSetMiB": 86
+      },
+      "importMs": 593.4,
+      "effectiveThreads": 2,
+      "loadMs": 171.7,
+      "firstMs": 5.8,
+      "first": {
+        "commitMiB": 220.6,
+        "workingSetMiB": 212.6
+      },
+      "batchMs": [
+        297.8,
+        292,
+        295.3
+      ],
+      "final": {
+        "commitMiB": 258.7,
+        "workingSetMiB": 240.7
+      },
+      "concurrentQueryMs": [
+        9.2,
+        6.9,
+        8.9
+      ],
+      "concurrentBatchMs": [
+        303.5,
+        310,
+        305.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.8,
+        "workingSetMiB": 241.4
+      },
+      "pair": 11,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 770.9
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.5,
+        "workingSetMiB": 29
+      },
+      "fastembed": {
+        "commitMiB": 97.4,
+        "workingSetMiB": 86.4
+      },
+      "importMs": 663.7,
+      "effectiveThreads": 2,
+      "loadMs": 179.8,
+      "firstMs": 6.6,
+      "first": {
+        "commitMiB": 218.8,
+        "workingSetMiB": 212.2
+      },
+      "batchMs": [
+        354.2,
+        263.9,
+        307.9
+      ],
+      "final": {
+        "commitMiB": 257.9,
+        "workingSetMiB": 241.1
+      },
+      "concurrentQueryMs": [
+        11.5,
+        7,
+        8.2
+      ],
+      "concurrentBatchMs": [
+        291.7,
+        270.7,
+        317.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258.8,
+        "workingSetMiB": 242
+      },
+      "pair": 12,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 850.1
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547.2,
+        "workingSetMiB": 87.1
+      },
+      "importMs": 671.3,
+      "effectiveThreads": 16,
+      "loadMs": 188.6,
+      "firstMs": 5.9,
+      "first": {
+        "commitMiB": 670.2,
+        "workingSetMiB": 213.4
+      },
+      "batchMs": [
+        269.4,
+        302.2,
+        394.2
+      ],
+      "final": {
+        "commitMiB": 708.4,
+        "workingSetMiB": 241.9
+      },
+      "concurrentQueryMs": [
+        10,
+        10.2,
+        9.4
+      ],
+      "concurrentBatchMs": [
+        654.9,
+        335.8,
+        311.7
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.7,
+        "workingSetMiB": 242.7
+      },
+      "pair": 12,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 865.8
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 500.8,
+        "workingSetMiB": 30.2
+      },
+      "fastembed": {
+        "commitMiB": 546.6,
+        "workingSetMiB": 86.6
+      },
+      "importMs": 606.8,
+      "effectiveThreads": 16,
+      "loadMs": 167.5,
+      "firstMs": 5.8,
+      "first": {
+        "commitMiB": 668.6,
+        "workingSetMiB": 212.8
+      },
+      "batchMs": [
+        308.7,
+        295.6,
+        451.9
+      ],
+      "final": {
+        "commitMiB": 707.7,
+        "workingSetMiB": 241.6
+      },
+      "concurrentQueryMs": [
+        9.6,
+        11.1,
+        10.9
+      ],
+      "concurrentBatchMs": [
+        368.9,
+        425.2,
+        322.5
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.2,
+        "workingSetMiB": 242.3
+      },
+      "pair": 13,
+      "series": "AA",
+      "arm": "control",
+      "startupMs": 780.1
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.1,
+        "workingSetMiB": 18.8
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547.1,
+        "workingSetMiB": 87
+      },
+      "importMs": 626.9,
+      "effectiveThreads": 16,
+      "loadMs": 155.9,
+      "firstMs": 5.7,
+      "first": {
+        "commitMiB": 668.6,
+        "workingSetMiB": 212.9
+      },
+      "batchMs": [
+        293.4,
+        287.3,
+        407.9
+      ],
+      "final": {
+        "commitMiB": 707.8,
+        "workingSetMiB": 241.8
+      },
+      "concurrentQueryMs": [
+        10.9,
+        13,
+        9.8
+      ],
+      "concurrentBatchMs": [
+        394.7,
+        454.6,
+        359.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.4,
+        "workingSetMiB": 242.4
+      },
+      "pair": 13,
+      "series": "AA",
+      "arm": "repeat",
+      "startupMs": 788.5
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30.1
+      },
+      "fastembed": {
+        "commitMiB": 547.4,
+        "workingSetMiB": 87.2
+      },
+      "importMs": 712.3,
+      "effectiveThreads": 16,
+      "loadMs": 287,
+      "firstMs": 11.6,
+      "first": {
+        "commitMiB": 670.1,
+        "workingSetMiB": 213.6
+      },
+      "batchMs": [
+        449.9,
+        336.7,
+        305.9
+      ],
+      "final": {
+        "commitMiB": 708.3,
+        "workingSetMiB": 241.6
+      },
+      "concurrentQueryMs": [
+        6.4,
+        7.1,
+        11
+      ],
+      "concurrentBatchMs": [
+        324.6,
+        352.4,
+        430.8
+      ],
+      "afterConcurrent": {
+        "commitMiB": 708.3,
+        "workingSetMiB": 241.9
+      },
+      "pair": 14,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 1010.9
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 50.5,
+        "workingSetMiB": 29.1
+      },
+      "fastembed": {
+        "commitMiB": 97.2,
+        "workingSetMiB": 86.1
+      },
+      "importMs": 623.9,
+      "effectiveThreads": 2,
+      "loadMs": 166.6,
+      "firstMs": 6.7,
+      "first": {
+        "commitMiB": 219,
+        "workingSetMiB": 212.3
+      },
+      "batchMs": [
+        297.7,
+        297.5,
+        303.1
+      ],
+      "final": {
+        "commitMiB": 258,
+        "workingSetMiB": 240.9
+      },
+      "concurrentQueryMs": [
+        9.9,
+        10.9,
+        8.9
+      ],
+      "concurrentBatchMs": [
+        315.7,
+        304.3,
+        274.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 259.2,
+        "workingSetMiB": 242.3
+      },
+      "pair": 14,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 797.2
+    },
+    {
+      "threads": "2",
+      "initial": {
+        "commitMiB": 10.2,
+        "workingSetMiB": 18.9
+      },
+      "numpy": {
+        "commitMiB": 50.6,
+        "workingSetMiB": 29.2
+      },
+      "fastembed": {
+        "commitMiB": 96.9,
+        "workingSetMiB": 85.8
+      },
+      "importMs": 836,
+      "effectiveThreads": 2,
+      "loadMs": 309.9,
+      "firstMs": 7.6,
+      "first": {
+        "commitMiB": 218.8,
+        "workingSetMiB": 211.9
+      },
+      "batchMs": [
+        390.3,
+        326.1,
+        331.8
+      ],
+      "final": {
+        "commitMiB": 257.6,
+        "workingSetMiB": 240.8
+      },
+      "concurrentQueryMs": [
+        13,
+        10.5,
+        10.8
+      ],
+      "concurrentBatchMs": [
+        328.3,
+        329.2,
+        331.6
+      ],
+      "afterConcurrent": {
+        "commitMiB": 258,
+        "workingSetMiB": 241.2
+      },
+      "pair": 15,
+      "series": "AB",
+      "arm": "candidate",
+      "startupMs": 1153.5
+    },
+    {
+      "threads": null,
+      "initial": {
+        "commitMiB": 10.3,
+        "workingSetMiB": 19
+      },
+      "numpy": {
+        "commitMiB": 500.6,
+        "workingSetMiB": 30
+      },
+      "fastembed": {
+        "commitMiB": 547,
+        "workingSetMiB": 86.8
+      },
+      "importMs": 588.4,
+      "effectiveThreads": 16,
+      "loadMs": 169.7,
+      "firstMs": 6.2,
+      "first": {
+        "commitMiB": 668.5,
+        "workingSetMiB": 212.7
+      },
+      "batchMs": [
+        345.8,
+        304.6,
+        473.4
+      ],
+      "final": {
+        "commitMiB": 707.3,
+        "workingSetMiB": 241.1
+      },
+      "concurrentQueryMs": [
+        10,
+        9.5,
+        8.8
+      ],
+      "concurrentBatchMs": [
+        332.8,
+        297.5,
+        390.9
+      ],
+      "afterConcurrent": {
+        "commitMiB": 707.7,
+        "workingSetMiB": 241.6
+      },
+      "pair": 15,
+      "series": "AB",
+      "arm": "control",
+      "startupMs": 764.3
+    }
+  ],
+  "firstHashes": [
+    "dcbc9b4f3d3d0b7d3f98c33f849edb1c162e175c7f14c12643edae990017fb68"
+  ],
+  "batchHashes": [
+    "6cca08faa9e349f8efae1cd1d1c8b82316f1a28165b94972272c2b3afe840942"
+  ]
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createVoiceNarrationQueue, speakableText} from '../src/lib/speech/voice-conversation.ts';
+import {createVoiceNarrationQueue, speakableText, VOICE_ANSWER_COALESCE_MS} from '../src/lib/speech/voice-conversation.ts';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(t){
@@ -39,7 +39,7 @@ test('recorded tool-answer shape keeps every sentence after leading stream newli
 test('a played prefix survives whitespace trimming and soft line wrapping',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='The first part is ready. ',tail='The next part is complete. All done.';
-  h.queue.update([row('','\n\t'+first)],true);t.mock.timers.tick(240);
+  h.queue.update([row('','\n\t'+first)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   assert.equal(h.spoken.length,1);
   const canonical='The first\npart is ready.\n\n'+tail;
   h.queue.update([row(canonical,'\n\t'+first+tail)],true);
@@ -52,7 +52,7 @@ test('a played prefix survives whitespace trimming and soft line wrapping',async
 test('stable normalized tail starts while the host is still cleaning up',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='The first result has arrived. ',tail='Here is the final detail.';
-  h.queue.update([row('','\n\n'+first)],true);t.mock.timers.tick(240);
+  h.queue.update([row('','\n\n'+first)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   h.queue.update([row(first+tail,'\n\n'+first+tail)],true);
   h.finished[0]();await flush();
   assert.equal(h.spoken[1]?.text,tail,'do not wait for busy=false to read a stable tail');
@@ -61,7 +61,7 @@ test('stable normalized tail starts while the host is still cleaning up',async t
 test('cosmetic emphasis changes neither replay a sentence nor hide the ending',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='Your **finished model** is ready. ',tail='You can download both files.';
-  h.queue.update([row('',first)],true);t.mock.timers.tick(240);
+  h.queue.update([row('',first)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   const canonical='Your finished model is ready. '+tail;
   h.queue.update([row(canonical)],false);await h.complete();
   assert.equal(await h.text(),canonical);
@@ -70,7 +70,7 @@ test('cosmetic emphasis changes neither replay a sentence nor hide the ending',a
 test('worker hand-back finishes an earlier normalized tail before the next public row',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='The model has been created. ',tail='The files passed validation.';
-  h.queue.update([row('','\n\n'+first,2)],true);t.mock.timers.tick(240);
+  h.queue.update([row('','\n\n'+first,2)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   const earlier=row(first+tail),later=row('The exported files are attached.');
   h.queue.update([earlier,later],true);
   h.queue.update([earlier,later],false);await h.complete();
@@ -85,7 +85,7 @@ for(const [before,after] of [
 ]) test('a meaningful final rewrite is explicitly corrected: '+before,async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t);
-  h.queue.update([row('',before)],true);t.mock.timers.tick(240);
+  h.queue.update([row('',before)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   h.queue.update([row(after)],false);await h.complete();
   assert.equal(h.spoken[1].text,'Correction: '+after);
   assert.equal(await h.text(),await speakableText(before)+' '+await speakableText('Correction: '+after));
@@ -95,7 +95,7 @@ for(const [before,after] of [
 test('interruption discards every recovered tail and ignores a late final update',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='This is the opening sentence. ',tail='This sentence should never play.';
-  h.queue.update([row('','\n\n'+first)],true);t.mock.timers.tick(240);
+  h.queue.update([row('','\n\n'+first)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   h.queue.update([row(first+tail,'\n\n'+first+tail)],true);
   h.queue.cancel();assert.equal(h.spoken[0].signal.aborted,true);
   h.queue.update([row(first+tail)],false);await h.complete();
@@ -105,7 +105,7 @@ test('interruption discards every recovered tail and ignores a late final update
 test('an intentionally repeated sentence in the unread tail is not deduplicated',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const h=harness(t),first='Repeat this instruction carefully. ';
-  h.queue.update([row('','\n'+first)],true);t.mock.timers.tick(240);
+  h.queue.update([row('','\n'+first)],true);t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   const final=first+first+'Then continue.';
   h.queue.update([row(final)],false);await h.complete();
   assert.equal(await h.text(),final);

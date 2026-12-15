@@ -1,4 +1,5 @@
 .trigger {
+  position: relative;
   display: grid;
   width: 28px;
   height: 28px;
@@ -58,3 +59,20 @@
 .spinner { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* The items in one column: on the Terminal they come in with the glass. */
+.list { display: flex; flex-direction: column; }
+/* The glass is the menu: its own fill, line and shadow give way to it. */
+.menu[data-glass-popup]:not([data-glass-off]) {
+  border-color: transparent;
+  border-radius: 22px;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* Words in the glass's own tone. */
+.menu[data-glass-popup][data-glass-tone="dark"] { color: #fff; }
+.menu[data-glass-popup][data-glass-tone="light"] { color: #1d1d1f; }
+/* The three dots are glass in the Terminal widgets' own pale colour (the clock's). */
+.trigger { --glass-tint: var(--browser-widget-surface, rgb(14 16 15)); }

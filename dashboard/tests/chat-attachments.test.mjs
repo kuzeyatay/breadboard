@@ -39,6 +39,24 @@ test('automatic PDF evidence stays available across storage and retry without re
   assert.equal(reused.find(a => a.name === picked.name).context, undefined);
 });
 
+test('reader context does not displace uploaded files past position twelve on restore', () => {
+  const page = { title: 'Guide', pageNumber: 8 };
+  const context = { type: 'text', context: 'pdf', pdfPage: page, name: 'PDF reading context.txt', text: 'Page 8' };
+  const images = Array.from({ length: 12 }, (_, i) => ({
+    type: 'image', name: `screen-${i}.png`, dataUrl: 'data:image/png;base64,AAAA',
+  }));
+  const document = { type: 'document', name: 'updated.pdf', format: 'pdf', blobId: `doc_${'c'.repeat(32)}`, text: '' };
+  const parsed = parseChatAttachments([context, ...images, document]);
+  const saved = chatMessageAttachments(parsed);
+  const restored = normalizeChatMessageAttachments(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(restored, saved);
+  assert.deepEqual(restored[0].pdfPage, page);
+  const visible = visibleChatMessageAttachments(restored, parsed.map(file => file.name));
+  assert.equal(visible.attachments.length, 13);
+  assert.equal(visible.attachments.at(-1).blobId, document.blobId);
+  assert.deepEqual(visible.attachmentNames, [...images, document].map(file => file.name));
+});
+
 test('a saved PDF turn whose screenshot bytes were dropped never shows the screenshot name as a file', () => {
   // The transcript loader strips the PDF view image; only its name survives.
   const retained = [

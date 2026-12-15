@@ -33,6 +33,8 @@ export interface RuntimeArtifactRequirement {
 }
 
 export interface RuntimeRunDispatch {
+  /** Resolved permission for this turn to include personal context in Garden tools. */
+  personalize?: boolean;
   /** Server-resolved approval standing for durable assignments. */
   teamApproval?: boolean;
   /** The owner delegated a bounded task whose approval policy is fixed. */
@@ -517,6 +519,8 @@ export function acceptSteerRequest(input: {
   content: string;
   resultRunId: string;
   resultMode: "steer" | "follow_up";
+  /** Bind the visible history row to this exact accepted correction in the same commit. */
+  persistCorrection?: () => { id?: number; metadata: string | null };
   now?: Date;
 }): boolean {
   const accept = db.transaction(() => {
@@ -536,6 +540,7 @@ export function acceptSteerRequest(input: {
       );
     if (result.changes === 0) return false;
 
+    const correction = input.persistCorrection?.();
     if (input.chatSessionId) {
       const next = db
         .prepare(
@@ -543,9 +548,10 @@ export function acceptSteerRequest(input: {
         )
         .get(input.chatSessionId) as { value: number };
       db.prepare(
-        `INSERT INTO chat_messages (session_id, role, content, order_index)
-         VALUES (?, 'user', ?, ?)`,
-      ).run(input.chatSessionId, input.content, next.value);
+        `INSERT INTO chat_messages
+           (session_id, role, content, order_index, canonical_message_id, tool_calls)
+         VALUES (?, 'user', ?, ?, ?, ?)`,
+      ).run(input.chatSessionId, input.content, next.value, correction?.id ?? null, correction?.metadata ?? null);
       db.prepare(
         "UPDATE chat_sessions SET updated_at = datetime('now') WHERE id = ?",
       ).run(input.chatSessionId);
@@ -557,9 +563,9 @@ export function acceptSteerRequest(input: {
         .get(input.runtimeSessionId) as { value: number };
       db.prepare(
         `INSERT INTO hermes_messages
-           (runtime_session_id, role, content, order_index)
-         VALUES (?, 'user', ?, ?)`,
-      ).run(input.runtimeSessionId, input.content, next.value);
+           (runtime_session_id, role, content, order_index, canonical_message_id, tool_calls)
+         VALUES (?, 'user', ?, ?, ?, ?)`,
+      ).run(input.runtimeSessionId, input.content, next.value, correction?.id ?? null, correction?.metadata ?? null);
       db.prepare(
         `UPDATE hermes_runtime_sessions
          SET updated_at = datetime('now') WHERE id = ?`,

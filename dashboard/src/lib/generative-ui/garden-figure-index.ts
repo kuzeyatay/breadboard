@@ -28,7 +28,7 @@ import { gardenDirectory } from "../garden-directory.ts";
 import { dashboardDataDir } from "../runtime-paths.ts";
 import type { GardenFigure } from "./companion-photos.ts";
 
-const VERSION = 2;
+const VERSION = 3;
 /** Edits inside existing pages do not change the signature; a day-old list is rebuilt regardless. */
 export const REFRESH_AFTER_MS = 24 * 60 * 60_000;
 /** The signature costs a few dozen file stats; a busy chat does not need it more often than this. */
@@ -123,6 +123,7 @@ const listFromPages: FigureLister = async (contentPath, garden) => {
     list.push({
       gardenId: garden.slug, gardenName: garden.name, pageTitle: node.title,
       imagePath: figure.imagePath, caption: figure.caption, description: figure.description, visibleText: figure.visibleText,
+      sourceCaption: figure.sourceCaption, sourceVisibleText: figure.sourceVisibleText,
       type: figure.type, availability: figure.availability,
       href: `/garden/${garden.slug}?note=${encodeURIComponent(node.relPath.replace(/\.md$/i, ""))}`,
     });

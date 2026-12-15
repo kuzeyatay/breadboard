@@ -213,7 +213,7 @@ test("a working external agent holds the composer and the queue", () => {
   assert.match(runtimePanel, /!\(runInFlight && index === lastAssistantIndex\)/);
   assert.match(
     queuedFollowUpsModule,
-    /if \(runInFlight \|\| applyingSteerIds\.length > 0 \|\| sendingQueuedId\) return/,
+    /if \(runInFlight \|\| applyingHere \|\| sendingKeys\.includes\(queueKey\)\) return/,
   );
   assert.match(
     runtimePanel,
@@ -364,7 +364,7 @@ test("the garden workspace stays editable and steers its active Hermes run", () 
   assert.match(legacyActivity, /sessions\/\$\{sessionId\}\/steer/);
   assert.match(legacyActivity, /clientRequestId(?:: string = |: )crypto\.randomUUID\(\)/);
   assert.match(workspace, /\.\.\.steerContext\.messages/);
-  assert.match(workspace, /context\.messages\.push\(placed\)/);
+  assert.match(workspace, /context\.messages\.push\(correctionMessage\)/);
 });
 
 test("the garden assistant and knowledge terminal queue and steer like the terminals", () => {
@@ -374,16 +374,18 @@ test("the garden assistant and knowledge terminal queue and steer like the termi
   );
   for (const surface of [gardenAssistant, knowledgeTerminal]) {
     assert.match(surface, /useQueuedFollowUps\(\{/);
-    assert.match(surface, /onQueueSteer=\{(?:queueFollowUp|\(text, (?:queuedAttachments|attachments)\) => \{\s*queueFollowUp\(text, (?:queuedAttachments|attachments|\[\.\.\.\(captureQueuedAttachments\?\.\(\) \?\? \[\]\), \.\.\.(?:queuedAttachments|attachments)\]),)/);
+    assert.match(surface, /onQueueSteer=\{\(text, attachments\) => \{/);
     assert.match(surface, /headerContent=\{queuedFollowUpsHeader/);
     assert.match(surface, /runState=\{/);
     assert.match(surface, /onStop=\{/);
   }
+  assert.match(gardenAssistant, /queueFollowUp\(text, withGardenPdfView\(pdfView, attachments\), selection, \{ steer: steerOnSend \}\)/);
+  assert.match(knowledgeTerminal, /queueFollowUp\(text, attachments, reply\)/);
   // The garden assistant runs on the legacy Hermes transport, so its queued
   // messages can steer the streaming turn and the correction joins the
   // transcript the same way the workspace's does.
   assert.match(gardenAssistant, /onSteer: steerActiveResponse/);
-  assert.match(gardenAssistant, /agentActivity\.steer\(correction, attachments, selection, requestId\)/);
+  assert.match(gardenAssistant, /agentActivity\.steer\(correction, files, selection, steerRequestId, noteIndex\)/);
   assert.match(gardenAssistant, /context\.messages\.push\(correctionMessage\)/);
   assert.match(gardenAssistant, /\.\.\.steerContext\.messages/);
   // The knowledge terminal has no runtime session behind it: queued messages

@@ -5,10 +5,15 @@ author: Breadboard
 kind: backend
 provides_tools:
   - multisim
+  - breadboard_use
+  - open_app
+  - browser_terminal
   - terminal_execute_command
   - garden_list
   - garden_search
   - garden_grep
+  - garden_discover_sources
+  - garden_import_source
   - garden_get_page
   - garden_get_page_context
   - garden_get_source_excerpt
@@ -17,6 +22,7 @@ provides_tools:
   - garden_get_learning_spine
   - garden_get_content_inventory
   - garden_get_recent_events
+  - garden_decide_proposals
   - garden_run_proposal_validation
   - garden_save_note
   - garden_create_note_proposal
@@ -43,11 +49,13 @@ provides_tools:
   - factcheck_run
   - patent_disclosure_guide
   - watch_run
+  - attachment_image
   - image_to_3d
   - audio_analyze
   - audio_compare
   - music_recognize
   - manim_create
+  - speech_synthesize
   - video_render
   - to_markdown
   - omh_run
@@ -65,6 +73,7 @@ provides_tools:
   - research_status
   - agent_launch
   - messaging_send
+  - followups
   - coding_sessions_list
   - coding_session_send
   - coding_session_read
@@ -142,18 +151,22 @@ provides_tools:
   - meeting_say
   - meeting_look
   - meeting_leave
+  - bambu_print_prepare
+  - notifications_read
   - breadboard_usage
   - artifact_import
   - artifact_search
   - artifact_image_generate
   - garden_list_files
   - garden_create_folder
+  - garden_save_file
   - garden_move_page
   - garden_rename_folder
   - garden_delete_folder
   - save_memory
   - skill_lesson
   - bot_memory
+  - bot_manage
   - humanize_check
   - humanize_status
   - agent_loop_run

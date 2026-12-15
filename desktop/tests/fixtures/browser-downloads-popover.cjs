@@ -124,7 +124,7 @@ app.whenReady().then(async () => {
   await manager.handleCommand(window.webContents, { type: "browser", url: web });
   const chrome = await until(() => webContents.getAllWebContents().find(c => c.getURL() === origin + "/browser" && !c.isLoading()), "toolbar");
   const page = await until(() => webContents.getAllWebContents().find(c => c.getURL() === web + "/" && !c.isLoading()), "website");
-  const pageView = await until(() => window.contentView.children.find(view => view.webContents?.id === page.id), "website visible");
+  const pageView = await until(() => manager.viewChildren(window).find(view => view.webContents?.id === page.id), "website visible");
   await until(() => !manager.stateFor(chrome).navigationPending && pageView.getBounds().x < window.getContentSize()[0] / 2, "browser reveal complete");
   const pageBounds = pageView.getBounds();
   await until(() => (reads.get(chrome.id) || 0) >= 2, "download baseline");
@@ -144,9 +144,9 @@ app.whenReady().then(async () => {
   let popup = await until(popupContents, "automatically open popup");
   const body = () => popup.executeJavaScript("document.body.innerText");
   await until(async () => (await body()).includes("Reference library.zip"), "progress row");
-  await until(() => window.contentView.children.find(view => view.webContents?.id === popup.id)?.getBounds().y > 0, "popup measured and revealed");
+  await until(() => manager.viewChildren(window).find(view => view.webContents?.id === popup.id)?.getBounds().y > 0, "popup measured and revealed");
   assert.deepEqual(pageView.getBounds(), pageBounds, "popover does not resize the website");
-  assert.equal(window.contentView.children.at(-1).webContents.id, popup.id, "popover is above the website");
+  assert.equal(manager.viewChildren(window).at(-1).webContents.id, popup.id, "popover is above the website");
   assert.equal(await popup.executeJavaScript("document.querySelector('progress').hasAttribute('value')"), true);
   assert.equal(manager.handleCommand(chrome, { type: "browser-downloads-resize", height: 200 }), false, "only popup can resize itself");
   const capture = async name => {
@@ -206,9 +206,9 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 250));
     await chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]').click()");
     popup = await until(() => { const found = extensionContents(); return found && !found.isLoading() ? found : null; }, "extensions renderer");
-    await until(() => window.contentView.children.find(view => view.webContents?.id === popup.id)?.getBounds().y > 0, "extensions measured and visible");
+    await until(() => manager.viewChildren(window).find(view => view.webContents?.id === popup.id)?.getBounds().y > 0, "extensions measured and visible");
     await until(async () => await extensionToolbar() === "true", "extensions button reflects native state");
-    return window.contentView.children.find(view => view.webContents?.id === popup.id);
+    return manager.viewChildren(window).find(view => view.webContents?.id === popup.id);
   };
   let extensionView = await openExtensions();
   assert.match(await body(), /No additional extensions loaded/);
@@ -217,11 +217,11 @@ app.whenReady().then(async () => {
   await popup.executeJavaScript("document.querySelector('[data-manage-extensions]').click()");
   await until(() => popup.executeJavaScript("!!document.querySelector('[aria-label=\"Load unpacked extension\"]')"), "extension management expanded");
   assert.match(await body(), /Load unpacked/);
-  assert.equal(window.contentView.children.at(-1).webContents.id, popup.id, "extensions are above website");
+  assert.equal(manager.viewChildren(window).at(-1).webContents.id, popup.id, "extensions are above website");
   assert.ok(extensionView.getBounds().y + extensionView.getBounds().height > originalBounds.y + 150, "card extends well into website area");
   assert.deepEqual(pageView.getBounds(), originalBounds, "opening extensions leaves website viewport alone");
   await manager.handleCommand(chrome, { type: "browser-address-suggestions", open: false });
-  const stacked = window.contentView.children.map(view => view.webContents?.id);
+  const stacked = manager.viewChildren(window).map(view => view.webContents?.id);
   assert.ok(stacked.indexOf(popup.id) > stacked.indexOf(page.id) && stacked.indexOf(popup.id) > stacked.indexOf(chrome.id), "relayout keeps extensions above website and toolbar");
   assert.equal(manager.handleCommand(page, { type: "browser-extensions-popover", x: 900, y: 80 }), false);
   assert.equal(manager.handleCommand(chrome, { type: "browser-extensions-resize", height: 200 }), false);

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { Search } from "lucide-react";
 import DashboardAgentTerminal from "@/app/components/hermes/dashboard-agent-terminal";
-import BrowserNavigation from "./browser-navigation";
+import BrowserNavigation, { useBrowserPathInput } from "./browser-navigation";
+import { isLocalPathInput } from "@/lib/local-path-input";
 import BrowserAiFlag from "./browser-ai-flag";
 import BrowserOrganizationPanel from "./browser-organization-panel";
 import CrumbsIcon from "@/app/components/crumbs-icon";
@@ -156,10 +157,6 @@ function pageBookmarkTitle(title: string | undefined, pageUrl: string): string {
   }
 }
 
-function looksLikeAddress(value: string): boolean {
-  return looksLikeBrowserAddress(value);
-}
-
 const GOOGLE_SUGGESTION_DEBOUNCE_MS = 60;
 const GOOGLE_SUGGESTION_CACHE_LIMIT = 100;
 const googleSuggestionCache = new Map<string, string[]>();
@@ -171,7 +168,7 @@ function useGoogleSuggestions(query: string): string[] {
     suggestions: [],
   });
   useEffect(() => {
-    if (!value || looksLikeAddress(value)) {
+    if (!value || isLocalPathInput(value) || looksLikeBrowserAddress(value)) {
       const frame = window.requestAnimationFrame(() => {
         setResult({ query: value, suggestions: [] });
       });
@@ -283,14 +280,6 @@ export function BrowserContent({
     setNativePagePresentation({ browserKey, visible: hasNativePage });
   }
   const privateBrowsing = browser?.private === true;
-  // The desktop draws the toolbar and places the website in native pixels
-  // (103 below the title bar); this page is zoomed with every Breadboard page.
-  const chromeZoom = tabs?.persistentShell ? tabs.chromeZoom ?? 1 : null;
-  useEffect(() => {
-    const root = document.documentElement;
-    if (chromeZoom) root.style.setProperty("--browser-chrome-top", `${103 / chromeZoom}px`);
-    else root.style.removeProperty("--browser-chrome-top");
-  }, [chromeZoom]);
   const isActive = Boolean(pageTab && pageTab.id === tabs?.activeId);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const searchFrameRef = useRef<HTMLFormElement | null>(null);
@@ -306,6 +295,7 @@ export function BrowserContent({
   const [submittedAddress, setSubmittedAddress] = useState<string | null>(null);
   const submissionRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const pathInput = useBrowserPathInput(tabs);
   const recentSearchStore = useBrowserRecentSearches(restoreOwnerKey, browser?.address, privateBrowsing);
   const recentSearches = recentSearchStore.items;
   const bookmarkStore = useBrowserSavedItems(
@@ -454,7 +444,7 @@ export function BrowserContent({
 
   async function navigate(input: string) {
     const value = input.trim();
-    if (!value) return;
+    if (!value || isLocalPathInput(value)) return;
     const submission = ++submissionRef.current;
     // Keep the submitted text and top bar visible through the IPC handoff,
     // before the shell publishes the new address/loading state.
@@ -482,6 +472,14 @@ export function BrowserContent({
   function searchWeb(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const suggestion = highlightedSuggestion >= 0 ? suggestions[highlightedSuggestion] : null;
+    if (!suggestion && isLocalPathInput(searchQuery)) {
+      searchRef.current?.focus();
+      void pathInput.open(searchQuery, () => {
+        setSearchQuery("");
+        searchRef.current?.blur();
+      });
+      return;
+    }
     navigate(suggestion?.value ?? searchQuery);
   }
 
@@ -502,6 +500,7 @@ export function BrowserContent({
   }
 
   function handleSearchKeys(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") pathInput.reset();
     if (!suggestions.length) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -667,6 +666,8 @@ export function BrowserContent({
       {privateBrowsing ? <Search size={19} aria-hidden="true" /> : <GoogleGlyph />}
       <input
         ref={searchRef}
+        data-local-path-input=""
+        aria-invalid={Boolean(pathInput.error)}
         type="search"
         role="combobox"
         aria-label="Search the web or enter a web address"
@@ -684,13 +685,15 @@ export function BrowserContent({
         onBlur={() => window.setTimeout(() => setSearchFocused(false), 120)}
         onKeyDown={handleSearchKeys}
         onChange={(event) => {
+          pathInput.reset();
           setSearchQuery(event.target.value);
           setSearchFocused(true);
           setHighlightedSuggestion(-1);
         }}
       />
-      <button type="submit" className={privateBrowsing ? privateStyles.searchButton : undefined} aria-label="Search the web"><SearchGlyph /></button>
+      <button type="submit" className={privateBrowsing ? privateStyles.searchButton : undefined} aria-label={isLocalPathInput(searchQuery) ? "Open local path" : "Search the web"}><SearchGlyph /></button>
       <BrowserSketchOutline targetRef={searchFrameRef} index={0} />
+      {pathInput.error && <div className="browser-search-suggestions" role="alert">{pathInput.error}</div>}
       {searchFocused && suggestions.length ? (
         <BrowserSuggestionList
           id="browser-search-suggestions"
@@ -786,10 +789,10 @@ export function BrowserContent({
   return (
     <>
       {showingHome ? <div className={homeStyles.browserHome} data-persistent-shell={tabs?.persistentShell || undefined}>
-        {tabs?.persistentShell && <div style={{ height: "var(--browser-chrome-top, 103px)", flexShrink: 0 }} aria-hidden="true" />}
+        {tabs?.persistentShell && <div style={{ height: "var(--browser-chrome-top)", flexShrink: 0 }} aria-hidden="true" />}
         {home}
       </div> : <>
-      {tabs?.persistentShell ? <div style={{ height: "var(--browser-chrome-top, 103px)", flexShrink: 0 }} aria-hidden="true" /> :
+      {tabs?.persistentShell ? <div style={{ height: "var(--browser-chrome-top)", flexShrink: 0 }} aria-hidden="true" /> :
         <BrowserNavigation tab={pageTab} showFlowers={showFlowers} restoreOwnerKey={restoreOwnerKey} onPanel={panel => { setActivePanel(panel); setBrowserPanelOpen(true); }} />}
 
       {!browser && browserRecoveryFailed ? (

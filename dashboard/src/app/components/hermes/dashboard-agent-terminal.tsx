@@ -1,5 +1,6 @@
 "use client";
 
+import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
 import { normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand } from "@/lib/workflows/unified-command.ts";
 
 import { watchLegacyDocumentAssistantHistory } from "@/lib/document-assistant-history-client";
@@ -1122,6 +1123,7 @@ function RuntimeTerminal({
   const [history, setHistory] = useState<RuntimeHistorySession[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const retryHistory = useRef<(() => void) | null>(null);
   // Destructive questions are asked in the app's own sheet rather than the
   // shell's dialog; `confirmDialog` is rendered at the foot of the dock.
   const { confirm, confirmDialog } = useConfirmDialog();
@@ -2101,7 +2103,7 @@ function RuntimeTerminal({
         if (force) refreshQueued = true;
         return;
       }
-      if (document.visibilityState === "hidden") return;
+      if (!pageWorkAllowed()) return;
       inFlight = true;
       const epoch = historyEpoch.current;
       void loadHermesSessionSummaries("dashboard_terminal", {
@@ -2109,6 +2111,7 @@ function RuntimeTerminal({
         signal: historyController.signal,
       })
         .then((sessions) => {
+          poll.settled(true);
           if (cancelled || historyEpoch.current !== epoch || archivingChatIds.current.size > 0) return;
           // A list that lands clears the note a previous miss left behind.
           setHistoryError((current) =>
@@ -2165,6 +2168,7 @@ function RuntimeTerminal({
           // and are still there; keep showing the last list that did land and
           // let the ten-second poll repair it.
           if (cancelled || historyEpoch.current !== epoch) return;
+          poll.settled(false);
           setHistoryError(HISTORY_REFRESH_FAILED);
         })
         .finally(() => {
@@ -2178,18 +2182,15 @@ function RuntimeTerminal({
     };
     setHistoryLoading(true);
     refreshHistory();
-    const timer = window.setInterval(() => refreshHistory(true), 10_000);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") refreshHistory(true);
-    };
+    const poll = presentedInterval(() => { if (!inFlight) refreshHistory(true); }, 10_000);
     const onSessionsChanged = () => refreshHistory(true);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    retryHistory.current = onSessionsChanged;
     window.addEventListener(HERMES_SESSIONS_CHANGED_EVENT, onSessionsChanged);
     return () => {
       cancelled = true;
+      retryHistory.current = null;
       historyController.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      poll.stop();
       window.removeEventListener(
         HERMES_SESSIONS_CHANGED_EVENT,
         onSessionsChanged,
@@ -8236,13 +8237,14 @@ if (careerOpsAgent) {
 
   const boundWebSelection = useRef<string | null>(null);
   useEffect(() => {
-    const selection = webSelection?.reference;
+    if (!webSelection) return;
+    const selection = webSelection.reference;
     const chatId = session.sessionId;
-    if (!selection?.sourceUrl || !chatId || !messages.some(message => message.textSelection?.id === selection.id)) return;
+    if (!selection.sourceUrl || !chatId || !messages.some(message => message.textSelection?.id === selection.id)) return;
     const identity = `${selection.id}:${chatId}`;
     if (boundWebSelection.current === identity) return;
     boundWebSelection.current = identity;
-    void sendDesktopTabsCommand({ type: "browser-selection-conversation", id: selection.id, url: selection.sourceUrl, conversationId: chatId })
+    void sendDesktopTabsCommand({ type: "browser-selection-conversation", requestId: webSelection.requestId, id: selection.id, url: selection.sourceUrl, conversationId: chatId })
       .then(saved => { if (!saved && boundWebSelection.current === identity) boundWebSelection.current = null; });
   }, [messages, session.sessionId, webSelection]);
 
@@ -8302,9 +8304,10 @@ if (careerOpsAgent) {
   const sendQueued = useCallback(
     async (text: string, attachments: readonly ChatAttachment[], textSelection?: ChatTextSelectionReference) => {
       const trimmed = text.trim() || attachmentOnlyMessageText(attachments);
-      if (!trimmed || runtimeUnavailable) return;
+      if (!trimmed) return;
+      if (runtimeUnavailable) throw new Error("Terminal is unavailable.");
       if (textSelection || routesToPlanChat(trimmed, session.messages)) {
-        await session.send(trimmed, { model, reasoningEffort, attachments: [...attachments], textSelection });
+        await session.send(trimmed, { queued: true, model, reasoningEffort, attachments: [...attachments], textSelection });
         return;
       }
       if (
@@ -8336,6 +8339,7 @@ if (careerOpsAgent) {
         return;
       }
       await session.send(trimmed, {
+        queued: true,
         model,
         reasoningEffort,
         attachments: [...attachments],
@@ -10092,6 +10096,9 @@ if (careerOpsAgent) {
               chats={railChats}
               loading={historyLoading}
               error={historyError}
+              onReloadHistory={historyError === HISTORY_REFRESH_FAILED
+                ? () => retryHistory.current?.()
+                : undefined}
               activeChatId={pendingChatId ?? session.sessionId}
               openPanel={sidePanel}
               onNewChat={startNewSavedChat}

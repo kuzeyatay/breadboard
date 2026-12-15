@@ -2224,14 +2224,7 @@ impl JobStore {
         match event {
             WorkerEvent::Ready { .. } => {
                 require_worker_event_state(&current, &[JobState::Starting, JobState::Cancelling])?;
-                let reservation =
-                    require_active_job_reservation_matches_job_tx(&transaction, &current)?;
-                if reservation.lifecycle_state != "resident" {
-                    return Err(StoreError::InvalidAdmissionReservationState {
-                        job_id: identity.job_id.clone(),
-                        state: reservation.lifecycle_state,
-                    });
-                }
+                require_resident_job_reservation_tx(&transaction, &current)?;
                 if !cancellation_wins {
                     transition_worker_tx(&transaction, &current, JobState::Running, now)?;
                 }
@@ -2373,7 +2366,22 @@ impl JobStore {
                 }
             }
             WorkerEvent::CancellationAcknowledged { .. } => {
-                require_worker_event_state(&current, &[JobState::Cancelling])?;
+                // Workers acknowledge the same supervisor stop for user cancellation
+                // and generation shutdown. During shutdown only record the receipt.
+                // The fenced tree exit still decides the outcome and releases the job.
+                if !cancellation_wins && self.generation_shutdown.load(Ordering::Acquire) {
+                    require_worker_event_state(
+                        &current,
+                        &[
+                            JobState::Starting,
+                            JobState::Running,
+                            JobState::Checkpointing,
+                        ],
+                    )?;
+                    require_resident_job_reservation_tx(&transaction, &current)?;
+                } else {
+                    require_worker_event_state(&current, &[JobState::Cancelling])?;
+                }
                 transaction.execute(
                     "UPDATE runtime_jobs SET last_heartbeat_at=?2, updated_at=?2 WHERE job_id=?1",
                     params![identity.job_id, now],
@@ -4937,6 +4945,20 @@ fn require_active_job_reservation_matches_job_tx(
         )));
     }
     Ok(reservation)
+}
+
+fn require_resident_job_reservation_tx(
+    transaction: &Transaction<'_>,
+    current: &JobRecord,
+) -> Result<(), StoreError> {
+    let reservation = require_active_job_reservation_matches_job_tx(transaction, current)?;
+    if reservation.lifecycle_state != "resident" {
+        return Err(StoreError::InvalidAdmissionReservationState {
+            job_id: current.job_id.clone(),
+            state: reservation.lifecycle_state,
+        });
+    }
+    Ok(())
 }
 
 fn latest_job_reservation_state_tx(
@@ -11473,6 +11495,130 @@ mod tests {
             JobState::Running
         );
         assert_eq!(latest_reservation_state(&store, "job_1"), "resident");
+    }
+
+    #[test]
+    fn shutdown_acknowledgement_preserves_resident_state_until_tree_exit() {
+        for state in [
+            JobState::Starting,
+            JobState::Running,
+            JobState::Checkpointing,
+        ] {
+            let (_directory, store) = store();
+            store.submit_raw(&input("job_1", "request_1")).unwrap();
+            let identity = if state == JobState::Starting {
+                admit(&store, "job_1", &default_admission());
+                claim_and_settle(&store, "job_1", "worker_1")
+            } else {
+                start(&store, "job_1", "worker_1")
+            };
+            if state == JobState::Checkpointing {
+                store
+                    .apply_worker_event(&WorkerEvent::Checkpoint {
+                        identity: identity.clone(),
+                        sequence: 2,
+                        kind: "page".into(),
+                        path: "runtime/jobs/job_1/checkpoints/page-1.json".into(),
+                    })
+                    .unwrap();
+            }
+            let before = store.get(&context(1), "job_1").unwrap();
+            let sequence = before.last_worker_sequence + 1;
+            let ack = OwnedWorkerEvent::for_test(
+                store.generation_scope.clone(),
+                WorkerEvent::CancellationAcknowledged {
+                    identity: identity.clone(),
+                    sequence,
+                },
+            );
+            store.pause_accepting_work();
+            assert!(matches!(
+                store.apply_owned_worker_event(&ack),
+                Err(StoreError::WorkerEventInState { .. })
+            ));
+
+            store.close_for_runtime_shutdown();
+            let updated = store.apply_owned_worker_event(&ack).unwrap();
+            assert_eq!(updated.state, state);
+            assert!(!updated.cancellation_requested);
+            assert_eq!(updated.finished_at, None);
+            assert_eq!(updated.last_worker_sequence, sequence);
+            assert_eq!(latest_reservation_state(&store, "job_1"), "resident");
+            let tree_exit = ProcessTreeExit::worker_release_for_test_in_scope(
+                store.generation_scope.clone(),
+                identity,
+                ProcessExitClassification::Stopped,
+            );
+            assert!(matches!(
+                store.confirm_cancelled(&tree_exit),
+                Err(StoreError::WorkerEventInState { .. })
+            ));
+            let stopped = store.worker_exited_without_terminal(&tree_exit).unwrap();
+            assert_eq!(stopped.state, JobState::Interrupted);
+            assert_eq!(
+                stopped.failure_code.as_deref(),
+                Some("WORKER_STOPPED_WITHOUT_TERMINAL_EVENT")
+            );
+            assert_eq!(latest_reservation_state(&store, "job_1"), "released");
+        }
+    }
+
+    #[test]
+    fn shutdown_acknowledgement_requires_residency_and_exact_worker_sequence() {
+        let (_directory, store) = store();
+        store.submit_raw(&input("job_1", "request_1")).unwrap();
+        admit(&store, "job_1", &default_admission());
+        let identity = claim_identity(&store, "job_1", "worker_1");
+        store.close_for_runtime_shutdown();
+        let ack = |identity, sequence| WorkerEvent::CancellationAcknowledged { identity, sequence };
+        assert!(matches!(
+            store.apply_worker_event(&ack(identity.clone(), 1)),
+            Err(StoreError::InvalidAdmissionReservationState { .. })
+        ));
+        let mut stale = identity.clone();
+        stale.worker_instance_id = "worker_2".into();
+        assert!(matches!(
+            store.apply_worker_event(&ack(stale, 1)),
+            Err(StoreError::StaleWorker(_))
+        ));
+        assert!(matches!(
+            store.apply_worker_event(&ack(identity, 2)),
+            Err(StoreError::OutOfOrderWorkerEvent { .. })
+        ));
+        let unchanged = store.get(&context(1), "job_1").unwrap();
+        assert_eq!(unchanged.last_worker_sequence, 0);
+    }
+
+    #[test]
+    fn shutdown_acknowledgement_preserves_completion_and_user_cancellation() {
+        let (_directory, store) = store();
+        store.submit_raw(&input("job_1", "request_1")).unwrap();
+        let identity = start(&store, "job_1", "worker_1");
+        store
+            .apply_worker_event(&WorkerEvent::Complete {
+                identity: identity.clone(),
+                sequence: 2,
+                result_path: "runtime/jobs/job_1/result.json".into(),
+            })
+            .unwrap();
+        store.close_for_runtime_shutdown();
+        let ack = WorkerEvent::CancellationAcknowledged {
+            identity: identity.clone(),
+            sequence: 3,
+        };
+        assert!(matches!(
+            store.apply_worker_event(&ack),
+            Err(StoreError::WorkerEventAfterCompletionIntent(_))
+        ));
+        store.request_cancellation(&context(1), "job_1").unwrap();
+        let acknowledged = store.apply_worker_event(&ack).unwrap();
+        assert_eq!(acknowledged.state, JobState::Cancelling);
+        assert!(acknowledged.cancellation_requested);
+        let tree_exit = resident_tree_exit(&store, identity);
+        assert_eq!(
+            store.confirm_cancelled(&tree_exit).unwrap().state,
+            JobState::Cancelled
+        );
     }
 
     #[test]

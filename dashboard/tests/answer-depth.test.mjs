@@ -149,9 +149,10 @@ test("diagnostics point at a contract file that exists", () => {
 
 // --- wiring -----------------------------------------------------------------
 
-test("general questions receive the shared reasoning contract without a depth classifier", () => {
+test("general questions receive a short explanation cue without the old depth workflow", async () => {
+  const { EXPLANATION_TURN_POLICY } = await import("../src/lib/hermes/explanation-turn.ts");
   const prompt = composeHermesSystemPrompt({surface: "dashboard_terminal", decision: decision(), userText: "how does garbage collection work?"});
-  assert.match(prompt, /State what something is, what happens and why/);
+  assert.ok(prompt.endsWith(EXPLANATION_TURN_POLICY));
   assert.doesNotMatch(prompt, /# answer_depth/);
 });
 

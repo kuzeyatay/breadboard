@@ -25,9 +25,11 @@ import { useQuartzReaderLayout } from '../use-quartz-reader-layout';
 import { useQuartzNavigationProgress } from '../use-quartz-navigation-progress';
 import GardenDocumentEditorBridge from '../garden-document-editor-bridge';
 import GardenFilesBridge from '../garden-files-bridge';
+import { GardenPdfProvider } from '../garden-pdf-view';
 import GardenMarkdownArtifacts from '../garden-markdown-artifacts';
 
 interface Props {
+  readerOwner?: number;
   clusterSlug: string;
   clusterName: string;
   /**
@@ -148,6 +150,7 @@ function replaceQuartzLocation(iframe: HTMLIFrameElement | null, url: string): v
 }
 
 export default function GardenClient({
+  readerOwner,
   clusterSlug,
   clusterName,
   quartzBaseUrl,
@@ -761,6 +764,7 @@ export default function GardenClient({
         onLoad={handleQuartzLoad}
       />
 
+      <GardenPdfProvider>
       <GardenAssistantSwitch
         activeClusterSlug={activeCluster}
         activeClusterName={activeCluster === clusterSlug ? clusterName : activeCluster}
@@ -779,7 +783,8 @@ export default function GardenClient({
 
       <Toaster toasts={toasts} onDismiss={dismissToast} />
       <GardenDocumentEditorBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
-      <GardenFilesBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} initialCluster={clusterSlug} onSelectCluster={setActiveCluster} onSelectDocument={setActiveMarkdown} onSelectFile={setOpenFileId} onAsk={setAssistantSelection} />
+      <GardenFilesBridge key={readerOwner && readerOwner + "/" + clusterSlug} readerOwner={readerOwner} iframeRef={iframeRef} quartzOrigin={quartzOrigin} initialCluster={clusterSlug} onSelectCluster={setActiveCluster} onSelectDocument={setActiveMarkdown} onSelectFile={setOpenFileId} onAsk={setAssistantSelection} />
+      </GardenPdfProvider>
       <GardenMarkdownArtifacts iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
     </div>
   );

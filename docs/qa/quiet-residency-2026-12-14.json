@@ -1,0 +1,2693 @@
+{
+  "reports": [
+    {
+      "arm": "rollback",
+      "scenario": "quiet",
+      "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "build": {
+        "desktop/.tmp-qa-shell-8M5B8l/main/tab-manager.js": "c213f3e76ca17589eebfec632b0676871592ede52c743323117053678c2e62b9",
+        "desktop/.tmp-qa-shell-8M5B8l/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+        "desktop/.tmp-qa-shell-8M5B8l/main/runtime-process.js": "a7cdcd96a24a90264785abf7e3439ce2ebc4af74c5fd0893655a0c73ae472da7",
+        "desktop/.tmp-qa-shell-8M5B8l/main/unified-surfaces.js": "f755ed2f574bd941b3d095829b46f76e3bbee5f803ace5d8ef85d71d9524598c",
+        "desktop/.tmp-qa-shell-8M5B8l/window-shell/index.js": "1f077117da7cc1bf7d1eeb10b999bfbc427f4042fb9bb224d2a2250e089c223f",
+        "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+        "dashboard/.next-desktop/breadboard-build-manifest.json": "81e2e7aeb5420b8b021adbeb8b12ce8610d6f89964df54ef83d153c21edc1957",
+        "dashboard/.next-desktop/BUILD_ID": "e255882a4b010f26388ff664467eb695effd5f7bff040e0f07cc32db62a4f0d8"
+      },
+      "processors": 16,
+      "display": {
+        "electron": "43.8.10",
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60,
+        "gpu": "enabled"
+      },
+      "count": 26,
+      "pins": true,
+      "population": [
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": true
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "plan",
+          "kept": false
+        },
+        {
+          "role": "settings",
+          "kept": true
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        }
+      ],
+      "samples": [
+        {
+          "phase": "first",
+          "elapsed": 0,
+          "renderers": 10,
+          "gpuProcesses": 1,
+          "rendererMiB": 791.87,
+          "gpuMiB": 351.27,
+          "combinedMiB": 1143.14,
+          "combinedPrivateRamMiB": 992,
+          "treeCommitMiB": 2709.54,
+          "treeRamMiB": 2170.55,
+          "dedicatedGpuMiB": 23.26,
+          "sharedGpuMiB": 179.67,
+          "handles": 13090,
+          "freeCommitMiB": 30143,
+          "sampleMs": 384,
+          "retries": 1,
+          "requests": 247,
+          "localSiteRequests": 0,
+          "cpu": null
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 14,
+          "gpuProcesses": 1,
+          "rendererMiB": 1188.67,
+          "gpuMiB": 696.25,
+          "combinedMiB": 1884.91,
+          "combinedPrivateRamMiB": 1664.96,
+          "treeCommitMiB": 4543.75,
+          "treeRamMiB": 3685.68,
+          "dedicatedGpuMiB": 61.91,
+          "sharedGpuMiB": 443.67,
+          "handles": 16974,
+          "freeCommitMiB": 29071,
+          "sampleMs": 517,
+          "retries": 0,
+          "requests": 906,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 4575,
+            "cpuSecondsPerMinute": 183.60655737704917,
+            "matched": 38,
+            "entered": 22,
+            "exited": 6
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 19,
+          "gpuProcesses": 1,
+          "rendererMiB": 1833.33,
+          "gpuMiB": 944.51,
+          "combinedMiB": 2777.84,
+          "combinedPrivateRamMiB": 2475.76,
+          "treeCommitMiB": 5187.85,
+          "treeRamMiB": 4336.64,
+          "dedicatedGpuMiB": 63.17,
+          "sharedGpuMiB": 637.67,
+          "handles": 18552,
+          "freeCommitMiB": 28202,
+          "sampleMs": 370,
+          "retries": 0,
+          "requests": 1735,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 6396,
+            "cpuSecondsPerMinute": 177.6500938086304,
+            "matched": 44,
+            "entered": 16,
+            "exited": 16
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 24,
+          "gpuProcesses": 1,
+          "rendererMiB": 2613.28,
+          "gpuMiB": 1410.64,
+          "combinedMiB": 4023.91,
+          "combinedPrivateRamMiB": 3645.77,
+          "treeCommitMiB": 5559.07,
+          "treeRamMiB": 4652.38,
+          "dedicatedGpuMiB": 67.04,
+          "sharedGpuMiB": 1041.67,
+          "handles": 18804,
+          "freeCommitMiB": 27931,
+          "sampleMs": 365,
+          "retries": 0,
+          "requests": 2827,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 7162,
+            "cpuSecondsPerMinute": 158.6498184864563,
+            "matched": 45,
+            "entered": 7,
+            "exited": 15
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 30,
+          "gpuProcesses": 1,
+          "rendererMiB": 3017.03,
+          "gpuMiB": 1760.84,
+          "combinedMiB": 4777.87,
+          "combinedPrivateRamMiB": 4295.96,
+          "treeCommitMiB": 6311.4,
+          "treeRamMiB": 5289.29,
+          "dedicatedGpuMiB": 70.18,
+          "sharedGpuMiB": 1404.64,
+          "handles": 22289,
+          "freeCommitMiB": 27226,
+          "sampleMs": 402,
+          "retries": 0,
+          "requests": 3147,
+          "localSiteRequests": 3,
+          "cpu": {
+            "durationMs": 1973,
+            "cpuSecondsPerMinute": 218.57577293461733,
+            "matched": 52,
+            "entered": 7,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 35,
+          "gpuProcesses": 1,
+          "rendererMiB": 3184.4,
+          "gpuMiB": 1800.63,
+          "combinedMiB": 4985.02,
+          "combinedPrivateRamMiB": 4473.12,
+          "treeCommitMiB": 6516.55,
+          "treeRamMiB": 5467.91,
+          "dedicatedGpuMiB": 47.01,
+          "sharedGpuMiB": 1374.89,
+          "handles": 23984,
+          "freeCommitMiB": 26888,
+          "sampleMs": 342,
+          "retries": 0,
+          "requests": 3163,
+          "localSiteRequests": 8,
+          "cpu": {
+            "durationMs": 1129,
+            "cpuSecondsPerMinute": 187.66607617360495,
+            "matched": 59,
+            "entered": 5,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 3213.96,
+          "gpuMiB": 1822.31,
+          "combinedMiB": 5036.27,
+          "combinedPrivateRamMiB": 4519.46,
+          "treeCommitMiB": 6569.47,
+          "treeRamMiB": 5512.33,
+          "dedicatedGpuMiB": 66.92,
+          "sharedGpuMiB": 1399.14,
+          "handles": 24232,
+          "freeCommitMiB": 26848,
+          "sampleMs": 335,
+          "retries": 0,
+          "requests": 3165,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 510,
+            "cpuSecondsPerMinute": 130.51470588235293,
+            "matched": 64,
+            "entered": 1,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 60437,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2624.51,
+          "gpuMiB": 1167.99,
+          "combinedMiB": 3792.5,
+          "combinedPrivateRamMiB": 3274.34,
+          "treeCommitMiB": 5114.94,
+          "treeRamMiB": 4101.25,
+          "dedicatedGpuMiB": 60.51,
+          "sharedGpuMiB": 854.14,
+          "handles": 24175,
+          "freeCommitMiB": 28087,
+          "sampleMs": 419,
+          "retries": 0,
+          "requests": 3320,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60437,
+            "cpuSecondsPerMinute": 28.511094197263265,
+            "matched": 63,
+            "entered": 1,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 120398,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2632.96,
+          "gpuMiB": 1167.83,
+          "combinedMiB": 3800.79,
+          "combinedPrivateRamMiB": 3273.59,
+          "treeCommitMiB": 5138.13,
+          "treeRamMiB": 4162.7,
+          "dedicatedGpuMiB": 88.14,
+          "sharedGpuMiB": 793.64,
+          "handles": 24128,
+          "freeCommitMiB": 28050,
+          "sampleMs": 393,
+          "retries": 0,
+          "requests": 3474,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59961,
+            "cpuSecondsPerMinute": 23.358933306649323,
+            "matched": 64,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 180368,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2635.4,
+          "gpuMiB": 1167.81,
+          "combinedMiB": 3803.21,
+          "combinedPrivateRamMiB": 3216.41,
+          "treeCommitMiB": 5170.25,
+          "treeRamMiB": 4126.91,
+          "dedicatedGpuMiB": 85.88,
+          "sharedGpuMiB": 217.11,
+          "handles": 24114,
+          "freeCommitMiB": 28850,
+          "sampleMs": 361,
+          "retries": 0,
+          "requests": 3627,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59970,
+            "cpuSecondsPerMinute": 23.93384192096048,
+            "matched": 64,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 240405,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2640.11,
+          "gpuMiB": 1167.78,
+          "combinedMiB": 3807.89,
+          "combinedPrivateRamMiB": 3220.71,
+          "treeCommitMiB": 5600.21,
+          "treeRamMiB": 4226.65,
+          "dedicatedGpuMiB": 85.88,
+          "sharedGpuMiB": 217.11,
+          "handles": 23938,
+          "freeCommitMiB": 28422,
+          "sampleMs": 392,
+          "retries": 0,
+          "requests": 3782,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60037,
+            "cpuSecondsPerMinute": 26.030822659360062,
+            "matched": 63,
+            "entered": 0,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 300421,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2649.59,
+          "gpuMiB": 1125.96,
+          "combinedMiB": 3775.55,
+          "combinedPrivateRamMiB": 3180.96,
+          "treeCommitMiB": 6308.98,
+          "treeRamMiB": 4433.09,
+          "dedicatedGpuMiB": 86.68,
+          "sharedGpuMiB": 215.11,
+          "handles": 24145,
+          "freeCommitMiB": 27398,
+          "sampleMs": 402,
+          "retries": 0,
+          "requests": 3934,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60016,
+            "cpuSecondsPerMinute": 29.992002132764597,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2628.8,
+          "gpuMiB": 1125.93,
+          "combinedMiB": 3754.73,
+          "combinedPrivateRamMiB": 3158.64,
+          "treeCommitMiB": 6288.68,
+          "treeRamMiB": 4411.36,
+          "dedicatedGpuMiB": 86.68,
+          "sharedGpuMiB": 215.11,
+          "handles": 24059,
+          "freeCommitMiB": 27431,
+          "sampleMs": 388,
+          "retries": 0,
+          "requests": 3934,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 544,
+            "cpuSecondsPerMinute": 34.466911764705884,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 60420,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2631.3,
+          "gpuMiB": 927.13,
+          "combinedMiB": 3558.43,
+          "combinedPrivateRamMiB": 2973.86,
+          "treeCommitMiB": 6093.68,
+          "treeRamMiB": 4229.12,
+          "dedicatedGpuMiB": 92.68,
+          "sharedGpuMiB": 209.11,
+          "handles": 24061,
+          "freeCommitMiB": 27231,
+          "sampleMs": 409,
+          "retries": 0,
+          "requests": 4091,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60420,
+            "cpuSecondsPerMinute": 21.986717974180735,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 120368,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2629.15,
+          "gpuMiB": 927.09,
+          "combinedMiB": 3556.24,
+          "combinedPrivateRamMiB": 2972.71,
+          "treeCommitMiB": 6091.46,
+          "treeRamMiB": 4228.71,
+          "dedicatedGpuMiB": 92.68,
+          "sharedGpuMiB": 209.11,
+          "handles": 24018,
+          "freeCommitMiB": 26988,
+          "sampleMs": 360,
+          "retries": 0,
+          "requests": 4244,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59948,
+            "cpuSecondsPerMinute": 22.37876993394275,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 180377,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2624.44,
+          "gpuMiB": 927.09,
+          "combinedMiB": 3551.52,
+          "combinedPrivateRamMiB": 2966.72,
+          "treeCommitMiB": 6087.11,
+          "treeRamMiB": 4223.77,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 24013,
+          "freeCommitMiB": 27023,
+          "sampleMs": 363,
+          "retries": 0,
+          "requests": 4399,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60009,
+            "cpuSecondsPerMinute": 24.074513822926562,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 240386,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2624.98,
+          "gpuMiB": 927.09,
+          "combinedMiB": 3552.06,
+          "combinedPrivateRamMiB": 2967.53,
+          "treeCommitMiB": 6089.73,
+          "treeRamMiB": 4226.66,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 24009,
+          "freeCommitMiB": 27021,
+          "sampleMs": 374,
+          "retries": 0,
+          "requests": 4558,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60009,
+            "cpuSecondsPerMinute": 23.52772084187372,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 300358,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2630.13,
+          "gpuMiB": 927.12,
+          "combinedMiB": 3557.24,
+          "combinedPrivateRamMiB": 2972.44,
+          "treeCommitMiB": 6097.21,
+          "treeRamMiB": 4233.2,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 24014,
+          "freeCommitMiB": 27064,
+          "sampleMs": 345,
+          "retries": 0,
+          "requests": 4713,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59972,
+            "cpuSecondsPerMinute": 23.667294737544186,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 360356,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 1997.16,
+          "gpuMiB": 898.1,
+          "combinedMiB": 2895.26,
+          "combinedPrivateRamMiB": 2417.54,
+          "treeCommitMiB": 5434.64,
+          "treeRamMiB": 3678.16,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 20528,
+          "freeCommitMiB": 27525,
+          "sampleMs": 346,
+          "retries": 0,
+          "requests": 4865,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59998,
+            "cpuSecondsPerMinute": 22.48512450415014,
+            "matched": 54,
+            "entered": 0,
+            "exited": 9
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 420387,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2002.54,
+          "gpuMiB": 898.05,
+          "combinedMiB": 2900.59,
+          "combinedPrivateRamMiB": 2422.65,
+          "treeCommitMiB": 5439.33,
+          "treeRamMiB": 3683.03,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 20539,
+          "freeCommitMiB": 27834,
+          "sampleMs": 373,
+          "retries": 0,
+          "requests": 5019,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60031,
+            "cpuSecondsPerMinute": 20.848603221668803,
+            "matched": 54,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 480382,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2003.27,
+          "gpuMiB": 898.04,
+          "combinedMiB": 2901.32,
+          "combinedPrivateRamMiB": 2425,
+          "treeCommitMiB": 5440.55,
+          "treeRamMiB": 3686.05,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 205.11,
+          "handles": 20529,
+          "freeCommitMiB": 27796,
+          "sampleMs": 363,
+          "retries": 0,
+          "requests": 5170,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59995,
+            "cpuSecondsPerMinute": 24.39265772147679,
+            "matched": 54,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 540367,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2008.09,
+          "gpuMiB": 902.99,
+          "combinedMiB": 2911.09,
+          "combinedPrivateRamMiB": 2433.81,
+          "treeCommitMiB": 5450.34,
+          "treeRamMiB": 3695.23,
+          "dedicatedGpuMiB": 92.68,
+          "sharedGpuMiB": 209.11,
+          "handles": 20532,
+          "freeCommitMiB": 27481,
+          "sampleMs": 358,
+          "retries": 0,
+          "requests": 5324,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59985,
+            "cpuSecondsPerMinute": 22.08364591147787,
+            "matched": 54,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 600383,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2021.55,
+          "gpuMiB": 897.48,
+          "combinedMiB": 2919.03,
+          "combinedPrivateRamMiB": 2441.5,
+          "treeCommitMiB": 5579.95,
+          "treeRamMiB": 3770.8,
+          "dedicatedGpuMiB": 92.47,
+          "sharedGpuMiB": 205.11,
+          "handles": 20850,
+          "freeCommitMiB": 27296,
+          "sampleMs": 370,
+          "retries": 0,
+          "requests": 5476,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60016,
+            "cpuSecondsPerMinute": 28.11750199946681,
+            "matched": 54,
+            "entered": 2,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "revisited",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2914.02,
+          "gpuMiB": 1743.73,
+          "combinedMiB": 4657.75,
+          "combinedPrivateRamMiB": 4069.24,
+          "treeCommitMiB": 7398.58,
+          "treeRamMiB": 5475.48,
+          "dedicatedGpuMiB": 96.68,
+          "sharedGpuMiB": 1265.48,
+          "handles": 24520,
+          "freeCommitMiB": 24375,
+          "sampleMs": 467,
+          "retries": 0,
+          "requests": 6307,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 7878,
+            "cpuSecondsPerMinute": 193.1407083015994,
+            "matched": 55,
+            "entered": 10,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "switched",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2963.04,
+          "gpuMiB": 1224.63,
+          "combinedMiB": 4187.67,
+          "combinedPrivateRamMiB": 3648.63,
+          "treeCommitMiB": 6918.02,
+          "treeRamMiB": 5042.9,
+          "dedicatedGpuMiB": 56.61,
+          "sharedGpuMiB": 835.48,
+          "handles": 24287,
+          "freeCommitMiB": 25615,
+          "sampleMs": 409,
+          "retries": 0,
+          "requests": 6374,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 8198,
+            "cpuSecondsPerMinute": 80.50744083922908,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2947.29,
+          "gpuMiB": 1223.69,
+          "combinedMiB": 4170.98,
+          "combinedPrivateRamMiB": 3635.3,
+          "treeCommitMiB": 6901.41,
+          "treeRamMiB": 5029.99,
+          "dedicatedGpuMiB": 56.61,
+          "sharedGpuMiB": 835.48,
+          "handles": 24295,
+          "freeCommitMiB": 25578,
+          "sampleMs": 397,
+          "retries": 0,
+          "requests": 6378,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 927,
+            "cpuSecondsPerMinute": 33.37378640776699,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 67698,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2777.43,
+          "gpuMiB": 1189.35,
+          "combinedMiB": 3966.79,
+          "combinedPrivateRamMiB": 3405.58,
+          "treeCommitMiB": 6702.05,
+          "treeRamMiB": 4803.84,
+          "dedicatedGpuMiB": 67.6,
+          "sharedGpuMiB": 823.48,
+          "handles": 24437,
+          "freeCommitMiB": 25822,
+          "sampleMs": 7679,
+          "retries": 0,
+          "requests": 6550,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 67698,
+            "cpuSecondsPerMinute": 15.925507400514048,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 120444,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2768.5,
+          "gpuMiB": 1171.63,
+          "combinedMiB": 3940.13,
+          "combinedPrivateRamMiB": 3398.11,
+          "treeCommitMiB": 6684.28,
+          "treeRamMiB": 4807.22,
+          "dedicatedGpuMiB": 13.29,
+          "sharedGpuMiB": 204.39,
+          "handles": 24439,
+          "freeCommitMiB": 25371,
+          "sampleMs": 430,
+          "retries": 0,
+          "requests": 6695,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 52746,
+            "cpuSecondsPerMinute": 21.221988397224433,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 180413,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2763.56,
+          "gpuMiB": 1171.66,
+          "combinedMiB": 3935.22,
+          "combinedPrivateRamMiB": 3383.31,
+          "treeCommitMiB": 6693.39,
+          "treeRamMiB": 4807.15,
+          "dedicatedGpuMiB": 13.29,
+          "sharedGpuMiB": 204.39,
+          "handles": 24434,
+          "freeCommitMiB": 25080,
+          "sampleMs": 401,
+          "retries": 0,
+          "requests": 6851,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 59969,
+            "cpuSecondsPerMinute": 16.66486017775851,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 240450,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2759.91,
+          "gpuMiB": 1171.68,
+          "combinedMiB": 3931.58,
+          "combinedPrivateRamMiB": 3377.9,
+          "treeCommitMiB": 6701.7,
+          "treeRamMiB": 4813.39,
+          "dedicatedGpuMiB": 12.29,
+          "sharedGpuMiB": 204.39,
+          "handles": 24453,
+          "freeCommitMiB": 25511,
+          "sampleMs": 429,
+          "retries": 0,
+          "requests": 7006,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 60037,
+            "cpuSecondsPerMinute": 18.972675183636756,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 300387,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2747.57,
+          "gpuMiB": 1171.68,
+          "combinedMiB": 3919.25,
+          "combinedPrivateRamMiB": 3366.17,
+          "treeCommitMiB": 6525.86,
+          "treeRamMiB": 4692.14,
+          "dedicatedGpuMiB": 12.26,
+          "sharedGpuMiB": 198.11,
+          "handles": 24141,
+          "freeCommitMiB": 24771,
+          "sampleMs": 371,
+          "retries": 0,
+          "requests": 7164,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 59937,
+            "cpuSecondsPerMinute": 16.345287551929527,
+            "matched": 63,
+            "entered": 0,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "restored",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2741.16,
+          "gpuMiB": 1246.49,
+          "combinedMiB": 3987.65,
+          "combinedPrivateRamMiB": 3402.91,
+          "treeCommitMiB": 6596.09,
+          "treeRamMiB": 4730.43,
+          "dedicatedGpuMiB": 27.25,
+          "sharedGpuMiB": 348.57,
+          "handles": 24206,
+          "freeCommitMiB": 24798,
+          "sampleMs": 394,
+          "retries": 0,
+          "requests": 7179,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 488,
+            "cpuSecondsPerMinute": 226.6905737704918,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        }
+      ],
+      "focusEmulation": {
+        "checked": 14,
+        "released": 14
+      },
+      "restoredClickMs": 82.6,
+      "reading": {
+        "firstMinute": 0,
+        "lastMinute": 5,
+        "durationMs": 300358,
+        "intervals": 5,
+        "intervalsWithChurn": 0,
+        "cpuSecondsPerMinute": 23.126,
+        "requests": 779,
+        "localSiteRequests": 0,
+        "handlesChange": -45,
+        "minFreeCommitMiB": 26988
+      },
+      "afterIdleThreshold": {
+        "firstMinute": 5,
+        "lastMinute": 10,
+        "durationMs": 300025,
+        "intervals": 5,
+        "intervalsWithChurn": 2,
+        "cpuSecondsPerMinute": 23.586,
+        "requests": 763,
+        "localSiteRequests": 0,
+        "handlesChange": -3164,
+        "minFreeCommitMiB": 27064
+      },
+      "minimized": {
+        "firstMinute": 0,
+        "lastMinute": 5,
+        "durationMs": 300387,
+        "intervals": 5,
+        "intervalsWithChurn": 1,
+        "cpuSecondsPerMinute": 17.696,
+        "requests": 786,
+        "localSiteRequests": 0,
+        "handlesChange": -154,
+        "minFreeCommitMiB": 24771
+      },
+      "switchesMs": {
+        "count": 50,
+        "p50": 2.8,
+        "p95": 5.1,
+        "max": 119.1
+      },
+      "firstClicksMs": {
+        "count": 50,
+        "p50": 18.2,
+        "p95": 24.1,
+        "max": 128.6
+      },
+      "gardenReturnClicksMs": {
+        "resident": {
+          "count": 8,
+          "p50": 120,
+          "p95": 144,
+          "max": 144
+        },
+        "recreated": {
+          "count": 1,
+          "p50": 646,
+          "p95": 646,
+          "max": 646
+        }
+      },
+      "revisits": [
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 115.7,
+          "ready": 125,
+          "click": 134
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 119.2,
+          "ready": 130,
+          "click": 138
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 44.1,
+          "ready": 56,
+          "click": 66
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 104.4,
+          "ready": 112,
+          "click": 120
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.6,
+          "ready": 115,
+          "click": 123
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 61.3,
+          "ready": 69,
+          "click": 80
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 119.6,
+          "ready": 126,
+          "click": 144
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": true,
+          "presentation": 302.2,
+          "ready": 604,
+          "click": 646
+        },
+        {
+          "role": "pdf",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.4,
+          "ready": 115
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 355.3,
+          "ready": 834
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 932.2,
+          "ready": 1925
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 240.5,
+          "ready": 1079
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 107.5,
+          "ready": 121
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 116.4,
+          "ready": 125
+        },
+        {
+          "role": "plan",
+          "kept": false,
+          "replaced": true,
+          "presentation": 328.5,
+          "ready": 344
+        },
+        {
+          "role": "settings",
+          "kept": true,
+          "replaced": false,
+          "presentation": 165.7,
+          "ready": 174
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 324.8,
+          "ready": 334
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 113.4,
+          "ready": 124
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 193.8,
+          "ready": 202
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3,
+          "ready": 10
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 7.5,
+          "ready": 19
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 164.9,
+          "ready": 172
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.9,
+          "ready": 8
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 217.8,
+          "ready": 227
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.3,
+          "ready": 10
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 53.4,
+          "ready": 82,
+          "click": 95
+        }
+      ]
+    },
+    {
+      "arm": "defaults",
+      "scenario": "quiet",
+      "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "build": {
+        "desktop/.tmp-qa-shell-8M5B8l/main/tab-manager.js": "c213f3e76ca17589eebfec632b0676871592ede52c743323117053678c2e62b9",
+        "desktop/.tmp-qa-shell-8M5B8l/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+        "desktop/.tmp-qa-shell-8M5B8l/main/runtime-process.js": "a7cdcd96a24a90264785abf7e3439ce2ebc4af74c5fd0893655a0c73ae472da7",
+        "desktop/.tmp-qa-shell-8M5B8l/main/unified-surfaces.js": "f755ed2f574bd941b3d095829b46f76e3bbee5f803ace5d8ef85d71d9524598c",
+        "desktop/.tmp-qa-shell-8M5B8l/window-shell/index.js": "1f077117da7cc1bf7d1eeb10b999bfbc427f4042fb9bb224d2a2250e089c223f",
+        "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+        "dashboard/.next-desktop/breadboard-build-manifest.json": "81e2e7aeb5420b8b021adbeb8b12ce8610d6f89964df54ef83d153c21edc1957",
+        "dashboard/.next-desktop/BUILD_ID": "e255882a4b010f26388ff664467eb695effd5f7bff040e0f07cc32db62a4f0d8"
+      },
+      "processors": 16,
+      "display": {
+        "electron": "43.8.10",
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60,
+        "gpu": "enabled"
+      },
+      "count": 26,
+      "pins": true,
+      "population": [
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": true
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "plan",
+          "kept": false
+        },
+        {
+          "role": "settings",
+          "kept": true
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        }
+      ],
+      "samples": [
+        {
+          "phase": "first",
+          "elapsed": 0,
+          "renderers": 10,
+          "gpuProcesses": 1,
+          "rendererMiB": 791.09,
+          "gpuMiB": 665.68,
+          "combinedMiB": 1456.77,
+          "combinedPrivateRamMiB": 1281.71,
+          "treeCommitMiB": 3575.88,
+          "treeRamMiB": 2942.3,
+          "dedicatedGpuMiB": 52.73,
+          "sharedGpuMiB": 227.52,
+          "handles": 13743,
+          "freeCommitMiB": 28041,
+          "sampleMs": 488,
+          "retries": 1,
+          "requests": 200,
+          "localSiteRequests": 0,
+          "cpu": null
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 14,
+          "gpuProcesses": 1,
+          "rendererMiB": 1352.64,
+          "gpuMiB": 725.89,
+          "combinedMiB": 2078.53,
+          "combinedPrivateRamMiB": 1849.28,
+          "treeCommitMiB": 4784.35,
+          "treeRamMiB": 3802.38,
+          "dedicatedGpuMiB": 57.55,
+          "sharedGpuMiB": 429.77,
+          "handles": 16615,
+          "freeCommitMiB": 27527,
+          "sampleMs": 532,
+          "retries": 0,
+          "requests": 870,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 6701,
+            "cpuSecondsPerMinute": 172.64214296373675,
+            "matched": 35,
+            "entered": 22,
+            "exited": 11
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 19,
+          "gpuProcesses": 1,
+          "rendererMiB": 1891.01,
+          "gpuMiB": 940.66,
+          "combinedMiB": 2831.68,
+          "combinedPrivateRamMiB": 2505.95,
+          "treeCommitMiB": 5905.48,
+          "treeRamMiB": 4538.57,
+          "dedicatedGpuMiB": 50.6,
+          "sharedGpuMiB": 645.02,
+          "handles": 18298,
+          "freeCommitMiB": 26031,
+          "sampleMs": 422,
+          "retries": 0,
+          "requests": 1908,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 7802,
+            "cpuSecondsPerMinute": 162.0978595231992,
+            "matched": 43,
+            "entered": 14,
+            "exited": 14
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 24,
+          "gpuProcesses": 1,
+          "rendererMiB": 2631.43,
+          "gpuMiB": 1380.88,
+          "combinedMiB": 4012.32,
+          "combinedPrivateRamMiB": 3609.27,
+          "treeCommitMiB": 6086.9,
+          "treeRamMiB": 4866.58,
+          "dedicatedGpuMiB": 59.16,
+          "sharedGpuMiB": 1035.77,
+          "handles": 19119,
+          "freeCommitMiB": 25865,
+          "sampleMs": 365,
+          "retries": 0,
+          "requests": 2797,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 7676,
+            "cpuSecondsPerMinute": 155.72075299635227,
+            "matched": 48,
+            "entered": 5,
+            "exited": 9
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 30,
+          "gpuProcesses": 1,
+          "rendererMiB": 3158.63,
+          "gpuMiB": 1757.02,
+          "combinedMiB": 4915.65,
+          "combinedPrivateRamMiB": 4413.54,
+          "treeCommitMiB": 7075.91,
+          "treeRamMiB": 5745.85,
+          "dedicatedGpuMiB": 57.89,
+          "sharedGpuMiB": 1417.48,
+          "handles": 22544,
+          "freeCommitMiB": 24855,
+          "sampleMs": 396,
+          "retries": 0,
+          "requests": 3120,
+          "localSiteRequests": 3,
+          "cpu": {
+            "durationMs": 2363,
+            "cpuSecondsPerMinute": 221.77845958527297,
+            "matched": 53,
+            "entered": 7,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 35,
+          "gpuProcesses": 1,
+          "rendererMiB": 3347.33,
+          "gpuMiB": 1789.84,
+          "combinedMiB": 5137.17,
+          "combinedPrivateRamMiB": 4598.12,
+          "treeCommitMiB": 7303.55,
+          "treeRamMiB": 5930.42,
+          "dedicatedGpuMiB": 54.96,
+          "sharedGpuMiB": 1427.73,
+          "handles": 24223,
+          "freeCommitMiB": 24534,
+          "sampleMs": 384,
+          "retries": 0,
+          "requests": 3132,
+          "localSiteRequests": 8,
+          "cpu": {
+            "durationMs": 1041,
+            "cpuSecondsPerMinute": 153.9985590778098,
+            "matched": 60,
+            "entered": 5,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 3370.63,
+          "gpuMiB": 1820.27,
+          "combinedMiB": 5190.89,
+          "combinedPrivateRamMiB": 4636.97,
+          "treeCommitMiB": 7269.11,
+          "treeRamMiB": 5896.74,
+          "dedicatedGpuMiB": 56.54,
+          "sharedGpuMiB": 1380.98,
+          "handles": 24246,
+          "freeCommitMiB": 24474,
+          "sampleMs": 375,
+          "retries": 0,
+          "requests": 3134,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 534,
+            "cpuSecondsPerMinute": 100.07022471910112,
+            "matched": 63,
+            "entered": 1,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 60429,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2635.38,
+          "gpuMiB": 1163.99,
+          "combinedMiB": 3799.37,
+          "combinedPrivateRamMiB": 3284.9,
+          "treeCommitMiB": 6308.01,
+          "treeRamMiB": 4493.46,
+          "dedicatedGpuMiB": 65.43,
+          "sharedGpuMiB": 839.48,
+          "handles": 24390,
+          "freeCommitMiB": 25154,
+          "sampleMs": 417,
+          "retries": 0,
+          "requests": 3286,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60429,
+            "cpuSecondsPerMinute": 31.322916149530855,
+            "matched": 62,
+            "entered": 2,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 120387,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2688.4,
+          "gpuMiB": 1123.79,
+          "combinedMiB": 3812.19,
+          "combinedPrivateRamMiB": 3277.5,
+          "treeCommitMiB": 6332.77,
+          "treeRamMiB": 4501.73,
+          "dedicatedGpuMiB": 75.54,
+          "sharedGpuMiB": 756.57,
+          "handles": 24356,
+          "freeCommitMiB": 25707,
+          "sampleMs": 370,
+          "retries": 0,
+          "requests": 3444,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59958,
+            "cpuSecondsPerMinute": 19.73256279395577,
+            "matched": 64,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 180430,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2690.53,
+          "gpuMiB": 1115.76,
+          "combinedMiB": 3806.29,
+          "combinedPrivateRamMiB": 3182.84,
+          "treeCommitMiB": 6329.61,
+          "treeRamMiB": 4410.88,
+          "dedicatedGpuMiB": 74.5,
+          "sharedGpuMiB": 424.32,
+          "handles": 24350,
+          "freeCommitMiB": 25553,
+          "sampleMs": 410,
+          "retries": 0,
+          "requests": 3600,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60043,
+            "cpuSecondsPerMinute": 24.51368186133271,
+            "matched": 64,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 240427,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2724.06,
+          "gpuMiB": 1119.73,
+          "combinedMiB": 3843.79,
+          "combinedPrivateRamMiB": 3200.09,
+          "treeCommitMiB": 6332.3,
+          "treeRamMiB": 4404.52,
+          "dedicatedGpuMiB": 70.93,
+          "sharedGpuMiB": 212.42,
+          "handles": 24132,
+          "freeCommitMiB": 24976,
+          "sampleMs": 412,
+          "retries": 0,
+          "requests": 3758,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59997,
+            "cpuSecondsPerMinute": 21.032301615080755,
+            "matched": 63,
+            "entered": 0,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "warmup",
+          "elapsed": 300465,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2733.74,
+          "gpuMiB": 1115.79,
+          "combinedMiB": 3849.54,
+          "combinedPrivateRamMiB": 3193.2,
+          "treeCommitMiB": 6344.79,
+          "treeRamMiB": 4402.78,
+          "dedicatedGpuMiB": 73.79,
+          "sharedGpuMiB": 204.42,
+          "handles": 24129,
+          "freeCommitMiB": 24358,
+          "sampleMs": 460,
+          "retries": 0,
+          "requests": 3918,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60038,
+            "cpuSecondsPerMinute": 22.40768346713748,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2696.94,
+          "gpuMiB": 1115.77,
+          "combinedMiB": 3812.71,
+          "combinedPrivateRamMiB": 3159.15,
+          "treeCommitMiB": 6308.56,
+          "treeRamMiB": 4369.14,
+          "dedicatedGpuMiB": 73.79,
+          "sharedGpuMiB": 204.42,
+          "handles": 24053,
+          "freeCommitMiB": 24353,
+          "sampleMs": 461,
+          "retries": 0,
+          "requests": 3920,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 617,
+            "cpuSecondsPerMinute": 36.46677471636953,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 60406,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2716.45,
+          "gpuMiB": 935.21,
+          "combinedMiB": 3651.66,
+          "combinedPrivateRamMiB": 3005.25,
+          "treeCommitMiB": 6112.11,
+          "treeRamMiB": 4191.23,
+          "dedicatedGpuMiB": 103.81,
+          "sharedGpuMiB": 178.42,
+          "handles": 23885,
+          "freeCommitMiB": 25847,
+          "sampleMs": 398,
+          "retries": 0,
+          "requests": 4093,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60406,
+            "cpuSecondsPerMinute": 21.33997450584379,
+            "matched": 62,
+            "entered": 0,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 120414,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2717.5,
+          "gpuMiB": 931.12,
+          "combinedMiB": 3648.62,
+          "combinedPrivateRamMiB": 2997.55,
+          "treeCommitMiB": 6144.93,
+          "treeRamMiB": 4209.5,
+          "dedicatedGpuMiB": 105.79,
+          "sharedGpuMiB": 172.42,
+          "handles": 24043,
+          "freeCommitMiB": 26171,
+          "sampleMs": 401,
+          "retries": 0,
+          "requests": 4247,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60008,
+            "cpuSecondsPerMinute": 23.05942540994534,
+            "matched": 62,
+            "entered": 1,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 180396,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2721.34,
+          "gpuMiB": 931.12,
+          "combinedMiB": 3652.46,
+          "combinedPrivateRamMiB": 2995.26,
+          "treeCommitMiB": 6151.86,
+          "treeRamMiB": 4209.18,
+          "dedicatedGpuMiB": 105.79,
+          "sharedGpuMiB": 172.42,
+          "handles": 24040,
+          "freeCommitMiB": 25594,
+          "sampleMs": 375,
+          "retries": 0,
+          "requests": 4402,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59982,
+            "cpuSecondsPerMinute": 23.288236470941282,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 240398,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2720.66,
+          "gpuMiB": 931.12,
+          "combinedMiB": 3651.79,
+          "combinedPrivateRamMiB": 3002.69,
+          "treeCommitMiB": 6155.55,
+          "treeRamMiB": 4219.19,
+          "dedicatedGpuMiB": 99.77,
+          "sharedGpuMiB": 172.42,
+          "handles": 24032,
+          "freeCommitMiB": 25359,
+          "sampleMs": 385,
+          "retries": 0,
+          "requests": 4561,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60002,
+            "cpuSecondsPerMinute": 20.796181793940203,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 300421,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2711.23,
+          "gpuMiB": 931.2,
+          "combinedMiB": 3642.43,
+          "combinedPrivateRamMiB": 2993.05,
+          "treeCommitMiB": 6148.17,
+          "treeRamMiB": 4210.91,
+          "dedicatedGpuMiB": 107.48,
+          "sharedGpuMiB": 162.42,
+          "handles": 24037,
+          "freeCommitMiB": 25614,
+          "sampleMs": 417,
+          "retries": 0,
+          "requests": 4716,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60023,
+            "cpuSecondsPerMinute": 20.32033553804375,
+            "matched": 63,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 360349,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2087.05,
+          "gpuMiB": 889.43,
+          "combinedMiB": 2976.49,
+          "combinedPrivateRamMiB": 2434.86,
+          "treeCommitMiB": 5483.66,
+          "treeRamMiB": 3652.83,
+          "dedicatedGpuMiB": 103.51,
+          "sharedGpuMiB": 174.42,
+          "handles": 20531,
+          "freeCommitMiB": 26694,
+          "sampleMs": 337,
+          "retries": 0,
+          "requests": 4884,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59928,
+            "cpuSecondsPerMinute": 20.96265518622347,
+            "matched": 54,
+            "entered": 0,
+            "exited": 9
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 427707,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2061.1,
+          "gpuMiB": 851.42,
+          "combinedMiB": 2912.52,
+          "combinedPrivateRamMiB": 2387.92,
+          "treeCommitMiB": 5384.63,
+          "treeRamMiB": 3582.14,
+          "dedicatedGpuMiB": 98.39,
+          "sharedGpuMiB": 198.42,
+          "handles": 20357,
+          "freeCommitMiB": 26400,
+          "sampleMs": 7686,
+          "retries": 0,
+          "requests": 5081,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 67358,
+            "cpuSecondsPerMinute": 17.592565099913894,
+            "matched": 53,
+            "entered": 0,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 480386,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2064.18,
+          "gpuMiB": 851.42,
+          "combinedMiB": 2915.6,
+          "combinedPrivateRamMiB": 2379.52,
+          "treeCommitMiB": 5424.63,
+          "treeRamMiB": 3598.98,
+          "dedicatedGpuMiB": 106.39,
+          "sharedGpuMiB": 190.42,
+          "handles": 20532,
+          "freeCommitMiB": 26318,
+          "sampleMs": 382,
+          "retries": 0,
+          "requests": 5217,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 52679,
+            "cpuSecondsPerMinute": 21.08881148085575,
+            "matched": 53,
+            "entered": 1,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 540330,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2067.91,
+          "gpuMiB": 851.42,
+          "combinedMiB": 2919.33,
+          "combinedPrivateRamMiB": 2305.23,
+          "treeCommitMiB": 5428.11,
+          "treeRamMiB": 3525.23,
+          "dedicatedGpuMiB": 102.37,
+          "sharedGpuMiB": 190.42,
+          "handles": 20534,
+          "freeCommitMiB": 26943,
+          "sampleMs": 318,
+          "retries": 0,
+          "requests": 5371,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 59944,
+            "cpuSecondsPerMinute": 18.14193247030562,
+            "matched": 54,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 600355,
+          "renderers": 27,
+          "gpuProcesses": 1,
+          "rendererMiB": 2068.73,
+          "gpuMiB": 851.42,
+          "combinedMiB": 2920.16,
+          "combinedPrivateRamMiB": 2316.83,
+          "treeCommitMiB": 5546.19,
+          "treeRamMiB": 3602.42,
+          "dedicatedGpuMiB": 102.32,
+          "sharedGpuMiB": 176.42,
+          "handles": 20852,
+          "freeCommitMiB": 26824,
+          "sampleMs": 336,
+          "retries": 0,
+          "requests": 5523,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60025,
+            "cpuSecondsPerMinute": 19.366930445647647,
+            "matched": 54,
+            "entered": 2,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "revisited",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2937.17,
+          "gpuMiB": 1788.3,
+          "combinedMiB": 4725.48,
+          "combinedPrivateRamMiB": 4071.03,
+          "treeCommitMiB": 8343,
+          "treeRamMiB": 6190.46,
+          "dedicatedGpuMiB": 94.79,
+          "sharedGpuMiB": 1268.92,
+          "handles": 25386,
+          "freeCommitMiB": 23933,
+          "sampleMs": 379,
+          "retries": 0,
+          "requests": 6353,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 6356,
+            "cpuSecondsPerMinute": 209.89026117054752,
+            "matched": 55,
+            "entered": 15,
+            "exited": 1
+          }
+        },
+        {
+          "phase": "switched",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2965.57,
+          "gpuMiB": 1255.1,
+          "combinedMiB": 4220.67,
+          "combinedPrivateRamMiB": 3621.13,
+          "treeCommitMiB": 7074.19,
+          "treeRamMiB": 5104.66,
+          "dedicatedGpuMiB": 98.64,
+          "sharedGpuMiB": 780.92,
+          "handles": 24580,
+          "freeCommitMiB": 24878,
+          "sampleMs": 365,
+          "retries": 0,
+          "requests": 6424,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 7845,
+            "cpuSecondsPerMinute": 89.74665391969407,
+            "matched": 65,
+            "entered": 2,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "minimized-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2966.42,
+          "gpuMiB": 1255.13,
+          "combinedMiB": 4221.55,
+          "combinedPrivateRamMiB": 3622.25,
+          "treeCommitMiB": 6948.52,
+          "treeRamMiB": 5014.91,
+          "dedicatedGpuMiB": 98.64,
+          "sharedGpuMiB": 780.92,
+          "handles": 24300,
+          "freeCommitMiB": 25038,
+          "sampleMs": 332,
+          "retries": 0,
+          "requests": 6428,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 859,
+            "cpuSecondsPerMinute": 34.92433061699651,
+            "matched": 65,
+            "entered": 0,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 60412,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2767.78,
+          "gpuMiB": 1176.5,
+          "combinedMiB": 3944.28,
+          "combinedPrivateRamMiB": 3366.28,
+          "treeCommitMiB": 6683.1,
+          "treeRamMiB": 4769.98,
+          "dedicatedGpuMiB": 96.82,
+          "sharedGpuMiB": 764.92,
+          "handles": 24439,
+          "freeCommitMiB": 25211,
+          "sampleMs": 398,
+          "retries": 0,
+          "requests": 6588,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 60412,
+            "cpuSecondsPerMinute": 15.08392372376349,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 120378,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2767.99,
+          "gpuMiB": 1176.28,
+          "combinedMiB": 3944.27,
+          "combinedPrivateRamMiB": 3353.91,
+          "treeCommitMiB": 6737.58,
+          "treeRamMiB": 4781.68,
+          "dedicatedGpuMiB": 96.82,
+          "sharedGpuMiB": 764.92,
+          "handles": 24443,
+          "freeCommitMiB": 25305,
+          "sampleMs": 368,
+          "retries": 0,
+          "requests": 6744,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 59966,
+            "cpuSecondsPerMinute": 13.335681886402295,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 180357,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2773.73,
+          "gpuMiB": 1176.64,
+          "combinedMiB": 3950.38,
+          "combinedPrivateRamMiB": 3373.77,
+          "treeCommitMiB": 6768.04,
+          "treeRamMiB": 4822.25,
+          "dedicatedGpuMiB": 37.6,
+          "sharedGpuMiB": 764.92,
+          "handles": 24447,
+          "freeCommitMiB": 25265,
+          "sampleMs": 353,
+          "retries": 0,
+          "requests": 6902,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 59979,
+            "cpuSecondsPerMinute": 12.598159355774522,
+            "matched": 65,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 240386,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2774.4,
+          "gpuMiB": 1176.61,
+          "combinedMiB": 3951.01,
+          "combinedPrivateRamMiB": 3124.11,
+          "treeCommitMiB": 7060.65,
+          "treeRamMiB": 4781.69,
+          "dedicatedGpuMiB": 33.64,
+          "sharedGpuMiB": 206.17,
+          "handles": 25486,
+          "freeCommitMiB": 24768,
+          "sampleMs": 368,
+          "retries": 0,
+          "requests": 7057,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 60029,
+            "cpuSecondsPerMinute": 12.087907511369504,
+            "matched": 65,
+            "entered": 4,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 300367,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2775.48,
+          "gpuMiB": 1176.64,
+          "combinedMiB": 3952.12,
+          "combinedPrivateRamMiB": 3135.62,
+          "treeCommitMiB": 6807.22,
+          "treeRamMiB": 4638.95,
+          "dedicatedGpuMiB": 23.08,
+          "sharedGpuMiB": 206.17,
+          "handles": 24438,
+          "freeCommitMiB": 25412,
+          "sampleMs": 356,
+          "retries": 0,
+          "requests": 7215,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 59981,
+            "cpuSecondsPerMinute": 13.16041746553075,
+            "matched": 63,
+            "entered": 2,
+            "exited": 6
+          }
+        },
+        {
+          "phase": "restored",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2778.51,
+          "gpuMiB": 1259.09,
+          "combinedMiB": 4037.6,
+          "combinedPrivateRamMiB": 3232.95,
+          "treeCommitMiB": 6791.58,
+          "treeRamMiB": 4645,
+          "dedicatedGpuMiB": 42.03,
+          "sharedGpuMiB": 348.17,
+          "handles": 24909,
+          "freeCommitMiB": 25261,
+          "sampleMs": 367,
+          "retries": 0,
+          "requests": 7229,
+          "localSiteRequests": 14,
+          "cpu": {
+            "durationMs": 460,
+            "cpuSecondsPerMinute": 146.7391304347826,
+            "matched": 63,
+            "entered": 2,
+            "exited": 2
+          }
+        }
+      ],
+      "focusEmulation": {
+        "checked": 14,
+        "released": 14
+      },
+      "restoredClickMs": 79.8,
+      "reading": {
+        "firstMinute": 0,
+        "lastMinute": 5,
+        "durationMs": 300421,
+        "intervals": 5,
+        "intervalsWithChurn": 2,
+        "cpuSecondsPerMinute": 21.76,
+        "requests": 796,
+        "localSiteRequests": 0,
+        "handlesChange": -16,
+        "minFreeCommitMiB": 24353
+      },
+      "afterIdleThreshold": {
+        "firstMinute": 5,
+        "lastMinute": 10,
+        "durationMs": 299934,
+        "intervals": 5,
+        "intervalsWithChurn": 4,
+        "cpuSecondsPerMinute": 19.345,
+        "requests": 807,
+        "localSiteRequests": 0,
+        "handlesChange": -3185,
+        "minFreeCommitMiB": 25614
+      },
+      "minimized": {
+        "firstMinute": 0,
+        "lastMinute": 5,
+        "durationMs": 300367,
+        "intervals": 5,
+        "intervalsWithChurn": 2,
+        "cpuSecondsPerMinute": 13.256,
+        "requests": 787,
+        "localSiteRequests": 0,
+        "handlesChange": 138,
+        "minFreeCommitMiB": 24768
+      },
+      "switchesMs": {
+        "count": 50,
+        "p50": 2.5,
+        "p95": 3.9,
+        "max": 107.1
+      },
+      "firstClicksMs": {
+        "count": 50,
+        "p50": 14.6,
+        "p95": 30,
+        "max": 114.8
+      },
+      "gardenReturnClicksMs": {
+        "resident": {
+          "count": 8,
+          "p50": 121,
+          "p95": 141,
+          "max": 141
+        },
+        "recreated": {
+          "count": 1,
+          "p50": 539,
+          "p95": 539,
+          "max": 539
+        }
+      },
+      "revisits": [
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 116,
+          "ready": 123,
+          "click": 132
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 117.8,
+          "ready": 133,
+          "click": 141
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 43.7,
+          "ready": 60,
+          "click": 73
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 111.1,
+          "ready": 118,
+          "click": 125
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 109,
+          "ready": 116,
+          "click": 124
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 61,
+          "ready": 68,
+          "click": 75
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.2,
+          "ready": 113,
+          "click": 121
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": true,
+          "presentation": 188.6,
+          "ready": 500,
+          "click": 539
+        },
+        {
+          "role": "pdf",
+          "kept": true,
+          "replaced": false,
+          "presentation": 103.1,
+          "ready": 111
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 190.6,
+          "ready": 720
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 213.7,
+          "ready": 1050
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": true,
+          "presentation": 559.8,
+          "ready": 1151
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 104.3,
+          "ready": 120
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 110.8,
+          "ready": 118
+        },
+        {
+          "role": "plan",
+          "kept": false,
+          "replaced": true,
+          "presentation": 193.3,
+          "ready": 215
+        },
+        {
+          "role": "settings",
+          "kept": true,
+          "replaced": false,
+          "presentation": 82.4,
+          "ready": 92
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 239,
+          "ready": 249
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 116.2,
+          "ready": 123
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 150.8,
+          "ready": 165
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 5.9,
+          "ready": 13
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 5.7,
+          "ready": 15
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 198.5,
+          "ready": 208
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.7,
+          "ready": 9
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": true,
+          "presentation": 168.5,
+          "ready": 176
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 2.8,
+          "ready": 12
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 31.7,
+          "ready": 40,
+          "click": 53
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "reading": {
+      "cpuReductionPct": 5.91,
+      "combinedCommitReductionPct": -2.39,
+      "treeCommitReductionPct": -0.84,
+      "treeRamReductionPct": 0.53,
+      "controlRenderers": 36,
+      "defaultsRenderers": 36
+    },
+    "afterIdleThreshold": {
+      "cpuReductionPct": 17.98,
+      "combinedCommitReductionPct": -0.04,
+      "treeCommitReductionPct": 0.61,
+      "treeRamReductionPct": 4.47,
+      "controlRenderers": 27,
+      "defaultsRenderers": 27
+    },
+    "minimized": {
+      "cpuReductionPct": 25.09,
+      "combinedCommitReductionPct": -0.84,
+      "treeCommitReductionPct": -4.31,
+      "treeRamReductionPct": 1.13,
+      "controlRenderers": 36,
+      "defaultsRenderers": 36
+    }
+  },
+  "timings": {
+    "rows": [
+      {
+        "metric": "alternatingPresentation",
+        "controlMs": {
+          "count": 50,
+          "p50": 2.8,
+          "p95": 5.1,
+          "max": 119.1
+        },
+        "defaultsMs": {
+          "count": 50,
+          "p50": 2.5,
+          "p95": 3.9,
+          "max": 107.1
+        },
+        "slower": []
+      },
+      {
+        "metric": "alternatingFirstClick",
+        "controlMs": {
+          "count": 50,
+          "p50": 18.2,
+          "p95": 24.1,
+          "max": 128.6
+        },
+        "defaultsMs": {
+          "count": 50,
+          "p50": 14.6,
+          "p95": 30,
+          "max": 114.8
+        },
+        "slower": [
+          "p95"
+        ]
+      },
+      {
+        "metric": "garden.ready",
+        "controlMs": {
+          "count": 9,
+          "p50": 115,
+          "p95": 604,
+          "max": 604
+        },
+        "defaultsMs": {
+          "count": 9,
+          "p50": 116,
+          "p95": 500,
+          "max": 500
+        },
+        "slower": [
+          "p50"
+        ]
+      },
+      {
+        "metric": "garden.click",
+        "controlMs": {
+          "count": 9,
+          "p50": 123,
+          "p95": 646,
+          "max": 646
+        },
+        "defaultsMs": {
+          "count": 9,
+          "p50": 124,
+          "p95": 539,
+          "max": 539
+        },
+        "slower": [
+          "p50"
+        ]
+      },
+      {
+        "metric": "pdf.ready",
+        "controlMs": {
+          "count": 4,
+          "p50": 834,
+          "p95": 1925,
+          "max": 1925
+        },
+        "defaultsMs": {
+          "count": 4,
+          "p50": 720,
+          "p95": 1151,
+          "max": 1151
+        },
+        "slower": []
+      },
+      {
+        "metric": "terminal.ready",
+        "controlMs": {
+          "count": 2,
+          "p50": 121,
+          "p95": 125,
+          "max": 125
+        },
+        "defaultsMs": {
+          "count": 2,
+          "p50": 118,
+          "p95": 120,
+          "max": 120
+        },
+        "slower": []
+      },
+      {
+        "metric": "plan.ready",
+        "controlMs": {
+          "count": 1,
+          "p50": 344,
+          "p95": 344,
+          "max": 344
+        },
+        "defaultsMs": {
+          "count": 1,
+          "p50": 215,
+          "p95": 215,
+          "max": 215
+        },
+        "slower": []
+      },
+      {
+        "metric": "settings.ready",
+        "controlMs": {
+          "count": 1,
+          "p50": 174,
+          "p95": 174,
+          "max": 174
+        },
+        "defaultsMs": {
+          "count": 1,
+          "p50": 92,
+          "p95": 92,
+          "max": 92
+        },
+        "slower": []
+      },
+      {
+        "metric": "site.ready",
+        "controlMs": {
+          "count": 9,
+          "p50": 124,
+          "p95": 334,
+          "max": 334
+        },
+        "defaultsMs": {
+          "count": 9,
+          "p50": 123,
+          "p95": 249,
+          "max": 249
+        },
+        "slower": []
+      }
+    ],
+    "extraReloads": 0
+  }
+}

@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import type { RecommendationEvidence } from "../recommendations/types.ts";
+import { evidenceConnections } from "../recommendations/connections.ts";
 import type { ScoutCandidate, Signal } from "./engine.ts";
 
 /** Calendar context that can change a decision without asking the owner to start or fill a block. */
@@ -9,6 +10,37 @@ export function canStartInitiative(item: RecommendationEvidence): boolean {
   if (!event) return true;
   if (event.kind === "gap" || event.status === "recently-ended") return false;
   return event.status !== "ongoing" || Boolean(event.allDay);
+}
+
+/** Revisit an edited task or changed appointment even when its provider ID
+ * is stable. Preserve the older record as context when only its partner is new.
+ * The caller has already enforced source permissions on every row. */
+export function initiativeSignals(evidence: readonly RecommendationEvidence[]): Signal[] {
+  const rows = evidence.filter(row => canStartInitiative(row) && row.source !== "connection");
+  const signals = new Map<string, Signal>();
+  for (const row of rows) {
+    const event = row.calendar;
+    const schedule = event && !row.summary.includes(event.start)
+      ? [event.start, "to", event.end, event.allDay && "(all day)", event.blocksTime === false && "(marked free)", event.location].filter(Boolean).join(" ")
+      : "";
+    const summary = [schedule, row.summary].filter(Boolean).join(". ");
+    const mutable = ["task","chat","calendar","recall","hook","memory"].includes(row.source);
+    const revision = mutable && event?.kind !== "overlap"
+      ? "@" + createHash("sha256").update(JSON.stringify([row.title,summary,event])).digest("hex").slice(0,16) : "";
+    signals.set(row.id, {
+      id: row.source + ":" + row.id + revision, source: row.source, title: row.title, summary,
+      timestamp: row.timestamp,
+      ...(event?.kind === "overlap" ? { check: { kind: "overlap" as const, at: event.start } } : {}),
+    });
+  }
+  for (const { sourceIds } of evidenceConnections(rows)) {
+    for (const id of sourceIds) {
+      const current = signals.get(id)!;
+      const related = sourceIds.filter(other => other !== id).map(other => signals.get(other)!.id);
+      current.relatedIds = [...new Set([...(current.relatedIds ?? []), ...related])].slice(0, 3);
+    }
+  }
+  return [...signals.values()];
 }
 
 interface RoutineResult {

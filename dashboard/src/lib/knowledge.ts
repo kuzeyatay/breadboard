@@ -10,6 +10,7 @@ import { runCooperatively } from "./cooperative-task.ts";
 import { openNoteTexts } from "./note-text-cache.ts";
 import { externalRuntimePath as path } from "./external-runtime-path.ts";
 import { externalRuntimeFilesystem as fs } from "./external-runtime-filesystem.ts";
+import { createHash } from "node:crypto";
 import OpenAI from "openai";
 import { DEFAULT_MODEL } from "./ai-models";
 import { withCouncil } from "./system-prompts/council.ts";
@@ -741,9 +742,13 @@ export function attachPresentationSourcePreview(
     source_pdf: sourcePdf,
     source_presentation: sourcePresentation,
   };
+  writeKnowledgeTextFile(filePath, withSourceFields(content, fields), transaction);
+}
+
+function withSourceFields(content: string, fields: Record<string, string | string[]>): string {
   // Preserve the rest of the frontmatter byte-for-byte, including multiline
   // metadata, and use the existing durable write journal for rollback.
-  const updated = content.replace(/^---\r?\n([\s\S]*?)\r?\n---/, (_match, header: string) => {
+  return content.replace(/^---\r?\n([\s\S]*?)\r?\n---/, (_match, header: string) => {
     for (const [key, value] of Object.entries(fields)) {
       const line = `${key}: ${JSON.stringify(value)}`;
       const pattern = new RegExp(`^${key}:.*$`, "m");
@@ -751,7 +756,47 @@ export function attachPresentationSourcePreview(
     }
     return `---\n${header}\n---`;
   });
-  writeKnowledgeTextFile(filePath, updated, transaction);
+}
+
+export function archiveSourceInfo(content: string) {
+  const { data } = parseMarkdownFile(content);
+  return {
+    path: frontmatterString(data, "source_archive"),
+    digest: frontmatterString(data, "archive_sha256"),
+    reader: frontmatterString(data, "archive_reader"),
+  };
+}
+
+function materialDigest(text: string): string {
+  return createHash("sha256").update(text.trim().replaceAll("\r\n", "\n")).digest("hex");
+}
+
+/** Re-read a legacy ZIP or add OCR without replacing lessons, flags or edits. */
+export function refreshArchiveSource(
+  filePath: string,
+  markdown: string,
+  legacyText: string,
+  fields: Record<string, string | string[]>,
+  transaction: KnowledgeWriteTransaction,
+) {
+  const original = fs.readFileSync(filePath, "utf8");
+  const { data } = parseMarkdownFile(original);
+  const marker = /^## Source material\s*$/m.exec(original);
+  const start = marker ? marker.index + marker[0].length : 0;
+  const material = start ? original.slice(start).trim() : "";
+  const canReplace = start && (
+    material === "(No readable text files found in archive)" ||
+    (legacyText && material === sanitizeKnowledgeMarkdownForQuartz(normalizeQuartzMarkdown(cleanGeneratedText(legacyText)))) ||
+    materialDigest(material) === frontmatterString(data, "archive_material_sha256")
+  );
+  const next = normalizeQuartzMarkdown(cleanGeneratedText(markdown)).trim();
+  const content = canReplace
+    ? original.slice(0, start).trimEnd() + "\n\n" + next
+    : original.trimEnd() + "\n\n## Updated ZIP contents\n\n" + next;
+  writeKnowledgeTextFile(filePath, withSourceFields(content + "\n", {
+    ...fields,
+    archive_material_sha256: materialDigest(sanitizeKnowledgeMarkdownForQuartz(next)),
+  }), transaction);
 }
 
 function writeKnowledgeBinaryFile(
@@ -2915,7 +2960,7 @@ export async function writeDocumentKnowledge({
     extraction.documentTitle = sectionTitle;
     const isUploadedMedia = Boolean(sourceMetadata?.original_filename);
     const visibleSourceTitle =
-      sourceType.toLowerCase() === "pdf" || isPptxSource(sourceType, sourceFileName) || isUploadedMedia
+      sourceType.toLowerCase() === "pdf" || sourceType === "zip" || isPptxSource(sourceType, sourceFileName) || isUploadedMedia
         ? sourceFileName.trim() || sourceTitle
         : sectionTitle || sourceTitle;
     ensureKnowledgeDirectory(sourcesDir, transaction);
@@ -3048,6 +3093,11 @@ export async function writeDocumentKnowledge({
     }
     if (sourceImages.length > 0) sourceFrontmatter.source_images = sourceImages;
     if (sourcePdfPath) sourceFrontmatter.source_pdf = sourcePdfPath;
+    if (sourceType === "zip" && sourceMetadata?.source_archive) {
+      sourceFrontmatter.archive_material_sha256 = materialDigest(
+        sanitizeKnowledgeMarkdownForQuartz(normalizeQuartzMarkdown(outputMarkdownText)),
+      );
+    }
     if (sourceMediaUrl) sourceFrontmatter.source_media = sourceMediaUrl;
     if (isHandwriting) {
       sourceFrontmatter.source_mode = "handwritten-or-scanned";

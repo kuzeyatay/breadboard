@@ -1,8 +1,5 @@
-// One short account per day of what Recall saw, kept after the engine has
-// deleted that day.
-//
-// Capture retention removes both recordings and searchable detail. Store one
-// small, compressed record per finished day for longer-range activity queries.
+// Legacy archive for dates when the recorder deleted searchable history.
+// Video-only expiry retains the searchable timeline, so no hourly sweep is needed.
 
 import type Database from "better-sqlite3";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -14,7 +11,7 @@ const MAX_LIST_ITEMS = 40;
 const SUMMARY_LOOKBACK_DAYS = 14;
 /**
  * Recall deleted days older than two weeks until 2026-11-24 and keeps
- * everything since; only days before this one exist as summaries alone.
+ * searchable text since. Earlier days can exist as summaries alone.
  */
 export const RECALL_FULL_HISTORY_SINCE = "2026-11-11";
 const MAX_FIELD_BYTES = 8 * 1024;

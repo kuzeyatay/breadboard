@@ -20,6 +20,7 @@ import * as globe from "../src/lib/gods-eye/identity.ts";
 import { maxResearchInvocation } from "../src/lib/max-research/identity.ts";
 import * as quartzSelection from "../src/lib/quartz-assistant-selection.ts";
 import { normalizeChatTextSelectionReference } from "../src/lib/chat-text-selection.ts";
+import { inlineQuestionTrail } from "../src/lib/conversations/inline-questions.ts";
 import { shouldGenerateConversationTitleForTurn } from "../src/lib/conversations/title-service.ts";
 import { parseUnifiedWorkflowCommand } from "../src/lib/workflows/unified-command.ts";
 import { renderUnifiedWorkflowGuidance } from "../src/lib/workflows/unified-guidance.ts";
@@ -81,7 +82,7 @@ function request(superAgent, internalAgentContinuation = false) {
   }, "body"));
 }
 
-async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandResolution = null, workflowContinuation = null, availableSkills = [], connectionCatalog = [], autonomyTier = "autonomous" } = {}) {
+async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandResolution = null, workflowContinuation = null, availableSkills = [], connectionCatalog = [], autonomyTier = "autonomous", recentMessages = [] } = {}) {
   const captured = { audits: [], inventoryLoads: [], registry: [], shortlistCalls: 0, titlePrompts: [] };
   const conversation = { id: 266, public_id: "conv_regression", title, surface: "garden_chat", active_agency_agent_slug: null };
   const session = {
@@ -98,7 +99,8 @@ async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandRe
   };
   const noop = () => {};
   const empty = () => "";
-  const scope = { hermesPromptText, normalizeChatTextSelectionReference, parseBrowserTerminalAccess,
+  const scope = { hermesPromptText, normalizeChatTextSelectionReference, inlineQuestionTrail, parseBrowserTerminalAccess,
+    resolvePlanModeTurn: () => null, agentPreferencesContext: empty, earlierChatContext: async () => "",
     answerFeedbackContext: empty, recentActivityContext: empty, withGardenConnections: text => text, codeOriginPrompt: empty,
     browserTerminalPrompt: () => "", setBrowserTerminalContext: () => {},
     resolveUnifiedWorkflowContinuation: () => workflowContinuation,
@@ -141,15 +143,18 @@ async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandRe
     },
     connectedRepositoryForTurn: async () => null,
     persistCapabilityDecision: () => ({ id: 1 }), recordAuditEvent: (event) => captured.audits.push(event), markStatus: noop,
-    getConversationById: () => conversation, loadConversationMemoryBundle: () => ({ recentMessages: [] }),
+    getConversationById: () => conversation, loadConversationMemoryBundle: () => ({ recentMessages }),
     stageEditableDocumentAttachments: () => ({ context: "" }),
     prepareDocumentContext: async () => ({ context: "", inlineAttachments: [] }),
-    retrieveTerminalGardenGrounding: async () => ({ context: "" }),
+    retrieveTerminalGardenGrounding: async ({priorRequests}) => { captured.recall = priorRequests; return { context: "" }; },
     suppliedEvidenceText: empty, gardenInstructionsContext: empty, gardenSourceInventoryContext: async () => "",
     composeMemoryContext: empty, renderSkillShortlistDirective, renderConnectionShortlistDirective, shortlistConnections, codexDriveDirective, codeWithoutRepositoryDirective, isCodeWritingRequest, gardenHasRepository: () => false, modelLaunchableRuntimeAgents, renderWatchVideoContext: empty,
     gardenTurnContext: functions("lib/hermes/garden-chat-adapter.ts", ["gardenTurnContext"], {}, "gardenTurnContext"),
     openWorkflowContext: empty, ...quartzSelection,
-    composeHermesSystemPrompt: ({ stableAdditional, additional }) => [stableAdditional, additional].filter(Boolean).join("\n\n"),
+    composeHermesSystemPrompt: ({ stableAdditional, additional, priorRequests }) => {
+      captured.replyHistory = priorRequests;
+      return [stableAdditional, additional].filter(Boolean).join("\n\n");
+    },
     beginRuntimeRun: (input) => { captured.run = input; return { id: "run_regression" }; },
     currentRunApprovalBypass: () => captured.run.dispatch.teamApproval === true,
     hermesMessageId: (id) => id,
@@ -267,6 +272,28 @@ test("Ask here sends the selected paragraph with the question on initial and rec
       if (selectedTextContext) assert.match(text, /A field model retains positions/);
     }
     assert.equal(result.run.instruction, question, 'the displayed question stays clean');
+    assert.ok(!result.run.dispatch.system.includes(quote), 'no duplicate selection in system instructions');
+  }
+});
+
+test("nested Garden dispatch can recover the original question from one incoming turn", async () => {
+  const quote = "Two different counts.";
+  const origin = "How many kinds of trees are there?";
+  const sourceMessageId = "client:original:assistant";
+  const rows = ["original", "sibling"].flatMap((key, index) => ["user", "assistant"].map((role, offset) => ({
+    id: index * 2 + offset, conversation_id: 266, client_message_id: key, role, status: "complete",
+    order_index: index * 2 + offset, metadata: "{}", content: offset ? quote : index ? "Unrelated question?" : origin,
+  })));
+  const result = await dispatch({ ...request(false), messages: [{role:"user", content:"How many in total?"}],
+    textSelection: {id:"selection-count", mode:"inline", sourceMessageId, quote, start:0, end:quote.length},
+    selectedTextContext: {requestId:"question_1", highlightId:"highlight_1", mode:"inline", text:quote, sourceMessageId},
+  }, {orderIndex:4, recentMessages:rows});
+  assert.deepEqual(result.recall, [origin]);
+  assert.deepEqual(result.replyHistory, [origin]);
+  for (const text of [result.firstStart.text, result.start.text]) {
+    assert.ok(text.includes(JSON.stringify(origin)));
+    assert.doesNotMatch(text, /Unrelated question/);
+    assert.ok(text.endsWith("How many in total?"));
   }
 });
 

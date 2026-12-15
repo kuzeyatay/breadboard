@@ -2,11 +2,13 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { BatteryCharging, CalendarDays, Clock3, CloudSun, Globe2, Laptop, Moon, Plus, Search, Sun, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { WeatherIcon, weatherKind } from "@/app/components/weather-icon";
 import { WeatherForecastPopover } from "./browser-weather-forecast";
 import { batteryDuration, DEFAULT_CITY_IDS, MAX_WORLD_CITIES, normalizeCityIds, WORLD_CITIES, worldClock, type DockBattery, type DockNetwork, type DockWeather, type WorldCity } from "./browser-dock-data";
 import styles from "./browser-dock-popovers.module.css";
+import { TerminalGlass, TerminalGlassContext } from "@/app/new-tab/terminal-glass";
+import { GlassPopupSurface, GlassRadixAnchor, GlassRadixContract, useGlassPopup, type GlassPopup } from "@/app/components/glass-radix-popup";
 
 export type DockPanel = "time" | "weather" | "network" | "battery" | "spotify" | "calendar";
 const CITY_STORAGE_KEY = "breadboard:world-cities:v1";
@@ -33,14 +35,14 @@ export function useWorldCities() {
       window.removeEventListener(CITY_CHANGE_EVENT, read);
     };
   }, []);
-  const save = (next: string[]) => {
+  const save = useCallback((next: string[]) => {
     const normalized = normalizeCityIds(next);
     setIds(normalized);
     try {
       window.localStorage.setItem(CITY_STORAGE_KEY, JSON.stringify(normalized));
       window.dispatchEvent(new Event(CITY_CHANGE_EVENT));
     } catch { /* City selection still works for this session. */ }
-  };
+  }, []);
   const cities = useMemo(() => ids.flatMap((id) => WORLD_CITIES.filter((city) => city.id === id)), [ids]);
   return { cities, save };
 }
@@ -53,9 +55,22 @@ const PANEL_META = {
   calendar: { title: "Calendar", subtitle: "Your upcoming events this week.", Icon: CalendarDays },
 };
 
-export function DockPopover({ panel, open, onOpenChange, trigger, children, side = "top" }: {
+// The open panel and its widget are one body of glass: the panel swells out of the
+// widget, a neck between them thins and snaps (glass-radix-popup.tsx).
+const DockGlass = createContext<GlassPopup | null>(null);
+
+/** A dock widget's glass: the one its panel grows out of, on the Terminal. */
+export function DockTriggerGlass({ look = "field", keepFill = false }: { look?: "field" | "card" | null; keepFill?: boolean }) {
+  const popup = useContext(DockGlass);
+  if (popup) return <GlassRadixAnchor popup={popup} keepFill={keepFill} />;
+  return look === "card" ? <TerminalGlass /> : look === "field" ? <TerminalGlass look="field" /> : null;
+}
+
+export function DockPopover({ panel, open, onOpenChange, trigger, children, side = "top", glassOpening = true }: {
   panel: Exclude<DockPanel, "spotify">;
   side?: "top" | "bottom";
+  /** Off: the widget keeps its own glass and the panel arrives on its own (the calendar's card). */
+  glassOpening?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   trigger: ReactNode;
@@ -64,7 +79,10 @@ export function DockPopover({ panel, open, onOpenChange, trigger, children, side
   const headingId = useId();
   const [pointerOpened, setPointerOpened] = useState(false);
   const { title, subtitle, Icon } = PANEL_META[panel];
+  const glass = useContext(TerminalGlassContext) && glassOpening;
+  const popup = useGlassPopup({ tempo: "quick" });
   return (
+    <DockGlass.Provider value={glass ? popup : null}>
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild data-dock-popup-trigger onPointerDown={() => setPointerOpened(true)} onKeyDown={() => setPointerOpened(false)}>
         {trigger}
@@ -73,6 +91,7 @@ export function DockPopover({ panel, open, onOpenChange, trigger, children, side
         <Popover.Content
           className={styles.popover} side={side} align="start" sideOffset={18} collisionPadding={{ top: 48, bottom: 16, left: 16, right: 16 }}
           aria-labelledby={headingId} data-panel={panel} data-motion={pointerOpened}
+          {...(glass ? { "data-glass-popup": "", "data-glass-skip": "" } : {})}
           onInteractOutside={(event) => {
             // The shared dock state switches panels; outside-dismissal must not
             // consume the click that opens a neighboring widget.
@@ -86,15 +105,20 @@ export function DockPopover({ panel, open, onOpenChange, trigger, children, side
             if (pointerOpened) event.preventDefault();
           }}
         >
-          <header className={styles.header}>
-            <span className={styles.headingIcon}><Icon aria-hidden="true" /></span>
-            <div><h2 id={headingId}>{title}</h2><p>{subtitle}</p></div>
-            <Popover.Close className={styles.iconButton} aria-label={`Close ${title}`}><X aria-hidden="true" /></Popover.Close>
-          </header>
-          <div className={styles.body}>{children}</div>
+          {glass ? <><GlassPopupSurface popup={popup} /><GlassRadixContract /></> : <TerminalGlass look="field" />}
+          {/* The panel's words come in as its glass lands: the header, then the body. */}
+          <div className={styles.content} data-glass-list="">
+            <header className={styles.header} data-glass-item="" style={{ "--glass-i": 0 } as CSSProperties}>
+              <span className={styles.headingIcon}><Icon aria-hidden="true" /></span>
+              <div><h2 id={headingId}>{title}</h2><p>{subtitle}</p></div>
+              <Popover.Close className={styles.iconButton} aria-label={`Close ${title}`}><X aria-hidden="true" /></Popover.Close>
+            </header>
+            <div className={styles.body} data-glass-item="" style={{ "--glass-i": 1 } as CSSProperties}>{children}</div>
+          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+    </DockGlass.Provider>
   );
 }
 
@@ -102,9 +126,10 @@ function CitySearch({ cities, save, query, setQuery }: {
   cities: WorldCity[]; save: (ids: string[]) => void; query: string; setQuery: (query: string) => void;
 }) {
   const normalize = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
-  const matches = WORLD_CITIES.filter((city) =>
-    !cities.some((saved) => saved.id === city.id) && normalize(`${city.name} ${city.country}`).includes(normalize(query.trim())),
-  );
+  const search = normalize(query.trim());
+  const matches = search ? WORLD_CITIES.filter((city) =>
+    !cities.some((saved) => saved.id === city.id) && normalize(`${city.name} ${city.country}`).includes(search),
+  ) : [];
   return (
     <>
       <label className={styles.search}>
@@ -129,16 +154,24 @@ function RemoveCity({ city, cities, save }: { city: WorldCity; cities: WorldCity
 
 export function WorldClocks({ now, cities, save }: { now: Date | null; cities: WorldCity[]; save: (ids: string[]) => void }) {
   const [query, setQuery] = useState("");
-  const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { localTimezone, time, date, clocks } = useMemo(() => {
+    const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return {
+      localTimezone,
+      time: now?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "--:--",
+      date: now?.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }),
+      clocks: cities.map(city => now ? worldClock(now, city.timezone, localTimezone) : null),
+    };
+  }, [now, cities]);
   return <>
     <div className={styles.clockHero}>
-      <div><span className={styles.eyebrow}>Your time</span><strong>{now?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) ?? "--:--"}</strong></div>
-      <span>{now?.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })}<small>{localTimezone.replaceAll("_", " ")}</small></span>
+      <div><span className={styles.eyebrow}>Your time</span><strong>{time}</strong></div>
+      <span>{date}<small>{localTimezone.replaceAll("_", " ")}</small></span>
     </div>
     <CitySearch cities={cities} save={save} query={query} setQuery={setQuery} />
     {!query.trim() && <div className={styles.cityList} aria-label="Saved world clocks">
-      {cities.map((city) => {
-        const clock = now ? worldClock(now, city.timezone, localTimezone) : null;
+      {cities.map((city, index) => {
+        const clock = clocks[index];
         return <div className={styles.cityRow} key={city.id}>
           <span className={styles.dayIcon} data-day={clock?.daytime}>{clock?.daytime ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}</span>
           <div className={styles.cityName}><strong>{city.name}</strong><small>{clock?.day} · {clock?.difference}</small></div>
@@ -202,27 +235,10 @@ export function WorldWeather({ cities, save, localWeather, localWeatherUnavailab
   const listRef = useRef<HTMLDivElement>(null);
   const { readings, retry } = useWorldWeather(cities);
   const weatherRow = (name: string, reading: DockWeather | "unavailable" | undefined, city?: WorldCity) => {
-    const weather = reading && reading !== "unavailable" ? reading : null;
     const id = city?.id ?? "local";
-    const latitude = city?.latitude ?? weather?.latitude;
-    const longitude = city?.longitude ?? weather?.longitude;
-    const hasCoordinates = typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude);
-    const open = selectedId === id;
-    return <Popover.Root key={id} open={open} onOpenChange={(next) => setSelectedId((current) => next ? id : current === id ? null : current)}>
-      <div className={styles.weatherRow} data-day={weather?.isDay} data-selected={open}>
-        <Popover.Trigger asChild>
-          <button type="button" className={styles.weatherLocation} data-weather-location-trigger
-            aria-label={`Show seven-day forecast for ${name}`} disabled={!hasCoordinates}
-            onPointerDown={() => setPointerOpened(true)} onKeyDown={() => setPointerOpened(false)}>
-            <span className={styles.cityName}><strong>{name}</strong><small>{weather?.condition ?? (reading === "unavailable" ? "Unavailable right now" : "Getting weather.")}</small>{weather && <small>Feels like {weather.apparentC}°</small>}</span>
-            <span className={styles.weatherIcon}>{weather ? <WeatherIcon kind={weatherKind(weather.code)} isDay={weather.isDay} /> : <CloudSun aria-hidden="true" />}</span>
-            <strong className={styles.weatherTemperature}>{weather ? `${weather.temperatureC}°` : "–°"}</strong>
-          </button>
-        </Popover.Trigger>
-        {city && <RemoveCity city={city} cities={cities} save={save} />}
-      </div>
-      {open && hasCoordinates && <WeatherForecastPopover key={`${latitude},${longitude}`} name={name} latitude={latitude} longitude={longitude} pointerOpened={pointerOpened} listRef={listRef} />}
-    </Popover.Root>;
+    return <WeatherRow key={id} name={name} reading={reading} city={city} cities={cities} save={save} listRef={listRef}
+      open={selectedId === id} pointerOpened={pointerOpened} setPointerOpened={setPointerOpened}
+      setOpen={(next) => setSelectedId((current) => next ? id : current === id ? null : current)} />;
   };
   return <>
     <CitySearch cities={cities} save={save} query={query} setQuery={(value) => { setQuery(value); setSelectedId(null); }} />
@@ -238,6 +254,47 @@ export function WorldWeather({ cities, save, localWeather, localWeatherUnavailab
     }}>Retry unavailable weather</button>}
     <footer className={styles.footer}><span>Current conditions · °C</span><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather by Open-Meteo</a></footer>
   </>;
+}
+
+/**
+ * A city's row: on the Terminal it is a glass of its own (it wobbles under the pointer, its sky
+ * drawn inside the rim), and its forecast swells out of it as one body that splits off.
+ */
+function WeatherRow({ name, reading, city, cities, save, listRef, open, setOpen, pointerOpened, setPointerOpened }: {
+  name: string; reading: DockWeather | "unavailable" | undefined; city?: WorldCity; cities: WorldCity[]; save: (ids: string[]) => void;
+  listRef: RefObject<HTMLDivElement | null>; open: boolean; setOpen: (open: boolean) => void;
+  pointerOpened: boolean; setPointerOpened: (value: boolean) => void;
+}) {
+  const glass = useContext(TerminalGlassContext);
+  const popup = useGlassPopup({ tempo: "quick" });
+  const weather = reading && reading !== "unavailable" ? reading : null;
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    rowRef.current?.dispatchEvent(new Event("glass-measure"));
+  }, [weather?.isDay]);
+  const latitude = city?.latitude ?? weather?.latitude;
+  const longitude = city?.longitude ?? weather?.longitude;
+  const hasCoordinates = typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude);
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Anchor asChild>
+    <div ref={rowRef} className={styles.weatherRow} data-day={weather?.isDay} data-selected={open}>
+      {glass && <GlassRadixAnchor popup={popup} keepFill />}
+      <span className={styles.weatherSky} aria-hidden="true" />
+      <Popover.Trigger asChild>
+        <button type="button" className={styles.weatherLocation} data-weather-location-trigger
+          aria-label={`Show seven-day forecast for ${name}`} disabled={!hasCoordinates}
+          onPointerDown={() => setPointerOpened(true)} onKeyDown={() => setPointerOpened(false)}>
+          <span className={styles.cityName}><strong>{name}</strong><small>{weather?.condition ?? (reading === "unavailable" ? "Unavailable right now" : "Getting weather.")}</small>{weather && <small>Feels like {weather.apparentC}°</small>}</span>
+          <span className={styles.weatherIcon}>{weather ? <WeatherIcon kind={weatherKind(weather.code)} isDay={weather.isDay} /> : <CloudSun aria-hidden="true" />}</span>
+          <strong className={styles.weatherTemperature}>{weather ? `${weather.temperatureC}°` : "–°"}</strong>
+        </button>
+      </Popover.Trigger>
+      {city && <RemoveCity city={city} cities={cities} save={save} />}
+    </div>
+    </Popover.Anchor>
+    {/* Mounted while closed too, so the glass can go back into the row before Radix lets it go. */}
+    {hasCoordinates && <WeatherForecastPopover key={`${latitude},${longitude}`} open={open} glass={glass ? popup : null} name={name} latitude={latitude} longitude={longitude} pointerOpened={pointerOpened} listRef={listRef} />}
+  </Popover.Root>;
 }
 
 export function BatteryDetails({ battery }: { battery: DockBattery | null }) {

@@ -1,6 +1,7 @@
 import type { SearchSuggestion } from "../app/browser/browser-recent-searches.ts";
 import { SEARCH_LABELS, type BreadboardSearchResult } from "./breadboard-search.ts";
 import { looksLikeBrowserAddress, normalizeRecentSearches } from "../app/browser/browser-recent-searches.ts";
+import { isLocalPathInput } from "./local-path-input.ts";
 
 export const RECENT_SEARCH_LIMIT = 25;
 export type SearchScope = "breadboard" | "web";
@@ -19,7 +20,7 @@ export function normalizeSearchHistory(value: unknown): SearchHistoryEntry[] {
     if (!item || typeof item.query !== "string" || !["breadboard", "web"].includes(item.scope)) continue;
     const query = item.query.trim().slice(0, 200);
     const key = `${item.scope}:${query.toLocaleLowerCase()}`;
-    if (!query || seen.has(key)) continue;
+    if (!query || isLocalPathInput(query) || seen.has(key)) continue;
     seen.add(key);
     entries.push({ query, scope: item.scope });
     if (entries.length === 80) break;
@@ -29,6 +30,7 @@ export function normalizeSearchHistory(value: unknown): SearchHistoryEntry[] {
 
 export function newTabSearchSuggestions(query: string, history: SearchHistoryEntry[], results: BreadboardSearchResult[], browserSearches: readonly string[] = []): NewTabSuggestion[] {
   const value = query.trim();
+  if (isLocalPathInput(value)) return [];
   const seen = new Set<string>();
   const recent: NewTabSuggestion[] = [
     ...normalizeRecentSearches(browserSearches).map((search): NewTabSuggestion => ({
@@ -39,7 +41,7 @@ export function newTabSearchSuggestions(query: string, history: SearchHistoryEnt
       detail: entry.scope === "web" ? "Search the web" : "Search Breadboard", source: "history", scope: entry.scope })),
   ].filter(entry => {
     const key = `${entry.scope}:${entry.value.toLocaleLowerCase()}`;
-    if (seen.has(key) || !`${entry.label}\n${entry.value}`.toLocaleLowerCase().includes(value.toLocaleLowerCase())) return false;
+    if (isLocalPathInput(entry.value) || seen.has(key) || !`${entry.label}\n${entry.value}`.toLocaleLowerCase().includes(value.toLocaleLowerCase())) return false;
     seen.add(key);
     return true;
   }).slice(0, value ? 4 : RECENT_SEARCH_LIMIT);

@@ -5,10 +5,11 @@ import {
   activeChatNotificationTargets,
   chatNotificationTargetKey,
   isChatNotificationTarget,
-  isChatNotificationRecordViewed,
+  createChatNotificationViewCheck,
   type ChatNotificationTarget,
 } from "../chat-notification-inbox";
 import { subscribeNotificationViews } from "../notification-view-presence";
+import { pageWorkAllowed, presentedInterval } from "../presented-work";
 import type { UnreadChatRecord } from "./unread";
 
 const CHANGE_KEY = "breadboard:chat-read-changed:v1";
@@ -17,15 +18,17 @@ let records: readonly UnreadChatRecord[] = EMPTY;
 let snapshot = EMPTY;
 let revision = 0;
 let polling = false;
-let pollAgain = false;
+let interval: ReturnType<typeof presentedInterval> | undefined;
 let stop: (() => void) | undefined;
 const hidden = new Set<string>();
 const marking = new Set<string>();
 const listeners = new Set<() => void>();
 
-function publish(): void {
-  const next = records.filter(record => !hidden.has(record.id) && !isChatNotificationRecordViewed(record));
-  if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+function publish(next: readonly UnreadChatRecord[]): void {
+  // Presence events can repeat between polls. The records from a single
+  // response are immutable, so the common unchanged case needs no JSON.
+  if (next.length === snapshot.length &&
+      (next.every((record, i) => record === snapshot[i]) || JSON.stringify(next) === JSON.stringify(snapshot))) return;
   snapshot = next;
   for (const listener of listeners) listener();
 }
@@ -47,9 +50,19 @@ async function persist(body: { read?: string[]; seen?: ChatNotificationTarget })
   }
 }
 
+function visibleUnread(markRead?: string[]): UnreadChatRecord[] {
+  const viewed = createChatNotificationViewCheck();
+  return records.filter(record => {
+    if (hidden.has(record.id)) return false;
+    if (!viewed(record)) return true;
+    if (markRead && !marking.has(record.id)) markRead.push(record.id);
+    return false;
+  });
+}
+
 function readViewed(): void {
-  const ids = records.filter(record => !hidden.has(record.id) && !marking.has(record.id) && isChatNotificationRecordViewed(record))
-    .map(record => record.id);
+  const ids: string[] = [];
+  const next = visibleUnread(ids);
   for (let offset = 0; offset < ids.length; offset += 200) {
     const batch = ids.slice(offset, offset + 200);
     for (const id of batch) { hidden.add(id); marking.add(id); }
@@ -57,19 +70,24 @@ function readViewed(): void {
       for (const id of batch) marking.delete(id);
     });
   }
-  publish();
+  // A repeated id in an older inbox response must disappear everywhere.
+  publish(ids.length ? next.filter(record => !hidden.has(record.id)) : next);
 }
 
 async function poll(): Promise<void> {
-  if (polling) { pollAgain = true; return; }
+  if (polling || !pageWorkAllowed()) return;
   polling = true;
   const startedAt = revision;
+  let success = false;
   try {
-    const response = await fetch("/api/chat-notifications?unread=1", { cache: "no-store" });
+    const response = await fetch("/api/chat-notifications?unread=1", {
+      cache: "no-store", signal: AbortSignal.timeout(10_000),
+    });
     if (!response.ok) return;
     const data = await response.json() as { unread?: unknown };
-    if (startedAt !== revision) { pollAgain = true; return; }
+    if (startedAt !== revision) return;
     if (!Array.isArray(data.unread)) return;
+    success = true;
     records = data.unread.filter((record): record is UnreadChatRecord =>
       Boolean(record) && typeof record.id === "string" && isChatNotificationTarget(record.target));
     const returned = new Set(records.map(record => record.id));
@@ -78,7 +96,10 @@ async function poll(): Promise<void> {
   } catch { /* Preserve the last confirmed inbox until the next refresh. */ }
   finally {
     polling = false;
-    if (pollAgain && listeners.size) { pollAgain = false; void poll(); }
+    // Retry an overlapping invalidation once. Focus and visibility events
+    // during the same read do not need another round trip.
+    if (startedAt !== revision && listeners.size) void poll();
+    else interval?.settled(success);
   }
 }
 
@@ -99,22 +120,18 @@ function subscribe(listener: () => void): () => void {
       readViewed();
     };
     const unsubscribeViews = subscribeNotificationViews(onView);
-    const refresh = () => { if (document.visibilityState === "visible") void poll(); };
     const onStorage = (event: StorageEvent) => {
       if (event.key !== CHANGE_KEY && event.key !== null) return;
       revision++;
       void poll();
     };
-    const timer = window.setInterval(refresh, 3_000);
+    interval = presentedInterval(poll, 3_000, { focus: true });
     window.addEventListener("storage", onStorage);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
     stop = () => {
       unsubscribeViews();
-      window.clearInterval(timer);
+      interval?.stop();
+      interval = undefined;
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
       stop = undefined;
       records = snapshot = EMPTY;
       hidden.clear();
@@ -139,7 +156,7 @@ export function useUnreadChats(gardenSlug?: string) {
   const forgetUnreadChats = useCallback((ids: Iterable<string>) => {
     const deleted = new Set(ids);
     for (const record of records) if (deleted.has(chatId(record, gardenSlug) ?? "")) hidden.add(record.id);
-    publish();
+    publish(visibleUnread());
   }, [gardenSlug]);
   return { unreadChats, forgetUnreadChats };
 }

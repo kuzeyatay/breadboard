@@ -10,7 +10,7 @@ export const studyEvent = /\b(?:exam|test|quiz|lab|lecture|class|tutorial|semina
 export const meetingEvent = /\b(?:meeting|review|interview|demo|presentation|planning|retrospective|stand[- ]?up|kick[- ]?off|sync|1[: -]1|one[- ]on[- ]one|board call|team call)\b/i;
 const travel = /\b(?:trip|flights?|itinerary|hotel|train tickets?)\b/i;
 const booking = /\b(?:itinerary|boarding pass|check[- ]in|booking|reservation|booked|confirmed|confirmation|e-ticket)\b/i;
-const genericTopic = new Set(('weekly monthly daily team client project planning feedback agenda update interview deadline design course class lab exam workshop tutorial trip flight hotel appointment invitation confirmation confirmed rescheduled conference rehearsal event shift engineering technology department university session sync board call ' +
+const genericTopic = new Set(('weekly monthly daily team client project planning feedback agenda update interview deadline design course class lab exam workshop tutorial trip flight hotel appointment invitation confirmation confirmed rescheduled conference rehearsal event shift engineering technology department university session sync board call registration preparation teaching practicum document pdf notes ' +
   'saturday sunday monday tuesday wednesday thursday friday january february march april may june july august september october november december').split(' '));
 
 export function eventNotice(item: RecommendationEvidence): boolean {
@@ -33,7 +33,7 @@ export function matchesEventTopic(eventTitle: string, title: string, summary: st
 
 export function mentionsEvent(mail: RecommendationEvidence, event: RecommendationEvidence): boolean {
   return event.calendar?.kind === 'event' && event.calendar.status !== 'recently-ended' &&
-    matchesEventTopic(event.title, mail.title, mail.summary);
+    matchesEventTopic(event.title, [mail.title, ...mail.attachmentNames ?? []].join(' '), mail.summary);
 }
 
 export function travelBooking(item: RecommendationEvidence): boolean {

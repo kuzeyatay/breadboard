@@ -6,20 +6,23 @@ import { speakNotification } from '@/lib/speech/notification-speech';
 import { notificationSpeechText, notificationSpeechKey, notificationSpeechId, notificationRequestTime, publishNotificationDelivery, publishNotificationInbox, type NotificationSpeechNotice, type NotificationInboxSnapshot } from '@/lib/speech/notification-events';
 import { AUDIO_FOCUS_EVENT, audioFocusChannel, foregroundAudioActive, holdForegroundAudio } from '@/lib/speech/clap/audio-focus';
 import { openVoiceWindow, voiceCompanionBridge } from '@/lib/speech/voice-window';
-import { isChatNotificationRecordViewed, isChatNotificationRecord } from '@/lib/chat-notification-inbox';
+import { createChatNotificationViewCheck, isChatNotificationRecord } from '@/lib/chat-notification-inbox';
 import { subscribeNotificationViews } from '@/lib/notification-view-presence';
 import { preloadSubscriptionVoice, clearSubscriptionPreload } from '@/lib/speech/subscription-live';
 import type { SpeechSettings } from '@/lib/speech/settings';
 import { loadSpeechSettings, onSpeechSettingsChanged } from '@/lib/speech/settings-client';
 import { resetSpeechPreparation } from '@/lib/speech/prepare-client';
 import { dictationHasPriority, dictationStandbyReserved, watchDictationPriority } from '@/lib/speech/dictation-priority';
+import { onAuthChangeHint } from '@/lib/auth-events';
 
 interface QueuedNotificationSpeech { id: string; key: string; text: string; inbox: boolean }
 
 export default function VoiceAssistantRuntime({ conversationOpen = false }: { conversationOpen?: boolean }) {
   const openRef = useRef(conversationOpen); openRef.current = conversationOpen;
   useEffect(() => {
-    let alive = true, preferences = DEFAULT_VOICE_ASSISTANT, userId = '', provider = '', polling = false;
+    let alive = true, preferences = DEFAULT_VOICE_ASSISTANT, userId = '', provider = '';
+    let read: AbortController | null = null, denied = false;
+    let poll: number | undefined, tick: number | undefined;
     let wake: AbortController | null = null, speech: AbortController | null = null, busy = false, retryAt = 0;
     let lastStatus = '', baseline = false;
     let speechSettings: SpeechSettings | null = null;
@@ -65,13 +68,13 @@ export default function VoiceAssistantRuntime({ conversationOpen = false }: { co
       if (reading?.id && dismissed.has(reading.id)) speech?.abort();
     }
     function dismissViewedInbox() {
-      const ids = lastInbox?.messages.filter(isChatNotificationRecordViewed)
+      const ids = lastInbox?.messages.filter(createChatNotificationViewCheck())
         .map(record => `chat-notification:${record.id}`) ?? [];
       if (ids.length) dismiss(ids);
     }
     const unsubscribeViews = subscribeNotificationViews(dismissViewedInbox);
     function sync() {
-      if (!alive) return;
+      if (!alive || denied) return;
       warmStartup();
       dismissViewedInbox();
       const priority = dictationHasPriority();
@@ -134,9 +137,8 @@ export default function VoiceAssistantRuntime({ conversationOpen = false }: { co
     const removeNotifications = companion?.onNotification(receiveNotification);
     const companionReady = companion?.ready?.();
     if (companionReady) void companionReady.catch(() => {});
-    void voiceCompanionBridge()?.ready?.();
     channel.onmessage = event => {
-      if (event.data.type === 'preferences') { retryAt = 0; void refresh(); }
+      if (event.data.type === 'preferences') { retryAt = 0; if (denied) resume(); else void refresh(); }
       if (event.data.type === 'status-request') status(lastStatus);
       if (event.data.type === 'notification') receiveNotification(event.data.notice);
       if (event.data.type === 'notification-delivery-request') {
@@ -147,34 +149,58 @@ export default function VoiceAssistantRuntime({ conversationOpen = false }: { co
         dismiss(event.data.ids.filter((id: unknown): id is string => typeof id === 'string'));
       }
     };
+    function stopTimers() {
+      window.clearInterval(poll);
+      window.clearInterval(tick);
+      poll = tick = undefined;
+    }
+    function resume() {
+      if (!alive) return;
+      denied = false;
+      poll ??= window.setInterval(() => void refresh(), 3000);
+      tick ??= window.setInterval(sync, 500);
+      void refresh();
+    }
     async function refresh() {
-      if (polling) return; polling = true;
+      if (!alive || denied || read) return;
+      const request = new AbortController();
+      read = request;
+      const signal = AbortSignal.any([lifecycle.signal, request.signal]);
       try {
-        const response = await fetch('/api/profile/voice-assistant', { cache: 'no-store', signal: lifecycle.signal });
+        const response = await fetch('/api/profile/voice-assistant', {
+          cache: 'no-store', signal, headers: { 'X-Breadboard-Preferences-Only': '1' },
+        });
+        if (signal.aborted) return;
+        if (response.status === 401) {
+          denied = true;
+          stopTimers();
+        }
         if (!response.ok) { preferencesReady = false; preferences = DEFAULT_VOICE_ASSISTANT; userId = ''; speechSettings = null; void clearSubscriptionPreload(); stopWake(); speech?.abort(); pending.length = 0; delivered.clear(); deferredUntilPreferences.clear(); lastInbox = null; baseline = false; return; }
         const body = await response.json();
-        if (!alive) return;
+        if (signal.aborted) return;
         if (body.userId !== userId) { preferencesReady = false; stopWake(); speech?.abort(); pending.length = 0; seen.clear(); dismissed.clear(); deferredUntilPreferences.clear(); if (userId) delivered.clear(); lastInbox = null; baseline = false; }
         userId = body.userId; preferences = parseVoiceAssistantPreferences(body.preferences) ?? DEFAULT_VOICE_ASSISTANT;
         if (!preferences.readAloudNotifications) { pending.length = 0; speech?.abort(); deferredUntilPreferences.clear(); baseline = false; }
         {
-          const settings = await loadSpeechSettings(lifecycle.signal);
-          if (!alive) return;
+          const settings = await loadSpeechSettings(signal);
+          if (signal.aborted) return;
           speechSettings = settings.settings ?? null;
           const nextProvider = settings.settings?.speechProvider;
           if (nextProvider !== provider) { provider = nextProvider; stopWake(); }
         }
         if (preferences.readAloudNotifications) {
           const requestedAt = notificationRequestTime();
-          const response = await fetch('/api/chat-notifications', { cache: 'no-store', signal: lifecycle.signal });
+          const response = await fetch('/api/chat-notifications', { cache: 'no-store', signal });
+          if (signal.aborted) return;
           if (response.ok) {
             const inbox = await response.json();
-            if (!alive) return;
+            if (signal.aborted) return;
             const incoming: unknown[] = Array.isArray(inbox.messages) ? inbox.messages : [];
             const records = incoming.filter(isChatNotificationRecord);
             lastInbox = { requestedAt, messages: records };
             publishNotificationInbox(lastInbox);
-            const unreadIds = new Set(records.filter(record => !isChatNotificationRecordViewed(record))
+            const viewed = createChatNotificationViewCheck();
+            const unreadIds = new Set(records.filter(record => !viewed(record))
               .map(record => `chat-notification:${record.id}`));
             dismiss([...pending, ...(reading ? [reading] : [])]
               .filter(notice => notice.inbox && !unreadIds.has(notice.id)).map(notice => notice.id));
@@ -195,14 +221,32 @@ export default function VoiceAssistantRuntime({ conversationOpen = false }: { co
           for (const notice of deferred) enqueue(notice, false, notificationSpeechKey(notice), true);
         }
         sync();
-      } catch (error) { if (alive && !lifecycle.signal.aborted) status(error instanceof Error ? error.message : 'Voice settings could not load.'); }
-      finally { polling = false; }
+      } catch (error) { if (!signal.aborted) status(error instanceof Error ? error.message : 'Voice settings could not load.'); }
+      finally { if (read === request) read = null; }
     }
     audioFocusChannel(); window.addEventListener(AUDIO_FOCUS_EVENT, sync);
     const stopPriority = watchDictationPriority(sync);
     const removeSettings = onSpeechSettingsChanged(() => { resetSpeechPreparation(); nextWarmAt = 0; void refresh(); });
-    void refresh(); const poll = window.setInterval(() => void refresh(), 3000), tick = window.setInterval(sync, 500);
-    return () => { alive = false; stopPriority(); lifecycle.abort(); stopWake(); speech?.abort(); void clearSubscriptionPreload(); channel.close(); removeSettings(); removeNotifications?.(); unsubscribeViews(); window.clearInterval(poll); window.clearInterval(tick); window.removeEventListener(AUDIO_FOCUS_EVENT, sync); };
+    // The native window is created before login and normally stays hidden.
+    // Recheck immediately on sign-in, even if an old 401 has yet to arrive.
+    const stopAuth = onAuthChangeHint(() => {
+      read?.abort();
+      read = null;
+      resume();
+    });
+    const recover = () => { if (denied) resume(); };
+    const stopOpen = companion?.onOpen?.(open => { if (open) recover(); });
+    window.addEventListener('focus', recover);
+    resume();
+    return () => {
+      alive = false;
+      stopAuth();
+      stopOpen?.();
+      window.removeEventListener('focus', recover);
+      stopTimers();
+      stopPriority(); lifecycle.abort(); stopWake(); speech?.abort(); void clearSubscriptionPreload(); channel.close();
+      removeSettings(); removeNotifications?.(); unsubscribeViews(); window.removeEventListener(AUDIO_FOCUS_EVENT, sync);
+    };
   }, []);
   return null;
 }

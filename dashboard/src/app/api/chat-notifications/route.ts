@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { RouteError, requireUserId } from "@/lib/server-auth";
 import db from "@/lib/db";
+import { recordAttendance } from "@/lib/messaging-notifications/presence";
 import { clearNotificationHistory, initializeNotificationHistory, listNotificationHistory, markNotificationHistoryRead, saveNotificationHistory } from "@/lib/chat-notifications/history";
 import { notificationHistoryItem, parseDeliveredNotification } from "@/lib/notification-history";
 import { notificationTimestamp } from "@/lib/notification-center";
@@ -104,6 +105,7 @@ export async function GET(request: Request) {
 }
 
 interface DismissRequest {
+  attended?: unknown;
   /** Only the rendered answers/questions whose pixels were visible. */
   viewed?: unknown;
   notice?: unknown;
@@ -123,6 +125,13 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as DismissRequest | null;
     if (!body || typeof body !== "object") {
       throw new RouteError(400, "A JSON body is required.");
+    }
+
+    // The server supplies both identity and time. Ordinary polling and read
+    // receipts, which also happen in the background, never renew attendance.
+    if (body.attended === true) {
+      recordAttendance(db, userId);
+      return NextResponse.json({ ok: true });
     }
 
     if (body.notice !== undefined) {

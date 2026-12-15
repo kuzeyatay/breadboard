@@ -64,6 +64,21 @@ test("a question from another Garden's chat reaches the turn with its answer, pl
   assert.match(block, /connect it explicitly in the answer and explain the link/, "the editable guidance travels with it");
 });
 
+test("an independent question keeps matching recent evidence without the unrelated activity log", async () => {
+  turn(math, "where does a plane intersect a sphere?", "The intersection is usually a circle.", 45);
+  turn(math, "how long should I bake a cake?", "Start with twenty minutes.", 12);
+  writeBrowserHistory([["https://example.com/travel", "Summer holidays", 5]]);
+  const text = await activity.recentActivityContext(query({ query: "Explain the intersection of two spheres." }));
+  assert.match(text, /intersection is usually a circle/);
+  assert.doesNotMatch(text, /cake|holidays/);
+  assert.equal(await activity.recentActivityContext(query({ query: "Define mutual inductance." })), "");
+  for (const question of ["What did I decide about inductance?", "Is there any recent research on inductance?", "How are current and voltage related?"]) {
+    assert.equal(await activity.recentActivityContext(query({ query: question })), "", question);
+  }
+  assert.equal(await activity.recentActivityContext(query({ query: "Explain this", suppliedSubject: true })), "");
+  assert.match(await activity.recentActivityContext(query({ query: "What did I ask earlier?" })), /cake/);
+});
+
 test("the window is the last three hours up to now, newest first, retries counted once", async () => {
   turn(math, "too old", "x", 200);
   turn(math, "first", "a", 90);
@@ -161,8 +176,10 @@ test("recently added to Gardens: uploads, and new pages grouped by chapter with 
   fs.mkdirSync(path.join(content, "math-1", "Office"), { recursive: true });
   fs.writeFileSync(path.join(content, "math-1", "Office", "planes-pdf.md"), "# x");
   db.exec("CREATE TABLE IF NOT EXISTS garden_files (id TEXT PRIMARY KEY, cluster_id INTEGER, owner_id INTEGER, kind TEXT, path TEXT, path_key TEXT, visibility TEXT, version INTEGER, revision INTEGER, size INTEGER, mime_type TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT, deletion_id TEXT)");
+  // Keep the upload inside the same seven-day window as the files created above.
+  const uploaded = new Date().toISOString();
   db.prepare(`INSERT INTO garden_files(id, cluster_id, owner_id, kind, path, path_key, visibility, version, revision, size, created_at, updated_at)
-    VALUES ('f1', 10, 1, 'file', 'Office/planes.pdf', 'office/planes.pdf', 'private', 1, 1, 10, ?, ?)`).run(NOW.toISOString(), NOW.toISOString());
+    VALUES ('f1', 10, 1, 'file', 'Office/planes.pdf', 'office/planes.pdf', 'private', 1, 1, 10, ?, ?)`).run(uploaded, uploaded);
   activity.resetGardenPageIndex();
   const now = new Date(Date.now() + 60_000);
   const additions = await activity.recentGardenAdditions(query({ contentRoot: content, now }));
@@ -173,7 +190,9 @@ test("recently added to Gardens: uploads, and new pages grouped by chapter with 
   const upload = additions.find((item) => item.kind === "upload");
   assert.equal(upload.section, "Office/planes.pdf");
   assert.equal(additions.filter((item) => item.garden === "Math 1").length, 1, "the page converted from the upload is not listed again");
-  assert.match(await activity.recentActivityContext(query({ contentRoot: content, now })), /2 new pages in their Neuro Comp Garden under Concepts/);
+  const recent = await activity.recentActivityContext(query({ contentRoot: content, now, query: "What did I add recently?" }));
+  assert.match(recent, /2 new pages in their Neuro Comp Garden under Concepts/);
+  assert.match(recent, /Office\/planes.pdf/);
 
   db.prepare("UPDATE clusters SET memory_scope = 'garden_only' WHERE id = 10").run();
   assert.ok(!(await activity.recentGardenAdditions(query({ contentRoot: content, now }))).some((item) => item.garden === "Math 1"), "a garden-only Garden's additions stay inside it");

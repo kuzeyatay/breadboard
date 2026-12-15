@@ -1,0 +1,355 @@
+{
+  "description": "One pair lists the control then its match. Canvas entries record role, width, height and depth at the visible memory sample. Memory uses Electron private bytes in KiB. Timings use milliseconds.",
+  "depth": {
+    "config": {
+      "warmup": true,
+      "depthTrial": true,
+      "controlOnly": false,
+      "unified": true,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "dark": {
+      "pairs": 5,
+      "byMetric": {
+        "fps": {
+          "baseline": 59.888,
+          "candidate": 59.889,
+          "slowerPairs": 3
+        },
+        "p95Ms": {
+          "baseline": 17.175,
+          "candidate": 17.167,
+          "slowerPairs": 3
+        },
+        "p99Ms": {
+          "baseline": 17.372,
+          "candidate": 17.444,
+          "slowerPairs": 4
+        },
+        "peakMs": {
+          "baseline": 17.498,
+          "candidate": 17.618,
+          "slowerPairs": 3
+        },
+        "missedPct": {
+          "baseline": 0,
+          "candidate": 0,
+          "slowerPairs": 0
+        },
+        "inputP95Ms": {
+          "baseline": 33.052,
+          "candidate": 32.997,
+          "slowerPairs": 1
+        }
+      },
+      "review": [],
+      "sceneWork": {
+        "copiesPerUploadDeltaPct": [
+          -0.161,
+          0.326,
+          0.089,
+          0.081,
+          -0.163
+        ],
+        "medianAbsoluteDeltaPct": 0.161
+      },
+      "visiblePrivateMiB": {
+        "gpu": {
+          "baseline": 403.777,
+          "candidate": 379.418,
+          "pairedDelta": -12.051,
+          "deltas": [
+            -6.637,
+            -5.16,
+            -24.727,
+            -12.051,
+            -34.676
+          ]
+        },
+        "renderer": {
+          "baseline": 59.547,
+          "candidate": 60.773,
+          "pairedDelta": 1.656,
+          "deltas": [
+            -1.316,
+            3.57,
+            1.656,
+            2.109,
+            0.809
+          ]
+        }
+      },
+      "measurements": [
+        [{"wallpaperUploads":120,"lensCopies":1241,"gpuKiB":415076,"rendererKiB":63512,"fps":59.892,"p95Ms":17.183,"p99Ms":17.372,"peakMs":17.827,"missedPct":0,"inputP95Ms":33.065,"sceneStartOffsetMs":1346,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1239,"gpuKiB":408280,"rendererKiB":62164,"fps":59.89,"p95Ms":17.174,"p99Ms":17.374,"peakMs":17.468,"missedPct":0,"inputP95Ms":32.925,"sceneStartOffsetMs":1345,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1227,"gpuKiB":413468,"rendererKiB":60976,"fps":59.888,"p95Ms":17.016,"p99Ms":17.289,"peakMs":17.478,"missedPct":0,"inputP95Ms":33.022,"sceneStartOffsetMs":1339,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1231,"gpuKiB":408184,"rendererKiB":64632,"fps":59.882,"p95Ms":17.163,"p99Ms":17.444,"peakMs":17.618,"missedPct":0,"inputP95Ms":33.007,"sceneStartOffsetMs":1454,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1128,"gpuKiB":400140,"rendererKiB":61232,"fps":59.882,"p95Ms":17.175,"p99Ms":17.344,"peakMs":17.493,"missedPct":0,"inputP95Ms":33.052,"sceneStartOffsetMs":1340,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1129,"gpuKiB":374820,"rendererKiB":62928,"fps":59.889,"p95Ms":17.138,"p99Ms":17.472,"peakMs":18.097,"missedPct":0,"inputP95Ms":32.955,"sceneStartOffsetMs":1336,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1231,"gpuKiB":400864,"rendererKiB":60072,"fps":59.888,"p95Ms":17.176,"p99Ms":17.494,"peakMs":17.569,"missedPct":0,"inputP95Ms":33.056,"sceneStartOffsetMs":1345,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1232,"gpuKiB":388524,"rendererKiB":62232,"fps":59.883,"p95Ms":17.22,"p99Ms":17.431,"peakMs":17.531,"missedPct":0,"inputP95Ms":32.997,"sceneStartOffsetMs":1340,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1229,"gpuKiB":422984,"rendererKiB":60292,"fps":59.884,"p95Ms":17.083,"p99Ms":17.42,"peakMs":17.498,"missedPct":0,"inputP95Ms":32.968,"sceneStartOffsetMs":1352,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1227,"gpuKiB":387476,"rendererKiB":61120,"fps":59.89,"p95Ms":17.167,"p99Ms":17.479,"peakMs":17.759,"missedPct":0,"inputP95Ms":33.04,"sceneStartOffsetMs":1337,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}]
+      ]
+    },
+    "light": {
+      "pairs": 5,
+      "byMetric": {
+        "fps": {
+          "baseline": 59.887,
+          "candidate": 59.886,
+          "slowerPairs": 4
+        },
+        "p95Ms": {
+          "baseline": 17.111,
+          "candidate": 17.049,
+          "slowerPairs": 3
+        },
+        "p99Ms": {
+          "baseline": 17.358,
+          "candidate": 17.289,
+          "slowerPairs": 2
+        },
+        "peakMs": {
+          "baseline": 17.577,
+          "candidate": 17.642,
+          "slowerPairs": 3
+        },
+        "missedPct": {
+          "baseline": 0,
+          "candidate": 0,
+          "slowerPairs": 1
+        },
+        "inputP95Ms": {
+          "baseline": 33.024,
+          "candidate": 33.021,
+          "slowerPairs": 2
+        }
+      },
+      "review": [],
+      "sceneWork": {
+        "copiesPerUploadDeltaPct": [
+          0.081,
+          -0.162,
+          -0.089,
+          -0.081,
+          0
+        ],
+        "medianAbsoluteDeltaPct": 0.081
+      },
+      "visiblePrivateMiB": {
+        "gpu": {
+          "baseline": 402.168,
+          "candidate": 386.117,
+          "pairedDelta": -12.109,
+          "deltas": [
+            -185.398,
+            15.605,
+            -39.598,
+            -8.262,
+            -12.109
+          ]
+        },
+        "renderer": {
+          "baseline": 59.047,
+          "candidate": 59.984,
+          "pairedDelta": -0.207,
+          "deltas": [
+            2.41,
+            -2.125,
+            3.855,
+            -0.656,
+            -0.207
+          ]
+        }
+      },
+      "measurements": [
+        [{"wallpaperUploads":120,"lensCopies":1240,"gpuKiB":412588,"rendererKiB":60196,"fps":59.886,"p95Ms":17.111,"p99Ms":17.358,"peakMs":17.442,"missedPct":0,"inputP95Ms":33.046,"sceneStartOffsetMs":1350,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1241,"gpuKiB":222740,"rendererKiB":62664,"fps":59.889,"p95Ms":16.813,"p99Ms":16.986,"peakMs":17.289,"missedPct":0,"inputP95Ms":32.907,"sceneStartOffsetMs":1340,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1233,"gpuKiB":406296,"rendererKiB":63192,"fps":59.64,"p95Ms":16.784,"p99Ms":16.824,"peakMs":33.349,"missedPct":0.417,"inputP95Ms":49.352,"sceneStartOffsetMs":1499,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1231,"gpuKiB":422276,"rendererKiB":61016,"fps":58.141,"p95Ms":16.838,"p99Ms":33.379,"peakMs":33.454,"missedPct":2.917,"inputP95Ms":49.601,"sceneStartOffsetMs":1457,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1128,"gpuKiB":416032,"rendererKiB":60464,"fps":59.892,"p95Ms":17.176,"p99Ms":17.279,"peakMs":17.526,"missedPct":0,"inputP95Ms":33.017,"sceneStartOffsetMs":1342,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1127,"gpuKiB":375484,"rendererKiB":64412,"fps":59.889,"p95Ms":17.049,"p99Ms":17.273,"peakMs":17.398,"missedPct":0,"inputP95Ms":32.973,"sceneStartOffsetMs":1332,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1232,"gpuKiB":403844,"rendererKiB":60224,"fps":59.887,"p95Ms":17.071,"p99Ms":17.358,"peakMs":17.592,"missedPct":0,"inputP95Ms":33.002,"sceneStartOffsetMs":1345,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1231,"gpuKiB":395384,"rendererKiB":59552,"fps":59.886,"p95Ms":17.175,"p99Ms":17.289,"peakMs":17.892,"missedPct":0,"inputP95Ms":33.091,"sceneStartOffsetMs":1335,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1230,"gpuKiB":411820,"rendererKiB":61636,"fps":59.889,"p95Ms":17.131,"p99Ms":17.373,"peakMs":17.577,"missedPct":0,"inputP95Ms":33.024,"sceneStartOffsetMs":1343,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1230,"gpuKiB":399420,"rendererKiB":61424,"fps":59.884,"p95Ms":17.137,"p99Ms":17.467,"peakMs":17.642,"missedPct":0,"inputP95Ms":33.021,"sceneStartOffsetMs":1344,"canvas":[["wallpaper",1252,953,false],["lens",1024,512,false]],"hiddenIdle":true}]
+      ]
+    }
+  },
+  "sameSettings": {
+    "config": {
+      "warmup": true,
+      "depthTrial": true,
+      "controlOnly": true,
+      "unified": true,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "dark": {
+      "pairs": 5,
+      "byMetric": {
+        "fps": {
+          "baseline": 59.89,
+          "candidate": 59.893,
+          "slowerPairs": 2
+        },
+        "p95Ms": {
+          "baseline": 17.154,
+          "candidate": 17.126,
+          "slowerPairs": 2
+        },
+        "p99Ms": {
+          "baseline": 17.411,
+          "candidate": 17.396,
+          "slowerPairs": 2
+        },
+        "peakMs": {
+          "baseline": 17.682,
+          "candidate": 17.518,
+          "slowerPairs": 1
+        },
+        "missedPct": {
+          "baseline": 0,
+          "candidate": 0,
+          "slowerPairs": 0
+        },
+        "inputP95Ms": {
+          "baseline": 32.981,
+          "candidate": 33.026,
+          "slowerPairs": 4
+        }
+      },
+      "review": [],
+      "sceneWork": {
+        "copiesPerUploadDeltaPct": [
+          0,
+          -0.244,
+          0.267,
+          -0.081,
+          -0.163
+        ],
+        "medianAbsoluteDeltaPct": 0.163
+      },
+      "visiblePrivateMiB": {
+        "gpu": {
+          "baseline": 405.863,
+          "candidate": 404.227,
+          "pairedDelta": -2.633,
+          "deltas": [
+            0.676,
+            -2.633,
+            13.633,
+            -3.355,
+            -7.355
+          ]
+        },
+        "renderer": {
+          "baseline": 60.98,
+          "candidate": 59.703,
+          "pairedDelta": -1.277,
+          "deltas": [
+            0.371,
+            -3.086,
+            -2.34,
+            0.191,
+            -1.277
+          ]
+        }
+      },
+      "measurements": [
+        [{"wallpaperUploads":120,"lensCopies":1241,"gpuKiB":413236,"rendererKiB":59436,"fps":59.89,"p95Ms":17.106,"p99Ms":17.411,"peakMs":17.794,"missedPct":0,"inputP95Ms":32.975,"sceneStartOffsetMs":1341,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1241,"gpuKiB":413928,"rendererKiB":59816,"fps":59.888,"p95Ms":17.098,"p99Ms":17.225,"peakMs":17.394,"missedPct":0,"inputP95Ms":33.001,"sceneStartOffsetMs":1343,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1228,"gpuKiB":420040,"rendererKiB":63024,"fps":59.893,"p95Ms":17.231,"p99Ms":17.414,"peakMs":17.682,"missedPct":0,"inputP95Ms":32.972,"sceneStartOffsetMs":1344,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1225,"gpuKiB":417344,"rendererKiB":59864,"fps":59.889,"p95Ms":17.126,"p99Ms":17.396,"peakMs":17.518,"missedPct":0,"inputP95Ms":33.026,"sceneStartOffsetMs":1337,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1125,"gpuKiB":402532,"rendererKiB":63784,"fps":59.889,"p95Ms":17.1,"p99Ms":17.357,"peakMs":17.759,"missedPct":0,"inputP95Ms":49.676,"sceneStartOffsetMs":1337,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1128,"gpuKiB":416492,"rendererKiB":61388,"fps":59.906,"p95Ms":17.176,"p99Ms":17.447,"peakMs":17.523,"missedPct":0,"inputP95Ms":33.124,"sceneStartOffsetMs":1337,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1232,"gpuKiB":415604,"rendererKiB":61076,"fps":59.893,"p95Ms":17.161,"p99Ms":17.36,"peakMs":17.522,"missedPct":0,"inputP95Ms":33.055,"sceneStartOffsetMs":1342,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1231,"gpuKiB":412168,"rendererKiB":61272,"fps":59.894,"p95Ms":17.192,"p99Ms":17.459,"peakMs":17.648,"missedPct":0,"inputP95Ms":33.111,"sceneStartOffsetMs":1340,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1230,"gpuKiB":415796,"rendererKiB":62444,"fps":59.888,"p95Ms":17.154,"p99Ms":17.429,"peakMs":17.647,"missedPct":0,"inputP95Ms":32.981,"sceneStartOffsetMs":1350,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1228,"gpuKiB":408264,"rendererKiB":61136,"fps":59.893,"p95Ms":17.048,"p99Ms":17.241,"peakMs":17.315,"missedPct":0,"inputP95Ms":32.986,"sceneStartOffsetMs":1341,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}]
+      ]
+    },
+    "light": {
+      "pairs": 5,
+      "byMetric": {
+        "fps": {
+          "baseline": 59.889,
+          "candidate": 59.89,
+          "slowerPairs": 1
+        },
+        "p95Ms": {
+          "baseline": 17.1,
+          "candidate": 16.946,
+          "slowerPairs": 1
+        },
+        "p99Ms": {
+          "baseline": 17.414,
+          "candidate": 17.341,
+          "slowerPairs": 2
+        },
+        "peakMs": {
+          "baseline": 17.739,
+          "candidate": 17.61,
+          "slowerPairs": 2
+        },
+        "missedPct": {
+          "baseline": 0,
+          "candidate": 0,
+          "slowerPairs": 0
+        },
+        "inputP95Ms": {
+          "baseline": 32.994,
+          "candidate": 32.913,
+          "slowerPairs": 0
+        }
+      },
+      "review": [],
+      "sceneWork": {
+        "copiesPerUploadDeltaPct": [
+          -0.081,
+          0.571,
+          -0.089,
+          0.163,
+          -0.244
+        ],
+        "medianAbsoluteDeltaPct": 0.163
+      },
+      "visiblePrivateMiB": {
+        "gpu": {
+          "baseline": 410.945,
+          "candidate": 401.91,
+          "pairedDelta": 5.168,
+          "deltas": [
+            45.637,
+            -19.922,
+            -30.758,
+            6.477,
+            5.168
+          ]
+        },
+        "renderer": {
+          "baseline": 59.227,
+          "candidate": 59.293,
+          "pairedDelta": 0.059,
+          "deltas": [
+            -1.586,
+            4.238,
+            0.059,
+            0.027,
+            0.859
+          ]
+        }
+      },
+      "measurements": [
+        [{"wallpaperUploads":120,"lensCopies":1240,"gpuKiB":364824,"rendererKiB":61880,"fps":59.639,"p95Ms":16.981,"p99Ms":17.414,"peakMs":33.373,"missedPct":0.418,"inputP95Ms":32.991,"sceneStartOffsetMs":1357,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1239,"gpuKiB":411556,"rendererKiB":60256,"fps":59.891,"p95Ms":16.793,"p99Ms":16.896,"peakMs":17.61,"missedPct":0,"inputP95Ms":32.89,"sceneStartOffsetMs":1339,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1226,"gpuKiB":425424,"rendererKiB":59824,"fps":59.888,"p95Ms":17.133,"p99Ms":17.467,"peakMs":17.754,"missedPct":0,"inputP95Ms":32.994,"sceneStartOffsetMs":1354,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1233,"gpuKiB":405024,"rendererKiB":64164,"fps":59.888,"p95Ms":16.946,"p99Ms":17.529,"peakMs":17.73,"missedPct":0,"inputP95Ms":32.916,"sceneStartOffsetMs":1480,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1129,"gpuKiB":424644,"rendererKiB":60656,"fps":59.89,"p95Ms":17.1,"p99Ms":17.187,"peakMs":17.297,"missedPct":0,"inputP95Ms":32.995,"sceneStartOffsetMs":1358,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1128,"gpuKiB":393148,"rendererKiB":60716,"fps":59.89,"p95Ms":16.889,"p99Ms":17.341,"peakMs":17.429,"missedPct":0,"inputP95Ms":32.913,"sceneStartOffsetMs":1342,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1230,"gpuKiB":407812,"rendererKiB":60648,"fps":59.889,"p95Ms":16.841,"p99Ms":17.254,"peakMs":17.339,"missedPct":0,"inputP95Ms":32.946,"sceneStartOffsetMs":1338,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1232,"gpuKiB":414444,"rendererKiB":60676,"fps":59.893,"p95Ms":17.027,"p99Ms":17.18,"peakMs":17.561,"missedPct":0,"inputP95Ms":32.893,"sceneStartOffsetMs":1337,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}],
+        [{"wallpaperUploads":120,"lensCopies":1229,"gpuKiB":420808,"rendererKiB":60264,"fps":59.889,"p95Ms":17.211,"p99Ms":17.553,"peakMs":17.739,"missedPct":0,"inputP95Ms":33.095,"sceneStartOffsetMs":1339,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true},{"wallpaperUploads":120,"lensCopies":1226,"gpuKiB":426100,"rendererKiB":61144,"fps":59.887,"p95Ms":17.152,"p99Ms":17.459,"peakMs":17.614,"missedPct":0,"inputP95Ms":32.979,"sceneStartOffsetMs":1338,"canvas":[["wallpaper",1252,953,true],["lens",1024,512,true]],"hiddenIdle":true}]
+      ]
+    }
+  }
+}

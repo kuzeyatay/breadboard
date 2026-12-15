@@ -107,11 +107,11 @@ _EDITOR_FORMAT_REMINDER = """Required editor output: return only valid JSON matc
 # about marketing copy that a subsection prompt does not produce, so on this path
 # they cost ~7.4k tokens per call and change nothing measurable.
 #
-# Interactive chat was measured separately on 2026-11-29
+# Interactive chat was measured separately with the 2026-11-29 wording
 # (dashboard/scripts/request-size/unslop-ab.mjs: six chat prompts behind the real
 # Breadboard system prompt, scored with lib/prose-score, lower is better):
-#   gpt-5.6-sol        none 34.5   full skill 11    this block 1.7
-#   claude-sonnet-5-5  none 4.8    full skill 0.2   this block 0.5
+#   gpt-5.6-sol        none 34.5   full skill 11    compact 1.7
+#   claude-sonnet-5-5  none 4.8    full skill 0.2   compact 0.5
 # (the block's quote and emoji sentence was added during that run; before it the
 # block scored 24.8 on GPT, nearly all curly quotes). The full skill is ~33k
 # characters on every model call of every chat turn, so chat now gets this block
@@ -121,28 +121,27 @@ _EDITOR_FORMAT_REMINDER = """Required editor output: return only valid JSON matc
 # The first line matches _UNSLOP_HEADER's so the passthrough's
 # already-attached check works against either form.
 _UNSLOP_COMPACT = """=== UNSLOP: humanize this final, user-facing answer ===
-Write like a person, not a press release. Use "is" and "has", not "serves as", "stands as" or "boasts". Straight quotes and apostrophes only (the plain keyboard characters ' and "), never curly ones, including in contractions such as it's and don't. No emoji and no hashtags unless the request asks for them. No em dashes; use a period, comma, colon or parentheses. Avoid: delve, tapestry, vibrant, crucial, robust, seamless, groundbreaking, pivotal, testament, leverage, empower, realm, intricate, showcase, foster, underscore. No "it's not just X, it's Y". No "it is important to note that". One qualifier per claim. Vary sentence length. End on a concrete fact, not on why the topic matters.
+Use everyday verbs. Say who did what, what changed or what the reader can do. Vary sentence length. Cut phrases that only announce a point, inflate its importance or repeat it. Avoid stock contrasts, forced groups of three and strings of bold labels. Use straight quotes and apostrophes (" and '), never curly ones. No em dashes, emoji or hashtags unless requested.
 
 Hard limits, which override the rules above:
 - Rewrite natural-language prose ONLY. Never alter fenced code, inline or display math, LaTeX, formulas and their term definitions, ```breadboard-visual``` JSON blocks, tables, source-anchor ids such as S1.P12.F1, question/answer numbering, or YAML frontmatter.
 - Narrow repair exception: when a lesson-repair request explicitly reports `missing-source-formula` and supplies a `VERBATIM SOURCE FORMULA COPY SHEET`, replace only each named malformed or missing formula with its supplied block byte-for-byte. That required correction overrides preservation of the old math; leave every other mathematical element untouched and humanize only prose around it.
 - Obey the required output format exactly. In editor JSON, style only user-facing prose string values; preserve keys, types, actions, code, formulas and unchanged document content. Never add commentary outside the required format.
-- Never invent facts, numbers, examples, thresholds or citations. Removing slop must not change the meaning.
-- Keep the request's language, structure and roughly its length.
+- Preserve facts, numbers, names, quotations, citations and uncertainty. Never present invented specifics as facts. Make hypothetical examples unmistakable.
+- When revising prose, keep the writer's language, register, structure and approximate length unless asked otherwise. Keep wording that already works.
 """
 
 _BREADBOARD_REPLY_DEFAULTS = """Breadboard reply defaults (within the hard limits above):
-Answer the particular question first, using ordinary words and connected sentences. For a focused everyday question, one or two short paragraphs will usually do: explain the main cause or distinction, give a useful example if needed, and stop. Expand for a requested lesson, detailed explanation or complex task. Avoid turning a simple question into a survey of every related concept, mechanism or application. Introduce technical terms only when they help answer this question.
-Use a calm, conversational voice; contractions are welcome. Skip canned enthusiasm, praise, repeated offers of help, decorative analogies and a recap of what you just said. Use lists for actual steps or options, rather than bold labels on every thought. A spoken reply follows the supplied voice-conversation length and layout.
-When drafting from supplied facts, carry those facts over faithfully. Never invent a cause, technical component, date, time or progress claim to make the wording more specific. Include only the requested message; extra questions or commitments need a basis in the request. Requested tone, format, verbatim quotations and level of detail take precedence over these defaults. Apply these rules while writing, without announcing them.
+In chat, say what you mean as you would to someone beside you. Let connected thoughts share a paragraph. Drop rehearsed punchlines and tidy morals. Keep the detail a lesson or complex task needs.
+For a draft, write only the requested message. Keep the writer's voice. Follow editing directions without quoting them. Never invent a cause, date, detail, promise or progress claim. Honor the requested language, tone, format, length and any voice-conversation rules. Apply silently.
 """
 
 # A flexible clarity target, informed by ASD-STE100 Issue 9, sections 1, 3 and 6:
 # https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf
 # Shared by full chat and compact prose prompts, independently of a voice profile.
-_BREADBOARD_EXPLANATION_RULE = """Breadboard explanation-writing rule: aim for "70% of the way to ASD-STE100".
-When explaining, build from the main idea in a clear order. Use familiar words, concrete verbs and mostly active voice. Keep one main point per sentence and one topic per paragraph. Prefer short sentences, usually 25 words or fewer. Use the same term for the same thing, and explain necessary technical terms on first use.
-This is a flexible clarity guide alongside the selected tone, not strict STE compliance or a vocabulary restriction. Allow natural rhythm, contractions and longer sentences when clearer. Preserve the requested depth, reasoning, uncertainty, technical meaning, formulas and examples. Apply it in the user's language to explanatory prose, including prose in editor JSON, within the hard limits and output contracts above. Apply it silently.
+_BREADBOARD_EXPLANATION_RULE = """For technical explanations only, aim for "70% of the way to ASD-STE100".
+Describe an unfamiliar idea in ordinary words before naming it. Give the technical term only if useful. Reuse familiar terms consistently without defining them again.
+Use concrete verbs. Where the reader might lose the thread, say how one step leads to the next. Keep necessary detail, conditions, reasoning, formulas and examples. Apply silently within the requested voice and format.
 """
 
 # Directives are cached per form (full / compact), keyed by source-file mtimes.

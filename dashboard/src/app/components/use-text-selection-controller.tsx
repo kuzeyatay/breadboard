@@ -6,7 +6,7 @@ import {
   normalizeChatHighlightNote,
   type ChatHighlightColor,
 } from "@/lib/chat-highlights";
-import { chatQuestionSelections, chatTextSelectionsOverlap, normalizeChatTextSelectionReference, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
+import { chatQuestionSelections, chatTextSelectionsOverlap, normalizeChatTextSelectionReference, wholeMessageReply, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
 import type { ChatTokenUsage } from "@/lib/chat-token-usage";
 import { reusableChatAttachments, type ChatAttachment, type ChatMessageAttachment } from "@/lib/chat-attachments";
 import type { VerificationSummary } from "@/lib/hermes/evidence";
@@ -252,6 +252,19 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     }
     clearMenu();
   }
+  const replyToMessage = useCallback((sourceMessageId: string) => {
+    // The row may still be revealing its last few lines when actions appear.
+    const source = messages.find(message => message.id === sourceMessageId && message.role === "assistant");
+    const selection = source && wholeMessageReply(sourceMessageId, source.content);
+    if (!selection) return;
+    setMenu(null);
+    setOpenAnswers([]);
+    setComposerSelection(selection);
+    onBeginQuestion();
+    window.getSelection()?.removeAllRanges();
+    window.setTimeout(() => composerRef.current?.focus(), 0);
+  }, [composerRef, messages, onBeginQuestion]);
+
   function deleteAnswer(id: string) {
     setSavedSelections(current => current.filter(item => item.id !== id));
     setDeleted(current => [...new Set([...current, id])]);
@@ -329,6 +342,6 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
         onClose={() => setOpenAnswers(current => current.slice(0, index))} onDelete={() => deleteAnswer(open.id)} />;
     })}
   </>;
-  return { annotations, receiveSelection, openAnnotation, replyToAnswer, replyCountFor, composerSelection, cancelQuestion,
+  return { annotations, receiveSelection, openAnnotation, replyToMessage, replyToAnswer, replyCountFor, composerSelection, cancelQuestion,
     clearComposerSelection: () => setComposerSelection(null), restoreComposerSelection: setComposerSelection, overlays };
 }

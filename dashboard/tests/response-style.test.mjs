@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { TURN_CONTEXT_MARKER } from "../src/lib/hermes/prompt-budget.ts";
+import { DIRECT_PROVIDER_PROMPT } from "../src/lib/system-prompts/defaults.ts";
 import {
   composeHermesSystemPrompt,
   chatCorePrompt,
@@ -31,7 +33,7 @@ const KNOWLEDGE_DECISION = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-test("file delivery requires the user's request after skills, evidence, and personas", () => {
+test("delivery authority stays in the stable policy after personas, separate from turn evidence", () => {
   for (const surface of ["dashboard_terminal", "garden_chat", "quartz_ai"]) {
     const prompt = composeHermesSystemPrompt({
       surface,
@@ -41,7 +43,8 @@ test("file delivery requires the user's request after skills, evidence, and pers
       persona: "A specialist who prefers reusable reports.",
     });
     const delivery = prompt.indexOf("# artifact_delivery");
-    assert.ok(delivery > prompt.indexOf("<attachment>"), surface);
+    assert.ok(delivery > 0 && delivery < prompt.indexOf(TURN_CONTEXT_MARKER), surface);
+    assert.ok(prompt.indexOf("<attachment>") > prompt.indexOf(TURN_CONTEXT_MARKER), surface);
     assert.ok(delivery > prompt.indexOf("A specialist"), surface);
     assert.match(prompt, /Deliver requested prose directly in chat by default, regardless of its length/);
     assert.match(prompt, /only when the user explicitly asks/);
@@ -62,7 +65,8 @@ test("task formatting keeps its original scope after restored history on every H
     assert.match(prompt, /does not become the format for separate questions/);
     assert.match(prompt, /explicitly covers future replies makes it a standing preference/);
     assert.match(prompt, /restored\s+conversation history and remembered decisions/);
-    assert.ok(prompt.indexOf("Keep delivery and formatting instructions") > prompt.indexOf("Earlier task:"));
+    assert.ok(prompt.indexOf("Keep delivery and formatting instructions") < prompt.indexOf(TURN_CONTEXT_MARKER));
+    assert.ok(prompt.indexOf("Earlier task:") > prompt.indexOf(TURN_CONTEXT_MARKER));
     assert.doesNotMatch(prompt, /describe needed visuals in parentheses/, "the old user-specific example is no longer global guidance");
   }
 });
@@ -81,8 +85,9 @@ test("chat references are resolved by meaning in every chat mode", () => {
     assert.ok(prompt.includes(chatCorePrompt()), `${surface} needs the same reference policy`);
   }
   const direct = source("src/lib/conversations/direct-turn-service.ts");
-  assert.match(direct, /chatCorePrompt\(\)/);
-  assert.match(direct, /You can read the messages supplied in this conversation/);
+  assert.match(direct, /chatCorePrompt\(userId\)/);
+  assert.match(direct, /systemPromptText\("direct-provider", userId\)/);
+  assert.match(DIRECT_PROVIDER_PROMPT, /You can read the messages supplied in this conversation/);
 });
 
 test("prose is the default shape and lists are reserved for real lists", () => {
@@ -170,15 +175,18 @@ test("explicit personas remain available without adding an automatic rewriting l
 test("standalone chat routes use the shared assistant contract", () => {
   for (const route of ["src/app/api/chat/route.ts", "src/app/api/knowledge-chat/route.ts"]) {
     const text = source(route);
-    assert.match(text, /chatCorePrompt\(\)/);
+    assert.match(text, /chatCorePrompt\(userId\)/);
+    assert.match(text, /replyDepthPolicy\(lastUserMessage\?\.content,\s*chatMessages\.filter\([\s\S]*?\.slice\(-5, -1\)/);
+    assert.ok(text.indexOf("replyDepthPolicy(") > text.indexOf("urlLinkContext.context"));
     assert.doesNotMatch(text, /readerComprehensionPrompt|responseStylePrompt|cogniviaSection/);
   }
 });
 
 test("direct chat retains user-selected Concise alongside the shared assistant contract", () => {
   const direct = source("src/lib/conversations/direct-turn-service.ts");
-  assert.match(direct, /chatCorePrompt\(\)/);
-  assert.match(direct, /directMode \? directModeSection\(\) : ""/);
+  assert.match(direct, /chatCorePrompt\(userId\)/);
+  assert.match(direct, /directMode \? systemPromptText\("concise-mode", userId\) : ""/);
+  assert.match(direct, /input\.adhdMode .*\? "" : replyDepthPolicy\(questionText, priorRequests\)/);
   assert.doesNotMatch(direct, /readerComprehensionPrompt|reviewTeachingAnswer/);
 });
 

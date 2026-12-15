@@ -12,7 +12,9 @@ export class BrowserInlineAnswer {
   readonly selection: BrowserSelection;
   private closed = false;
   private ready = false;
-  private revealed = false;
+  // The highlight can scroll out of sight independently of the tab being
+  // parked. A late position or resize must never reveal a background card.
+  private presented = true;
   private size = { width: 612, height: 220 };
   /** Every open card, relative to the root card's home; the cards move inside it. */
   private frame = { x: 0, y: 0, width: 612, height: 220 };
@@ -22,11 +24,10 @@ export class BrowserInlineAnswer {
   private anchor: { x: number; y: number; height?: number };
   state: BrowserInlineAnswerState;
   get isClosed() { return this.closed; }
-  /** True once the card has been shown and has taken keyboard focus. */
-  get isRevealed() { return this.revealed && !this.closed; }
-  get isVisible() { return this.ready && !this.closed && this.visible; }
+  get isVisible() { return this.ready && !this.closed && this.presented && this.visible; }
   constructor(private window: BrowserWindow, readonly ownerId: number, selection: BrowserSelection,
-    viewport: Rectangle, anchor: { x: number; y: number; height?: number }, preloadPath: string, private onClose: () => void, private note?: string) {
+    viewport: Rectangle, anchor: { x: number; y: number; height?: number }, preloadPath: string, private onClose: () => void, private note?: string,
+    private focusOnResize = true) {
     this.selection = selection; this.viewport = viewport; this.anchor = anchor;
     this.state = { requestId: selection.requestId!, selectionId: selection.reference!.id, content: { pending: false, canAsk: false } };
     this.view = new WebContentsView({ webPreferences: rendererWebPreferences(preloadPath) });
@@ -47,6 +48,16 @@ export class BrowserInlineAnswer {
   }
   connect() { this.ready = true; this.home = ""; this.publish(); this.layout(); }
   update(state: BrowserInlineAnswerState) { this.state = { ...state, content: { ...state.content, ownerReady: true } }; this.publish(); }
+  park() {
+    if (!this.presented || this.closed) return;
+    this.presented = false;
+    this.focusOnResize = false;
+    setNotificationViewVisible(this.view, false);
+  }
+  present(viewport: Rectangle) {
+    this.presented = true;
+    this.position(viewport);
+  }
   position(viewport: Rectangle, anchor = this.anchor, visible = this.visible) {
     const changed = viewport.width !== this.viewport.width || viewport.height !== this.viewport.height;
     this.viewport = viewport; this.anchor = anchor; this.visible = visible; this.layout();
@@ -58,7 +69,10 @@ export class BrowserInlineAnswer {
     const zoom = this.zoom();
     this.size = { width: width * zoom, height: height * zoom };
     this.frame = { x: frame.x * zoom, y: frame.y * zoom, width: frame.width * zoom, height: frame.height * zoom }; this.layout();
-    if (!this.revealed && !this.closed && this.visible && !this.contents.isDestroyed()) { this.revealed = true; this.contents.focus(); }
+    if (this.focusOnResize && this.isVisible && !this.contents.isDestroyed()) {
+      this.focusOnResize = false;
+      this.contents.focus();
+    }
   }
   private layout() {
     if (this.closed || this.window.isDestroyed()) return;
@@ -82,7 +96,7 @@ export class BrowserInlineAnswer {
     this.view.setBounds({ width: Math.ceil(width), height: Math.ceil(height),
       x: Math.round(clamp(homeX + this.frame.x, pane.x, pane.x + pane.width - width)),
       y: Math.round(clamp(homeY + this.frame.y, pane.y, pane.y + pane.height - height)) });
-    setNotificationViewVisible(this.view, this.visible);
+    setNotificationViewVisible(this.view, this.presented && this.visible);
   }
   close() {
     if (this.closed) return; this.closed = true;

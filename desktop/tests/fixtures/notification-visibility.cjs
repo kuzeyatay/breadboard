@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
   let overlay;
   await until(() => (overlay = webContents.getAllWebContents().find(c => c.getURL() === origin + '/notification-overlay')), 'overlay created');
   await until(() => overlay.executeJavaScript('Boolean(document.querySelector(".bb-notification-overlay-page"))'), 'overlay mounted');
-  const view = window.contentView.children.find(child => child.webContents === overlay || child.children.some(nested => nested.webContents === overlay));
+  const view = manager.tabs.viewChildren(window).find(child => child.webContents === overlay || child.children.some(nested => nested.webContents === overlay));
   // Electron 33 exposes setVisible without a getter. Record the native calls
   // while still applying them to the real view and checking its painted bounds.
   let visible;
@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
   const assertVisible = async label => {
     await until(() => view.getBounds().x < window.getContentSize()[0] - 1 && view.getBounds().y >= 0, label + ' is onscreen');
     assert.equal(visible, true, label + ' native view is visible');
-    const children = window.contentView.children;
+    const children = manager.tabs.viewChildren(window);
     assert.equal(children[children.length - 1], view, label + ' is above the active tab');
     await until(async () => !(await overlay.capturePage(undefined, {stayHidden:true})).isEmpty(), label + ' paints');
   };

@@ -1,13 +1,13 @@
 import db from "../db.ts";
+import { gardenDocumentHref } from "../chat-markdown-links.ts";
+import { termWeights, type TermCounts } from "../semantic-lexical.ts";
 import {
   cosineSimilarity,
   embeddingProviderFromEnv,
-  formatRetrievedEvidence,
   indexedFingerprint,
   indexedPageChunks,
   indexRetrievalGarden,
   queryTermWeights,
-  readQueryTermWeights,
   queryTokens,
   retrieveGraphRag,
   storedVector,
@@ -57,16 +57,7 @@ function turnEmbedder(database: Database): EmbeddingProvider | null {
   if (!base) return null;
   const any = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'semantic_embedding_cache'").get()
     && database.prepare("SELECT 1 FROM semantic_embedding_cache WHERE model = ? LIMIT 1").get(base.model);
-  if (!any) return null;
-  const seen = new Map<string, Promise<number[][]>>();
-  return {
-    model: base.model,
-    embed(texts) {
-      const key = texts.join("\u0000");
-      if (!seen.has(key)) seen.set(key, base.embed(texts));
-      return seen.get(key)!;
-    },
-  };
+  return any ? base : null;
 }
 
 let refreshQueue: Promise<unknown> = Promise.resolve();
@@ -152,8 +143,18 @@ export function graphEvidence(input: {
     seen.add(key);
     const chunks = indexedPageChunks(link.gardenSlug, link.relPath, database);
     if (!chunks.length) continue;
-    const best = chunks.reduce((winner, chunk) =>
-      tokenOverlap(weights, `${chunk.heading} ${chunk.content}`) > tokenOverlap(weights, `${winner.heading} ${winner.content}`) ? chunk : winner);
+    let best = chunks[0];
+    let overlap = -1;
+    for (const chunk of chunks) {
+      const score = tokenOverlap(weights, `${chunk.heading} ${chunk.content}`);
+      if (score > overlap) {
+        best = chunk;
+        overlap = score;
+      }
+    }
+    // An untyped similarity with no shared terms is useful navigation,
+    // but its first arbitrary passage is rarely useful evidence.
+    if (!link.typed && overlap === 0) continue;
     out.push({ ...best, score: link.weight, relationshipPaths: [link.reads] });
     if (out.length >= (input.limit ?? GRAPH_CHUNKS)) break;
   }
@@ -186,11 +187,14 @@ export function pastQuestionLinks(input: {
     if (!edge.source.startsWith("chat:") || !page) continue;
     // Match the earlier question only: the sentence also names the cited page,
     // whose title would let "is it a vector field?" match "Vector Fields".
-    const asked = /^You asked "(.*)"(?: and the answer cited |; )/.exec(reads)?.[1] ?? reads;
+    const asked = /^You asked "(.*)"(?: and the answer cited |; )/.exec(reads)?.[1];
+    if (!asked) continue;
     const coverage = tokenOverlap(weights, asked);
     if (coverage < FOCUSED_MIN_COVERAGE || tokenOverlap(new Map([[rarest, 1]]), asked) === 0) continue;
     if (coverage > (best.get(page.relPath)?.weight ?? 0)) {
-      best.set(page.relPath, { gardenSlug: input.gardenSlug, relPath: page.relPath, weight: coverage, reads, typed: true });
+      // The old question is useful for ranking, but does not belong in the prompt.
+      const reason = edge.origin === "inferred" ? "Similar to an earlier question." : "Cited for a similar question.";
+      best.set(page.relPath, { gardenSlug: input.gardenSlug, relPath: page.relPath, weight: coverage, reads: reason, typed: true });
     }
   }
   return [...best.values()];
@@ -213,6 +217,30 @@ export interface CrossGardenRetrieval {
   /** Words of the question no searched Garden contains at all. */
   notInGardens: string[];
   lexicalUsed: boolean;
+  semanticUsed: boolean;
+  weights: Map<string, number>;
+  /** Available when the primary search was a single active Garden. */
+  activeWeights?: Map<string, number>;
+}
+
+/** Automatic chat evidence carries each citation beside its passage. Detailed
+ * index metadata stays available on the search tool and in the source audit. */
+export function formatGardenPassages(chunks: readonly RankedRetrievalChunk[]): string {
+  return chunks.map((chunk) => {
+    const url = gardenDocumentHref(chunk.gardenSlug, chunk.pageRelPath) ?? `/garden/${encodeURIComponent(chunk.gardenSlug)}`;
+    const headings = [...new Set([chunk.sectionTitle, chunk.heading])].filter((heading) => heading && heading !== chunk.pageTitle);
+    const source = [chunk.sourceFile, ...chunk.locations, ...chunk.evidenceAnchors]
+      .filter((value) => value && value !== chunk.pageRelPath);
+    const claims = chunk.claimTexts.filter((claim) => !chunk.content.includes(claim));
+    return [
+      `## [${chunk.pageTitle}](${url}) (${chunk.gardenName})`,
+      headings.join(" / "),
+      source.length ? `Source: ${[...new Set(source)].join(", ")}` : "",
+      chunk.relationshipPaths.length ? `Related: ${chunk.relationshipPaths.join(" | ")}` : "",
+      claims.length ? `Claims: ${claims.join("\n")}` : "",
+      chunk.content,
+    ].filter(Boolean).join("\n");
+  }).join("\n\n");
 }
 
 /**
@@ -232,51 +260,88 @@ export async function retrieveAcrossGardens(input: {
   embeddingProvider?: EmbeddingProvider | null;
 }): Promise<CrossGardenRetrieval> {
   const database = input.database ?? db;
-  const embedder = input.embeddingProvider === undefined ? turnEmbedder(database) : input.embeddingProvider;
+  const provider = input.embeddingProvider === undefined ? turnEmbedder(database) : input.embeddingProvider;
+  // Both searches use existing page vectors, so only the question needs
+  // embedding. Share the in-flight call, including failures, for this turn.
+  let embedding: Promise<number[][]> | undefined;
+  const embedder = provider && {
+    model: provider.model,
+    embed: () => embedding ??= provider.embed([input.query]),
+  };
   const ready: RetrievalGarden[] = input.others.flatMap((garden) => {
     refreshLater(garden, database);
     const stored = indexedFingerprint(database, garden.slug);
     // Searching with the stored fingerprint is what keeps indexing off this turn.
     return stored === undefined ? [] : [{ slug: garden.slug, name: garden.name, rootPath: garden.rootPath, fingerprint: stored }];
   });
-  const search = (gardens: RetrievalGarden[], maxChunks: number, contextBudget: number) => gardens.length
-    ? retrieveGraphRag({ query: input.query, gardens, database, embeddingProvider: embedder, indexEmbeddings: false, maxChunks, contextBudget })
+  const primaryCounts: TermCounts = { total: 0, matches: new Map() };
+  const otherCounts: TermCounts = { total: 0, matches: new Map() };
+  const search = (gardens: RetrievalGarden[], counts: TermCounts, maxChunks: number, contextBudget: number) => gardens.length
+    ? retrieveGraphRag({
+      query: input.query, gardens, database, embeddingProvider: embedder, indexEmbeddings: false, maxChunks, contextBudget,
+      onTermCounts: (result) => Object.assign(counts, result),
+    })
     : Promise.resolve(null);
-  const primary = await search(input.primary, input.maxChunks ?? 8, input.contextBudget ?? 14_000);
-  const other = await search(ready, 6, 8_000);
+  const [primary, other] = await Promise.all([
+    search(input.primary, primaryCounts, input.maxChunks ?? 8, input.contextBudget ?? 14_000),
+    search(ready, otherCounts, 6, 8_000),
+  ]);
 
-  const weights = await readQueryTermWeights(input.query, [...input.primary, ...ready].map((garden) => garden.slug), database);
+  // The two authorized scopes are disjoint. Pool their document counts,
+  // keeping query order to break ties between equally rare words.
+  const tokens = queryTokens(input.query);
+  const combined: TermCounts = { total: primaryCounts.total + otherCounts.total, matches: new Map() };
+  for (const token of tokens) {
+    const n = (primaryCounts.matches.get(token) ?? 0) + (otherCounts.matches.get(token) ?? 0);
+    if (n) combined.matches.set(token, n);
+  }
+  const sortedWeights = (counts: TermCounts) => new Map([...termWeights(counts)].sort((a, b) => b[1] - a[1]));
+  const weights = sortedWeights(combined);
   const text = (chunk: RankedRetrievalChunk) => `${chunk.pageTitle} ${chunk.heading} ${chunk.content}`;
   const [rarest] = weights.keys();
   const mentions = (chunk: RankedRetrievalChunk, term: string | undefined) =>
     term !== undefined && tokenOverlap(new Map([[term, 1]]), text(chunk)) > 0;
-  const primaryChunks = (primary?.chunks ?? []) as RankedRetrievalChunk[];
-  // The question's vector, when this turn searched by meaning at all. It is
-  // already computed (the embedder caches it), so this costs no model call.
-  const queryVector = embedder && other?.semanticUsed
-    ? await embedder.embed([input.query]).then(([vector]) => vector, () => undefined)
-    : undefined;
+  const semanticUsed = Boolean(primary?.semanticUsed || other?.semanticUsed);
+  const queryVector = semanticUsed ? (await embedding)?.[0] : undefined;
   const means = (chunk: RankedRetrievalChunk) => {
-    if (!queryVector || !embedder) return false;
+    if (!queryVector || !embedder || !chunk.semanticRank) return false;
     const vector = storedVector(chunk.contentHash, embedder.model, database);
     return vector !== null && cosineSimilarity(queryVector, vector) >= OTHER_GARDEN_MIN_COSINE;
   };
-  const otherChunks = ((other?.chunks ?? []) as RankedRetrievalChunk[])
-    .filter((chunk) => (mentions(chunk, rarest) && tokenOverlap(weights, text(chunk)) >= FOCUSED_MIN_COVERAGE) || means(chunk))
-    .slice(0, OTHER_GARDEN_CHUNKS);
-  const chunks = [...primaryChunks, ...otherChunks];
+  // Keep the search's best three even for paraphrases. Beyond that, drop
+  // incidental hits on generic words. Rank by broad coverage bands so small
+  // differences preserve the search engine's ordering within each band.
+  const rank = (chunks: RankedRetrievalChunk[], primary: boolean) => chunks
+    .map((chunk, index) => {
+      const coverage = tokenOverlap(weights, text(chunk));
+      const named = mentions(chunk, rarest);
+      const byWords = coverage >= FOCUSED_MIN_COVERAGE;
+      const byMeaning = (!byWords || (!primary && !named)) && means(chunk);
+      const close = byWords || byMeaning;
+      const keep = primary ? index < 3 || close || named : (named && byWords) || byMeaning;
+      return { chunk, close, keep, band: Math.round(coverage * 4) };
+    })
+    .filter(({ keep }) => keep)
+    .sort((a, b) => b.band - a.band);
+  const main = rank(primary?.chunks ?? [], true);
+  const extra = rank(other?.chunks ?? [], false).slice(0, OTHER_GARDEN_CHUNKS);
+  const ranked = [...main, ...extra];
+  const chunks = ranked.map(({ chunk }) => chunk);
   return {
     chunks,
-    primaryCount: primaryChunks.length,
-    focused: chunks.filter((chunk) => tokenOverlap(weights, text(chunk)) >= FOCUSED_MIN_COVERAGE),
+    primaryCount: main.length,
+    focused: ranked.filter(({ close }) => close).map(({ chunk }) => chunk),
     notRetrieved: rarest && !chunks.some((chunk) => mentions(chunk, rarest)) ? [rarest] : [],
-    notInGardens: queryTokens(input.query).filter((term) => term.length > 3 && !weights.has(term)),
+    notInGardens: tokens.filter((term) => term.length > 3 && !weights.has(term)),
     context: [
-      formatRetrievedEvidence(primaryChunks),
-      otherChunks.length
-        ? `# From the user's ${primaryChunks.length || input.primary.length ? "other " : ""}Gardens\n\n${formatRetrievedEvidence(otherChunks, primaryChunks.length + 1)}`
+      formatGardenPassages(chunks.slice(0, main.length)),
+      extra.length
+        ? `# From the user's ${input.primary.length ? "other " : ""}Gardens\n\n${formatGardenPassages(chunks.slice(main.length))}`
         : "",
     ].filter(Boolean).join("\n\n---\n\n"),
     lexicalUsed: Boolean(primary?.lexicalUsed || other?.lexicalUsed),
+    semanticUsed,
+    weights,
+    activeWeights: input.primary.length === 1 ? sortedWeights(primaryCounts) : undefined,
   };
 }

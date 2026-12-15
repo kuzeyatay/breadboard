@@ -122,8 +122,49 @@ function installPasskeyAutofillGuard() {
   };
 }
 
+/** The page half of identifyBrowser (main/browser-user-agent.ts): outside
+ * Google's hosts, navigator.userAgentData names "Google Chrome" like the
+ * Sec-CH-UA header does, so bot screens see one consistent Chrome. */
+function installChromeBrand() {
+  if (/(^|\.)(google(\.[a-z]{2,3}){1,2}|youtube\.com|gstatic\.com|googleapis\.com|googleusercontent\.com)$/i.test(location.hostname)) return;
+  type Brand = { brand: string; version: string };
+  const proto = (globalThis as { NavigatorUAData?: { prototype: object } }).NavigatorUAData?.prototype;
+  const brandsGetter = proto && Object.getOwnPropertyDescriptor(proto, "brands")?.get;
+  if (!proto || !brandsGetter) return;
+  // Chromium's GenerateBrandVersionList for Google Chrome, as chromeBrands in
+  // main/browser-user-agent.ts (this function is stringified, so it cannot import).
+  const withChrome = (list: Brand[]) => {
+    const chromium = list.find(entry => entry.brand === "Chromium");
+    if (!chromium || list.some(entry => entry.brand === "Google Chrome")) return list;
+    const major = Number.parseInt(chromium.version, 10);
+    const full = chromium.version.includes(".");
+    const chars = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+    const order = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][major % 6]!;
+    const out: Brand[] = [];
+    out[order[0]!] = { brand: `Not${chars[major % 11]}A${chars[(major + 1) % 11]}Brand`, version: ["8", "99", "24"][major % 3]! + (full ? ".0.0.0" : "") };
+    out[order[1]!] = { brand: "Chromium", version: chromium.version };
+    out[order[2]!] = { brand: "Google Chrome", version: chromium.version };
+    return Object.freeze(out.map(entry => Object.freeze(entry)));
+  };
+  Object.defineProperty(proto, "brands", { configurable: true, enumerable: true, get: { brands(this: object) { return withChrome(brandsGetter.call(this)); } }.brands });
+  const high = (proto as { getHighEntropyValues: (hints: string[]) => Promise<Record<string, unknown>> }).getHighEntropyValues;
+  Object.defineProperty(proto, "getHighEntropyValues", { configurable: true, writable: true, value: {
+    getHighEntropyValues(this: object, hints: string[]) {
+      return high.call(this, hints).then(values => ({
+        ...values,
+        ...(Array.isArray(values.brands) ? { brands: withChrome(values.brands as Brand[]) } : {}),
+        ...(Array.isArray(values.fullVersionList) ? { fullVersionList: withChrome(values.fullVersionList as Brand[]) } : {}),
+      }));
+    },
+  }.getHighEntropyValues });
+  const toJSON = (proto as { toJSON?: () => Record<string, unknown> }).toJSON;
+  if (toJSON) Object.defineProperty(proto, "toJSON", { configurable: true, writable: true, value: {
+    toJSON(this: object) { return { ...toJSON.call(this), brands: withChrome(brandsGetter.call(this)) }; },
+  }.toJSON });
+}
+
 // Install before page scripts run, without synthesizing a user gesture.
-void webFrame.executeJavaScript(`(${installScriptPopupPolicy.toString()})(); (${installPasskeyAutofillGuard.toString()})()`);
+void webFrame.executeJavaScript(`(${installScriptPopupPolicy.toString()})(); (${installPasskeyAutofillGuard.toString()})(); (${installChromeBrand.toString()})()`);
 
 // Saved passwords. This runs in the preload's isolated world: it reads and
 // fills login fields through the shared DOM, and page scripts never see the

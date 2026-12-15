@@ -135,6 +135,24 @@ test("pages cited together in two of a user's own conversations become a co-stud
   assert.doesNotMatch(JSON.stringify(compact), /partials stacked/);
 });
 
+test("a sealed Garden lends no chat evidence outside and receives none from outside", () => {
+  const owner = user("sealed");
+  const gardenId = Number(db.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (?, 'Private', 'private')").run(owner).lastInsertRowid);
+  const pair = garden => `${link(garden, "notes/a")} ${link(garden, "notes/b")}`;
+  for (let i = 0; i < 2; i++) {
+    const local = conversation(owner, [["user", "inside"], ["assistant", pair("private") + pair("other")]]);
+    db.prepare("UPDATE conversations SET default_garden_id = ? WHERE id = ?").run(gardenId, local);
+    conversation(owner, [["user", "outside"], ["assistant", pair("private")]]);
+  }
+  assert.equal(chatCocitations(owner, "other").length, 1);
+  assert.equal(chatCocitations(owner, "private")[0].conversations, 4);
+  db.prepare("UPDATE clusters SET memory_scope = 'garden_only' WHERE id = ?").run(gardenId);
+  assert.deepEqual(chatCocitations(owner, "other"), [], "changing isolation invalidates the cache");
+  assert.deepEqual(chatCocitations(owner, "private"), []);
+  assert.deepEqual(chatCocitations(owner, "other", gardenId), []);
+  assert.equal(chatCocitations(owner, "private", gardenId)[0].conversations, 2);
+});
+
 test("without chat links the graph is unchanged", () => {
   const graph = queryThoughtTopologyGraph(topology(), { start: "page:gradients" });
   assert.equal(graph.linkQuality.chatLinks, 0);

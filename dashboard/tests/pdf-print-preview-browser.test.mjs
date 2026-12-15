@@ -33,7 +33,7 @@ test("PDF Print and Ctrl+P preview saved pages before printing; navigation, zoom
     ` },
     plugins: [{ name: "surrounding-controls", setup(builder) {
       const stubs = {
-        "next/navigation": "export const useRouter=()=>({back(){},push(){},refresh(){}});",
+        "next/navigation": "export const useRouter=()=>({back(){},push(){},refresh(){}}); export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(location.search);",
         "next/link": "export default function Link({children,...props}){return <a {...props}>{children}</a>}",
         "@/app/components/navigation-progress": "export const startNavigationProgress=()=>{};",
         "@/app/components/startup-readiness": "export const useStartupLoading=()=>{};",

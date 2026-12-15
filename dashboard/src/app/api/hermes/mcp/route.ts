@@ -31,7 +31,7 @@ export async function GET() {
       // for an explicit test/save or when a real turn selects the connection.
       const discovery = await runtime.listCapabilities(directory, userId);
       statuses = discovery.mcp;
-      tools = discovery.tools;
+      tools = discovery.mcpTools ?? discovery.tools;
     } catch {
       // Persisted configuration remains inspectable while the runtime is down.
     }

@@ -124,6 +124,7 @@ def store(entry: CacheEntry, source: str) -> bool:
     if random.random() < _PRUNE_PROBABILITY:
         try:
             prune()
+            return src_path.is_file() and meta_path.is_file()
         except Exception as exc:
             logger.debug("TokenJuice cache prune failed: %s", exc)
     return True
@@ -131,8 +132,11 @@ def store(entry: CacheEntry, source: str) -> bool:
 
 def load(handle: str) -> Optional[CacheEntry]:
     """Load an entry by its exact handle."""
-    _, meta_path = _paths(handle)
+    src_path, meta_path = _paths(handle)
     try:
+        # A stray metadata file cannot serve an expand_output request.
+        if not src_path.is_file():
+            return None
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
     except Exception:
         return None

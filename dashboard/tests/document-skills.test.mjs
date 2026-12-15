@@ -1,3 +1,4 @@
+import { hermesToolNames } from "./helpers/hermes-tool-names.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -199,7 +200,7 @@ test("attachment input from a request body is validated, not trusted", () => {
   }
 });
 
-test("the reader tool is registered everywhere it has to be", () => {
+test("the reader tool is registered everywhere it has to be", async () => {
   assert.deepEqual([...toolScopes.DOCUMENT_SKILL_TOOLS], ["document_skill_read"]);
   assert.ok(toolScopes.allowedToolsForSurface("garden_chat").includes("document_skill_read"));
   assert.ok(toolScopes.allowedToolsForSurface("dashboard_terminal").includes("document_skill_read"));
@@ -221,7 +222,7 @@ test("the reader tool is registered everywhere it has to be", () => {
   // The broker is what actually switches a tool on for a turn.
   assert.match(source("src/lib/hermes/capability-broker.ts"), /DOCUMENT_SKILL_TOOLS/);
   // And the adapter is what offers it to Hermes at all.
-  assert.match(source("src/lib/agent-runtime/adapters/hermes.ts"), /"document_skill_read"/);
+  assert.ok((await hermesToolNames()).includes("document_skill_read"));
 });
 
 test("reading a distilled document counts as reading a source", () => {

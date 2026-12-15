@@ -10,6 +10,7 @@ import { build } from 'esbuild';
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-inline-concurrency-'));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
 const {default:db} = await import('../src/lib/db.ts');
+const {readChatRuntimeControl} = await import('../src/lib/hermes/chat-runtime-control.ts');
 const store = await import('../src/lib/conversations/store.ts');
 const runtimeStore = await import('../src/lib/hermes/runtime-store.ts');
 const {conversationWorkspaceIdentity} = await import('../src/lib/hermes/workspace.ts');
@@ -77,6 +78,7 @@ test('main and multiple highlight turns run concurrently, complete in either ord
   assert.equal(db.prepare("SELECT count(*) n FROM hermes_runs WHERE status='active'").get().n,3);
   assert.equal(runtimeStore.getRuntimeSessionByConversation(conversation.id).id,mainRuntime.row.id);
   assert.equal(runtimeStore.getRuntimeSessionByChatSession(1).id,mainRuntime.row.id);
+  assert.equal(readChatRuntimeControl(db,1)?.runId,mainRun.id,'polling keeps the main run while both highlights are active');
   ensureConversationSchema(db);
   assert.equal(runtimeStore.getRuntimeSessionByConversation(conversation.id).id,mainRuntime.row.id,'startup backfill keeps main ownership');
   assert.equal(runtimeStore.getRuntimeSessionByConversation(conversation.id,'inline-one').id,inlineRuntime.row.id,'startup preserves side ownership');
@@ -90,6 +92,7 @@ test('main and multiple highlight turns run concurrently, complete in either ord
   store.completeAssistantMessage({conversationId:conversation.id,clientMessageId:'main-turn',content:'The longer explanation finished.'});
   runs.finishRuntimeRun(mainRun.id,'completed');
   assert.equal(runs.getRuntimeRun(nestedRun.id).status,'active');
+  assert.equal(readChatRuntimeControl(db,1),null,'Ask Here must not reactivate the completed main answer');
   const anotherMain=reserve('next-main');
   store.completeAssistantMessage({conversationId:conversation.id,clientMessageId:'next-main',content:'Next main answer.'});
   store.completeAssistantMessage({conversationId:conversation.id,clientMessageId:'inline-two',content:'The nested answer finished.'});
@@ -201,7 +204,8 @@ test('PDF Stop isolates direct controllers and agent runtimes by inline turn id'
     '@/lib/hermes/route-helpers.ts':'export class ApiError extends Error {} export const apiErrorResponse=error=>Response.json({error:error.message},{status:500});',
     '@/lib/hermes/runtime-store.ts':'export const {getRuntimeSessionById,listRuntimeSessionsForConversation,recordAuditEvent,setRuntimeStatus}=globalThis.pdfStopFixture;',
     '@/lib/hermes/run-store.ts':'export const {getActiveRuntimeRun,getLatestRuntimeRun,parseRuntimeRunDispatch}=globalThis.pdfStopFixture;',
-    '@/lib/conversations/store.ts':'export const {cancelConversationTurn,cancelLatestConversationTurn,failAssistantMessage,getConversationForUser}=globalThis.pdfStopFixture;',
+    '@/lib/conversations/store.ts':'export const {cancelConversationTurn,cancelLatestConversationTurn,failAssistantMessage,getConversationById,getConversationForUser}=globalThis.pdfStopFixture;',
+    '@/lib/goal-mode.ts':'export const readGoalModeState=()=>null, setGoalModeStatus=()=>{};',
     '@/lib/conversations/external-agent-turns.ts':'export const finishExternalAgentTurn=()=>{};',
     '@/lib/conversations/external-agent-cancel.ts':'export const cancelRunningExternalAgentRuns=async()=>[];',
     '@/lib/hermes/session-cancel.ts':'export const {cancelRuntimeSessionWork}=globalThis.pdfStopFixture;',

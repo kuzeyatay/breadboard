@@ -10,7 +10,10 @@ import ChatSearchResults from "./chat-search-results";
 
 // The OpenUI library, maps and charts load only when a chat has such an answer.
 import PlacedInAnswer from "./placed-in-answer";
-const OpenUiAnswer = dynamic(() => import("./openui-answer"), { ssr: false });
+import CompanionPlaceholder from "./companion-placeholder";
+const OpenUiAnswer = dynamic(() => import("./openui-answer"), {
+  ssr: false, loading: () => <CompanionPlaceholder kind="view" />,
+});
 import {
   type GenerativeUiAction,
   type GenerativeUiResource,

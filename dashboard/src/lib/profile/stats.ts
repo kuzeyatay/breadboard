@@ -11,6 +11,8 @@
 // exercised against an in-memory copy.
 
 import type Database from "better-sqlite3";
+import { cacheWeight } from "../cache-weight.ts";
+import { cacheBoundsEnabled } from "../resource-experiments.ts";
 
 import {
   DEFAULT_MODEL,
@@ -1575,9 +1577,22 @@ const STATS_TABLES = [
 const STATS_MIN_AGE_MS = 5 * 60_000;
 const STATS_MAX_AGE_MS = 30 * 60_000;
 
-type CachedStats = { fingerprint: string; at: number; stats: ProfileStats };
+type CachedStats = { fingerprint: string; at: number; stats: ProfileStats; estimatedBytes?: number };
 const statsCache: Map<string, CachedStats> =
   ((globalThis as { __breadboardProfileStats?: Map<string, CachedStats> }).__breadboardProfileStats ??= new Map());
+
+// Keep the newest account hot. A very large profile can take seconds of
+// synchronous SQLite work, so don't re-run that work on every revisit just
+// because one account alone exceeds the budget for previous accounts.
+function trimOlderStats(current: string, now: number) {
+  let bytes = 0;
+  for (const [key, value] of [...statsCache.entries()].reverse()) {
+    const weight = value.estimatedBytes ??= cacheWeight(value.stats);
+    if (key !== current && (now - value.at >= STATS_MAX_AGE_MS || bytes + weight > 8 * 1024 * 1024)) {
+      statsCache.delete(key);
+    } else bytes += weight;
+  }
+}
 
 function statsFingerprint(database: Database.Database): string {
   return [todayDate(), ...STATS_TABLES.map((table) => {
@@ -1613,6 +1628,15 @@ export function readProfileStatsCached(
     }
   }
   const stats = readProfileStats(database, userId);
-  statsCache.set(key, { fingerprint, at: now, stats });
+  const entry = { fingerprint, at: now, stats };
+  if (cacheBoundsEnabled) statsCache.delete(key);
+  statsCache.set(key, entry);
+  if (cacheBoundsEnabled) {
+    trimOlderStats(key, now);
+    // Holding the value in this callback would keep an evicted profile alive.
+    setTimeout(() => {
+      if (statsCache.get(key)?.at === now) statsCache.delete(key);
+    }, STATS_MAX_AGE_MS).unref();
+  }
   return stats;
 }

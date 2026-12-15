@@ -9,13 +9,13 @@
 import { useState } from "react";
 
 import { openBrowserInDesktop } from "@/lib/desktop-browser-tabs";
-import { useDesktopTabs } from "./use-desktop-tabs";
+import { useDesktopTabsEnabled } from "./use-desktop-tabs";
 import LinkContextMenu from "./link-context-menu";
 
 export default function BrowserShortcut() {
-  const tabs = useDesktopTabs();
+  const enabled = useDesktopTabsEnabled();
   const [busy, setBusy] = useState(false);
-  if (!tabs?.enabled) return null;
+  if (!enabled) return null;
   return (
     <LinkContextMenu href="/browser" label="Browser">
       <button

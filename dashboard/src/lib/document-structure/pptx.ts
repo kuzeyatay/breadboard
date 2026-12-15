@@ -58,19 +58,19 @@ function extensionOf(name: string): string {
 }
 
 /** Slide parts in presentation order, which is not alphabetical order. */
-function slideEntryNames(zip: AdmZip): string[] {
+export function slideEntryNames(zip: AdmZip): string[] {
   const presentation = readPart(zip, "ppt/presentation.xml");
   const relationships = readRelationships(zip, "ppt/_rels/presentation.xml.rels");
   const ordered: string[] = [];
   if (presentation) {
     const list = childNamed(presentation, "sldIdLst");
     for (const slide of list ? childrenNamed(list, "sldId") : []) {
-      const id = attribute(slide, "id2") ?? attribute(slide, "id");
-      const relationshipId = attribute(slide, "id") ?? "";
+      // p:sldId carries both a numeric id and an r:id. Only the latter
+      // identifies which slide to read when a deck has been reordered.
+      const relationshipId = slide.attributes["r:id"] ?? attribute(slide, "id") ?? "";
       const target =
         relationships.get(relationshipId) ??
-        relationships.get(attribute(slide, "rId") ?? "") ??
-        (id ? relationships.get(id) : undefined);
+        relationships.get(attribute(slide, "rId") ?? "");
       if (target) ordered.push(`ppt/${target.replace(/^\/?ppt\//, "").replace(/^\.\.\//, "")}`);
     }
   }
@@ -108,7 +108,7 @@ function slideText(slide: XmlNode): { title: string; body: string[] } {
   return { title: title ?? "", body };
 }
 
-function slideNotes(zip: AdmZip, slideEntry: string): string {
+export function slideNotes(zip: AdmZip, slideEntry: string): string {
   const name = slideEntry.replace("ppt/slides/", "").replace(".xml", "");
   const notes = readPart(zip, `ppt/notesSlides/notesSlide${name.replace("slide", "")}.xml`);
   if (!notes) return "";
@@ -117,6 +117,25 @@ function slideNotes(zip: AdmZip, slideEntry: string): string {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Resolve only embedded assets. Never fetch an external relationship target. */
+export function* slideImages(zip: AdmZip, entryName: string, slide: XmlNode) {
+  const relationships = readRelationships(
+    zip,
+    entryName.replace("ppt/slides/", "ppt/slides/_rels/") + ".rels",
+  );
+  for (const blip of descendants(slide, "blip")) {
+    const id = attribute(blip, "embed") ?? attribute(blip, "link");
+    const target = id ? relationships.get(id) : null;
+    if (!target) continue;
+    const media = `ppt/${target.replace(/^\/?ppt\//, "").replace(/^\.\.\//, "")}`;
+    const entry = zip.getEntry(media);
+    const extension = extensionOf(target);
+    if (entry?.header.size && entry.header.size <= MAX_FIGURE_BYTES && IMAGE_EXTENSIONS.has(extension)) {
+      yield { entry, extension };
+    }
+  }
 }
 
 /**
@@ -154,19 +173,8 @@ export function readPptx(buffer: Buffer): DocumentStructure {
     const lines: string[] = [`## Slide ${number}${title ? `: ${title}` : ""}`];
     for (const line of body) lines.push(`- ${line}`);
 
-    const relationships = readRelationships(
-      zip,
-      entryName.replace("ppt/slides/", "ppt/slides/_rels/") + ".rels",
-    );
-    for (const blip of descendants(slide, "blip")) {
+    for (const { entry, extension } of slideImages(zip, entryName, slide)) {
       if (figures.length >= MAX_FIGURES) break;
-      const id = attribute(blip, "embed") ?? attribute(blip, "link");
-      const target = id ? relationships.get(id) : null;
-      if (!target) continue;
-      const media = `ppt/${target.replace(/^\/?ppt\//, "").replace(/^\.\.\//, "")}`;
-      const entry = zip.getEntry(media);
-      const extension = extensionOf(target);
-      if (!entry || !IMAGE_EXTENSIONS.has(extension)) continue;
       let bytes: Buffer;
       try {
         bytes = entry.getData();

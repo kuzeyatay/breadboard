@@ -26,16 +26,15 @@ const PUBLIC_INGEST_VISION_WARNING =
   "Vision processing was incomplete for this document.";
 const PUBLIC_INGEST_DOCUMENT_WARNING =
   "Some document content or page previews could not be processed.";
+const PUBLIC_INGEST_ARCHIVE_WARNING =
+  "Some files in the ZIP were skipped or only partly read. Check the source note for details.";
+const PUBLIC_INGEST_ARCHIVE_FAILURE =
+  "Garden could not read this ZIP. Try a valid ZIP containing readable PDFs, slides or text files. For scans, turn on OCR and upload again.";
 const PUBLIC_INGEST_MAP_WARNING =
   "Map generation failed, so the source was saved without extracted lesson topics. You can retry with Learn after upload.";
-// The one failure a person can act on without reading the runtime's private
-// output: every model route refused for quota or credits. Fixed wording, like
-// the vision warning, so the sanitized boundary still holds.
+// Only fixed descriptions of actionable failures cross the worker boundary.
 const PUBLIC_INGEST_MODEL_QUOTA_FAILURE =
   "The selected model and its fallbacks were rate-limited or out of credits, so the document could not be processed. Add provider credits or wait for the usage limit to reset, or choose another model, then retry the upload.";
-// The other failure a person can act on: the document was read, but no map
-// could be built from it. Nothing was added to the garden, so retrying is the
-// whole fix. Fixed wording, like the warnings above, so the boundary holds.
 const PUBLIC_INGEST_CONCEPT_EXTRACTION_FAILURE =
   "The document was read, but building its summary and concepts failed, so nothing was added to the garden. Resume the upload to try again.";
 const PUBLIC_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
@@ -814,21 +813,18 @@ function boundedFailureMessage(error) {
   );
 }
 
-/**
- * Whether concept extraction is what refused. Matched by error name so this
- * worker does not have to import the knowledge module, and unwrapped from the
- * AggregateError a failed garden rollback wraps the original failure in.
- */
-export function isConceptExtractionFailure(error) {
-  const names = new Set([
-    "KnowledgeExtractionFailedError",
-    "IncompleteKnowledgeExtractionError",
-  ]);
-  if (error instanceof Error && names.has(error.name)) return true;
+// Match by name without loading the executor. A failed rollback wraps the
+// original error in an AggregateError.
+function hasIngestErrorName(error, ...names) {
+  if (error instanceof Error && names.includes(error.name)) return true;
   return (
     error instanceof AggregateError &&
-    error.errors.some((inner) => inner instanceof Error && names.has(inner.name))
+    error.errors.some((inner) => inner instanceof Error && names.includes(inner.name))
   );
+}
+
+export function isConceptExtractionFailure(error) {
+  return hasIngestErrorName(error, "KnowledgeExtractionFailedError", "IncompleteKnowledgeExtractionError");
 }
 
 /** The one public sentence a failed ingestion is reported with. */
@@ -847,6 +843,9 @@ export function publicIngestFailureMessage(classification = {}) {
       ? `The document was read, but model ${model} failed while building its summary and concepts, so nothing was added to the garden. Resume the upload to try again.`
       : PUBLIC_INGEST_CONCEPT_EXTRACTION_FAILURE;
   }
+  if (hasIngestErrorName(classification.error, "UnreadableArchiveError")) {
+    return PUBLIC_INGEST_ARCHIVE_FAILURE;
+  }
   return SANITIZED_RUNTIME_FAILURE_MESSAGE;
 }
 
@@ -857,7 +856,8 @@ function sanitizeRuntimeV2IngestionResultWarnings(value) {
   const sanitized = { ...value };
   for (const [field, publicMessage] of [
     ["visionError", PUBLIC_INGEST_VISION_WARNING],
-    ["screenshotWarning", PUBLIC_INGEST_DOCUMENT_WARNING],
+    ["screenshotWarning", typeof value.filename === "string" && /\.zip$/iu.test(value.filename)
+      ? PUBLIC_INGEST_ARCHIVE_WARNING : PUBLIC_INGEST_DOCUMENT_WARNING],
     ["mapGenerationWarning", PUBLIC_INGEST_MAP_WARNING],
   ]) {
     const warning = value[field];
@@ -1078,7 +1078,7 @@ function createProgressReporter(launch, events, isStopped) {
   const failed = (error, classification = {}) => {
     if (isStopped()) return;
     failure = {
-      error: publicIngestFailureMessage(classification),
+      error: publicIngestFailureMessage({ ...classification, error }),
       visionError:
         error instanceof Error && error.name === "ChatmockVisionError"
           ? PUBLIC_INGEST_VISION_WARNING
@@ -1755,6 +1755,7 @@ async function runRuntimeV2DocumentIngestionWorker() {
     }
     const conceptExtraction = !providerQuota && isConceptExtractionFailure(failure);
     const publicMessage = publicIngestFailureMessage({
+      error: failure,
       providerQuota,
       conceptExtraction,
       model: launch.request.model,

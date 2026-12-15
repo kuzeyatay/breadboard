@@ -1,3 +1,4 @@
+import { hermesToolNames } from "./helpers/hermes-tool-names.mjs";
 // Breadboard writing first: when it may, what it will not repeat, and what a
 // whole pass does with models that are stand-ins.
 //
@@ -43,6 +44,7 @@ import {
   briefPrompt,
   FINDING_CLOSE,
   FINDING_OPEN,
+  judgeUserContent,
   parseBrief,
   parseJudge,
   parseResearch,
@@ -439,12 +441,131 @@ const direction = { title: "Community audio archives", goal: "Keep the interview
   category: "archives", query: "community oral history preservation free public collections",
   source_quote: "digitising our town’s oral history collection" };
 
+test("private research notes cannot fill in a missing explanation for the reader", () => {
+  const message = "You were checking the current equation. Compare your answer with the simulation.\n\nWant me to run it?";
+  assert.deepEqual(parseJudge({ ...strong, trigger: 1, benefit: 2 }, message), strong);
+  for (const refs of [{}, { trigger: 1, benefit: 1 }, { trigger: 0, benefit: 2 }, { trigger: 1, benefit: 3 }]) {
+    const scores = parseJudge({ ...strong, ...refs }, message);
+    assert.equal(scores.specific, 0);
+    assert.equal(findingGate(candidate({ scores }), emptyLedger, at(14).getTime()).ok, false);
+  }
+  assert.deepEqual(parseJudge(strong, null), strong);
+});
+
+test("a new scout response missing the opening still gets the reader check", async () => {
+  const { deps, calls } = world();
+  deps.research = async () => parseResearch(FINDING_OPEN + JSON.stringify({
+    worth_telling: true, claim: "The test passed.", why_it_matters: "The fix is unconfirmed.", evidence_kind: "own_data",
+  }) + FINDING_CLOSE);
+  deps.judge = async (_, input) => {
+    assert.equal(input.readerMessage, "The test passed. The fix is unconfirmed.");
+    return parseJudge({ ...strong, trigger: 0, benefit: 2 }, input.readerMessage);
+  };
+  assert.equal((await runInitiativePass(1, deps)).outcome, "quiet");
+  assert.equal(calls.compose, 0);
+  assert.deepEqual(calls.sent, []);
+});
+
+test("a study discovery connects the original question to a concrete experiment before the link", async () => {
+  const { deps, calls } = world();
+  const quote = "How do I get the voltage equation from the ion currents?";
+  const chat = { source: "chat", title: "Hodgkin-Huxley neuron model", timestamp: at(11).toISOString() };
+  deps.signals = async () => [{ ...chat, id: "private-chat-id", summary: quote + " Private side note." }];
+  const query = "interactive membrane voltage simulator";
+  deps.planDiscovery = async () => ({ direction: { title: "Membrane potential", category: "study",
+    goal: "Build a simulator in a separate app", source_quote: quote, query } });
+  const url = "https://example.org/hhsim";
+  const opening = "You were working out how ion currents change a neuron’s voltage in the Hodgkin-Huxley model.";
+  const claim = "I found HHsim.js, a simulator that lets you change the input current.";
+  const why = "You can compare the voltage curve it draws with the one your equation predicts.";
+  const offer = "Want me to pick a current to try in both?";
+  const investigations = [];
+  deps.discover = (_, item, owner, prior, now) => researchDiscovery(item, owner, prior, now, {
+    search: async q => { investigations.push(q); return [{ title: "HHsim.js", url }]; },
+    read: async () => ({ title: "HHsim.js", content: "Change the current to plot the membrane voltage." }),
+    ask: async (_, data) => {
+      assert.deepEqual(JSON.parse(data).triggers, [{ ...chat, quote }]);
+      assert.doesNotMatch(data, /private-chat-id|Private side note/);
+      return { decision: "found", opening, claim: claim.slice(0, -1) + " (page 1, passages 2, 5, 6).",
+        why: why + " (page 6, passage 9)", offer, citations: [{ page: 1, passage: 1 }] };
+    },
+  });
+  const expected = [opening + " " + claim + " " + why, offer, "[HHsim.js](" + url + ")"].join("\n\n");
+  deps.judge = async (_, input) => {
+    const { readerMessage, subject, finding } = JSON.parse(judgeUserContent(input));
+    assert.deepEqual(readerMessage, [opening, claim, why].map((text, i) => ({ number: i + 1, text })));
+    assert.deepEqual(subject.triggers, [{ ...chat, quote }]);
+    assert.equal(subject.sourceQuote, quote);
+    assert.equal(finding.claim, claim);
+    assert.match(finding.evidence, /Change the current/);
+    return parseJudge({ ...strong, trigger: 1, benefit: 3 }, input.readerMessage);
+  };
+  const result = await runInitiativePass(1, deps);
+  assert.equal(result.message, expected);
+  assert.deepEqual(investigations, [query]);
+  assert.equal(calls.sent[0].text, expected);
+  assert.equal(calls.compose, 0);
+});
+
+test("a desktop error keeps its context, test gap and uncertainty across a deferred review", async () => {
+  const { deps, calls, setNow } = world();
+  const sourceQuote = "Cannot read properties of null at tab-manager.js:2050";
+  deps.scout = async () => ({ candidates: [{ key: "shutdown", title: "Check desktop shutdown",
+    situation: "Error closing Breadboard. Inspect the local build and crash logs.", sourceQuote }] });
+  const opening = "An error popped up as the Breadboard desktop app was closing.";
+  const claim = "The automated test reports success before the app finishes closing.";
+  const why = "That means the test could miss this error.";
+  const unverified = "I couldn’t tell whether the latest version still has the problem.";
+  const offer = "Want me to sketch a test that waits for the app to close?";
+  deps.research = async () => parseResearch(FINDING_OPEN + JSON.stringify({
+    worth_telling: true, opening, claim, why_it_matters: why, unverified, offer,
+    evidence_kind: "own_data", evidence: sourceQuote, did: "I read the logs.",
+  }) + FINDING_CLOSE);
+  const expected = [opening + " " + claim + " " + why, unverified, offer].join("\n\n");
+  let reviews = 0;
+  deps.judge = async (_, input) => {
+    const { readerMessage, subject } = JSON.parse(judgeUserContent(input));
+    assert.equal(readerMessage.map(line => line.text).join(" "), expected.split("\n\n")[0]);
+    assert.equal(subject.sourceQuote, sourceQuote);
+    return ++reviews === 1 ? null : parseJudge({ ...strong, trigger: 1, benefit: 3 }, input.readerMessage);
+  };
+  assert.equal((await runInitiativePass(1, deps)).reason, "judgment_incomplete");
+  setNow(new Date(deps.now().getTime() + TICK_INTERVAL_MS));
+  const result = await runInitiativePass(1, deps);
+  assert.equal(result.researchTurns, 0);
+  assert.equal(calls.compose, 0);
+  assert.equal(calls.sent[0].text, expected);
+  assert.equal(result.finding.messageText, expected);
+});
+
 test("a busy feed leaves room for evidence from the owner's other activities", () => {
   const signals = Array.from({ length: 60 }, (_, i) => ({ source: "recall", title: `Editing session ${i}` }));
   signals.push({ source: "repository", title: "Audio archive" }, { source: "calendar", title: "Historical society" });
   assert.deepEqual(discoveryObservations(signals).slice(0, 3).map(s => s.source), ["recall", "repository", "calendar"]);
   const profile = discoveryProfile("Repeated screen activity ".repeat(600) + "\n\nLocal history volunteer.", 1000);
   assert.ok(profile.length <= 1000 && profile.includes("Local history volunteer."));
+});
+
+test("an active owner can still receive a discovery without running ordinary notices or bypassing quiet hours", async () => {
+  const scene = world();
+  const { deps, store, calls } = scene;
+  deps.ownerActive = () => true;
+  deps.signals = async () => [{ id:"recording", title:"Audio editor", summary:observation, source:"recall" }];
+  deps.planDiscovery = async () => ({direction});
+  deps.discover = async () => ({ ...scene.finding, claim:"The archive has opened a free clinic.",
+    whyItMatters:"You could digitise your field recordings.",sourceUrls:["https://archive.example/clinic"] });
+  const now = deps.now();
+  store.upsertItem(1, {key:"other",title:"Other work",priority:10}, now.getTime());
+  scene.setNow(at(2));
+  assert.equal((await runInitiativePass(1,deps,{force:true})).reason,"quiet_hours");
+  scene.setNow(now);
+  const delivery = await runInitiativePass(1,deps,{force:true});
+  assert.equal(delivery.outcome,"raised");
+  assert.match(delivery.message,/free clinic/);
+  assert.equal(calls.scout,0);
+  assert.equal(calls.research,0);
+  assert.equal(calls.sent.length,1);
+  assert.equal(store.newSignalIds(1,["recording"]).size,1);
 });
 
 test("discovery earns a research slot from existing context, remembers the attempt and respects the web switch", async () => {
@@ -1022,10 +1143,10 @@ test("the agent records how a finding was taken and can go quiet when asked", ()
   assert.equal(handleFollowup(store, 1, { action: "pause", days: 0 }, now).pausedUntil, null);
 });
 
-test("the tool is registered everywhere a turn needs it, and Telegram turns know what was brought up", () => {
+test("the tool is registered everywhere a turn needs it, and Telegram turns know what was brought up", async () => {
   assert.match(source("../src/lib/hermes/tool-scopes.ts"), /export const FOLLOWUP_TOOLS = \["followups"\] as const;/);
   assert.match(source("../src/lib/hermes/capability-broker.ts"), /for \(const tool of FOLLOWUP_TOOLS\) \{\s+map\[tool\] = authenticated && surface === "dashboard_terminal";/);
-  assert.match(source("../src/lib/agent-runtime/adapters/hermes.ts"), /"followups",/);
+  assert.ok((await hermesToolNames()).includes("followups"));
   assert.match(source("../../hermes-agent/plugins/breadboard/__init__.py"), /"followups",\s+"\/api\/hermes\/tools\/followups",/);
   const route = source("../src/app/api/hermes/tools/followups/route.ts");
   assert.match(route, /tokenAllows\(verified\.token, \{ tool: "followups" \}\)/);

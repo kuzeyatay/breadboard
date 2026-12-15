@@ -20,9 +20,13 @@ import {
 
 const qaDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(qaDir, "..", "..");
-const samplesPath = path.join(qaDir, "latest-samples.ndjson");
-const summaryPath = path.join(qaDir, "latest-summary.json");
-const reportPath = path.join(qaDir, "MEMORY_QA_REPORT.md");
+// Isolated comparisons need separate files, including on an aborted run.
+const outputDir = process.env.BREADBOARD_MEMORY_QA_OUTPUT_DIR
+  ? path.resolve(process.env.BREADBOARD_MEMORY_QA_OUTPUT_DIR) : qaDir;
+fs.mkdirSync(outputDir, { recursive: true });
+const samplesPath = path.join(outputDir, "latest-samples.ndjson");
+const summaryPath = path.join(outputDir, "latest-summary.json");
+const reportPath = path.join(outputDir, "MEMORY_QA_REPORT.md");
 const args = new Map(process.argv.slice(2).map((value) => {
   const [key, ...rest] = value.split("=");
   return [key, rest.join("=") || "true"];

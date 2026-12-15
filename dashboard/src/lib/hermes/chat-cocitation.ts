@@ -8,6 +8,7 @@
 // never reach it.
 
 import db from "../db.ts";
+import { isolatedGardenScopeIds } from "../conversations/memory-isolation.ts";
 
 export interface ChatCocitation {
   /** Page relPaths without ".md", lowercased, sorted so left < right. */
@@ -46,23 +47,31 @@ export function citedNotes(content: string, gardenSlug: string): string[] {
 }
 
 /** Never throws: chat links enrich the graph, and their absence must not break it. */
-export function chatCocitations(userId: number | null | undefined, gardenSlug: string): ChatCocitation[] {
+export function chatCocitations(userId: number | null | undefined, gardenSlug: string, activeGardenId?: number): ChatCocitation[] {
   try {
-    return readChatCocitations(userId, gardenSlug);
+    if (!userId || !Number.isInteger(userId)) return [];
+    return readChatCocitations(userId, gardenSlug, activeGardenId);
   } catch (error) {
     console.warn(`[chat-cocitation] skipped for ${gardenSlug}: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
 }
 
-function readChatCocitations(userId: number | null | undefined, gardenSlug: string): ChatCocitation[] {
-  if (!Number.isInteger(userId)) return [];
+function readChatCocitations(userId: number, gardenSlug: string, activeGardenId?: number): ChatCocitation[] {
+  // A chat in a sealed Garden can cite pages elsewhere. Filter by the
+  // conversation's origin as well as by the target of its citations.
+  const sealed = isolatedGardenScopeIds(userId);
+  const isolated = activeGardenId !== undefined && sealed.has(String(activeGardenId));
+  if (sealed.size) {
+    const target = db.prepare("SELECT id FROM clusters WHERE slug = ?").pluck().get(gardenSlug);
+    if ((isolated || sealed.has(String(target))) && target !== activeGardenId) return [];
+  }
   const pattern = `%](/garden/${encodeURIComponent(gardenSlug)}?note=%`;
   // New answers move this marker; between them the cache answers for free.
   const marker = Number(
     (db.prepare("SELECT MAX(id) AS id FROM conversation_messages").get() as { id: number | null })?.id ?? 0,
   );
-  const key = `${userId}\u0000${gardenSlug}`;
+  const key = JSON.stringify([userId, gardenSlug, isolated ? activeGardenId : null, ...sealed]);
   const cached = cache.get(key);
   if (cached && cached.marker === marker && Date.now() - cached.at < CACHE_MS) return cached.links;
 
@@ -71,12 +80,15 @@ function readChatCocitations(userId: number | null | undefined, gardenSlug: stri
       `SELECT m.conversation_id AS conversationId, m.order_index AS orderIndex, m.content AS content
          FROM conversation_messages m
          JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN clusters g ON g.id = c.default_garden_id
         WHERE c.user_id = ? AND COALESCE(c.temporary, 0) = 0
+          AND (COALESCE(g.memory_scope, '') <> 'garden_only' OR g.id = ?)
+          AND (? = 0 OR g.id = ?)
           AND m.role = 'assistant' AND m.content LIKE ?
         ORDER BY m.id DESC
         LIMIT 2000`,
     )
-    .all(userId, pattern) as Array<{ conversationId: number; orderIndex: number; content: string }>;
+    .all(userId, activeGardenId ?? null, Number(isolated), activeGardenId ?? null, pattern) as Array<{ conversationId: number; orderIndex: number; content: string }>;
   const questionFor = db.prepare(
     `SELECT content FROM conversation_messages
       WHERE conversation_id = ? AND role = 'user' AND order_index < ?

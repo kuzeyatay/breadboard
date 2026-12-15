@@ -1,0 +1,4870 @@
+{
+  "head": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+  "dirty": true,
+  "inputs": {
+    "activity": "1f2d7a6c1ce58b475ad8c0f9587f8b22de31462cfac1841a6d1a72a22d876962",
+    "physical-baseline": "01019a2a54c56d5094f9365d5e25ef7cd580764de7e6abdaee1c40506de65165",
+    "physical-candidate": "74555c1185f9e32655eae04501702f798194454a1b8b974e95c549690e791a3b",
+    "baseline": "e3702daae7e100986721aec0d38e2a5ec2c09a973fc5a0216e91241e592bbb58",
+    "candidate": "d719e3d4d528b9044626dcca69930e641d60cb69f1846e3f121ecf81424fafc5",
+    "returns": "88c824adc24735dfbec1a12d43e711f09e1cffe18521d70f9c88a759ac2f82cd",
+    "lifecycle": "4ec4478298ce64785eaf6838c569a9eb9616390843c887d0e9be10eedd9bc204",
+    "revisit-baseline": "75d9752bef7625039411059cdbef6d7df296df2ae3127c63a19605c58700c8f1",
+    "revisit-candidate": "5dbd785dc0fd94ee541baabf0f2929a005412ef8822b736d59844c31b2340daf",
+    "predict-candidate": "5f33b956e6c02d00bd483d1a547e48783e4dd840e2f8f3e6bf7cc4ef9fea51a0",
+    "predict-baseline": "ca4ce486123e6222cbcc7f132eb9669aee1594c4df720f2dc80fc75d5ee4f10f",
+    "residency-partial": "6e704ffb95f0cb33ecbee3b2879c553718231a0404249b719a9371c3999f347f",
+    "aborted-default-pins": "01e5bfadcb7c31e83b8909d7d21777b845a25b963f22ab91df989259c9dec49b",
+    "aborted-start": "706ba6f4805ca537a9251ad9e455954460059e56317571c2e17130056225bf36",
+    "aborted-seven": "d28a30df9beceeb1d901f62abd6cc8fc18b9fb447e6ab590b746960e3155bdc9"
+  },
+  "resources": {
+    "baseline": {
+      "count": 26,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 15000,
+      "cycles": 1,
+      "flags": {
+        "TAB_SLEEP": "0",
+        "TAB_RESTORE": "0",
+        "TAB_PRESSURE": "0",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "0",
+        "TRIM_SPARES": "0",
+        "COALESCE_BACKGROUND_TABS": "0"
+      },
+      "simulatedAging": false,
+      "keepLoadedChoices": 9,
+      "phases": [
+        {
+          "name": "reading",
+          "durationMs": 21436,
+          "cpuSecondsPerMinute": 7.741,
+          "matched": 39,
+          "entered": 0,
+          "exited": 0,
+          "processes": 39,
+          "freeCommitMiB": 14966,
+          "privateBytes": 1353707520,
+          "privateWorkingSetBytes": 937644032,
+          "handles": 13687,
+          "gpuDedicatedBytes": 28155904,
+          "gpuSharedBytes": 76251136,
+          "samplerCpuMs": 125
+        },
+        {
+          "name": "minimized",
+          "durationMs": 15678,
+          "cpuSecondsPerMinute": 1.615,
+          "matched": 39,
+          "entered": 0,
+          "exited": 0,
+          "processes": 39,
+          "freeCommitMiB": 15002,
+          "privateBytes": 1309884416,
+          "privateWorkingSetBytes": 904101888,
+          "handles": 14574,
+          "gpuDedicatedBytes": 28123136,
+          "gpuSharedBytes": 68386816,
+          "samplerCpuMs": 172
+        }
+      ],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -5181,
+          "processes": 13,
+          "freeCommitMiB": 16214,
+          "privateBytes": 440475648,
+          "privateWorkingSetBytes": 291164160,
+          "handles": 5225,
+          "gpuDedicatedBytes": 27664384,
+          "gpuSharedBytes": 35356672,
+          "loads": 3,
+          "sends": 15,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 1848
+        },
+        {
+          "phase": "reading-start",
+          "tMs": 0,
+          "processes": 39,
+          "freeCommitMiB": 14774,
+          "privateBytes": 1676783616,
+          "privateWorkingSetBytes": 1245818880,
+          "handles": 13699,
+          "gpuDedicatedBytes": 28155904,
+          "gpuSharedBytes": 76251136,
+          "interval": {
+            "durationMs": 5181,
+            "cpuSecondsPerMinute": 94.637,
+            "matched": 13,
+            "entered": 26,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 860,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 682
+        },
+        {
+          "phase": "reading",
+          "tMs": 21436,
+          "processes": 39,
+          "freeCommitMiB": 14966,
+          "privateBytes": 1353707520,
+          "privateWorkingSetBytes": 937644032,
+          "handles": 13687,
+          "gpuDedicatedBytes": 28155904,
+          "gpuSharedBytes": 76251136,
+          "interval": {
+            "durationMs": 21436,
+            "cpuSecondsPerMinute": 7.741,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 860,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 6428
+        },
+        {
+          "phase": "switches",
+          "tMs": 29377,
+          "processes": 39,
+          "freeCommitMiB": 15173,
+          "privateBytes": 1333268480,
+          "privateWorkingSetBytes": 918622208,
+          "handles": 14585,
+          "gpuDedicatedBytes": 39985152,
+          "gpuSharedBytes": 76775424,
+          "interval": {
+            "durationMs": 7941,
+            "cpuSecondsPerMinute": 23.376,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1814,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 600
+        },
+        {
+          "phase": "minimized-start",
+          "tMs": 32511,
+          "processes": 39,
+          "freeCommitMiB": 15180,
+          "privateBytes": 1331621888,
+          "privateWorkingSetBytes": 916860928,
+          "handles": 14572,
+          "gpuDedicatedBytes": 37363712,
+          "gpuSharedBytes": 76775424,
+          "interval": {
+            "durationMs": 3134,
+            "cpuSecondsPerMinute": 2.393,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1815,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 608
+        },
+        {
+          "phase": "minimized",
+          "tMs": 48189,
+          "processes": 39,
+          "freeCommitMiB": 15002,
+          "privateBytes": 1309884416,
+          "privateWorkingSetBytes": 904101888,
+          "handles": 14574,
+          "gpuDedicatedBytes": 28123136,
+          "gpuSharedBytes": 68386816,
+          "interval": {
+            "durationMs": 15678,
+            "cpuSecondsPerMinute": 1.615,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1815,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 662
+        },
+        {
+          "phase": "restored",
+          "tMs": 49256,
+          "processes": 39,
+          "freeCommitMiB": 15105,
+          "privateBytes": 1348493312,
+          "privateWorkingSetBytes": 924393472,
+          "handles": 14632,
+          "gpuDedicatedBytes": 42098688,
+          "gpuSharedBytes": 76775424,
+          "interval": {
+            "durationMs": 1067,
+            "cpuSecondsPerMinute": 21.966,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1839,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 627
+        },
+        {
+          "phase": "end",
+          "tMs": 49849,
+          "processes": 39,
+          "freeCommitMiB": 15168,
+          "privateBytes": 1349152768,
+          "privateWorkingSetBytes": 925016064,
+          "handles": 14622,
+          "gpuDedicatedBytes": 42098688,
+          "gpuSharedBytes": 76775424,
+          "interval": {
+            "durationMs": 593,
+            "cpuSecondsPerMinute": 7.905,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1839,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 591
+        }
+      ],
+      "switches": 50,
+      "complete": true,
+      "switchesIpc": 954,
+      "dispatchToManagerPresentedMs": {
+        "p50": 1.3,
+        "p95": 2,
+        "p99": 15
+      },
+      "peakPrivateBytes": 1676783616,
+      "counters": {
+        "matched": 26,
+        "hidden": 66,
+        "ticks": 4325,
+        "longTasks": 0,
+        "ipc": 870
+      },
+      "samplerMs": {
+        "p50": 627,
+        "p95": 6428,
+        "p99": 6428
+      },
+      "roleSnapshots": [
+        {
+          "phase": "reading",
+          "tMs": 21436,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 340082688,
+              "privateWorkingSetBytes": 266043392,
+              "handles": 4690,
+              "gpuDedicatedBytes": 28155904,
+              "gpuSharedBytes": 76251136
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 26484736,
+              "privateWorkingSetBytes": 15736832,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 254349312,
+              "privateWorkingSetBytes": 163180544,
+              "handles": 2448,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 50688000,
+              "privateWorkingSetBytes": 31567872,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27209728,
+              "privateWorkingSetBytes": 16527360,
+              "handles": 268,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 459919360,
+              "privateWorkingSetBytes": 291176448,
+              "handles": 4377,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 23973888,
+              "privateWorkingSetBytes": 14483456,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 116338688,
+              "privateWorkingSetBytes": 105689088,
+              "handles": 355,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 25239552,
+              "privateWorkingSetBytes": 14893056,
+              "handles": 258,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 29421568,
+              "privateWorkingSetBytes": 18345984,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "minimized",
+          "tMs": 48189,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 322576384,
+              "privateWorkingSetBytes": 250277888,
+              "handles": 4690,
+              "gpuDedicatedBytes": 28123136,
+              "gpuSharedBytes": 68386816
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 26570752,
+              "privateWorkingSetBytes": 15810560,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 256139264,
+              "privateWorkingSetBytes": 166440960,
+              "handles": 2703,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 52670464,
+              "privateWorkingSetBytes": 33861632,
+              "handles": 582,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27598848,
+              "privateWorkingSetBytes": 17829888,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 456044544,
+              "privateWorkingSetBytes": 292388864,
+              "handles": 4816,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24530944,
+              "privateWorkingSetBytes": 15843328,
+              "handles": 290,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 89284608,
+              "privateWorkingSetBytes": 77795328,
+              "handles": 331,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 26202112,
+              "privateWorkingSetBytes": 16158720,
+              "handles": 294,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 28266496,
+              "privateWorkingSetBytes": 17694720,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "end",
+          "tMs": 49849,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 358744064,
+              "privateWorkingSetBytes": 269041664,
+              "handles": 4729,
+              "gpuDedicatedBytes": 42098688,
+              "gpuSharedBytes": 76775424
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 26583040,
+              "privateWorkingSetBytes": 15822848,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 256139264,
+              "privateWorkingSetBytes": 166440960,
+              "handles": 2703,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 52670464,
+              "privateWorkingSetBytes": 33861632,
+              "handles": 582,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27934720,
+              "privateWorkingSetBytes": 17948672,
+              "handles": 307,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 458305536,
+              "privateWorkingSetBytes": 293990400,
+              "handles": 4822,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24530944,
+              "privateWorkingSetBytes": 15843328,
+              "handles": 290,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 89776128,
+              "privateWorkingSetBytes": 78147584,
+              "handles": 331,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 26202112,
+              "privateWorkingSetBytes": 16158720,
+              "handles": 294,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 28266496,
+              "privateWorkingSetBytes": 17760256,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ]
+    },
+    "candidate": {
+      "count": 26,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 15000,
+      "cycles": 1,
+      "flags": {
+        "TAB_SLEEP": "1",
+        "TAB_RESTORE": "1",
+        "TAB_PRESSURE": "rank",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "1",
+        "TRIM_SPARES": "1",
+        "COALESCE_BACKGROUND_TABS": "1"
+      },
+      "simulatedAging": false,
+      "keepLoadedChoices": 9,
+      "phases": [
+        {
+          "name": "reading",
+          "durationMs": 15683,
+          "cpuSecondsPerMinute": 6.456,
+          "matched": 39,
+          "entered": 0,
+          "exited": 0,
+          "processes": 39,
+          "freeCommitMiB": 15176,
+          "privateBytes": 1325154304,
+          "privateWorkingSetBytes": 911097856,
+          "handles": 13710,
+          "gpuDedicatedBytes": 34455552,
+          "gpuSharedBytes": 72056832,
+          "samplerCpuMs": 234
+        },
+        {
+          "name": "minimized",
+          "durationMs": 15789,
+          "cpuSecondsPerMinute": 2.256,
+          "matched": 37,
+          "entered": 0,
+          "exited": 0,
+          "processes": 37,
+          "freeCommitMiB": 13883,
+          "privateBytes": 1222619136,
+          "privateWorkingSetBytes": 842342400,
+          "handles": 13865,
+          "gpuDedicatedBytes": 33144832,
+          "gpuSharedBytes": 65765376,
+          "samplerCpuMs": 297
+        }
+      ],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -5377,
+          "processes": 13,
+          "freeCommitMiB": 15627,
+          "privateBytes": 450596864,
+          "privateWorkingSetBytes": 300875776,
+          "handles": 5276,
+          "gpuDedicatedBytes": 27934720,
+          "gpuSharedBytes": 35356672,
+          "loads": 3,
+          "sends": 15,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 1039,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "reading-start",
+          "tMs": 0,
+          "processes": 39,
+          "freeCommitMiB": 14406,
+          "privateBytes": 1633964032,
+          "privateWorkingSetBytes": 1207427072,
+          "handles": 13720,
+          "gpuDedicatedBytes": 43761664,
+          "gpuSharedBytes": 304578560,
+          "interval": {
+            "durationMs": 5377,
+            "cpuSecondsPerMinute": 100.253,
+            "matched": 13,
+            "entered": 26,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 869,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 738,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "reading",
+          "tMs": 15683,
+          "processes": 39,
+          "freeCommitMiB": 15176,
+          "privateBytes": 1325154304,
+          "privateWorkingSetBytes": 911097856,
+          "handles": 13710,
+          "gpuDedicatedBytes": 34455552,
+          "gpuSharedBytes": 72056832,
+          "interval": {
+            "durationMs": 15683,
+            "cpuSecondsPerMinute": 6.456,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 869,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 679,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "switches",
+          "tMs": 23845,
+          "processes": 39,
+          "freeCommitMiB": 14291,
+          "privateBytes": 1336799232,
+          "privateWorkingSetBytes": 915922944,
+          "handles": 13737,
+          "gpuDedicatedBytes": 40812544,
+          "gpuSharedBytes": 78348288,
+          "interval": {
+            "durationMs": 8162,
+            "cpuSecondsPerMinute": 23.432,
+            "matched": 39,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1072,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 807,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "minimized-start",
+          "tMs": 27219,
+          "processes": 37,
+          "freeCommitMiB": 13761,
+          "privateBytes": 1267970048,
+          "privateWorkingSetBytes": 882384896,
+          "handles": 13687,
+          "gpuDedicatedBytes": 33144832,
+          "gpuSharedBytes": 65765376,
+          "interval": {
+            "durationMs": 3374,
+            "cpuSecondsPerMinute": 10.003,
+            "matched": 37,
+            "entered": 0,
+            "exited": 2
+          },
+          "loads": 47,
+          "sends": 1073,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 829,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "minimized",
+          "tMs": 43008,
+          "processes": 37,
+          "freeCommitMiB": 13883,
+          "privateBytes": 1222619136,
+          "privateWorkingSetBytes": 842342400,
+          "handles": 13865,
+          "gpuDedicatedBytes": 33144832,
+          "gpuSharedBytes": 65765376,
+          "interval": {
+            "durationMs": 15789,
+            "cpuSecondsPerMinute": 2.256,
+            "matched": 37,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1073,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 778,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "restored",
+          "tMs": 44182,
+          "processes": 37,
+          "freeCommitMiB": 14359,
+          "privateBytes": 1267671040,
+          "privateWorkingSetBytes": 872071168,
+          "handles": 14080,
+          "gpuDedicatedBytes": 38199296,
+          "gpuSharedBytes": 83066880,
+          "interval": {
+            "durationMs": 1174,
+            "cpuSecondsPerMinute": 43.122,
+            "matched": 37,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1097,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 695,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "end",
+          "tMs": 44961,
+          "processes": 39,
+          "freeCommitMiB": 14861,
+          "privateBytes": 1318105088,
+          "privateWorkingSetBytes": 905609216,
+          "handles": 14506,
+          "gpuDedicatedBytes": 38199296,
+          "gpuSharedBytes": 83066880,
+          "interval": {
+            "durationMs": 779,
+            "cpuSecondsPerMinute": 14.442,
+            "matched": 37,
+            "entered": 2,
+            "exited": 0
+          },
+          "loads": 47,
+          "sends": 1097,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 764,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        }
+      ],
+      "switches": 50,
+      "complete": true,
+      "switchesIpc": 203,
+      "dispatchToManagerPresentedMs": {
+        "p50": 1.8,
+        "p95": 3,
+        "p99": 21.8
+      },
+      "peakPrivateBytes": 1633964032,
+      "counters": {
+        "matched": 26,
+        "hidden": 79,
+        "ticks": 3662,
+        "longTasks": 2,
+        "ipc": 119
+      },
+      "samplerMs": {
+        "p50": 764,
+        "p95": 1039,
+        "p99": 1039
+      },
+      "roleSnapshots": [
+        {
+          "phase": "reading",
+          "tMs": 15683,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 334258176,
+              "privateWorkingSetBytes": 257789952,
+              "handles": 4686,
+              "gpuDedicatedBytes": 34455552,
+              "gpuSharedBytes": 72056832
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 254513152,
+              "privateWorkingSetBytes": 165687296,
+              "handles": 2448,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 457895936,
+              "privateWorkingSetBytes": 290664448,
+              "handles": 4389,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 47837184,
+              "privateWorkingSetBytes": 28733440,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 26800128,
+              "privateWorkingSetBytes": 17301504,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 95653888,
+              "privateWorkingSetBytes": 84488192,
+              "handles": 370,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 29585408,
+              "privateWorkingSetBytes": 18554880,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27869184,
+              "privateWorkingSetBytes": 17235968,
+              "handles": 268,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 25235456,
+              "privateWorkingSetBytes": 14848000,
+              "handles": 258,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25505792,
+              "privateWorkingSetBytes": 15794176,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "minimized",
+          "tMs": 43008,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 317939712,
+              "privateWorkingSetBytes": 241565696,
+              "handles": 4610,
+              "gpuDedicatedBytes": 33144832,
+              "gpuSharedBytes": 65765376
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 254050304,
+              "privateWorkingSetBytes": 168267776,
+              "handles": 2685,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 441298944,
+              "privateWorkingSetBytes": 282173440,
+              "handles": 4807,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 1,
+              "privateBytes": 24137728,
+              "privateWorkingSetBytes": 15458304,
+              "handles": 291,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 79183872,
+              "privateWorkingSetBytes": 68644864,
+              "handles": 328,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27660288,
+              "privateWorkingSetBytes": 17231872,
+              "handles": 301,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27209728,
+              "privateWorkingSetBytes": 17334272,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 25600000,
+              "privateWorkingSetBytes": 15855616,
+              "handles": 279,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25538560,
+              "privateWorkingSetBytes": 15810560,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "end",
+          "tMs": 44961,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 350838784,
+              "privateWorkingSetBytes": 266457088,
+              "handles": 4726,
+              "gpuDedicatedBytes": 38199296,
+              "gpuSharedBytes": 83066880
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 256409600,
+              "privateWorkingSetBytes": 168857600,
+              "handles": 2685,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 446713856,
+              "privateWorkingSetBytes": 284729344,
+              "handles": 4813,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 49164288,
+              "privateWorkingSetBytes": 30707712,
+              "handles": 542,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 27791360,
+              "privateWorkingSetBytes": 18341888,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 80576512,
+              "privateWorkingSetBytes": 69984256,
+              "handles": 342,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27922432,
+              "privateWorkingSetBytes": 17362944,
+              "handles": 301,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27492352,
+              "privateWorkingSetBytes": 17440768,
+              "handles": 307,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 25600000,
+              "privateWorkingSetBytes": 15855616,
+              "handles": 279,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25595904,
+              "privateWorkingSetBytes": 15872000,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ],
+      "lifecycle": {
+        "candidates": 0,
+        "predicted": 0,
+        "unloaded": 0,
+        "reopened30s": 0,
+        "reopened5m": 0,
+        "restored": 0,
+        "rejected": 0,
+        "cancelled": 0,
+        "sleeps": 0,
+        "wakes": 0,
+        "wakeFailures": 0,
+        "waitMs": 0,
+        "waits": 0,
+        "prepared": 0,
+        "preparationHits": 0,
+        "preparationMisses": 0
+      }
+    },
+    "lifecycle": {
+      "count": 5,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 1600,
+      "cycles": 2,
+      "flags": {
+        "TAB_SLEEP": "1",
+        "TAB_RESTORE": "1",
+        "TAB_PRESSURE": "rank",
+        "TAB_PREPARE": "1",
+        "THROTTLE_MINIMIZED": "1",
+        "TRIM_SPARES": "1",
+        "COALESCE_BACKGROUND_TABS": "1"
+      },
+      "simulatedAging": false,
+      "keepLoadedChoices": 4,
+      "phases": [
+        {
+          "name": "reading",
+          "durationMs": 2546,
+          "cpuSecondsPerMinute": 3.682,
+          "matched": 17,
+          "entered": 0,
+          "exited": 0,
+          "processes": 17,
+          "freeCommitMiB": 14757,
+          "privateBytes": 566202368,
+          "privateWorkingSetBytes": 395440128,
+          "handles": 6642,
+          "gpuDedicatedBytes": 8347648,
+          "gpuSharedBytes": 54231040,
+          "samplerCpuMs": 234
+        },
+        {
+          "name": "minimized",
+          "durationMs": 2301,
+          "cpuSecondsPerMinute": 0.407,
+          "matched": 15,
+          "entered": 0,
+          "exited": 0,
+          "processes": 15,
+          "freeCommitMiB": 14707,
+          "privateBytes": 556015616,
+          "privateWorkingSetBytes": 402972672,
+          "handles": 5961,
+          "gpuDedicatedBytes": 8609792,
+          "gpuSharedBytes": 52658176,
+          "samplerCpuMs": 156
+        }
+      ],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -11002,
+          "processes": 13,
+          "freeCommitMiB": 14599,
+          "privateBytes": 433737728,
+          "privateWorkingSetBytes": 308027392,
+          "handles": 5211,
+          "gpuDedicatedBytes": 9043968,
+          "gpuSharedBytes": 52133888,
+          "loads": 3,
+          "sends": 15,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 1468,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "reading-start",
+          "tMs": 0,
+          "processes": 17,
+          "freeCommitMiB": 14725,
+          "privateBytes": 569946112,
+          "privateWorkingSetBytes": 399261696,
+          "handles": 6642,
+          "gpuDedicatedBytes": 8347648,
+          "gpuSharedBytes": 54231040,
+          "interval": {
+            "durationMs": 11002,
+            "cpuSecondsPerMinute": 16.616,
+            "matched": 11,
+            "entered": 6,
+            "exited": 2
+          },
+          "loads": 8,
+          "sends": 176,
+          "cacheBytes": 54000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 7117,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "reading",
+          "tMs": 2546,
+          "processes": 17,
+          "freeCommitMiB": 14757,
+          "privateBytes": 566202368,
+          "privateWorkingSetBytes": 395440128,
+          "handles": 6642,
+          "gpuDedicatedBytes": 8347648,
+          "gpuSharedBytes": 54231040,
+          "interval": {
+            "durationMs": 2546,
+            "cpuSecondsPerMinute": 3.682,
+            "matched": 17,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 8,
+          "sends": 176,
+          "cacheBytes": 54000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 938,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "switches",
+          "tMs": 10778,
+          "processes": 17,
+          "freeCommitMiB": 14520,
+          "privateBytes": 601198592,
+          "privateWorkingSetBytes": 425725952,
+          "handles": 6600,
+          "gpuDedicatedBytes": 8577024,
+          "gpuSharedBytes": 41648128,
+          "interval": {
+            "durationMs": 8232,
+            "cpuSecondsPerMinute": 16.399,
+            "matched": 17,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 8,
+          "sends": 325,
+          "cacheBytes": 54000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 904,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "minimized-start",
+          "tMs": 13889,
+          "processes": 15,
+          "freeCommitMiB": 14777,
+          "privateBytes": 555872256,
+          "privateWorkingSetBytes": 403640320,
+          "handles": 5961,
+          "gpuDedicatedBytes": 8609792,
+          "gpuSharedBytes": 52658176,
+          "interval": {
+            "durationMs": 3111,
+            "cpuSecondsPerMinute": 2.109,
+            "matched": 15,
+            "entered": 0,
+            "exited": 2
+          },
+          "loads": 8,
+          "sends": 326,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 585,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "minimized",
+          "tMs": 16190,
+          "processes": 15,
+          "freeCommitMiB": 14707,
+          "privateBytes": 556015616,
+          "privateWorkingSetBytes": 402972672,
+          "handles": 5961,
+          "gpuDedicatedBytes": 8609792,
+          "gpuSharedBytes": 52658176,
+          "interval": {
+            "durationMs": 2301,
+            "cpuSecondsPerMinute": 0.407,
+            "matched": 15,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 8,
+          "sends": 326,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 698,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "restored",
+          "tMs": 18367,
+          "processes": 17,
+          "freeCommitMiB": 14382,
+          "privateBytes": 593358848,
+          "privateWorkingSetBytes": 424304640,
+          "handles": 6702,
+          "gpuDedicatedBytes": 7553024,
+          "gpuSharedBytes": 52658176,
+          "interval": {
+            "durationMs": 2177,
+            "cpuSecondsPerMinute": 24.546,
+            "matched": 15,
+            "entered": 2,
+            "exited": 0
+          },
+          "loads": 8,
+          "sends": 336,
+          "cacheBytes": 54000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 715,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        },
+        {
+          "phase": "end",
+          "tMs": 23275,
+          "processes": 17,
+          "freeCommitMiB": 14598,
+          "privateBytes": 594288640,
+          "privateWorkingSetBytes": 426696704,
+          "handles": 6861,
+          "gpuDedicatedBytes": 8896512,
+          "gpuSharedBytes": 59998208,
+          "interval": {
+            "durationMs": 4908,
+            "cpuSecondsPerMinute": 11.461,
+            "matched": 15,
+            "entered": 2,
+            "exited": 2
+          },
+          "loads": 8,
+          "sends": 353,
+          "cacheBytes": 54000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 644,
+          "sleepingTransitions": 2,
+          "unloads": 1
+        }
+      ],
+      "switches": 50,
+      "complete": true,
+      "switchesIpc": 149,
+      "dispatchToManagerPresentedMs": {
+        "p50": 1.1,
+        "p95": 1.9,
+        "p99": 2.5
+      },
+      "peakPrivateBytes": 601198592,
+      "counters": {
+        "matched": 5,
+        "hidden": 3497,
+        "ticks": 586,
+        "longTasks": 0,
+        "ipc": 116
+      },
+      "samplerMs": {
+        "p50": 715,
+        "p95": 7117,
+        "p99": 7117
+      },
+      "roleSnapshots": [
+        {
+          "phase": "reading",
+          "tMs": 2546,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 250044416,
+              "privateWorkingSetBytes": 189947904,
+              "handles": 3649,
+              "gpuDedicatedBytes": 8347648,
+              "gpuSharedBytes": 54231040
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 48758784,
+              "privateWorkingSetBytes": 28635136,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 4,
+              "privateBytes": 107839488,
+              "privateWorkingSetBytes": 68882432,
+              "handles": 1103,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 55701504,
+              "privateWorkingSetBytes": 44339200,
+              "handles": 358,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 26611712,
+              "privateWorkingSetBytes": 15949824,
+              "handles": 265,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 27643904,
+              "privateWorkingSetBytes": 17547264,
+              "handles": 255,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24113152,
+              "privateWorkingSetBytes": 14360576,
+              "handles": 248,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25489408,
+              "privateWorkingSetBytes": 15777792,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "minimized",
+          "tMs": 16190,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 272666624,
+              "privateWorkingSetBytes": 212877312,
+              "handles": 3520,
+              "gpuDedicatedBytes": 8609792,
+              "gpuSharedBytes": 52658176
+            },
+            "guest": {
+              "processes": 4,
+              "privateBytes": 111255552,
+              "privateWorkingSetBytes": 70410240,
+              "handles": 1098,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 67158016,
+              "privateWorkingSetBytes": 55734272,
+              "handles": 311,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 26882048,
+              "privateWorkingSetBytes": 16297984,
+              "handles": 265,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 27648000,
+              "privateWorkingSetBytes": 17551360,
+              "handles": 255,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 1,
+              "privateBytes": 24911872,
+              "privateWorkingSetBytes": 14319616,
+              "handles": 252,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25493504,
+              "privateWorkingSetBytes": 15781888,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "end",
+          "tMs": 23275,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 272322560,
+              "privateWorkingSetBytes": 213569536,
+              "handles": 3685,
+              "gpuDedicatedBytes": 8896512,
+              "gpuSharedBytes": 59998208
+            },
+            "guest": {
+              "processes": 4,
+              "privateBytes": 112668672,
+              "privateWorkingSetBytes": 72245248,
+              "handles": 1200,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 51052544,
+              "privateWorkingSetBytes": 40189952,
+              "handles": 325,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 53059584,
+              "privateWorkingSetBytes": 33599488,
+              "handles": 542,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27389952,
+              "privateWorkingSetBytes": 17362944,
+              "handles": 307,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 23916544,
+              "privateWorkingSetBytes": 15360000,
+              "handles": 248,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 28356608,
+              "privateWorkingSetBytes": 18558976,
+              "handles": 294,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25522176,
+              "privateWorkingSetBytes": 15810560,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ],
+      "lifecycle": {
+        "candidates": 6,
+        "predicted": 1,
+        "unloaded": 1,
+        "reopened30s": 1,
+        "reopened5m": 1,
+        "restored": 1,
+        "rejected": 0,
+        "cancelled": 1,
+        "sleeps": 2,
+        "wakes": 2,
+        "wakeFailures": 1,
+        "waitMs": 34,
+        "waits": 1,
+        "prepared": 1,
+        "preparationHits": 1,
+        "preparationMisses": 0
+      },
+      "failureDrill": {
+        "candidates": 6,
+        "predicted": 1,
+        "unloaded": 1,
+        "reopened30s": 1,
+        "reopened5m": 1,
+        "restored": 1,
+        "rejected": 0,
+        "cancelled": 1,
+        "sleeps": 2,
+        "wakes": 2,
+        "wakeFailures": 1,
+        "waitMs": 34,
+        "waits": 1,
+        "prepared": 1,
+        "preparationHits": 1,
+        "preparationMisses": 0
+      }
+    },
+    "revisit-baseline": {
+      "count": 26,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 1600,
+      "cycles": 1,
+      "flags": {
+        "TAB_SLEEP": "0",
+        "TAB_RESTORE": "0",
+        "TAB_PRESSURE": "off",
+        "TAB_PREPARE": "0",
+        "THROTTLE_MINIMIZED": "0",
+        "TRIM_SPARES": "0",
+        "COALESCE_BACKGROUND_TABS": "0"
+      },
+      "simulatedAging": true,
+      "keepLoadedChoices": 9,
+      "phases": [
+        {
+          "name": "residency",
+          "durationMs": 2257,
+          "cpuSecondsPerMinute": 7.477,
+          "matched": 28,
+          "entered": 0,
+          "exited": 0,
+          "processes": 28,
+          "freeCommitMiB": 13596,
+          "privateBytes": 1375375360,
+          "privateWorkingSetBytes": 1077567488,
+          "handles": 10221,
+          "gpuDedicatedBytes": 18735104,
+          "gpuSharedBytes": 68386816,
+          "samplerCpuMs": 156
+        },
+        {
+          "name": "minimized",
+          "durationMs": 5681,
+          "cpuSecondsPerMinute": 4.456,
+          "matched": 40,
+          "entered": 0,
+          "exited": 0,
+          "processes": 40,
+          "freeCommitMiB": 13716,
+          "privateBytes": 1342595072,
+          "privateWorkingSetBytes": 933298176,
+          "handles": 14242,
+          "gpuDedicatedBytes": 18792448,
+          "gpuSharedBytes": 81231872,
+          "samplerCpuMs": 156
+        }
+      ],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -6447,
+          "processes": 13,
+          "freeCommitMiB": 13627,
+          "privateBytes": 438042624,
+          "privateWorkingSetBytes": 300122112,
+          "handles": 5288,
+          "gpuDedicatedBytes": 19267584,
+          "gpuSharedBytes": 41648128,
+          "loads": 4,
+          "sends": 31,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 1402
+        },
+        {
+          "phase": "residency-start",
+          "tMs": 0,
+          "processes": 28,
+          "freeCommitMiB": 13186,
+          "privateBytes": 1386737664,
+          "privateWorkingSetBytes": 1087148032,
+          "handles": 10235,
+          "gpuDedicatedBytes": 18735104,
+          "gpuSharedBytes": 68386816,
+          "interval": {
+            "durationMs": 6447,
+            "cpuSecondsPerMinute": 95.539,
+            "matched": 11,
+            "entered": 17,
+            "exited": 2
+          },
+          "loads": 48,
+          "sends": 1222,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "deferred": 12,
+          "samplerMs": 752
+        },
+        {
+          "phase": "residency",
+          "tMs": 2257,
+          "processes": 28,
+          "freeCommitMiB": 13596,
+          "privateBytes": 1375375360,
+          "privateWorkingSetBytes": 1077567488,
+          "handles": 10221,
+          "gpuDedicatedBytes": 18735104,
+          "gpuSharedBytes": 68386816,
+          "interval": {
+            "durationMs": 2257,
+            "cpuSecondsPerMinute": 7.477,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1222,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "deferred": 12,
+          "samplerMs": 646
+        },
+        {
+          "phase": "revisited",
+          "tMs": 7720,
+          "processes": 40,
+          "freeCommitMiB": 13132,
+          "privateBytes": 1716428800,
+          "privateWorkingSetBytes": 1302163456,
+          "handles": 14113,
+          "gpuDedicatedBytes": 23191552,
+          "gpuSharedBytes": 339968000,
+          "interval": {
+            "durationMs": 5463,
+            "cpuSecondsPerMinute": 78.769,
+            "matched": 28,
+            "entered": 12,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2158,
+          "cacheBytes": 148500000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 701
+        },
+        {
+          "phase": "switches",
+          "tMs": 15811,
+          "processes": 40,
+          "freeCommitMiB": 12723,
+          "privateBytes": 1501503488,
+          "privateWorkingSetBytes": 1087823872,
+          "handles": 14090,
+          "gpuDedicatedBytes": 24903680,
+          "gpuSharedBytes": 95387648,
+          "interval": {
+            "durationMs": 8091,
+            "cpuSecondsPerMinute": 27.113,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 3167,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 745
+        },
+        {
+          "phase": "minimized-start",
+          "tMs": 18976,
+          "processes": 40,
+          "freeCommitMiB": 13642,
+          "privateBytes": 1413750784,
+          "privateWorkingSetBytes": 1002246144,
+          "handles": 14084,
+          "gpuDedicatedBytes": 18792448,
+          "gpuSharedBytes": 81231872,
+          "interval": {
+            "durationMs": 3165,
+            "cpuSecondsPerMinute": 3.851,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 3188,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 638
+        },
+        {
+          "phase": "minimized",
+          "tMs": 24657,
+          "processes": 40,
+          "freeCommitMiB": 13716,
+          "privateBytes": 1342595072,
+          "privateWorkingSetBytes": 933298176,
+          "handles": 14242,
+          "gpuDedicatedBytes": 18792448,
+          "gpuSharedBytes": 81231872,
+          "interval": {
+            "durationMs": 5681,
+            "cpuSecondsPerMinute": 4.456,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 3188,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 668
+        },
+        {
+          "phase": "restored",
+          "tMs": 25804,
+          "processes": 40,
+          "freeCommitMiB": 13566,
+          "privateBytes": 1377746944,
+          "privateWorkingSetBytes": 957513728,
+          "handles": 14379,
+          "gpuDedicatedBytes": 22265856,
+          "gpuSharedBytes": 98533376,
+          "interval": {
+            "durationMs": 1147,
+            "cpuSecondsPerMinute": 15.53,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 3214,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 728
+        },
+        {
+          "phase": "end",
+          "tMs": 26529,
+          "processes": 40,
+          "freeCommitMiB": 13694,
+          "privateBytes": 1374912512,
+          "privateWorkingSetBytes": 955068416,
+          "handles": 14463,
+          "gpuDedicatedBytes": 22265856,
+          "gpuSharedBytes": 98533376,
+          "interval": {
+            "durationMs": 725,
+            "cpuSecondsPerMinute": 1.293,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 3214,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 723
+        }
+      ],
+      "switches": 50,
+      "complete": true,
+      "switchesIpc": 1009,
+      "dispatchToManagerPresentedMs": {
+        "p50": 1.7,
+        "p95": 2.6,
+        "p99": 20.8
+      },
+      "peakPrivateBytes": 1716428800,
+      "counters": {
+        "matched": 14,
+        "hidden": 1240,
+        "ticks": 827,
+        "longTasks": 1,
+        "ipc": 961
+      },
+      "samplerMs": {
+        "p50": 723,
+        "p95": 1402,
+        "p99": 1402
+      },
+      "roleSnapshots": [
+        {
+          "phase": "residency",
+          "tMs": 2257,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 654475264,
+              "privateWorkingSetBytes": 580362240,
+              "handles": 4219,
+              "gpuDedicatedBytes": 18735104,
+              "gpuSharedBytes": 68386816
+            },
+            "guest": {
+              "processes": 11,
+              "privateBytes": 328421376,
+              "privateWorkingSetBytes": 216600576,
+              "handles": 3027,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24936448,
+              "privateWorkingSetBytes": 15466496,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 30388224,
+              "privateWorkingSetBytes": 19386368,
+              "handles": 273,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 112357376,
+              "privateWorkingSetBytes": 100515840,
+              "handles": 341,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 3,
+              "privateBytes": 87584768,
+              "privateWorkingSetBytes": 57696256,
+              "handles": 815,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 56422400,
+              "privateWorkingSetBytes": 36388864,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25460736,
+              "privateWorkingSetBytes": 15773696,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 30638080,
+              "privateWorkingSetBytes": 19726336,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24690688,
+              "privateWorkingSetBytes": 15650816,
+              "handles": 255,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "minimized",
+          "tMs": 24657,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 326160384,
+              "privateWorkingSetBytes": 263929856,
+              "handles": 4795,
+              "gpuDedicatedBytes": 18792448,
+              "gpuSharedBytes": 81231872
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 461193216,
+              "privateWorkingSetBytes": 296755200,
+              "handles": 4500,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 254951424,
+              "privateWorkingSetBytes": 162181120,
+              "handles": 2466,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 27508736,
+              "privateWorkingSetBytes": 17043456,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 47697920,
+              "privateWorkingSetBytes": 28598272,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 92454912,
+              "privateWorkingSetBytes": 81444864,
+              "handles": 327,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 26787840,
+              "privateWorkingSetBytes": 17289216,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25460736,
+              "privateWorkingSetBytes": 15773696,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 28139520,
+              "privateWorkingSetBytes": 17354752,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27795456,
+              "privateWorkingSetBytes": 17321984,
+              "handles": 268,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24444928,
+              "privateWorkingSetBytes": 15605760,
+              "handles": 291,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "end",
+          "tMs": 26529,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 362102784,
+              "privateWorkingSetBytes": 290914304,
+              "handles": 4798,
+              "gpuDedicatedBytes": 22265856,
+              "gpuSharedBytes": 98533376
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 457412608,
+              "privateWorkingSetBytes": 291627008,
+              "handles": 4690,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 255021056,
+              "privateWorkingSetBytes": 162287616,
+              "handles": 2466,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 27770880,
+              "privateWorkingSetBytes": 17174528,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 47702016,
+              "privateWorkingSetBytes": 28602368,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 93081600,
+              "privateWorkingSetBytes": 81874944,
+              "handles": 327,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 26787840,
+              "privateWorkingSetBytes": 17289216,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25468928,
+              "privateWorkingSetBytes": 15781888,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27324416,
+              "privateWorkingSetBytes": 16588800,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 27795456,
+              "privateWorkingSetBytes": 17321984,
+              "handles": 268,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24444928,
+              "privateWorkingSetBytes": 15605760,
+              "handles": 291,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ],
+      "residency": {
+        "measuredMs": 2257,
+        "plannedReturns": 26,
+        "verifiedReturns": 26
+      },
+      "revisits": [
+        {
+          "cold": false,
+          "count": 14,
+          "scriptedClickMs": {
+            "p50": 18,
+            "p95": 63,
+            "p99": 63
+          }
+        },
+        {
+          "cold": true,
+          "count": 12,
+          "scriptedClickMs": {
+            "p50": 93,
+            "p95": 200,
+            "p99": 200
+          }
+        }
+      ]
+    },
+    "revisit-candidate": {
+      "count": 26,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 1600,
+      "cycles": 1,
+      "flags": {
+        "TAB_SLEEP": "1",
+        "TAB_RESTORE": "1",
+        "TAB_PRESSURE": "rank",
+        "TAB_PREPARE": "0",
+        "THROTTLE_MINIMIZED": "1",
+        "TRIM_SPARES": "1",
+        "COALESCE_BACKGROUND_TABS": "1"
+      },
+      "simulatedAging": true,
+      "keepLoadedChoices": 9,
+      "phases": [
+        {
+          "name": "residency",
+          "durationMs": 2376,
+          "cpuSecondsPerMinute": 6.313,
+          "matched": 28,
+          "entered": 0,
+          "exited": 0,
+          "processes": 28,
+          "freeCommitMiB": 13473,
+          "privateBytes": 1323491328,
+          "privateWorkingSetBytes": 1030680576,
+          "handles": 10204,
+          "gpuDedicatedBytes": 7184384,
+          "gpuSharedBytes": 79659008,
+          "samplerCpuMs": 172
+        },
+        {
+          "name": "minimized",
+          "durationMs": 5640,
+          "cpuSecondsPerMinute": 1.995,
+          "matched": 38,
+          "entered": 0,
+          "exited": 0,
+          "processes": 38,
+          "freeCommitMiB": 13708,
+          "privateBytes": 1303662592,
+          "privateWorkingSetBytes": 902201344,
+          "handles": 13647,
+          "gpuDedicatedBytes": 11943936,
+          "gpuSharedBytes": 89620480,
+          "samplerCpuMs": 266
+        }
+      ],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -5946,
+          "processes": 13,
+          "freeCommitMiB": 14503,
+          "privateBytes": 454930432,
+          "privateWorkingSetBytes": 326942720,
+          "handles": 5362,
+          "gpuDedicatedBytes": 6692864,
+          "gpuSharedBytes": 56328192,
+          "loads": 4,
+          "sends": 31,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 1242,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "residency-start",
+          "tMs": 0,
+          "processes": 28,
+          "freeCommitMiB": 13562,
+          "privateBytes": 1339543552,
+          "privateWorkingSetBytes": 1044803584,
+          "handles": 10210,
+          "gpuDedicatedBytes": 10502144,
+          "gpuSharedBytes": 337084416,
+          "interval": {
+            "durationMs": 5946,
+            "cpuSecondsPerMinute": 85.457,
+            "matched": 11,
+            "entered": 17,
+            "exited": 2
+          },
+          "loads": 48,
+          "sends": 1317,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "deferred": 12,
+          "samplerMs": 800,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 2376,
+          "processes": 28,
+          "freeCommitMiB": 13473,
+          "privateBytes": 1323491328,
+          "privateWorkingSetBytes": 1030680576,
+          "handles": 10204,
+          "gpuDedicatedBytes": 7184384,
+          "gpuSharedBytes": 79659008,
+          "interval": {
+            "durationMs": 2376,
+            "cpuSecondsPerMinute": 6.313,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1317,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "deferred": 12,
+          "samplerMs": 766,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "revisited",
+          "tMs": 7817,
+          "processes": 40,
+          "freeCommitMiB": 13220,
+          "privateBytes": 1751252992,
+          "privateWorkingSetBytes": 1337835520,
+          "handles": 14081,
+          "gpuDedicatedBytes": 23699456,
+          "gpuSharedBytes": 341016576,
+          "interval": {
+            "durationMs": 5441,
+            "cpuSecondsPerMinute": 70.989,
+            "matched": 28,
+            "entered": 12,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2047,
+          "cacheBytes": 148500000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 697,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "switches",
+          "tMs": 15824,
+          "processes": 40,
+          "freeCommitMiB": 13404,
+          "privateBytes": 1514962944,
+          "privateWorkingSetBytes": 1221439488,
+          "handles": 14082,
+          "gpuDedicatedBytes": 18055168,
+          "gpuSharedBytes": 105349120,
+          "interval": {
+            "durationMs": 8007,
+            "cpuSecondsPerMinute": 20.607,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2305,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 605,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "minimized-start",
+          "tMs": 19092,
+          "processes": 38,
+          "freeCommitMiB": 13555,
+          "privateBytes": 1376899072,
+          "privateWorkingSetBytes": 964145152,
+          "handles": 13495,
+          "gpuDedicatedBytes": 11943936,
+          "gpuSharedBytes": 89620480,
+          "interval": {
+            "durationMs": 3268,
+            "cpuSecondsPerMinute": 2.869,
+            "matched": 38,
+            "entered": 0,
+            "exited": 2
+          },
+          "loads": 75,
+          "sends": 2326,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 739,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "minimized",
+          "tMs": 24732,
+          "processes": 38,
+          "freeCommitMiB": 13708,
+          "privateBytes": 1303662592,
+          "privateWorkingSetBytes": 902201344,
+          "handles": 13647,
+          "gpuDedicatedBytes": 11943936,
+          "gpuSharedBytes": 89620480,
+          "interval": {
+            "durationMs": 5640,
+            "cpuSecondsPerMinute": 1.995,
+            "matched": 38,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2326,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 634,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "restored",
+          "tMs": 25871,
+          "processes": 38,
+          "freeCommitMiB": 13649,
+          "privateBytes": 1328631808,
+          "privateWorkingSetBytes": 926355456,
+          "handles": 13960,
+          "gpuDedicatedBytes": 14368768,
+          "gpuSharedBytes": 107970560,
+          "interval": {
+            "durationMs": 1139,
+            "cpuSecondsPerMinute": 32.101,
+            "matched": 38,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2352,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 736,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        },
+        {
+          "phase": "end",
+          "tMs": 26569,
+          "processes": 40,
+          "freeCommitMiB": 13534,
+          "privateBytes": 1381519360,
+          "privateWorkingSetBytes": 955990016,
+          "handles": 14529,
+          "gpuDedicatedBytes": 14368768,
+          "gpuSharedBytes": 107970560,
+          "interval": {
+            "durationMs": 698,
+            "cpuSecondsPerMinute": 1.343,
+            "matched": 38,
+            "entered": 2,
+            "exited": 0
+          },
+          "loads": 75,
+          "sends": 2352,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "deferred": 0,
+          "samplerMs": 696,
+          "sleepingTransitions": 0,
+          "unloads": 12
+        }
+      ],
+      "switches": 50,
+      "complete": true,
+      "switchesIpc": 258,
+      "dispatchToManagerPresentedMs": {
+        "p50": 2,
+        "p95": 3.6,
+        "p99": 31.6
+      },
+      "peakPrivateBytes": 1751252992,
+      "counters": {
+        "matched": 14,
+        "hidden": 1165,
+        "ticks": 848,
+        "longTasks": 0,
+        "ipc": 473
+      },
+      "samplerMs": {
+        "p50": 736,
+        "p95": 1242,
+        "p99": 1242
+      },
+      "roleSnapshots": [
+        {
+          "phase": "residency",
+          "tMs": 2376,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 603770880,
+              "privateWorkingSetBytes": 537329664,
+              "handles": 4218,
+              "gpuDedicatedBytes": 7184384,
+              "gpuSharedBytes": 79659008
+            },
+            "guest": {
+              "processes": 11,
+              "privateBytes": 344559616,
+              "privateWorkingSetBytes": 227373056,
+              "handles": 3021,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 30740480,
+              "privateWorkingSetBytes": 19845120,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 33095680,
+              "privateWorkingSetBytes": 22515712,
+              "handles": 273,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 3,
+              "privateBytes": 88113152,
+              "privateWorkingSetBytes": 59080704,
+              "handles": 815,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 49635328,
+              "privateWorkingSetBytes": 30654464,
+              "handles": 504,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24932352,
+              "privateWorkingSetBytes": 15478784,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 97873920,
+              "privateWorkingSetBytes": 86859776,
+              "handles": 328,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 25247744,
+              "privateWorkingSetBytes": 15720448,
+              "handles": 258,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25522176,
+              "privateWorkingSetBytes": 15822848,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "minimized",
+          "tMs": 24732,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 329281536,
+              "privateWorkingSetBytes": 260419584,
+              "handles": 4714,
+              "gpuDedicatedBytes": 11943936,
+              "gpuSharedBytes": 89620480
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 466968576,
+              "privateWorkingSetBytes": 299524096,
+              "handles": 4488,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 29245440,
+              "privateWorkingSetBytes": 18128896,
+              "handles": 276,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 260141056,
+              "privateWorkingSetBytes": 165134336,
+              "handles": 2466,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 29753344,
+              "privateWorkingSetBytes": 19607552,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 26476544,
+              "privateWorkingSetBytes": 16781312,
+              "handles": 265,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 1,
+              "privateBytes": 23883776,
+              "privateWorkingSetBytes": 14323712,
+              "handles": 252,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 87576576,
+              "privateWorkingSetBytes": 76640256,
+              "handles": 328,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24813568,
+              "privateWorkingSetBytes": 15880192,
+              "handles": 294,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25522176,
+              "privateWorkingSetBytes": 15761408,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "end",
+          "tMs": 26569,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 362778624,
+              "privateWorkingSetBytes": 287145984,
+              "handles": 4796,
+              "gpuDedicatedBytes": 14368768,
+              "gpuSharedBytes": 107970560
+            },
+            "guest": {
+              "processes": 16,
+              "privateBytes": 458956800,
+              "privateWorkingSetBytes": 292106240,
+              "handles": 4744,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27385856,
+              "privateWorkingSetBytes": 16572416,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 51482624,
+              "privateWorkingSetBytes": 32387072,
+              "handles": 503,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 9,
+              "privateBytes": 260206592,
+              "privateWorkingSetBytes": 166080512,
+              "handles": 2466,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 30015488,
+              "privateWorkingSetBytes": 19738624,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "native": {
+              "processes": 1,
+              "privateBytes": 26476544,
+              "privateWorkingSetBytes": 16879616,
+              "handles": 265,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 24920064,
+              "privateWorkingSetBytes": 15470592,
+              "handles": 251,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 88952832,
+              "privateWorkingSetBytes": 77959168,
+              "handles": 342,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24813568,
+              "privateWorkingSetBytes": 15880192,
+              "handles": 294,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 25530368,
+              "privateWorkingSetBytes": 15769600,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ],
+      "lifecycle": {
+        "candidates": 78,
+        "predicted": 0,
+        "unloaded": 12,
+        "reopened30s": 12,
+        "reopened5m": 12,
+        "restored": 3,
+        "rejected": 0,
+        "cancelled": 0,
+        "sleeps": 0,
+        "wakes": 0,
+        "wakeFailures": 0,
+        "waitMs": 897,
+        "waits": 12,
+        "prepared": 0,
+        "preparationHits": 0,
+        "preparationMisses": 0
+      },
+      "residency": {
+        "measuredMs": 2376,
+        "plannedReturns": 26,
+        "verifiedReturns": 26
+      },
+      "revisits": [
+        {
+          "cold": false,
+          "count": 14,
+          "scriptedClickMs": {
+            "p50": 19,
+            "p95": 62,
+            "p99": 62
+          }
+        },
+        {
+          "cold": true,
+          "count": 12,
+          "scriptedClickMs": {
+            "p50": 78,
+            "p95": 297,
+            "p99": 297
+          }
+        }
+      ]
+    },
+    "residency-partial": {
+      "count": 26,
+      "electron": "43.8.10",
+      "processors": 16,
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "phaseTargetMs": 1800000,
+      "cycles": 1,
+      "flags": {
+        "TAB_SLEEP": "1",
+        "TAB_RESTORE": "1",
+        "TAB_PRESSURE": "rank",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "1",
+        "TRIM_SPARES": "1",
+        "COALESCE_BACKGROUND_TABS": "1"
+      },
+      "simulatedAging": false,
+      "keepLoadedChoices": 9,
+      "phases": [],
+      "samples": [
+        {
+          "phase": "empty",
+          "tMs": -5162,
+          "processes": 13,
+          "freeCommitMiB": 15617,
+          "privateBytes": 450818048,
+          "privateWorkingSetBytes": 313131008,
+          "handles": 5325,
+          "gpuDedicatedBytes": 17178624,
+          "gpuSharedBytes": 45842432,
+          "loads": 4,
+          "sends": 31,
+          "cacheBytes": 0,
+          "dormant": 0,
+          "samplerMs": 2491,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "residency-start",
+          "tMs": 0,
+          "processes": 40,
+          "freeCommitMiB": 14540,
+          "privateBytes": 1634668544,
+          "privateWorkingSetBytes": 1211490304,
+          "handles": 14047,
+          "gpuDedicatedBytes": 27115520,
+          "gpuSharedBytes": 287801344,
+          "interval": {
+            "durationMs": 5162,
+            "cpuSecondsPerMinute": 91.353,
+            "matched": 13,
+            "entered": 27,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 866,
+          "sleepingTransitions": 0,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 60783,
+          "processes": 40,
+          "freeCommitMiB": 14053,
+          "privateBytes": 1307578368,
+          "privateWorkingSetBytes": 900796416,
+          "handles": 14845,
+          "gpuDedicatedBytes": 17653760,
+          "gpuSharedBytes": 84639744,
+          "interval": {
+            "durationMs": 60783,
+            "cpuSecondsPerMinute": 7.203,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 772,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 120801,
+          "processes": 40,
+          "freeCommitMiB": 13384,
+          "privateBytes": 1312911360,
+          "privateWorkingSetBytes": 899817472,
+          "handles": 14877,
+          "gpuDedicatedBytes": 17653760,
+          "gpuSharedBytes": 84639744,
+          "interval": {
+            "durationMs": 60018,
+            "cpuSecondsPerMinute": 5.327,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 796,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 180579,
+          "processes": 40,
+          "freeCommitMiB": 14961,
+          "privateBytes": 1315504128,
+          "privateWorkingSetBytes": 905203712,
+          "handles": 14900,
+          "gpuDedicatedBytes": 14508032,
+          "gpuSharedBytes": 84639744,
+          "interval": {
+            "durationMs": 59778,
+            "cpuSecondsPerMinute": 6.383,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 570,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 240685,
+          "processes": 40,
+          "freeCommitMiB": 14623,
+          "privateBytes": 1315667968,
+          "privateWorkingSetBytes": 902897664,
+          "handles": 14940,
+          "gpuDedicatedBytes": 11165696,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60106,
+            "cpuSecondsPerMinute": 5.319,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 679,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 300942,
+          "processes": 40,
+          "freeCommitMiB": 14005,
+          "privateBytes": 1322852352,
+          "privateWorkingSetBytes": 915021824,
+          "handles": 14938,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60257,
+            "cpuSecondsPerMinute": 5.772,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 935,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 360753,
+          "processes": 40,
+          "freeCommitMiB": 14581,
+          "privateBytes": 1323593728,
+          "privateWorkingSetBytes": 915337216,
+          "handles": 14944,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 59811,
+            "cpuSecondsPerMinute": 5.988,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 748,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 420830,
+          "processes": 40,
+          "freeCommitMiB": 15330,
+          "privateBytes": 1321975808,
+          "privateWorkingSetBytes": 914018304,
+          "handles": 14942,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60077,
+            "cpuSecondsPerMinute": 6.913,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 829,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 480896,
+          "processes": 40,
+          "freeCommitMiB": 14453,
+          "privateBytes": 1322307584,
+          "privateWorkingSetBytes": 914178048,
+          "handles": 14932,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60066,
+            "cpuSecondsPerMinute": 7.086,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 888,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 540949,
+          "processes": 40,
+          "freeCommitMiB": 14016,
+          "privateBytes": 1322459136,
+          "privateWorkingSetBytes": 909316096,
+          "handles": 14932,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60053,
+            "cpuSecondsPerMinute": 6.104,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 941,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 600726,
+          "processes": 40,
+          "freeCommitMiB": 14095,
+          "privateBytes": 1325535232,
+          "privateWorkingSetBytes": 911208448,
+          "handles": 14932,
+          "gpuDedicatedBytes": 5545984,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 59777,
+            "cpuSecondsPerMinute": 6.069,
+            "matched": 40,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1104,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 711,
+          "sleepingTransitions": 3,
+          "unloads": 0
+        },
+        {
+          "phase": "residency",
+          "tMs": 660715,
+          "processes": 39,
+          "freeCommitMiB": 14419,
+          "privateBytes": 1283821568,
+          "privateWorkingSetBytes": 879665152,
+          "handles": 14589,
+          "gpuDedicatedBytes": 10805248,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 59989,
+            "cpuSecondsPerMinute": 5.11,
+            "matched": 39,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1124,
+          "cacheBytes": 135000000,
+          "dormant": 0,
+          "samplerMs": 702,
+          "sleepingTransitions": 3,
+          "unloads": 1
+        },
+        {
+          "phase": "residency",
+          "tMs": 720662,
+          "processes": 38,
+          "freeCommitMiB": 15605,
+          "privateBytes": 1249271808,
+          "privateWorkingSetBytes": 858091520,
+          "handles": 14238,
+          "gpuDedicatedBytes": 10805248,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 59947,
+            "cpuSecondsPerMinute": 4.958,
+            "matched": 38,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1142,
+          "cacheBytes": 135000000,
+          "dormant": 1,
+          "samplerMs": 658,
+          "sleepingTransitions": 3,
+          "unloads": 2
+        },
+        {
+          "phase": "residency",
+          "tMs": 780757,
+          "processes": 37,
+          "freeCommitMiB": 13435,
+          "privateBytes": 1221095424,
+          "privateWorkingSetBytes": 841461760,
+          "handles": 13887,
+          "gpuDedicatedBytes": 5537792,
+          "gpuSharedBytes": 37453824,
+          "interval": {
+            "durationMs": 60095,
+            "cpuSecondsPerMinute": 4.789,
+            "matched": 37,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1159,
+          "cacheBytes": 135000000,
+          "dormant": 2,
+          "samplerMs": 741,
+          "sleepingTransitions": 3,
+          "unloads": 3
+        },
+        {
+          "phase": "residency",
+          "tMs": 840644,
+          "processes": 36,
+          "freeCommitMiB": 13696,
+          "privateBytes": 1190518784,
+          "privateWorkingSetBytes": 820654080,
+          "handles": 13541,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59887,
+            "cpuSecondsPerMinute": 4.712,
+            "matched": 36,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1176,
+          "cacheBytes": 121500000,
+          "dormant": 2,
+          "samplerMs": 639,
+          "sleepingTransitions": 3,
+          "unloads": 4
+        },
+        {
+          "phase": "residency",
+          "tMs": 900870,
+          "processes": 35,
+          "freeCommitMiB": 13574,
+          "privateBytes": 1162788864,
+          "privateWorkingSetBytes": 804036608,
+          "handles": 13186,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60226,
+            "cpuSecondsPerMinute": 4.172,
+            "matched": 35,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1193,
+          "cacheBytes": 108000000,
+          "dormant": 2,
+          "samplerMs": 859,
+          "sleepingTransitions": 3,
+          "unloads": 5
+        },
+        {
+          "phase": "residency",
+          "tMs": 960758,
+          "processes": 34,
+          "freeCommitMiB": 14121,
+          "privateBytes": 1135030272,
+          "privateWorkingSetBytes": 786264064,
+          "handles": 12837,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59888,
+            "cpuSecondsPerMinute": 4.023,
+            "matched": 34,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1210,
+          "cacheBytes": 94500000,
+          "dormant": 2,
+          "samplerMs": 751,
+          "sleepingTransitions": 3,
+          "unloads": 6
+        },
+        {
+          "phase": "residency",
+          "tMs": 1020679,
+          "processes": 33,
+          "freeCommitMiB": 14548,
+          "privateBytes": 1111515136,
+          "privateWorkingSetBytes": 770289664,
+          "handles": 12488,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59921,
+            "cpuSecondsPerMinute": 3.692,
+            "matched": 33,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1226,
+          "cacheBytes": 94500000,
+          "dormant": 3,
+          "samplerMs": 673,
+          "sleepingTransitions": 3,
+          "unloads": 7
+        },
+        {
+          "phase": "residency",
+          "tMs": 1080693,
+          "processes": 32,
+          "freeCommitMiB": 14783,
+          "privateBytes": 1083789312,
+          "privateWorkingSetBytes": 753422336,
+          "handles": 12139,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60014,
+            "cpuSecondsPerMinute": 4.561,
+            "matched": 32,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1241,
+          "cacheBytes": 94500000,
+          "dormant": 4,
+          "samplerMs": 681,
+          "sleepingTransitions": 3,
+          "unloads": 8
+        },
+        {
+          "phase": "residency",
+          "tMs": 1140760,
+          "processes": 31,
+          "freeCommitMiB": 13718,
+          "privateBytes": 1055186944,
+          "privateWorkingSetBytes": 735588352,
+          "handles": 11790,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60067,
+            "cpuSecondsPerMinute": 4.12,
+            "matched": 31,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1256,
+          "cacheBytes": 81000000,
+          "dormant": 4,
+          "samplerMs": 749,
+          "sleepingTransitions": 3,
+          "unloads": 9
+        },
+        {
+          "phase": "residency",
+          "tMs": 1200643,
+          "processes": 30,
+          "freeCommitMiB": 15333,
+          "privateBytes": 1027293184,
+          "privateWorkingSetBytes": 718991360,
+          "handles": 11441,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59883,
+            "cpuSecondsPerMinute": 4.149,
+            "matched": 30,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1271,
+          "cacheBytes": 67500000,
+          "dormant": 4,
+          "samplerMs": 631,
+          "sleepingTransitions": 3,
+          "unloads": 10
+        },
+        {
+          "phase": "residency",
+          "tMs": 1261241,
+          "processes": 29,
+          "freeCommitMiB": 14076,
+          "privateBytes": 999477248,
+          "privateWorkingSetBytes": 701685760,
+          "handles": 11092,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60598,
+            "cpuSecondsPerMinute": 4.734,
+            "matched": 29,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1286,
+          "cacheBytes": 67500000,
+          "dormant": 4,
+          "samplerMs": 1226,
+          "sleepingTransitions": 3,
+          "unloads": 11
+        },
+        {
+          "phase": "residency",
+          "tMs": 1320780,
+          "processes": 28,
+          "freeCommitMiB": 14968,
+          "privateBytes": 972484608,
+          "privateWorkingSetBytes": 685088768,
+          "handles": 10743,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59539,
+            "cpuSecondsPerMinute": 4.283,
+            "matched": 28,
+            "entered": 0,
+            "exited": 1
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 768,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1380611,
+          "processes": 28,
+          "freeCommitMiB": 14734,
+          "privateBytes": 973008896,
+          "privateWorkingSetBytes": 685338624,
+          "handles": 10743,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59831,
+            "cpuSecondsPerMinute": 3.808,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 599,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1440638,
+          "processes": 28,
+          "freeCommitMiB": 14781,
+          "privateBytes": 972132352,
+          "privateWorkingSetBytes": 684699648,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60027,
+            "cpuSecondsPerMinute": 3.483,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 630,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1500817,
+          "processes": 28,
+          "freeCommitMiB": 13108,
+          "privateBytes": 972455936,
+          "privateWorkingSetBytes": 684847104,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60179,
+            "cpuSecondsPerMinute": 3.739,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 806,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1560586,
+          "processes": 28,
+          "freeCommitMiB": 14060,
+          "privateBytes": 972292096,
+          "privateWorkingSetBytes": 684933120,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 59769,
+            "cpuSecondsPerMinute": 3.67,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 572,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1620931,
+          "processes": 28,
+          "freeCommitMiB": 11669,
+          "privateBytes": 972484608,
+          "privateWorkingSetBytes": 684888064,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60345,
+            "cpuSecondsPerMinute": 3.635,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 917,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1681140,
+          "processes": 28,
+          "freeCommitMiB": 13409,
+          "privateBytes": 973086720,
+          "privateWorkingSetBytes": 685432832,
+          "handles": 10743,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 60209,
+            "cpuSecondsPerMinute": 3.924,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 1128,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1746638,
+          "processes": 28,
+          "freeCommitMiB": 14570,
+          "privateBytes": 972509184,
+          "privateWorkingSetBytes": 684953600,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 65498,
+            "cpuSecondsPerMinute": 3.85,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 6625,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        },
+        {
+          "phase": "residency",
+          "tMs": 1800807,
+          "processes": 28,
+          "freeCommitMiB": 14553,
+          "privateBytes": 973619200,
+          "privateWorkingSetBytes": 685969408,
+          "handles": 10739,
+          "gpuDedicatedBytes": 4481024,
+          "gpuSharedBytes": 35356672,
+          "interval": {
+            "durationMs": 54169,
+            "cpuSecondsPerMinute": 3.842,
+            "matched": 28,
+            "entered": 0,
+            "exited": 0
+          },
+          "loads": 48,
+          "sends": 1300,
+          "cacheBytes": 67500000,
+          "dormant": 5,
+          "samplerMs": 790,
+          "sleepingTransitions": 3,
+          "unloads": 12
+        }
+      ],
+      "switches": 0,
+      "complete": false,
+      "switchesIpc": null,
+      "dispatchToManagerPresentedMs": {
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "peakPrivateBytes": 1634668544,
+      "counters": null,
+      "samplerMs": {
+        "p50": 751,
+        "p95": 2491,
+        "p99": 6625
+      },
+      "roleSnapshots": [
+        {
+          "phase": "residency",
+          "tMs": 900870,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 317120512,
+              "privateWorkingSetBytes": 255651840,
+              "handles": 4461,
+              "gpuDedicatedBytes": 4481024,
+              "gpuSharedBytes": 35356672
+            },
+            "guest": {
+              "processes": 14,
+              "privateBytes": 394883072,
+              "privateWorkingSetBytes": 250470400,
+              "handles": 4233,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24756224,
+              "privateWorkingSetBytes": 15585280,
+              "handles": 297,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 25366528,
+              "privateWorkingSetBytes": 15638528,
+              "handles": 290,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 7,
+              "privateBytes": 197320704,
+              "privateWorkingSetBytes": 125079552,
+              "handles": 2128,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 50425856,
+              "privateWorkingSetBytes": 31002624,
+              "handles": 582,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 69292032,
+              "privateWorkingSetBytes": 58404864,
+              "handles": 328,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27312128,
+              "privateWorkingSetBytes": 16801792,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 29388800,
+              "privateWorkingSetBytes": 18554880,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 26923008,
+              "privateWorkingSetBytes": 16846848,
+              "handles": 303,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        },
+        {
+          "phase": "residency",
+          "tMs": 1800807,
+          "roles": {
+            "other": {
+              "processes": 6,
+              "privateBytes": 317513728,
+              "privateWorkingSetBytes": 255967232,
+              "handles": 4142,
+              "gpuDedicatedBytes": 4481024,
+              "gpuSharedBytes": 35356672
+            },
+            "notifications": {
+              "processes": 1,
+              "privateBytes": 24760320,
+              "privateWorkingSetBytes": 15568896,
+              "handles": 297,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "guest": {
+              "processes": 11,
+              "privateBytes": 315355136,
+              "privateWorkingSetBytes": 201732096,
+              "handles": 3321,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-web": {
+              "processes": 1,
+              "privateBytes": 25370624,
+              "privateWorkingSetBytes": 15642624,
+              "handles": 290,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "web-guest": {
+              "processes": 3,
+              "privateBytes": 86818816,
+              "privateWorkingSetBytes": 55074816,
+              "handles": 912,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "spare-app": {
+              "processes": 2,
+              "privateBytes": 50434048,
+              "privateWorkingSetBytes": 31019008,
+              "handles": 582,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "shell": {
+              "processes": 1,
+              "privateBytes": 69210112,
+              "privateWorkingSetBytes": 58224640,
+              "handles": 328,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "browser-chrome": {
+              "processes": 1,
+              "privateBytes": 27582464,
+              "privateWorkingSetBytes": 17072128,
+              "handles": 304,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "window": {
+              "processes": 1,
+              "privateBytes": 29388800,
+              "privateWorkingSetBytes": 18554880,
+              "handles": 260,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            },
+            "prepared": {
+              "processes": 1,
+              "privateBytes": 27185152,
+              "privateWorkingSetBytes": 17113088,
+              "handles": 303,
+              "gpuDedicatedBytes": 0,
+              "gpuSharedBytes": 0
+            }
+          }
+        }
+      ],
+      "lifecycle": {
+        "candidates": 78,
+        "predicted": 0,
+        "unloaded": 12,
+        "reopened30s": 0,
+        "reopened5m": 0,
+        "restored": 0,
+        "rejected": 0,
+        "cancelled": 0,
+        "sleeps": 3,
+        "wakes": 0,
+        "wakeFailures": 0,
+        "waitMs": 0,
+        "waits": 0,
+        "prepared": 0,
+        "preparationHits": 0,
+        "preparationMisses": 0
+      },
+      "residency": {
+        "measuredMs": 1800807,
+        "plannedReturns": 25,
+        "verifiedReturns": 0
+      }
+    }
+  },
+  "physical": {
+    "physical-baseline": {
+      "mode": "unified",
+      "evicted": false,
+      "electron": "43.8.10",
+      "chromium": "150.0.7871.250",
+      "scale": 1.25,
+      "rows": [
+        {
+          "tabs": 5,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 106,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 74.391,
+              "p95": 139.389,
+              "p99": 271.655
+            },
+            "visible": {
+              "p50": 74.392,
+              "p95": 139.389,
+              "p99": 271.665
+            },
+            "usable": {
+              "p50": 151.759,
+              "p95": 228.237,
+              "p99": 379.182
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 0.01
+            }
+          },
+          "guestTabs": 3,
+          "processes": 15,
+          "idleCpuPercent": 1.333
+        },
+        {
+          "tabs": 15,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 99,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 86.298,
+              "p95": 140.739,
+              "p99": 158.573
+            },
+            "visible": {
+              "p50": 86.299,
+              "p95": 140.74,
+              "p99": 158.574
+            },
+            "usable": {
+              "p50": 168.627,
+              "p95": 243.111,
+              "p99": 274.092
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 0.002
+            }
+          },
+          "guestTabs": 13,
+          "processes": 25,
+          "idleCpuPercent": 1.916
+        },
+        {
+          "tabs": 26,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 104,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 90.314,
+              "p95": 155.401,
+              "p99": 177.19
+            },
+            "visible": {
+              "p50": 91.855,
+              "p95": 155.402,
+              "p99": 177.19
+            },
+            "usable": {
+              "p50": 167.928,
+              "p95": 273.919,
+              "p99": 331.385
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 48.335
+            }
+          },
+          "guestTabs": 24,
+          "processes": 36,
+          "idleCpuPercent": 0.284
+        },
+        {
+          "tabs": 30,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 106,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 90.52,
+              "p95": 152.457,
+              "p99": 191.502
+            },
+            "visible": {
+              "p50": 90.52,
+              "p95": 152.457,
+              "p99": 191.503
+            },
+            "usable": {
+              "p50": 175.446,
+              "p95": 247.841,
+              "p99": 297.479
+            },
+            "desync": {
+              "p50": 0,
+              "p95": 0.001,
+              "p99": 0.001
+            }
+          },
+          "guestTabs": 28,
+          "processes": 40,
+          "idleCpuPercent": 0.156
+        }
+      ]
+    },
+    "physical-candidate": {
+      "mode": "unified",
+      "evicted": false,
+      "electron": "43.8.10",
+      "chromium": "150.0.7871.250",
+      "scale": 1.25,
+      "rows": [
+        {
+          "tabs": 5,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 106,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 84.136,
+              "p95": 142.204,
+              "p99": 155.049
+            },
+            "visible": {
+              "p50": 84.136,
+              "p95": 142.204,
+              "p99": 155.049
+            },
+            "usable": {
+              "p50": 170.487,
+              "p95": 238.684,
+              "p99": 295.294
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.002,
+              "p99": 0.008
+            }
+          },
+          "guestTabs": 3,
+          "processes": 15,
+          "idleCpuPercent": 1.423
+        },
+        {
+          "tabs": 15,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 119,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 94.63,
+              "p95": 147.422,
+              "p99": 180.358
+            },
+            "visible": {
+              "p50": 94.631,
+              "p95": 147.423,
+              "p99": 180.358
+            },
+            "usable": {
+              "p50": 166.41,
+              "p95": 237.756,
+              "p99": 243.6
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 0.001
+            }
+          },
+          "guestTabs": 13,
+          "processes": 25,
+          "idleCpuPercent": 1.33
+        },
+        {
+          "tabs": 26,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 104,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 68.671,
+              "p95": 112.432,
+              "p99": 125.983
+            },
+            "visible": {
+              "p50": 68.671,
+              "p95": 112.432,
+              "p99": 125.984
+            },
+            "usable": {
+              "p50": 154.173,
+              "p95": 203.211,
+              "p99": 244.962
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 0.001
+            }
+          },
+          "guestTabs": 24,
+          "processes": 36,
+          "idleCpuPercent": 0.907
+        },
+        {
+          "tabs": 30,
+          "switches": 50,
+          "unexpected": 0,
+          "pixels": 106,
+          "failed": 0,
+          "summary": {
+            "controls": {
+              "p50": 91.468,
+              "p95": 141.743,
+              "p99": 145.856
+            },
+            "visible": {
+              "p50": 91.469,
+              "p95": 141.744,
+              "p99": 145.857
+            },
+            "usable": {
+              "p50": 174.433,
+              "p95": 280.115,
+              "p99": 311.427
+            },
+            "desync": {
+              "p50": 0.001,
+              "p95": 0.001,
+              "p99": 0.003
+            }
+          },
+          "guestTabs": 28,
+          "processes": 40,
+          "idleCpuPercent": 1.03
+        }
+      ]
+    }
+  },
+  "activity": [
+    {
+      "kind": "unchanged",
+      "pair": 0,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.6,
+        "p95": 18.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 467.146,
+        "GPU": 1240.985,
+        "Utility": 7.937,
+        "Tab": 1496.413
+      },
+      "idle2500ms": {
+        "Browser": 70.819,
+        "GPU": 19.392,
+        "Utility": 13.418,
+        "Tab": 60.815
+      }
+    },
+    {
+      "kind": "unchanged",
+      "pair": 0,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.8,
+        "p95": 18.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 279.884,
+        "GPU": 1176.369,
+        "Utility": 20.99,
+        "Tab": 1290.603
+      },
+      "idle2500ms": {
+        "Browser": 14.268,
+        "GPU": 17.085,
+        "Utility": 0.058,
+        "Tab": 31.41
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 1,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.3,
+        "p95": 18.6
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 275.517,
+        "GPU": 1122.762,
+        "Utility": 18.178,
+        "Tab": 1253.58
+      },
+      "idle2500ms": {
+        "Browser": 12.691,
+        "GPU": 14.019,
+        "Utility": 0.067,
+        "Tab": 29.004
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 1,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10,
+        "p95": 18.4
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 275.919,
+        "GPU": 1161.935,
+        "Utility": 16.906,
+        "Tab": 1209.589
+      },
+      "idle2500ms": {
+        "Browser": 12.201,
+        "GPU": 13.12,
+        "Utility": 0.046,
+        "Tab": 27.743
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 2,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.3,
+        "p95": 19.1
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 484.588,
+        "GPU": 1408.808,
+        "Utility": 18.822,
+        "Tab": 1606.206
+      },
+      "idle2500ms": {
+        "Browser": 26.653,
+        "GPU": 19.589,
+        "Utility": 0.8,
+        "Tab": 84.353
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 2,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.6,
+        "p95": 19.1
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 263.459,
+        "GPU": 1076.735,
+        "Utility": 14.815,
+        "Tab": 1199.434
+      },
+      "idle2500ms": {
+        "Browser": 13.398,
+        "GPU": 12.518,
+        "Utility": 0.054,
+        "Tab": 29.08
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 3,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 11.6,
+        "p95": 18.1
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 421.577,
+        "GPU": 1304.85,
+        "Utility": 16.885,
+        "Tab": 1515.705
+      },
+      "idle2500ms": {
+        "Browser": 12.916,
+        "GPU": 16.325,
+        "Utility": 0.05,
+        "Tab": 32.13
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 3,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.3,
+        "p95": 17.1
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 402.104,
+        "GPU": 1245.615,
+        "Utility": 17.326,
+        "Tab": 1510.38
+      },
+      "idle2500ms": {
+        "Browser": 14.141,
+        "GPU": 14.224,
+        "Utility": 0.055,
+        "Tab": 30.462
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 4,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 9.9,
+        "p95": 19.2
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 281.849,
+        "GPU": 1317.957,
+        "Utility": 16.675,
+        "Tab": 1310.534
+      },
+      "idle2500ms": {
+        "Browser": 14.19,
+        "GPU": 17.015,
+        "Utility": 0.093,
+        "Tab": 32.819
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 4,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.3,
+        "p95": 16.8
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 306.245,
+        "GPU": 1344.879,
+        "Utility": 17.961,
+        "Tab": 1422.53
+      },
+      "idle2500ms": {
+        "Browser": 14.339,
+        "GPU": 16.479,
+        "Utility": 0.064,
+        "Tab": 31.632
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 5,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 12.7,
+        "p95": 20.2
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 529.391,
+        "GPU": 1513.891,
+        "Utility": 19.963,
+        "Tab": 1742.117
+      },
+      "idle2500ms": {
+        "Browser": 14.889,
+        "GPU": 15.541,
+        "Utility": 0,
+        "Tab": 27.875
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 5,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 11.7,
+        "p95": 19.4
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 474.985,
+        "GPU": 1705.713,
+        "Utility": 21.376,
+        "Tab": 1885.042
+      },
+      "idle2500ms": {
+        "Browser": 62.501,
+        "GPU": 33.767,
+        "Utility": 0.209,
+        "Tab": 63.11
+      }
+    }
+  ],
+  "returns": {
+    "electron": "43.8.10",
+    "lifecycle": {
+      "candidates": 50,
+      "predicted": 0,
+      "unloaded": 50,
+      "reopened30s": 50,
+      "reopened5m": 50,
+      "restored": 50,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 50,
+      "wakes": 50,
+      "wakeFailures": 0,
+      "waitMs": 1840,
+      "waits": 50,
+      "prepared": 0,
+      "preparationHits": 0,
+      "preparationMisses": 0
+    },
+    "timings": [
+      {
+        "mode": "resident",
+        "samples": 50,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 27.7,
+          "p95": 33.2,
+          "p99": 46.8
+        },
+        "usableMs": {
+          "p50": 28.5,
+          "p95": 34.5,
+          "p99": 47.4
+        }
+      },
+      {
+        "mode": "sleeping",
+        "samples": 50,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 28.4,
+          "p95": 45.6,
+          "p99": 48.8
+        },
+        "usableMs": {
+          "p50": 29,
+          "p95": 47.3,
+          "p99": 50.3
+        }
+      },
+      {
+        "mode": "unloaded",
+        "samples": 50,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 62.8,
+          "p95": 113.3,
+          "p99": 142.3
+        },
+        "usableMs": {
+          "p50": 66.3,
+          "p95": 115.3,
+          "p99": 145.4
+        }
+      }
+    ]
+  },
+  "predict-candidate": {
+    "electron": "43.8.10",
+    "lifecycle": {
+      "candidates": 50,
+      "predicted": 0,
+      "unloaded": 50,
+      "reopened30s": 50,
+      "reopened5m": 50,
+      "restored": 50,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 0,
+      "wakes": 0,
+      "wakeFailures": 0,
+      "waitMs": 1480,
+      "waits": 50,
+      "prepared": 30,
+      "preparationHits": 20,
+      "preparationMisses": 10
+    },
+    "preparation": true,
+    "patterns": [
+      {
+        "pattern": "stay",
+        "samples": 20,
+        "prepared": 20,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 62.7,
+          "p95": 109.9,
+          "p99": 123
+        },
+        "usableMs": {
+          "p50": 66,
+          "p95": 111.8,
+          "p99": 126.2
+        },
+        "dwellCpuMs": {
+          "p50": 68.5,
+          "p95": 87.6,
+          "p99": 127.4
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      },
+      {
+        "pattern": "leave",
+        "samples": 10,
+        "prepared": 10,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 61.7,
+          "p95": 108.8,
+          "p99": 108.8
+        },
+        "usableMs": {
+          "p50": 63.7,
+          "p95": 111.1,
+          "p99": 111.1
+        },
+        "dwellCpuMs": {
+          "p50": 71.5,
+          "p95": 90.6,
+          "p99": 90.6
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      },
+      {
+        "pattern": "cross",
+        "samples": 20,
+        "prepared": 0,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 61.3,
+          "p95": 109.6,
+          "p99": 121.5
+        },
+        "usableMs": {
+          "p50": 63.3,
+          "p95": 124.8,
+          "p99": 125.3
+        },
+        "dwellCpuMs": {
+          "p50": 41.7,
+          "p95": 57.1,
+          "p99": 57.4
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      }
+    ]
+  },
+  "predict-baseline": {
+    "electron": "43.8.10",
+    "lifecycle": {
+      "candidates": 50,
+      "predicted": 0,
+      "unloaded": 50,
+      "reopened30s": 50,
+      "reopened5m": 50,
+      "restored": 50,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 0,
+      "wakes": 0,
+      "wakeFailures": 0,
+      "waitMs": 1662,
+      "waits": 50,
+      "prepared": 0,
+      "preparationHits": 0,
+      "preparationMisses": 0
+    },
+    "preparation": false,
+    "patterns": [
+      {
+        "pattern": "stay",
+        "samples": 20,
+        "prepared": 0,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 57.8,
+          "p95": 110.9,
+          "p99": 127.6
+        },
+        "usableMs": {
+          "p50": 60.1,
+          "p95": 114.6,
+          "p99": 130.1
+        },
+        "dwellCpuMs": {
+          "p50": 69,
+          "p95": 88.4,
+          "p99": 153.9
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      },
+      {
+        "pattern": "leave",
+        "samples": 10,
+        "prepared": 0,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 61.8,
+          "p95": 103.8,
+          "p99": 103.8
+        },
+        "usableMs": {
+          "p50": 64.2,
+          "p95": 108.4,
+          "p99": 108.4
+        },
+        "dwellCpuMs": {
+          "p50": 70.1,
+          "p95": 115.9,
+          "p99": 115.9
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      },
+      {
+        "pattern": "cross",
+        "samples": 20,
+        "prepared": 0,
+        "unexpected": 0,
+        "visibleMs": {
+          "p50": 61.1,
+          "p95": 107.6,
+          "p99": 119.4
+        },
+        "usableMs": {
+          "p50": 64.4,
+          "p95": 110.1,
+          "p99": 122.1
+        },
+        "dwellCpuMs": {
+          "p50": 48.4,
+          "p95": 69,
+          "p99": 71.6
+        },
+        "connections": 0,
+        "requests": 0,
+        "addedDocuments": 0
+      }
+    ]
+  },
+  "aborted-default-pins": {
+    "complete": false,
+    "simulatedAging": true,
+    "count": 26,
+    "keepLoadedChoices": 0,
+    "lastPhase": "switches",
+    "samples": 5,
+    "freeCommitMiB": 10935,
+    "revisits": 26,
+    "verifiedColdReturns": 20,
+    "lifecycle": {
+      "candidates": 210,
+      "predicted": 0,
+      "unloaded": 20,
+      "reopened30s": 20,
+      "reopened5m": 20,
+      "restored": 5,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 0,
+      "wakes": 0,
+      "wakeFailures": 0,
+      "waitMs": 1288,
+      "waits": 20,
+      "prepared": 0,
+      "preparationHits": 0,
+      "preparationMisses": 0
+    }
+  },
+  "aborted-start": {
+    "complete": false,
+    "simulatedAging": false,
+    "count": 26,
+    "keepLoadedChoices": 9,
+    "lastPhase": "residency-start",
+    "samples": 2,
+    "freeCommitMiB": 10825,
+    "revisits": 0,
+    "verifiedColdReturns": 0,
+    "lifecycle": {
+      "candidates": 0,
+      "predicted": 0,
+      "unloaded": 0,
+      "reopened30s": 0,
+      "reopened5m": 0,
+      "restored": 0,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 0,
+      "wakes": 0,
+      "wakeFailures": 0,
+      "waitMs": 0,
+      "waits": 0,
+      "prepared": 0,
+      "preparationHits": 0,
+      "preparationMisses": 0
+    }
+  },
+  "aborted-seven": {
+    "complete": false,
+    "simulatedAging": false,
+    "count": 26,
+    "keepLoadedChoices": 9,
+    "lastPhase": "residency",
+    "samples": 9,
+    "freeCommitMiB": 11227,
+    "revisits": 0,
+    "verifiedColdReturns": 0,
+    "lifecycle": {
+      "candidates": 0,
+      "predicted": 0,
+      "unloaded": 0,
+      "reopened30s": 0,
+      "reopened5m": 0,
+      "restored": 0,
+      "rejected": 0,
+      "cancelled": 0,
+      "sleeps": 3,
+      "wakes": 0,
+      "wakeFailures": 0,
+      "waitMs": 0,
+      "waits": 0,
+      "prepared": 0,
+      "preparationHits": 0,
+      "preparationMisses": 0
+    }
+  }
+}

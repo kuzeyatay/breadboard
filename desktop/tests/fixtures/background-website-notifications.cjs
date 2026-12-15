@@ -96,7 +96,7 @@ app.whenReady().then(async () => {
     assert.equal(command({type:'browser',url}),true);
     const tab = host.tabs.find(tab=>tab.id===host.activeId);
     await until(()=>tab.browser?.ready && !host.pending,'website ready').catch(async error=>{
-      console.error(JSON.stringify({url,id:tab.id,active:host.activeId,ready:tab.browser?.ready,loaded:tab.loaded,committed:tab.browser.documentCommitted,attached:tab.browser.attached,painting:!!tab.browser.paintController,aborted:tab.browser.paintController?.signal.aborted,pending:!!host.pending,front:host.pendingAtFront,bounds:tab.browser.view.getBounds(),shellEnabled:host.shellEnabled,shellBounds:host.shell?.view.getBounds(),children:window.contentView.children.map(v=>({id:v.webContents?.id,bounds:v.getBounds()})),document:await tab.browser.contents.executeJavaScript('({visibility:document.visibilityState,ready:document.readyState,paints:performance.getEntriesByType("paint").map(p=>p.name)})')}));throw error;
+      console.error(JSON.stringify({url,id:tab.id,active:host.activeId,ready:tab.browser?.ready,loaded:tab.loaded,committed:tab.browser.documentCommitted,attached:tab.browser.attached,painting:!!tab.browser.paintController,aborted:tab.browser.paintController?.signal.aborted,pending:!!host.pending,front:host.pendingAtFront,bounds:tab.browser.view.getBounds(),shellEnabled:host.shellEnabled,shellBounds:host.shell?.view.getBounds(),children:manager.viewChildren(window).map(v=>({id:v.webContents?.id,bounds:v.getBounds()})),document:await tab.browser.contents.executeJavaScript('({visibility:document.visibilityState,ready:document.readyState,paints:performance.getEntriesByType("paint").map(p=>p.name)})')}));throw error;
     });
     return tab;
   };
@@ -109,7 +109,7 @@ app.whenReady().then(async () => {
     for (const stream of streams) stream.write('data: ' + message + '\n\n');
     await until(()=>overlay.executeJavaScript(`notices.some(n=>n.message===${JSON.stringify(message)})`),'server event reaches global overlay: ' + message);
     assert.equal(host.notificationOverlay.view.getBounds().y + host.notificationOverlay.view.getBounds().height, window.getContentSize()[1]);
-    assert.equal(window.contentView.children.at(-1),host.notificationOverlay.view,'notification above the selected page');
+    assert.equal(manager.viewChildren(window).at(-1),host.notificationOverlay.view,'notification above the selected page');
     return overlay.executeJavaScript(`notices.find(n=>n.message===${JSON.stringify(message)}).website.id`);
   };
 

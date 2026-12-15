@@ -57,34 +57,34 @@ app.whenReady().then(async () => {
     command({ type: "activate", id: tab.id });
     await until(() => host.pending === null, "selected tab revealed while its widgets are pending");
     assert.equal(host.activeId, tab.id);
-    assert.ok(window.contentView.children.includes(tab.view));
-    if (browser) assert.ok(window.contentView.children.includes(tab.browser.view));
+    assert.ok(manager.viewChildren(window).includes(tab.view));
+    if (browser) assert.ok(manager.viewChildren(window).includes(tab.browser.view));
     // Background readiness finishes only after the person has started using
     // the restored tab. Cleanup must not uncover the base New tab document.
     await tab.contents.executeJavaScript("document.documentElement.dataset.breadboardStartup = 'ready'");
     if (browser) await tab.browser.contents.executeJavaScript("document.documentElement.dataset.breadboardStartup = 'ready'");
     await preparing;
     assert.equal(host.activeId, tab.id, "selection never changes");
-    assert.ok(window.contentView.children.includes(tab.view), "late preparation must retain the selected tab's native view");
+    assert.ok(manager.viewChildren(window).includes(tab.view), "late preparation must retain the selected tab's native view");
     assert.equal(tab.view.getBounds().y, 0);
-    if (browser) assert.ok(window.contentView.children.includes(tab.browser.view), "late preparation must retain the selected website");
+    if (browser) assert.ok(manager.viewChildren(window).includes(tab.browser.view), "late preparation must retain the selected website");
     assert.equal(await tab.contents.executeJavaScript("document.querySelector('#draft').value"), "kept");
     await manager.prepareStartupTab(host, tab, true);
-    assert.ok(window.contentView.children.includes(tab.view), "preparing an already selected tab cannot detach it either");
-    if (browser) assert.ok(window.contentView.children.includes(tab.browser.view));
+    assert.ok(manager.viewChildren(window).includes(tab.view), "preparing an already selected tab cannot detach it either");
+    if (browser) assert.ok(manager.viewChildren(window).includes(tab.browser.view));
     // A native detachment must also be repairable by selecting the same tab;
     // it must not require visiting another tab just to clear an attached flag.
     window.contentView.removeChildView(tab.view);
     if (browser) window.contentView.removeChildView(tab.browser.view);
     command({ type: "activate", id: tab.id });
     await until(() => host.pending === null, "same-tab selection repairs native detachment");
-    assert.ok(window.contentView.children.includes(tab.view));
-    if (browser) assert.ok(window.contentView.children.includes(tab.browser.view));
+    assert.ok(manager.viewChildren(window).includes(tab.view));
+    if (browser) assert.ok(manager.viewChildren(window).includes(tab.browser.view));
     assert.equal(await tab.contents.executeJavaScript("document.querySelector('#draft').value"), "kept");
     command({ type: "activate", id: host.base.id });
     await until(() => !host.pending, "base selected");
     manager.setMemoryPressure("critical");
-    assert.equal(window.contentView.children.includes(tab.view), false, "memory pressure detaches inactive surfaces");
+    assert.equal(manager.viewChildren(window).includes(tab.view), false, "memory pressure detaches inactive surfaces");
     manager.setMemoryPressure("normal");
   }
   server.closeAllConnections();

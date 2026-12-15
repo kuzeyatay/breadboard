@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth/next";
+import { indexedAssistantVersions, plainMetadata, readGardenWindow } from "@/lib/conversations/garden-chat-window-store";
 import { NextResponse } from "next/server";
 import { chatModelChangeLabels } from "@/lib/chat-model-changes";
 import { readMessageVersions, presentMessageVersions } from "@/lib/conversations/message-versions";
@@ -71,6 +72,10 @@ type ChatMessage = {
   goalContinuation?: boolean;
   activityLabel?: string;
   clarificationAnswer?: boolean;
+  courseCorrection?: boolean;
+  courseCorrectionTargetClientMessageId?: string;
+  courseCorrectionOffset?: number;
+  courseCorrectionNoteIndex?: number;
   planMode?: boolean;
   createdAt?: string;
   sources?: string[];
@@ -141,6 +146,10 @@ function readLatestAssistantVersions(
   sessionIds: readonly number[],
 ): ReadonlyMap<number, string> {
   if (sessionIds.length === 0) return new Map();
+  if (process.env.BREADBOARD_GARDEN_INDEXED_REVISIONS !== "0") {
+    const versions = indexedAssistantVersions(db, sessionIds);
+    if (versions) return versions;
+  }
   const placeholders = sessionIds.map(() => "?").join(",");
   const rows = db.prepare(`
     SELECT session_id, content_length, tool_calls_length, runtime_status,
@@ -361,6 +370,20 @@ function parseClarificationAnswer(
   }
 }
 
+function correctionFields(message: ChatMessageRow) {
+  if (message.role !== "user" || !message.client_message_id?.startsWith("steer:")) return {};
+  const saved = message.tool_calls ? parseJson(message.tool_calls) as Partial<ChatMessage> | null : null;
+  const target = saved?.courseCorrectionTargetClientMessageId;
+  const note = saved?.courseCorrectionNoteIndex;
+  const offset = saved?.courseCorrectionOffset;
+  return {
+    courseCorrection: true,
+    ...(typeof target === "string" && target ? { courseCorrectionTargetClientMessageId: target } : {}),
+    ...(typeof note === "number" && Number.isSafeInteger(note) && note >= 0 ? { courseCorrectionNoteIndex: note } : {}),
+    courseCorrectionOffset: typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
+  };
+}
+
 function parseSelectedText(value: string | null): string | undefined {
   if (!value) return undefined;
   try {
@@ -468,7 +491,6 @@ function parseAttachmentFields(
               typeof name === "string" && Boolean(name.trim()),
           )
           .map((name) => name.trim().slice(0, 240))
-          .slice(0, 12)
       : [];
     const attachments = normalizeChatMessageAttachments(parsed.attachments);
     const focusedDocumentNames = normalizeFocusedDocumentNames(
@@ -647,6 +669,71 @@ async function readSessions(
     )
     .all(...ids) as ChatMessageRow[];
 
+  ensureGardenResponseBranches(db);
+  return presentSessions(rows, currentUserId, messages, false);
+}
+
+// Match the warm transcript budget. Count the stored bytes plus an estimate
+// for each row's fixed fields before bringing a speculative history into JS.
+const PREPARED_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+
+// Before a click the rail may still reject this chat. Read only a complete,
+// unambiguous owner transcript. The normal route reconciles workers and can
+// launch a hand-back. Even the conversation_message_reads view queues a
+// storage activity write. Neither belongs in a speculative request.
+function prepareTranscript(clusterId: number, userId: number, sessionId: number) {
+  return db.transaction(() => {
+    const session = db.prepare(`
+      SELECT cs.id, cs.user_id, cs.title, cs.created_at, cs.updated_at,
+             c.id AS conversation_id, c.public_id AS conversation_public_id,
+             (SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = c.id) AS total,
+             (SELECT COUNT(*) FROM chat_messages WHERE session_id = cs.id
+              HAVING SUM(192 + octet_length(content) + COALESCE(octet_length(tool_calls), 0)
+                + COALESCE(octet_length(sources), 0) + COALESCE(octet_length(token_usage), 0)) <= ?) AS mirrored
+      FROM chat_sessions cs
+      JOIN clusters g ON g.id = cs.cluster_id AND g.user_id = cs.user_id
+      JOIN conversations c ON c.id = cs.conversation_id AND c.user_id = cs.user_id
+        AND c.legacy_chat_session_id = cs.id AND c.default_garden_id = cs.cluster_id
+      WHERE cs.id = ? AND cs.cluster_id = ? AND cs.user_id = ?
+        AND g.visibility = 'private' AND cs.history_surface = 'garden_chat' AND cs.page_key = ''
+        AND c.surface = 'garden_chat' AND c.temporary = 0 AND c.archived_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM hermes_runtime_sessions rs JOIN hermes_runs r ON r.runtime_session_id = rs.id
+          WHERE (rs.chat_session_id = cs.id OR rs.conversation_id = c.id) AND r.status = 'active')
+    `).get(PREPARED_TRANSCRIPT_BYTES, sessionId, clusterId, userId) as (ChatSessionRow & {
+      conversation_id: number; total: number; mirrored: number | null;
+    }) | undefined;
+    if (!session) return [];
+    const { total, mirrored, ...row } = session;
+    if (!total || total !== mirrored) return [];
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'garden_response_branches'").get() &&
+        db.prepare("SELECT 1 FROM garden_response_branches WHERE session_id = ? LIMIT 1").get(sessionId)) return [];
+
+    // Both representations must agree on every row. Use the same plain
+    // metadata allowlist as the window reader, including on canonical rows.
+    const messages = db.prepare(`
+      SELECT m.session_id, m.order_index, m.canonical_message_id, c.client_message_id,
+             m.role, m.content, m.sources, m.token_usage, m.tool_calls, NULL AS plan_mode,
+             m.runtime_status, m.runtime_error, m.created_at
+      FROM chat_messages m JOIN conversation_messages c ON c.id = m.canonical_message_id
+        AND c.conversation_id = ? AND c.order_index = m.order_index AND c.role = m.role
+        AND c.status = 'complete' AND c.surface = 'garden_chat' AND c.content = m.content
+      WHERE m.session_id = ? AND m.runtime_error IS NULL AND (m.runtime_status IS NULL OR m.runtime_status = 'complete')
+        AND c.client_message_id NOT LIKE 'goal:%' AND c.client_message_id NOT LIKE 'agent-launch-%'
+        AND c.client_message_id NOT LIKE 'server-handback-%'
+        AND COALESCE(octet_length(m.tool_calls), 0) <= 1024 AND c.metadata IS m.tool_calls
+        AND NOT EXISTS (SELECT 1 FROM storage_message_payloads WHERE message_id = c.id)
+      ORDER BY m.order_index
+    `).all(row.conversation_id, sessionId) as Array<ChatMessageRow & { order_index: number }>;
+    if (messages.length !== total || messages.some((message, index) =>
+        !plainMetadata(message.tool_calls) || !message.content.trim() ||
+        (index > 0 && message.order_index === messages[index - 1].order_index))) return [];
+    return presentSessions([row], userId, messages, true);
+  })();
+}
+
+function presentSessions(rows: ChatSessionRow[], currentUserId: number, messages: ChatMessageRow[], prepared: boolean) {
+  const ids = rows.map(row => row.id);
+  const placeholders = ids.map(() => "?").join(",");
   const bySession = new Map<number, ChatMessage[]>();
   for (const message of messages) {
     const existing = bySession.get(message.session_id) ?? [];
@@ -699,6 +786,7 @@ async function readSessions(
         activityLabel: (parseJson(message.tool_calls || "{}") as { activityLabel?: string } | null)?.activityLabel,
       } : {}),
       ...(clarificationAnswer ? { clarificationAnswer: true } : {}),
+      ...correctionFields(message),
       ...(message.plan_mode === 0 || message.plan_mode === 1 ? { planMode: Boolean(message.plan_mode) } : {}),
       ...(selectedText ? { selectedText } : {}),
       ...(inlineSelection ? { inlineSelection } : {}),
@@ -750,7 +838,6 @@ async function readSessions(
       .filter((id): id is number => id !== null && id !== undefined),
   );
   const latestAssistantVersions = readLatestAssistantVersions(ids);
-  ensureGardenResponseBranches(db);
 
   return rows.map(({ conversation_public_id: conversationId, temporary, archived_at, ...row }) => ({
     ...row,
@@ -761,7 +848,7 @@ async function readSessions(
     isOwn: row.user_id === currentUserId,
     messages: projectGardenResponseBranches(bySession.get(row.id) ?? []),
     runtimeControl: row.user_id === currentUserId ? readChatRuntimeControl(db, row.id) : null,
-    branchGroups: trimGardenResponseBranchesForTransport(readGardenResponseBranches(db, row.id)),
+    branchGroups: prepared ? {} : trimGardenResponseBranchesForTransport(readGardenResponseBranches(db, row.id)),
     latestAssistantVersion: latestAssistantVersions.get(row.id) ?? null,
     active:
       running.has(row.id) ||
@@ -981,6 +1068,29 @@ export async function GET(request: Request) {
 
   if (!isOwner && !access.chatAccessible) {
     return NextResponse.json({ error: "Garden not found" }, { status: 404 });
+  }
+
+  // Always consume the marker, even if malformed. Falling through to the
+  // ordinary GET here could start work for a chat nobody actually opened.
+  if (searchParams.has("prepareTranscript")) {
+    const sessions = isOwner && sessionId && Number.isSafeInteger(sessionId) &&
+      searchParams.get("prepareTranscript") === "1" &&
+      [...searchParams.keys()].every(key => ["clusterSlug", "sessionId", "prepareTranscript"].includes(key)
+        && searchParams.getAll(key).length === 1)
+      ? prepareTranscript(access.id, userId, sessionId) : [];
+    return NextResponse.json({ sessions }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+
+  // Keep the partial response structurally separate from full, writable
+  // sessions. Unsupported requests never fall through to a full history read.
+  if (searchParams.has("windowAt")) {
+    const window = process.env.NEXT_PUBLIC_BREADBOARD_CHAT_WINDOW === "1" &&
+      isOwner && sessionId && historySurface === "garden_chat" && !pageKey &&
+      !searchParams.has("includePublicChats") && !searchParams.has("summary")
+      ? readGardenWindow(db, userId, access.id, sessionId, searchParams.get("windowAt")!,
+        request.headers.get("x-breadboard-chat-revision") ?? "")
+      : null;
+    return NextResponse.json({ window }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   // `summary=1` is the sidebar's request: rows only, no transcripts. The full

@@ -17,6 +17,31 @@ export interface SpotifyAmbientSource extends SpotifyAmbientInput {
 }
 interface Sample { at: number; id: string; step: number; source: SpotifyAmbientSource | null }
 
+export const ALBUM_BLEND_MS = 2_800;
+
+/** When a skip interrupts a fade, publish the color on screen as the next
+ * starting point. Compute it once, at artwork readiness, for all renderers. */
+function paletteAtTime(source: SpotifyAmbientSource | null | undefined, now: number) {
+  const colors = source?.colors;
+  const previous = source?.previousColors;
+  if (!colors || !previous || now >= source.paletteAt + ALBUM_BLEND_MS) return colors;
+  // Match albumPalette's CSS ease-in-out. Solve its x coordinate for t,
+  // then evaluate y. The derivative is >= .87 across the whole curve.
+  const progress = Math.max(0, now - source.paletteAt) / ALBUM_BLEND_MS;
+  let t = progress;
+  for (let i = 0; i < 3; i++) {
+    const x = t * (1.26 + t * (-0.78 + 0.52 * t));
+    t -= (x - progress) / (1.26 - 1.56 * t * (1 - t));
+  }
+  const mix = t * t * (3 - 2 * t);
+  return colors.map((color, i) => {
+    const a = previous[i]?.match(/[\d.]+/g)?.map(Number);
+    const b = color.match(/[\d.]+/g)?.map(Number);
+    if (a?.length !== 3 || b?.length !== 3) return color;
+    return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * mix)).join(" ")})`;
+  });
+}
+
 const maxPausedRecordLength = 8192;
 const maxPausedAge = 12 * 60 * 60_000;
 const stores = new Map<string, ReturnType<typeof createStore>>();
@@ -123,8 +148,9 @@ function createStore(ownerKey: string) {
       // blend timestamp. Late image loads cannot replace a newer song.
       void paletteFromCover(input.imageUrl).then(palette => {
         if (current?.id !== sample.id || !sample.source) return;
+        const paletteAt = Date.now();
         send({ ...sample, step: 1, source: { ...sample.source, colors: palette.ambientColors,
-          previousColors: before?.colors ?? palette.ambientColors, paletteAt: Date.now(), paletteImageUrl: input.imageUrl } });
+          previousColors: paletteAtTime(before, paletteAt) ?? palette.ambientColors, paletteAt, paletteImageUrl: input.imageUrl } });
       }).catch(() => {
         if (current?.id === sample.id && sample.source) send({ ...sample, step: 1, source: { ...sample.source, colors: null, previousColors: null, paletteImageUrl: null } });
       });

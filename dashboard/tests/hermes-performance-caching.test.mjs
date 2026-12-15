@@ -158,7 +158,8 @@ test("history polling is bounded, visibility-aware, and cannot overlap", () => {
   ]) {
     const component = source(file);
     assert.match(component, /let inFlight = false/);
-    assert.match(component, /document\.visibilityState === "hidden"/);
+    assert.match(component, /!pageWorkAllowed\(\)/);
+    assert.match(source("lib/presented-work.ts"), /if \(document.hidden\) return false/);
     assert.match(component, /10_000/);
     assert.doesNotMatch(component, /2_500/);
   }

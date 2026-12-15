@@ -233,6 +233,8 @@ test('Bot chats display a left-aligned answer bubble that fits the message and t
   await page.waitForFunction(() => document.querySelector('.bb-bot-reply')?.textContent === 'All set.');
   assert.ok(await bubble.evaluate(el => el.clientWidth < 130));
   assert.deepEqual(await bubble.evaluate(metrics), await sent.evaluate(metrics));
+  assert.equal(await bubble.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
   assert.equal(await bubble.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(44, 42, 44)');
   await page.evaluate(() => window.setReply('All set.', false));
   assert.equal(await page.locator('.bb-bot-reply').count(), 0);

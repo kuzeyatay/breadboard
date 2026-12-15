@@ -22,8 +22,15 @@ test('a found picture is large, enlarges on click, and its caption opens its sou
     stdin: {resolveDir: root, loader: 'tsx', contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import OpenUiAnswer from './src/app/components/hermes/openui-answer';
+      import ChatMarkdown from './src/app/components/chat-markdown';
+      import {figureUrl} from './src/lib/openui/components/figure';
+      window.figureUrl = figureUrl;
       const resource = {schemaVersion: 1, kind: 'openui-answer', renderer: 'openui-answer', id: 'openui:figure', title: 'QA', createdAt: new Date().toISOString(), actions: [], data: {program: window.__program}};
-      createRoot(document.getElementById('root')).render(<main style={{width: 760, margin: '0 auto', padding: 16}}><OpenUiAnswer resource={resource} /></main>);
+      createRoot(document.getElementById('root')).render(<main style={{width: 'min(100%, 760px)', margin: '0 auto', padding: 16}}>
+        <OpenUiAnswer resource={resource} />
+        {window.__markdown && <ChatMarkdown content={window.__markdown} />}
+        {window.__search && <OpenUiAnswer resource={{...resource, id:'openui:searched', data:{program:window.__search}}} />}
+      </main>);
     `}});
   const script = bundle.outputFiles.find(file => file.path.endsWith('.js')).text;
   const libraryCss = bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n');
@@ -70,7 +77,7 @@ test('a found picture is large, enlarges on click, and its caption opens its sou
   assert.equal(await link.getAttribute('target'), null, 'a Garden page opens in place');
 
   // The picture enlarges; it does not navigate.
-  await figure.getByRole('button', {name: /^Enlarge:/}).click();
+  await figure.getByRole('button', {name: /^Enlarge image:/}).click();
   const viewer = page.locator('dialog.chat-image-viewer');
   await expect(viewer).toBeVisible();
   await expect(viewer.locator('img')).toHaveAttribute('src', '/em-1/assets/loops.png');
@@ -112,6 +119,53 @@ ${libraryCss}`});
   assert.equal(colours.caption, colours.around);
   assert.equal(colours.source, colours.around);
   assert.ok(colours.captionLightness > 200, `light text on the dark page (${colours.captionLightness})`);
+
+  // Saved carousels and Markdown paragraphs use the same frames, wrapping
+  // to two rows at desktop size and a single column inside narrow panels.
+  const four = Array.from({length: 4}, (_, i) => ({name: 'Figure ' + i, url: '/em-1/assets/Lecture 2/figure ' + i + '.png', from: 'garden'}));
+  const program = photosProgram(four);
+  assert.match(program, /strip = Grid\(\[p0, p1, p2, p3\], 2, 170\)/);
+  await pair.reload();
+  await pair.route('http://localhost:53160/api/openui/**', route =>
+    route.fulfill({json: {photos: ['http://localhost:53160/bridge.png'], images: []}}));
+  await pair.addStyleTag({content: css + '\n' + libraryCss});
+  await pair.evaluate(program => {
+    window.__program = program.replace('Grid([p0, p1, p2, p3], 2, 170)', 'Carousel([p0, p1, p2, p3], 220)');
+    window.__search = 'root = Col([photo])\nphoto = SearchImage("Chain Bridge")';
+    window.__markdown = '![Diagram A](/a.png) ![Diagram B](/b.png)\n\n[![Diagram C](/c.png)](/garden/em-1)\n\n![](/d.png)\n\nKeep this explanation here.\n\n![Diagram E](/e.png)';
+  }, program);
+  await pair.addScriptTag({content: script});
+  const old = pair.locator('[data-openui-answer] figure');
+  const markdown = pair.locator('.chat-image-gallery').first().locator('figure');
+  await expect(old).toHaveCount(4);
+  await expect(old.first().locator('img')).toHaveAttribute('src', '/em-1/assets/Lecture%202/figure%200.png');
+  assert.deepEqual(await pair.evaluate(() => [
+    '/g/assets/a%20b.png', '//other.test/a b.png', '/g/assets/../x.png', '/g/assets/%2e%2e/x.png', 'javascript:bad',
+  ].map(window.figureUrl)), ['/g/assets/a%20b.png', null, null, null, null]);
+  await expect(markdown).toHaveCount(4);
+  await expect(pair.locator('.chat-image-gallery')).toHaveCount(2);
+  await expect(markdown.nth(2).getByRole('link')).toHaveAttribute('href', '/garden/em-1');
+  await expect(markdown.nth(3).locator('figcaption')).toHaveCount(0);
+  const frames = locator => locator.locator('.bb-figure-frame').evaluateAll(nodes => nodes.map(n => {
+    const {x, y, width, height} = n.getBoundingClientRect();
+    return {x, y, width, height};
+  }));
+  for (const width of [1000, 320]) {
+    await pair.setViewportSize({width, height: 900});
+    const [savedBoxes, markdownBoxes] = await Promise.all([frames(old), frames(markdown)]);
+    for (const boxes of [savedBoxes, markdownBoxes]) {
+      assert.equal(new Set(boxes.map(box => box.y)).size, width === 1000 ? 2 : 4, JSON.stringify(boxes));
+      assert.ok(boxes.every(box => box.width >= 170 && box.x >= 0 && box.x + box.width <= width));
+    }
+    assert.ok(Math.abs(savedBoxes[0].width - markdownBoxes[0].width) < 1);
+  }
+  await pair.locator('[data-openui-answer="openui:searched"]').scrollIntoViewIfNeeded();
+  const photo = pair.getByRole('button', {name: 'Enlarge image: Chain Bridge'});
+  await photo.press('Enter');
+  const enlarged = pair.getByRole('dialog', {name: 'Chain Bridge'});
+  await expect(enlarged.locator('img')).toHaveAttribute('src', 'http://localhost:53160/bridge.png');
+  await pair.keyboard.press('Escape');
+  await expect(photo).toBeFocused();
 });
 
 test('the viewer shows the larger original, and falls back when its host refuses', {timeout: 90_000}, async () => {
@@ -122,12 +176,13 @@ test('the viewer shows the larger original, and falls back when its host refuses
   ]);
   assert.match(program, /strip = Grid\(\[p0, p1\], 2, 170\)/);
   assert.match(program, /"cover", "http:\/\/localhost:53160\/original-a\.png"\)/);
-  // Rows saved the old way are shown the new way: two or three share the row, more scroll at the new size.
+  // Saved photo strips wrap the same way as newly generated ones.
   const {fullSizeSinglePicture} = await import('../src/app/components/hermes/openui-answer-sizes.ts');
   const saved = n => 'root = Col([strip])\nstrip = Carousel([' + Array.from({length: n}, (_, i) => 'p' + i).join(', ') + '], 220)\np0 = Figure("a", "b")';
   assert.match(fullSizeSinglePicture(saved(2)), /strip = Grid\(\[p0, p1\], 2, 170\)/);
   assert.match(fullSizeSinglePicture(saved(3)), /strip = Grid\(\[p0, p1, p2\], 3, 170\)/);
-  assert.match(fullSizeSinglePicture(saved(4)), /strip = Carousel\(\[p0, p1, p2, p3\], 300\)/);
+  assert.match(fullSizeSinglePicture(saved(4)), /strip = Grid\(\[p0, p1, p2, p3\], 2, 170\)/);
+  assert.match(fullSizeSinglePicture(saved(5)), /strip = Grid\(\[p0, p1, p2, p3, p4\], 3, 170\)/);
   // A view that is not a photo strip is left alone.
   assert.equal(fullSizeSinglePicture('root = Col([x])\nstrip = Carousel([p0, p1], 280)'), 'root = Col([x])\nstrip = Carousel([p0, p1], 280)');
   // A picture with nothing larger carries no sixth argument.

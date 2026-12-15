@@ -16,6 +16,14 @@ const catalog='# full_breadboard_capabilities\n'+Array.from({length:138},(_,i)=>
 const decision={mode:'knowledge',implementationRequired:false,allowedTools:['websearch','weather_forecast'],authorizedRoots:['C:/authorized'],authorizedPathPatterns:[],authorizedDeleteTargets:[],allowedOperations:['knowledge_work'],allowedCommandPatterns:[],expiresAt:'2030-01-01T00:00:00Z'};
 const input={surface:'dashboard_terminal',voice:true,decision,additional:catalog+'\nCurrent context remains present.'};
 const prefix=prompt=>{const end=prompt.indexOf('CATALOG_END');assert.ok(end>=0);return prompt.slice(0,end+'CATALOG_END'.length);};
+test('only spoken turns invite occasional, context-sensitive hesitation and pauses',()=>{
+ const spoken=composeHermesSystemPrompt(input);
+ const typed=composeHermesSystemPrompt({...input,voice:false});
+ assert.match(spoken,/brief pauses/);
+ assert.match(spoken,/occasionally.*“uh” or “um”.*weighing options/);
+ assert.match(spoken,/Skip fillers in quick factual answers.*verbatim readings/);
+ assert.doesNotMatch(typed,/“uh” or “um”/);
+});
 test('voice web evidence changes retain the entire stable capability prefix and the current instruction',()=>{
  const plain=composeHermesSystemPrompt(input),grounded=composeHermesSystemPrompt({...input,requiresWebEvidence:true});
  assert.equal(prefix(plain),prefix(grounded));
@@ -38,7 +46,8 @@ test('all voice policies and the exact authority survive a large Unicode context
  const prompt=composeHermesSystemPrompt({...input,requiresWebEvidence:true,goalSkillSelected:true,additional:'START_CONTEXT '+catalog+'😀'.repeat(180000)+' END_CONTEXT'});
  assert.ok(prompt.length<=COMPOSED_SYSTEM_PROMPT_LIMIT);assert.equal(prompt.isWellFormed(),true);assert.match(prompt,/START_CONTEXT/);assert.match(prompt,/END_CONTEXT/);assert.match(prompt,/# web_grounding/);assert.match(prompt,/# goal_mode/);assert.match(prompt,/# server_capability_decision/);assert.match(prompt,/C:\/authorized/);assert.match(prompt,/# voice_conversation/);
 });
-test('typed conversations retain their existing policy ordering',()=>{
+test('typed conversations keep variable grounding and goals at the end of the turn',()=>{
  const prompt=composeHermesSystemPrompt({...input,voice:false,requiresWebEvidence:true,goalSkillSelected:true});
- assert.ok(prompt.indexOf('# web_grounding')<prompt.indexOf('# full_breadboard_capabilities'));assert.ok(prompt.indexOf('# goal_mode')<prompt.indexOf('# full_breadboard_capabilities'));assert.doesNotMatch(prompt,/# voice_conversation/);
+ assert.match(prompt, /# server_capability_decision[\s\S]*# full_breadboard_capabilities[\s\S]*# web_grounding[\s\S]*# goal_mode/);
+ assert.doesNotMatch(prompt,/# voice_conversation/);
 });

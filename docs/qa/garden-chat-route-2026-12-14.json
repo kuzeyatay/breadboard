@@ -1,0 +1,192 @@
+{
+  "units": "ms",
+  "rows": 256,
+  "supported": {
+    "control": {
+      "median": 3.511,
+      "p95": 4.883,
+      "max": 8.245
+    },
+    "candidate": {
+      "median": 3.097,
+      "p95": 4.771,
+      "max": 4.988
+    },
+    "samples": [
+      {
+        "control": 3.218,
+        "candidate": 2.973
+      },
+      {
+        "candidate": 3.026,
+        "control": 3.619
+      },
+      {
+        "control": 3.663,
+        "candidate": 3.13
+      },
+      {
+        "candidate": 3.181,
+        "control": 3.304
+      },
+      {
+        "control": 4.117,
+        "candidate": 2.856
+      },
+      {
+        "candidate": 2.779,
+        "control": 2.905
+      },
+      {
+        "control": 2.58,
+        "candidate": 3.035
+      },
+      {
+        "candidate": 2.894,
+        "control": 3.929
+      },
+      {
+        "control": 3.403,
+        "candidate": 3.391
+      },
+      {
+        "candidate": 2.872,
+        "control": 2.811
+      },
+      {
+        "control": 2.892,
+        "candidate": 4.131
+      },
+      {
+        "candidate": 2.904,
+        "control": 3.321
+      },
+      {
+        "control": 4.696,
+        "candidate": 3.186
+      },
+      {
+        "candidate": 3.286,
+        "control": 3.213
+      },
+      {
+        "control": 3.895,
+        "candidate": 3.627
+      },
+      {
+        "candidate": 4.988,
+        "control": 3.132
+      },
+      {
+        "control": 4.336,
+        "candidate": 4.36
+      },
+      {
+        "candidate": 4.771,
+        "control": 8.245
+      },
+      {
+        "control": 4.883,
+        "candidate": 3.013
+      },
+      {
+        "candidate": 3.064,
+        "control": 4.105
+      }
+    ]
+  },
+  "fallback": {
+    "control": {
+      "median": 3.668,
+      "p95": 4.645,
+      "max": 4.671
+    },
+    "candidate": {
+      "median": 4.859,
+      "p95": 7.015,
+      "max": 9.269
+    },
+    "samples": [
+      {
+        "control": 3.56,
+        "candidate": 4.37
+      },
+      {
+        "candidate": 4.759,
+        "control": 2.819
+      },
+      {
+        "control": 3.541,
+        "candidate": 7.015
+      },
+      {
+        "candidate": 4.285,
+        "control": 4.121
+      },
+      {
+        "control": 4.671,
+        "candidate": 4.547
+      },
+      {
+        "candidate": 4.469,
+        "control": 3.844
+      },
+      {
+        "control": 3.896,
+        "candidate": 3.962
+      },
+      {
+        "candidate": 3.894,
+        "control": 4.332
+      },
+      {
+        "control": 3.226,
+        "candidate": 4.959
+      },
+      {
+        "candidate": 5.082,
+        "control": 4.523
+      },
+      {
+        "control": 2.852,
+        "candidate": 5.63
+      },
+      {
+        "candidate": 6.353,
+        "control": 2.683
+      },
+      {
+        "control": 3.439,
+        "candidate": 5.677
+      },
+      {
+        "candidate": 5.442,
+        "control": 2.895
+      },
+      {
+        "control": 4.031,
+        "candidate": 9.269
+      },
+      {
+        "candidate": 5.268,
+        "control": 3.777
+      },
+      {
+        "control": 4.645,
+        "candidate": 3.7
+      },
+      {
+        "candidate": 3.975,
+        "control": 3.788
+      },
+      {
+        "control": 3.162,
+        "candidate": 5.542
+      },
+      {
+        "candidate": 4.367,
+        "control": 2.555
+      }
+    ]
+  }
+}

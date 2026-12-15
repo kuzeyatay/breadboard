@@ -26,7 +26,7 @@ for (const file of ['components/hermes/dashboard-agent-terminal.tsx', 'component
   test(`${file}: popup images reach the model without consuming the main draft's attachments`, async () => {
     const calls = [];
     const context = vm.createContext({
-      runtimeUnavailable: false, busy: false, model: 'model', reasoningEffort: 'high',
+      runtimeUnavailable: false, busy: false, selectedModel: 'model', selectedReasoningEffort: 'high',
       chatAttachments: [{ ...image, name: 'main-draft.png' }],
       setChatAttachments: () => assert.fail('Inline questions must not clear main attachments'), setAttachmentStatus: () => {},
       session: { send: async (...args) => calls.push(args) },

@@ -1,3 +1,4 @@
+const DASHBOARD_OUTPUT = process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim() || ".next-desktop";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -102,7 +103,7 @@ function unsafeReason(repoRoot, candidate) {
   if (
     isInside(dashboard, candidate) &&
     dashboardTopLevel.startsWith(".next") &&
-    dashboardTopLevel !== ".next-desktop"
+    dashboardTopLevel !== DASHBOARD_OUTPUT
   ) {
     return `enters stale build output dashboard/${dashboardTopLevel}`;
   }
@@ -121,7 +122,7 @@ function unsafeReason(repoRoot, candidate) {
   }
 
   const allowedRoots = [
-    path.join(dashboard, ".next-desktop"),
+    path.join(dashboard, DASHBOARD_OUTPUT),
     path.join(dashboard, "src"),
     path.join(dashboard, "node_modules"),
     path.join(dashboard, "public"),
@@ -176,7 +177,7 @@ function unsafeTraceError(repoRoot, violations, violationCount, manifestCounts) 
  * transactional build wrapper restore its last good output.
  */
 export function assertSafeDashboardTraces(repoRoot) {
-  const output = path.join(repoRoot, "dashboard", ".next-desktop");
+  const output = path.join(repoRoot, "dashboard", DASHBOARD_OUTPUT);
   const manifests = traceManifests(output).sort();
   if (manifests.length === 0) {
     const error = new Error(`Dashboard build produced no NFT manifests under ${output}`);

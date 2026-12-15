@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import { supersededDelegationAssistantIndices, delegatedContinuationPreamble } from '../src/lib/hermes/super-agent-activity.ts';
 import { taskRecoveryCheckpoint, taskFailureCanRecover } from '../src/lib/hermes/task-recovery-policy.ts';
+import { indexCourseCorrections, isClarificationAnswerMessage } from '../src/lib/steered-response.ts';
 
-// Execute the actual two surface projections, not a test copy of the filter.
+// Execute the actual surface projections, not a test copy of the filter.
 function transcriptProjection(surface, messages) {
   const file = surface === 'terminal' ? '../src/app/components/hermes/agent-runtime-panel.tsx'
+    : surface === 'quartz' ? '../src/app/garden/garden-assistant.tsx'
     : '../src/app/gardens/[clusterSlug]/workspace-client.tsx';
   const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -16,6 +18,7 @@ function transcriptProjection(surface, messages) {
     if (surface === 'terminal' && ts.isVariableDeclaration(node) && node.name.getText(tree) === 'transcriptRows' &&
       node.initializer && ts.isCallExpression(node.initializer)) expression = node.initializer.arguments[0].getText(tree);
     if (surface === 'garden' && ts.isFunctionDeclaration(node) && node.name?.text === 'buildTranscriptRows') expression = node.getText(tree);
+    if (surface === 'quartz' && ts.isFunctionDeclaration(node) && node.name?.text === 'visibleGardenChatMessages') expression = node.getText(tree);
     ts.forEachChild(node, visit);
   }
   visit(tree);
@@ -26,19 +29,21 @@ function transcriptProjection(surface, messages) {
   const scope = { messages, supersededDelegationAssistantIndices,
     supersededDelegationAssistants: supersededDelegationAssistantIndices(messages),
     inlinedCourseCorrections:{hiddenMessageIndices:new Set()},runInFlight:false,lastAssistantIndex:messages.length-1,
-    isClarificationAnswerMessage:()=>false,isSteerMessage:()=>false,externalAgentCardContent:message=>message.content };
-  return new Function(...Object.keys(scope), `${javascript}\nreturn projection(messages);`)(...Object.values(scope));
+    indexCourseCorrections,isClarificationAnswerMessage,isSteerMessage:()=>false,externalAgentCardContent:message=>message.content };
+  const rows = new Function(...Object.keys(scope), `${javascript}\nreturn projection(messages);`)(...Object.values(scope));
+  return surface === 'quartz' ? rows.map(message => ({message,index:messages.indexOf(message)})) : rows;
 }
 
-for (const surface of ['terminal','garden']) test(`${surface} retains rendered answers through pending, successful and failed recovery and reload`, () => {
+for (const surface of ['terminal','garden','quartz']) test(`${surface} retains rendered answers through pending, successful and failed recovery and reload`, () => {
   const original={role:'assistant',content:'Paste the passage so I can explain its key ideas.',id:'original'};
   const base=[{role:'user',content:'Explain the passage.'},original];
   for(const reply of [{content:''},{content:'A follow-up explanation.'},{content:'Provider limit reached.',failed:true}]) {
-    const messages=[...base,{role:'user',content:'Hidden recovery request',internalAgentContinuation:true},
-      {role:'assistant',id:'recovery',internalAgentContinuation:true,...reply}];
+    const messages=[...base,{role:'user',content:base[0].content,internalAgentContinuation:true},
+      {role:'assistant',id:'recovery',internalAgentContinuation:true,...reply},
+      {role:'user',content:base[0].content}];
     for(const restored of [messages,JSON.parse(JSON.stringify(messages))]) {
       const rows=transcriptProjection(surface,restored);
-      assert.deepEqual(rows.map(row=>row.index),[0,1,3]);
+      assert.deepEqual(rows.map(row=>row.index),[0,1,3,4], 'only the internal request is hidden, even if the person repeats the question');
       assert.equal(rows[1].message.content,original.content);
       assert.equal(rows[2].message.content,reply.content);
     }

@@ -19,9 +19,13 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
+function plainAnswer(value: string) {
+  return oneLine(value.replace(/[#*_`>]+/g, " "));
+}
+
 /** The opening of an answer, cut at a sentence when one ends in range. */
 export function gist(value: string, limit = FALLBACK_GIST_CHARS): string {
-  const text = oneLine(value.replace(/[#*_`>]+/g, " "));
+  const text = plainAnswer(value);
   if (text.length <= limit) return text;
   const head = text.slice(0, limit);
   const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("? "), head.lastIndexOf("! "));
@@ -46,13 +50,14 @@ export function noticeNote(notice: ChatNotificationRecord): OwnerNote {
   if (kind === "chat_question" && notice.clarification) {
     const question = oneLine(notice.clarification.question);
     const choices = notice.clarification.choices.map(oneLine).filter(Boolean);
+    const showChoices = choices.some(choice => !question.toLocaleLowerCase().includes(choice.toLocaleLowerCase()));
     return {
       event:
-        "Work running in another Breadboard chat has stopped on a question only the owner can answer. Ask them that question; they can answer right here.",
+        "You need their answer to continue work in another chat. Give just enough context to recognize the task, then ask the exact question. They can answer here. Only list choices if the question leaves them out.",
       facts: { chat: subject, task: gist(notice.taskPrompt || subject), question, choices },
       mustInclude: [subject, ...(task ? [task] : []), question],
-      fallback: `${task ? `In ${chat}, you asked me to work on “${task}”. ` : `I'm working on ${chat}. `}${question}${
-        choices.length ? ` (${choices.join(" / ")})` : ""
+      fallback: `${task ? `I need your input on “${task}” in ${chat}. ` : `I'm working on ${chat}. `}${question}${
+        showChoices ? ` (${choices.join(" / ")})` : ""
       }`,
       maxChars: 1_200,
     };
@@ -62,10 +67,10 @@ export function noticeNote(notice: ChatNotificationRecord): OwnerNote {
     const description = oneLine(notice.approval.description);
     return {
       event:
-        "Work running in another Breadboard chat is waiting for the owner's approval before it can continue. Tell them what it wants to do and that it is waiting.",
+        "You need their approval before continuing in another chat. Name the task and the exact action you are waiting to take. Make clear it has not happened yet.",
       facts: { chat: subject, wantsTo: description },
       mustInclude: [subject, gist(description, 160)],
-      fallback: `${chat} is waiting on your go-ahead before I continue: ${description}`,
+      fallback: `I need your approval before I continue in ${chat}.\n\n${description}`,
       maxChars: 1_200,
     };
   }
@@ -86,17 +91,20 @@ export function noticeNote(notice: ChatNotificationRecord): OwnerNote {
   if (notice.type === "error") {
     return {
       event:
-        "A chat the owner started in the Breadboard app failed while they were away. Tell them it did not finish and, if the facts say why, why.",
+        "You couldn't finish work in another chat. Name the task and explain what stopped you in everyday words. Only suggest a next step if the error points to one.",
       facts: { chat: subject, task: gist(notice.taskPrompt || subject), whatWentWrong: answer.slice(0, 600) },
       mustInclude: [subject, ...(task ? [task] : [])],
-      fallback: `${chat} didn't finish${task ? ` the task “${task}”` : ""}${answer.trim() ? `: ${gist(answer, 200)}` : "."}`,
+      fallback: [task ? `I couldn't finish “${task}” in ${chat}.` : `I couldn't finish the work in ${chat}.`, gist(answer, 200)].filter(Boolean).join(" "),
     };
   }
+  const summary = gist(answer);
+  const hasMore = plainAnswer(answer) !== summary;
   return {
     event:
-      "A chat the owner started in the Breadboard app finished while they were away. Tell them it is done and give the key result in a sentence or two, then let them know they can ask you for the whole answer here. Do not paste the whole answer.",
+      "You finished a reply in another chat. Lead with the actual answer, name the subject naturally and keep the detail that matters to them. A finished reply alone doesn't prove the task succeeded. Do not paste the whole answer or give a status report. Only offer to share more here if you left out useful detail.",
     facts: { chat: subject, answer: answer.slice(0, ANSWER_FACT_CHARS) },
     mustInclude: [subject],
-    fallback: `${chat} is done. ${gist(answer)} Say the word and I'll send you the whole thing.`,
+    fallback: hasMore ? `${summary}\n\nWant the rest of my answer from ${chat} here?`
+      : [summary, `I left my reply in ${chat}.`].filter(Boolean).join("\n\n"),
   };
 }

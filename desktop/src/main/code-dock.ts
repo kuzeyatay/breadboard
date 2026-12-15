@@ -110,6 +110,9 @@ export class CodeDockManager {
   private theme: "light" | "dark" = "light";
   constructor(private readonly storage: VSCodeStorage, private readonly candidates?: string[]) {}
   has(id: number): boolean { return this.sessions.has(id); }
+  hasWindow(window: BrowserWindow): boolean {
+    return [...this.sessions.values()].some(session => session.window === window);
+  }
   contentTop(id: number): number { return this.sessions.get(id)?.contentTop ?? 0; }
   setTheme(theme: "light" | "dark"): void {
     if (this.theme === theme) return;
@@ -126,7 +129,7 @@ export class CodeDockManager {
     let closing = false;
     window.on("close", event => {
       if (event.defaultPrevented) return;
-      if (![...this.sessions.values()].some(session => session.window === window)) return;
+      if (!this.hasWindow(window)) return;
       event.preventDefault();
       if (closing) return;
       closing = true;

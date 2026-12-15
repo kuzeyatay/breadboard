@@ -92,7 +92,7 @@ app.whenReady().then(async () => {
     return chrome && page && !chrome.isLoading() && !page.isLoading();
   }, "chrome and page load");
   await until(() => chrome.executeJavaScript("typeof window.setCount === 'function'"), "React renders");
-  const pageView = () => window.contentView.children.find(view => view.webContents?.id === page.id);
+  const pageView = () => manager.viewChildren(window).find(view => view.webContents?.id === page.id);
   await until(pageView, "web page attaches");
   // Composite the trusted renderer over the native page, not only DOM geometry.
   window.setPosition(24, 24);
@@ -102,8 +102,8 @@ app.whenReady().then(async () => {
   await until(() => !manager.hosts.get(window.id).pending && pageView()?.getBounds().y === BROWSER_CONTENT_TOP_INSET,
     "website finishes presenting before overlay assertions");
   assert.equal(pageView().getBounds().y, BROWSER_CONTENT_TOP_INSET);
-  const chromeView = () => window.contentView.children.find(view => view.webContents?.id === chrome.id);
-  const chromeAbovePage = () => window.contentView.children.indexOf(chromeView()) > window.contentView.children.indexOf(pageView());
+  const chromeView = () => manager.viewChildren(window).find(view => view.webContents?.id === chrome.id);
+  const chromeAbovePage = () => manager.viewChildren(window).indexOf(chromeView()) > manager.viewChildren(window).indexOf(pageView());
   const metrics = () => page.executeJavaScript('({width:innerWidth,height:innerHeight,scrollY,resizeCount})');
   await page.executeJavaScript('window.scrollTo(0, 180)');
   await until(async () => (await metrics()).scrollY === 180, 'page scroll position');
@@ -127,7 +127,7 @@ app.whenReady().then(async () => {
   };
   const overlaid = async label => {
     try { await until(chromeAbovePage, label); } catch (error) {
-      console.error({commands, children:window.contentView.children.map(view => view.webContents?.id), chrome:chrome.id, page:page.id,
+      console.error({commands, children:manager.viewChildren(window).map(view => view.webContents?.id), chrome:chrome.id, page:page.id,
         dom:await chrome.executeJavaScript("({active:document.activeElement?.outerHTML,dropdown:document.getElementById('suggestions')?.outerHTML})")});
       throw error;
     }

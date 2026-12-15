@@ -108,7 +108,7 @@ export async function connectedAppRegistryForTurn(input: {
     const toolsByConnection = new Map<string, string[]>(
       connectedMcp.map((slug) => [slug, []]),
     );
-    for (const exposedTool of discovery.tools) {
+    for (const exposedTool of discovery.mcpTools ?? discovery.tools) {
       const connection = connectedMcp.find((slug) =>
         exposedTool.startsWith(`${slug}_`),
       );

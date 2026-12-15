@@ -11,6 +11,7 @@ import {
 } from "../scripts/runtime-v2-interactive-visualizer-worker.mjs";
 import {
   appendBoundedBrowserOutput,
+  confirmNaturalBrowserClose,
   extendOwnedLineage,
   executeInteractiveVisualizerPublication,
   findInteractiveVisualizerBrowser,
@@ -311,6 +312,31 @@ test("historical parent PID reuse cannot admit an unrelated descendant", () => {
   extendOwnedLineage(known, [reusedRoot, unrelatedChild]);
 
   assert.equal(known.has(unrelatedChild.pid), false);
+});
+
+test("a missed Windows cleanup snapshot requires two new consecutive empty scans", async () => {
+  const root = { pid: 4110, parentPid: 1, creationMs: 1_000 };
+  const unrelated = { pid: 4111, parentPid: 1, creationMs: 9_000 };
+  const scans = [[unrelated], null, [unrelated], [unrelated]];
+  const ownership = {
+    powershell: "not executed",
+    initialRows: [root],
+    processSnapshot: async () => {
+      assert.ok(scans.length > 0, "the fourth scan should confirm cleanup");
+      return scans.shift();
+    },
+    treeKiller: async () => assert.fail("no process is eligible for termination"),
+  };
+  const cleanup = await confirmNaturalBrowserClose(root, "win32", {}, "not executed", ownership);
+  assert.equal(cleanup.confirmed, true);
+  assert.equal(scans.length, 0);
+
+  // Neither a retry nor a later successful scan may grant initial ownership.
+  const unproven = await confirmNaturalBrowserClose(root, "win32", {}, "not executed", {
+    ...ownership,
+    initialRows: null,
+  });
+  assert.equal(unproven.confirmed, false);
 });
 
 test("root PID reuse is fenced before taskkill", () => {

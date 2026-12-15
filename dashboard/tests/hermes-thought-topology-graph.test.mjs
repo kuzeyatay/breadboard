@@ -299,13 +299,34 @@ test("garden_get_graph_neighbors serves the stored Thought Topology to Hermes", 
     path.join(gardenDir, ".breadboard", "thought-topology.json"),
     `${JSON.stringify(fixture(slug))}\n`,
   );
+  const userId = Number(db.prepare("INSERT INTO users (username, email, password_hash) VALUES (?, ?, 'fixture')")
+    .run(slug, `${slug}@example.test`).lastInsertRowid);
   const inserted = db
     .prepare("INSERT INTO clusters (user_id, name, slug) VALUES (?, ?, ?)")
-    .run(1, "Hermes Topology", slug);
+    .run(userId, "Hermes Topology", slug);
   process.env.QUARTZ_CONTENT_PATH = contentRoot;
   try {
+    const createChat = () => Number(db.prepare("INSERT INTO conversations (public_id, user_id, title) VALUES (?, ?, 'test')")
+      .run(crypto.randomUUID(), userId).lastInsertRowid);
+    for (let i = 0; i < 2; i++) {
+      const previous = createChat();
+      const cite = db.prepare(`INSERT INTO conversation_messages
+        (conversation_id, client_message_id, role, surface, content, status, order_index)
+        VALUES (?, ?, ?, 'garden_chat', ?, 'complete', ?)`);
+      cite.run(previous, crypto.randomUUID(), "user", "private question from a past chat", 1);
+      cite.run(previous, crypto.randomUUID(), "assistant",
+        `[A](/garden/${slug}?note=waves%2Foscillation) and [B](/garden/${slug}?note=waves%2Fresonance)`, 2);
+    }
+    const conversationId = createChat();
+    const sessionId = Number(db.prepare(`INSERT INTO hermes_runtime_sessions
+      (surface, user_id, conversation_id, agent_name, workspace_key) VALUES ('garden_chat', ?, ?, 'test', ?)`)
+      .run(userId, conversationId, slug).lastInsertRowid);
+    db.prepare(`INSERT INTO hermes_runs (id, runtime_session_id, instruction, status, dispatch_json, started_at)
+      VALUES (?, ?, 'test', 'active', '{}', datetime('now'))`).run(crypto.randomUUID(), sessionId);
     const token = issueCapabilityToken({
-      userId: 1,
+      userId,
+      conversationId,
+      breadboardSessionId: String(sessionId),
       surface: "garden_chat",
       hermesSessionId: "hermes-topology-test",
       gardenId: slug,
@@ -322,10 +343,23 @@ test("garden_get_graph_neighbors serves the stored Thought Topology to Hermes", 
       result.data.edges.find((edge) => edge.id === "edge:strong").weight,
       0.91,
     );
+    assert.doesNotMatch(JSON.stringify(result.data), /private question/, "no personalization authority by default");
+    for (const [personalize, temporary, visible] of [[true, 0, true], [false, 0, false], [true, 1, false]]) {
+      db.prepare("UPDATE hermes_runs SET dispatch_json = ? WHERE runtime_session_id = ?").run(JSON.stringify({ personalize }), sessionId);
+      db.prepare("UPDATE conversations SET temporary = ? WHERE id = ?").run(temporary, conversationId);
+      const next = await executeGardenTool({
+        rawToken: token, tool: "garden_get_graph_neighbors",
+        args: { slug: `${slug}/waves/oscillation`, personalize: true },
+      });
+      assert.equal(next.ok, true, JSON.stringify(next));
+      assert.equal(next.data.edges.some(edge => edge.id === "edge:strong"), true);
+      assert.equal(JSON.stringify(next.data).includes("private question"), visible, JSON.stringify({ personalize, temporary }));
+    }
   } finally {
     db.prepare("DELETE FROM clusters WHERE id = ?").run(
       Number(inserted.lastInsertRowid),
     );
+    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     if (oldRoot === undefined) delete process.env.QUARTZ_CONTENT_PATH;
     else process.env.QUARTZ_CONTENT_PATH = oldRoot;
     fs.rmSync(contentRoot, { recursive: true, force: true });

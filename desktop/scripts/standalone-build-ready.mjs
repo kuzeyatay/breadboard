@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 // not mean the build is servable.
 export function standaloneBuildManifest(server) {
   const buildRoot = path.dirname(path.dirname(server));
-  return path.basename(buildRoot) === ".next-desktop"
+  return path.basename(buildRoot) === (process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim() || ".next-desktop")
     ? path.join(buildRoot, "breadboard-build-manifest.json")
     : null;
 }

@@ -20,6 +20,7 @@ class FakeIpcRenderer implements IpcRendererLike {
       return { phase: "preparing", message: "Preparing", services: [] };
     }
     if (channel === IPC_CHANNELS.retryService) return true;
+    if (channel === IPC_CHANNELS.openCrashReports) return true;
     if (channel === IPC_CHANNELS.restartApp) return true;
     if (channel === IPC_CHANNELS.openMicrophoneSettings) return true;
     if (channel === IPC_CHANNELS.allowThemeLocation) return true;
@@ -51,6 +52,7 @@ test("preload API invokes only the declared IPC contract", async () => {
   assert.equal((await api.getStartupState()).phase, "preparing");
   assert.equal(await api.retryService("dashboard"), true);
   await api.openLogsFolder();
+  assert.equal(await api.openCrashReports(), true);
   await api.copyDiagnostics();
   await api.quit();
   assert.equal(await api.restartBreadboard(), true);
@@ -71,6 +73,7 @@ test("preload API invokes only the declared IPC contract", async () => {
       IPC_CHANNELS.getStartupState,
       IPC_CHANNELS.retryService,
       IPC_CHANNELS.openLogs,
+      IPC_CHANNELS.openCrashReports,
       IPC_CHANNELS.copyDiagnostics,
       IPC_CHANNELS.quit,
       IPC_CHANNELS.restartApp,
@@ -191,6 +194,39 @@ test("the tabs bridge relays state and commands for browser navigation", async (
       ],
     ],
   );
+});
+
+test("tab updates only invalidate the page's animation state when its visibility changes", () => {
+  const ipc = new FakeIpcRenderer();
+  createDesktopApi(ipc);
+  const publish = ipc.listeners.get(IPC_CHANNELS.tabsState)!;
+  const writes: unknown[] = [];
+  const dataset = new Proxy({}, {
+    set(target, name, value) {
+      writes.push([name, value]);
+      return Reflect.set(target, name, value);
+    },
+  });
+  const doc = { documentElement: { dataset }, getElementById: () => ({}) };
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  try {
+    const state = { persistentShell: true, tabs: [{ id: 1 }, { id: 2 }], activeId: 1, selfId: 2 };
+    publish(undefined, state);
+    publish(undefined, { ...state, tabs: [{ id: 1, loading: true }, { id: 2 }] });
+    publish(undefined, { ...state, activeId: 2 });
+    publish(undefined, { ...state, presentedId: 2 });
+    publish(undefined, state);
+    assert.deepEqual(writes, [
+      ["persistentWindowShell", "true"],
+      ["desktopTabActive", "false"],
+      ["desktopTabActive", "true"],
+      ["desktopTabActive", "false"],
+    ]);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });
 
 test("start-page shortcuts use a separate durable collection through preload", async () => {

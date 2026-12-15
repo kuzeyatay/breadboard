@@ -2,21 +2,26 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 import ts from "typescript";
 import { PDFDocument, StandardFonts } from "@cantoo/pdf-lib";
 import * as blobs from "../src/lib/conversations/document-blob-store.ts";
 import * as readings from "../src/lib/conversations/document-reading-store.ts";
 import * as formats from "../src/lib/document-attachments.ts";
-import * as ranges from "../src/lib/http-range.ts";
+import { fileContentResponse } from "../src/lib/file-content-response.ts";
 import { readPdfAttachment } from "../src/lib/pdf-attachment-reader.ts";
 import * as gardenReading from "../src/lib/pdf-garden-reading.ts";
 import { ApiError } from "../src/lib/hermes/route-core.ts";
 import { isSpiceNetlistArtifact } from "../src/lib/netlist-viewer/format.ts";
 import { explainFailure } from "../src/lib/failure-explanations.ts";
 
-const STORE_ONLY_HEADER = "x-document-store-only";
+const uploadScope = {
+  STORE_ONLY_HEADER: "x-document-store-only",
+  SOURCE_BLOB_HEADER: "x-document-source-blob",
+  LOCAL_PATH_HEADER: "x-document-local-path",
+  // Keep the test blobs in their own temporary directory without sharing them.
+  shareFreshUpload: async () => {},
+};
 
 // Execute production functions with only their external boundaries supplied,
 // following the existing Garden dispatch test harness.
@@ -44,11 +49,11 @@ test("the web reader serves owned PDF byte ranges and defers cleanup until after
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   let cleanup, swept = false;
   const scope = {
-    ...formats, ...ranges, ...blobs, fs, Readable, NextResponse: Response,
+    ...formats, ...blobs, ...uploadScope, fs, fileContentResponse, NextResponse: Response,
     requireUserId: async () => 1,
     writeDocumentBlob: args => blobs.writeDocumentBlob({ ...args, root }),
     findDocumentBlob: args => blobs.findDocumentBlob({ ...args, root }),
-    STORE_ONLY_HEADER, after: fn => { cleanup = fn; },
+    after: fn => { cleanup = fn; },
     sweepOpenedFiles: () => { swept = true; },
     apiErrorResponse: error => { throw error; },
   };
@@ -92,7 +97,7 @@ test("the upload handler reads scans, persists the reading, and rejects unreadab
   let unavailable = false;
   const ocr = [];
   const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST", "DELETE"], {
-    ...blobs, ...readings, ...formats, ...gardenReading, fs, ApiError, NextResponse: Response, STORE_ONLY_HEADER,
+    ...blobs, ...readings, ...formats, ...gardenReading, ...uploadScope, fs, ApiError, NextResponse: Response,
     requireReadableCluster: () => { throw new Error("Unexpected Garden access"); },
     requireUserId: async () => 1,
     apiErrorResponse: error => Response.json({ code: error.code, message: error.message }, { status: error.status ?? 500 }),
@@ -157,7 +162,7 @@ test("Garden uploads authorize the source and reuse saved OCR through the real u
   fs.writeFileSync(path.join(garden, "sources/notes.md"), '---\nsource_pdf: "/circuits/assets/source.pdf"\n---\n## Page 1\nSaved electric field explanation.\n## Page 2\nSaved transient state explanation.');
   let allowed = true;
   const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST"], {
-    ...blobs, ...readings, ...formats, ...gardenReading, fs, ApiError, NextResponse: Response, STORE_ONLY_HEADER,
+    ...blobs, ...readings, ...formats, ...gardenReading, ...uploadScope, fs, ApiError, NextResponse: Response,
     requireUserId: async () => 1,
     requireReadableCluster: (userId, slug) => {
       assert.equal(userId, 1); assert.equal(slug, "circuits");

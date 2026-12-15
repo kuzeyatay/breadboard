@@ -239,11 +239,17 @@ const nextConfig: NextConfig = {
     // Next matches server exclusions anywhere within relative and absolute
     // paths. Anchor project directories to keep dependencies such as
     // next/dist/build/output and @edge-runtime/cookies in the server trace.
-    'next-server': dataTraceExcludes.flatMap(pattern =>
-      pattern.endsWith('/**') && !pattern.startsWith('**/')
-        ? ['(?<![\\s\\S])' + pattern, bundlerRoot.replaceAll('\\', '/') + '/' + pattern]
-        : [pattern],
-    ),
+    'next-server': dataTraceExcludes.flatMap(pattern => {
+      if (pattern.endsWith('/**') && !pattern.startsWith('**/')) {
+        return ['(?<![\\s\\S])' + pattern, bundlerRoot.replaceAll('\\', '/') + '/' + pattern];
+      }
+      // Next uses picomatch with contains:true. Even "*.db" can therefore
+      // remove a generated module such as "...__0.dbm2b._.js". Exempt only
+      // the Turbopack chunk suffix from these extension matches. Keep the
+      // existing checks on directories, credentials, backups and sidecars.
+      if (pattern.startsWith('*.')) return [pattern + '(?!*[.]_[.]js(?![\\s\\S]))'];
+      return [pattern];
+    }),
     '/api/markdown-images': gardenAssetRouteExcludes,
     '/api/markdown-videos': gardenAssetRouteExcludes,
   },

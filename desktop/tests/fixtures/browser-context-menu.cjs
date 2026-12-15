@@ -104,7 +104,7 @@ app.whenReady().then(async () => {
       const active = state.tabs.find(tab => tab.id === state.activeId);
       chrome = webContents.getAllWebContents().find(contents => contents.getURL() === origin + '/browser' && manager.stateFor(contents)?.selfId === active?.id);
       page = webContents.getAllWebContents().find(contents => contents.getURL() === expectedUrl);
-      return chrome && page && !page.isLoading() && window.contentView.children.some(view => view.webContents === page);
+      return chrome && page && !page.isLoading() && manager.viewChildren(window).some(view => view.webContents === page);
     }, 'visible browser page');
     await until(() => chrome.executeJavaScript('window.bookmarksReady === true'), 'bookmark store restored');
   };
@@ -132,8 +132,8 @@ app.whenReady().then(async () => {
       if (process.env.BREADBOARD_CONTEXT_MENU_SCREENSHOT) fs.writeFileSync(process.env.BREADBOARD_CONTEXT_MENU_SCREENSHOT, (await window.capturePage()).toPNG());
       console.error('Context diagnostics', { point, nativeParams: nativeParams && {linkURL:nativeParams.linkURL,x:nativeParams.x,y:nativeParams.y}, events:await page.executeJavaScript('window.fixtureEvents'),
         visible: window.isVisible(), focused:page.isFocused(), contentSize:window.getContentSize(), zoom:page.getZoomFactor(),
-        pageBounds:window.contentView.children.find(view=>view.webContents===page)?.getBounds(),
-        pageId:page.id, state:manager.stateFor(chrome), handlers:page.listenerCount('context-menu'), children:window.contentView.children.map(view=>({url:view.webContents?.getURL(),bounds:view.getBounds()})) });
+        pageBounds:manager.viewChildren(window).find(view=>view.webContents===page)?.getBounds(),
+        pageId:page.id, state:manager.stateFor(chrome), handlers:page.listenerCount('context-menu'), children:manager.viewChildren(window).map(view=>({url:view.webContents?.getURL(),bounds:view.getBounds()})) });
       throw error;
     }
     return menu;

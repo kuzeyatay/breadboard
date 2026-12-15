@@ -1,0 +1,3532 @@
+{
+  "reports": [
+    {
+      "arm": "defaults",
+      "scenario": "graphics-return",
+      "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+      "build": {
+        "desktop/.tmp-qa-shell-4t2B48/main/tab-manager.js": "3a821801150c8c66559a973ac8d7902116b04f884e541a800f3a4402271ae1a8",
+        "desktop/.tmp-qa-shell-4t2B48/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+        "desktop/.tmp-qa-shell-4t2B48/main/runtime-process.js": "a7cdcd96a24a90264785abf7e3439ce2ebc4af74c5fd0893655a0c73ae472da7",
+        "desktop/.tmp-qa-shell-4t2B48/main/unified-surfaces.js": "26d4d116883193d95dfa7e363742d875e7265905fd9482e07441e5ece1a2d770",
+        "desktop/.tmp-qa-shell-4t2B48/window-shell/index.js": "1f077117da7cc1bf7d1eeb10b999bfbc427f4042fb9bb224d2a2250e089c223f",
+        "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+        "qa/autonomous/scenarios.json": "2153425141cde5587176f6164d909d45c4e3ad65372bfb25570182f20fa3d67b",
+        "desktop/build-resources/bin/runtime-supervisor.exe": "021d3f89525d74c75ce374bab9bd6c7c906da7c08422e6488e0d8b955b10e47b",
+        "desktop/build-resources/bin/cua-driver/runtime-artifact.json": "699917b42e6d05dd7f10dd17cee4101e99532b397beb614ba660de95fd56b7de",
+        "agency-agents/divisions.json": "d145c4e2ad4fa59340d22f99d312700a8ed8d05f7e3deed26b16bdedeb31ef5c",
+        "hermes-config/system/chat-core.md": "820167fc1cda6fa0096f749ebeb0b389ceb27e179329ad70e1fd86716d0196e1",
+        "scripts/start-voicebox.mjs": "a0cdc90fd3d955d673636331fcac84ccc6d47e7fbf345205de351ee299123a7a",
+        "voicebox/backend/main.py": "ca89d83b78c6249209f91bc63d2d6ef58f332c946f36cadcb91752de381f6b07",
+        "desktop/build-resources/runtime-v2/manifests/services.json": "82ed6b0c3a3ca7394aaa98effcce2a76af338d4311ae3a08d8988e0a79af4ba7",
+        "desktop/build-resources/runtime-v2/manifests/workers.json": "296faefed60138cf441d3121ffde14076bdc7837f3756a2e4d3be6431da30220",
+        "dashboard/.next-desktop/standalone/server.js": "d9d585cf4c66a17cac4003392961dfa68be0316c2908c184f719c418aa9c858d",
+        "dashboard/.next-desktop/breadboard-build-manifest.json": "dba79f876fcae18024dca4409b53df16f0fc617adde673efe706716ae4d17672",
+        "dashboard/.next-desktop/BUILD_ID": "7decd740809d9d50613e0928a21321a7d0f71d75b69d850c9af8d856f856de40"
+      },
+      "processors": 16,
+      "display": {
+        "electron": "43.8.10",
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60,
+        "gpu": "enabled",
+        "chromium": "150.0.7871.250",
+        "webgl": "enabled",
+        "rasterization": "enabled"
+      },
+      "count": 26,
+      "pins": true,
+      "population": [
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": true
+        },
+        {
+          "role": "garden",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": true
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "pdf",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "terminal",
+          "kept": false
+        },
+        {
+          "role": "plan",
+          "kept": false
+        },
+        {
+          "role": "settings",
+          "kept": true
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        },
+        {
+          "role": "site",
+          "kept": false
+        }
+      ],
+      "samples": [
+        {
+          "phase": "first",
+          "elapsed": 0,
+          "renderers": 10,
+          "gpuProcesses": 1,
+          "rendererMiB": 776.33,
+          "gpuMiB": 570.04,
+          "combinedMiB": 1346.37,
+          "combinedBytes": 1411772416,
+          "combinedPrivateRamMiB": 1162.38,
+          "treeCommitMiB": 4946.82,
+          "treeRamMiB": 3215.97,
+          "dedicatedGpuMiB": 96.56,
+          "sharedGpuMiB": 302.55,
+          "handles": 13670,
+          "freeCommitMiB": 30825,
+          "sampleMs": 370,
+          "retries": 1,
+          "categories": {
+            "session": 2,
+            "gardenOther": 3,
+            "apiOther": 17,
+            "notifications": 2,
+            "unread": 2,
+            "nonGet": 7,
+            "greeting": 4,
+            "artifacts": 2,
+            "documents": 1,
+            "gardenLinks": 1,
+            "ingestRecovery": 1,
+            "learnStatus": 1,
+            "chatList": 1,
+            "router": 2,
+            "speech": 2,
+            "external": 87,
+            "profile": 7,
+            "pageOrAsset": 71,
+            "hermesOther": 3,
+            "agents": 1,
+            "health": 1
+          },
+          "requests": 218,
+          "localSiteRequests": 0,
+          "cpu": null
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 14,
+          "gpuProcesses": 1,
+          "rendererMiB": 1220.51,
+          "gpuMiB": 809.4,
+          "combinedMiB": 2029.91,
+          "combinedBytes": 2128510976,
+          "combinedPrivateRamMiB": 1792.03,
+          "treeCommitMiB": 5727.91,
+          "treeRamMiB": 3970.83,
+          "dedicatedGpuMiB": 107.13,
+          "sharedGpuMiB": 496.8,
+          "handles": 15553,
+          "freeCommitMiB": 29739,
+          "sampleMs": 505,
+          "retries": 0,
+          "categories": {
+            "session": 6,
+            "gardenOther": 15,
+            "apiOther": 66,
+            "notifications": 7,
+            "unread": 7,
+            "nonGet": 23,
+            "greeting": 12,
+            "artifacts": 10,
+            "documents": 5,
+            "gardenLinks": 5,
+            "ingestRecovery": 5,
+            "learnStatus": 5,
+            "chatList": 5,
+            "router": 10,
+            "speech": 7,
+            "external": 342,
+            "profile": 8,
+            "pageOrAsset": 315,
+            "hermesOther": 11,
+            "agents": 5,
+            "health": 1
+          },
+          "requests": 870,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 3195,
+            "cpuSecondsPerMinute": 214.49530516431926,
+            "roleSeconds": {
+              "other": 3.8125,
+              "voice": 0,
+              "electron-Browser": 1.78125,
+              "browser-blank": 0,
+              "gpu": 1.703125,
+              "electron-Utility": 0.234375,
+              "shell-or-spare": 0.375,
+              "changed": 2.09375,
+              "notification-overlay": 0.015625,
+              "dictation": 0,
+              "prepared-home": 0.96875,
+              "garden": 0.4375
+            },
+            "matched": 46,
+            "entered": 4,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 19,
+          "gpuProcesses": 1,
+          "rendererMiB": 1794.84,
+          "gpuMiB": 1054.03,
+          "combinedMiB": 2848.87,
+          "combinedBytes": 2987253760,
+          "combinedPrivateRamMiB": 2526.37,
+          "treeCommitMiB": 6660.06,
+          "treeRamMiB": 4808.96,
+          "dedicatedGpuMiB": 101.84,
+          "sharedGpuMiB": 679.55,
+          "handles": 17799,
+          "freeCommitMiB": 28885,
+          "sampleMs": 417,
+          "retries": 0,
+          "categories": {
+            "session": 11,
+            "gardenOther": 27,
+            "apiOther": 130,
+            "notifications": 12,
+            "unread": 14,
+            "nonGet": 42,
+            "greeting": 20,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 9,
+            "router": 18,
+            "speech": 12,
+            "external": 664,
+            "profile": 10,
+            "pageOrAsset": 622,
+            "hermesOther": 22,
+            "agents": 10,
+            "health": 1
+          },
+          "requests": 1678,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 4325,
+            "cpuSecondsPerMinute": 151.73410404624278,
+            "roleSeconds": {
+              "other": 3.25,
+              "voice": 0,
+              "changed": 2.375,
+              "electron-Browser": 2.125,
+              "browser-blank": 0,
+              "gpu": 1.859375,
+              "electron-Utility": 0.125,
+              "shell-or-spare": 0.375,
+              "garden": 0.34375,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.484375
+            },
+            "matched": 45,
+            "entered": 10,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 24,
+          "gpuProcesses": 1,
+          "rendererMiB": 2232.27,
+          "gpuMiB": 1422.65,
+          "combinedMiB": 3654.92,
+          "combinedBytes": 3832459264,
+          "combinedPrivateRamMiB": 3278.41,
+          "treeCommitMiB": 6831.23,
+          "treeRamMiB": 5035.23,
+          "dedicatedGpuMiB": 110.46,
+          "sharedGpuMiB": 968.83,
+          "handles": 20405,
+          "freeCommitMiB": 28665,
+          "sampleMs": 411,
+          "retries": 0,
+          "categories": {
+            "session": 16,
+            "gardenOther": 27,
+            "apiOther": 206,
+            "notifications": 16,
+            "unread": 22,
+            "nonGet": 63,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 10,
+            "router": 18,
+            "speech": 18,
+            "external": 1049,
+            "profile": 24,
+            "pageOrAsset": 959,
+            "hermesOther": 37,
+            "agents": 15,
+            "health": 3
+          },
+          "requests": 2561,
+          "localSiteRequests": 0,
+          "cpu": {
+            "durationMs": 6909,
+            "cpuSecondsPerMinute": 109.36821537125489,
+            "roleSeconds": {
+              "other": 2.609375,
+              "voice": 0.03125,
+              "changed": 2.15625,
+              "garden": 0.640625,
+              "electron-Browser": 2.46875,
+              "browser-blank": 0,
+              "gpu": 3.109375,
+              "electron-Utility": 0.390625,
+              "shell-or-spare": 0.640625,
+              "notification-overlay": 0.015625,
+              "dictation": 0.015625,
+              "prepared-home": 0.390625,
+              "pdf": 0.125
+            },
+            "matched": 50,
+            "entered": 12,
+            "exited": 5
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 30,
+          "gpuProcesses": 1,
+          "rendererMiB": 2537.2,
+          "gpuMiB": 1659.14,
+          "combinedMiB": 4196.34,
+          "combinedBytes": 4400185344,
+          "combinedPrivateRamMiB": 3736.84,
+          "treeCommitMiB": 7682.1,
+          "treeRamMiB": 5737.14,
+          "dedicatedGpuMiB": 100.52,
+          "sharedGpuMiB": 1073.07,
+          "handles": 23622,
+          "freeCommitMiB": 27645,
+          "sampleMs": 480,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 218,
+            "notifications": 17,
+            "unread": 24,
+            "nonGet": 72,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 11,
+            "router": 25,
+            "speech": 23,
+            "external": 1203,
+            "profile": 29,
+            "pageOrAsset": 1082,
+            "hermesOther": 39,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 2886,
+          "localSiteRequests": 3,
+          "cpu": {
+            "durationMs": 6849,
+            "cpuSecondsPerMinute": 115.25405168637758,
+            "roleSeconds": {
+              "other": 5.5,
+              "changed": 1.34375,
+              "voice": 0,
+              "pdf": 0.28125,
+              "garden": 0.609375,
+              "electron-Browser": 1.609375,
+              "gpu": 1.46875,
+              "electron-Utility": 0.125,
+              "terminal": 0.640625,
+              "shell-or-spare": 1.109375,
+              "notification-overlay": 0.03125,
+              "dictation": 0,
+              "prepared-home": 0.4375
+            },
+            "matched": 60,
+            "entered": 7,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "opening",
+          "elapsed": 0,
+          "renderers": 35,
+          "gpuProcesses": 1,
+          "rendererMiB": 2741.93,
+          "gpuMiB": 1587.21,
+          "combinedMiB": 4329.15,
+          "combinedBytes": 4539441152,
+          "combinedPrivateRamMiB": 3828.07,
+          "treeCommitMiB": 8015.61,
+          "treeRamMiB": 6072.2,
+          "dedicatedGpuMiB": 100.78,
+          "sharedGpuMiB": 1139.07,
+          "handles": 25280,
+          "freeCommitMiB": 27351,
+          "sampleMs": 381,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 218,
+            "notifications": 18,
+            "unread": 25,
+            "nonGet": 77,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 11,
+            "router": 25,
+            "speech": 23,
+            "external": 1209,
+            "profile": 30,
+            "pageOrAsset": 1082,
+            "hermesOther": 39,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 2900,
+          "localSiteRequests": 8,
+          "cpu": {
+            "durationMs": 1571,
+            "cpuSecondsPerMinute": 199.3157224697645,
+            "roleSeconds": {
+              "other": 1.84375,
+              "shell-or-spare": 0.484375,
+              "site": 0,
+              "plan": 0.03125,
+              "voice": 0,
+              "pdf": 0.0625,
+              "garden": 0.46875,
+              "electron-Browser": 0.859375,
+              "gpu": 0.359375,
+              "electron-Utility": 0.046875,
+              "changed": 0.046875,
+              "terminal": 0.140625,
+              "settings": 0.03125,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.40625,
+              "browser": 0.4375
+            },
+            "matched": 67,
+            "entered": 5,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "loaded",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2783.56,
+          "gpuMiB": 1618.72,
+          "combinedMiB": 4402.28,
+          "combinedBytes": 4616126464,
+          "combinedPrivateRamMiB": 3876.89,
+          "treeCommitMiB": 8128.73,
+          "treeRamMiB": 6080.18,
+          "dedicatedGpuMiB": 90.38,
+          "sharedGpuMiB": 1112.57,
+          "handles": 25468,
+          "freeCommitMiB": 27238,
+          "sampleMs": 374,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 221,
+            "notifications": 18,
+            "unread": 25,
+            "nonGet": 78,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 11,
+            "router": 25,
+            "speech": 23,
+            "external": 1210,
+            "profile": 30,
+            "pageOrAsset": 1082,
+            "hermesOther": 39,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 2905,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 891,
+            "cpuSecondsPerMinute": 137.83670033670035,
+            "roleSeconds": {
+              "other": 0.53125,
+              "shell-or-spare": 0.15625,
+              "site": 0,
+              "plan": 0.015625,
+              "voice": 0,
+              "pdf": 0.0625,
+              "garden": 0.375,
+              "electron-Browser": 0.328125,
+              "gpu": 0.265625,
+              "electron-Utility": 0,
+              "changed": 0.046875,
+              "terminal": 0.03125,
+              "settings": 0.015625,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.09375,
+              "browser": 0.125
+            },
+            "matched": 72,
+            "entered": 1,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 167264256,
+            "site": 294334464,
+            "plan": 62312448,
+            "voice": 68173824,
+            "pdf": 538800128,
+            "garden": 1024176128,
+            "browser-blank": 26107904,
+            "terminal": 281587712,
+            "settings": 94040064,
+            "notification-overlay": 49569792,
+            "dictation": 42868736,
+            "prepared-home": 146624512,
+            "browser": 122912768
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "reading-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2784.25,
+          "gpuMiB": 1618.79,
+          "combinedMiB": 4403.04,
+          "combinedBytes": 4616925184,
+          "combinedPrivateRamMiB": 3878.02,
+          "treeCommitMiB": 8129.66,
+          "treeRamMiB": 6081.65,
+          "dedicatedGpuMiB": 90.38,
+          "sharedGpuMiB": 1112.57,
+          "handles": 25472,
+          "freeCommitMiB": 27251,
+          "sampleMs": 380,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 221,
+            "notifications": 18,
+            "unread": 25,
+            "nonGet": 78,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 11,
+            "router": 25,
+            "speech": 23,
+            "external": 1210,
+            "profile": 30,
+            "pageOrAsset": 1082,
+            "hermesOther": 39,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 2905,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 415,
+            "cpuSecondsPerMinute": 51.95783132530121,
+            "roleSeconds": {
+              "other": 0.140625,
+              "shell-or-spare": 0.015625,
+              "site": 0,
+              "plan": 0,
+              "voice": 0,
+              "pdf": 0,
+              "garden": 0.046875,
+              "electron-Browser": 0.09375,
+              "gpu": 0.046875,
+              "electron-Utility": 0,
+              "browser-blank": 0,
+              "terminal": 0,
+              "settings": 0,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0,
+              "browser": 0.015625
+            },
+            "matched": 73,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "reading",
+          "elapsed": 60402,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2435.96,
+          "gpuMiB": 841.55,
+          "combinedMiB": 3277.51,
+          "combinedBytes": 3436716032,
+          "combinedPrivateRamMiB": 2739.98,
+          "treeCommitMiB": 6071.03,
+          "treeRamMiB": 4177.46,
+          "dedicatedGpuMiB": 86.01,
+          "sharedGpuMiB": 492.32,
+          "handles": 25027,
+          "freeCommitMiB": 29211,
+          "sampleMs": 380,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 275,
+            "notifications": 33,
+            "unread": 45,
+            "nonGet": 81,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 9,
+            "gardenLinks": 9,
+            "ingestRecovery": 9,
+            "learnStatus": 9,
+            "chatList": 17,
+            "router": 25,
+            "speech": 31,
+            "external": 1347,
+            "profile": 50,
+            "pageOrAsset": 1190,
+            "hermesOther": 39,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 3276,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 60402,
+            "cpuSecondsPerMinute": 21.263782656203436,
+            "roleSeconds": {
+              "other": 5.328125,
+              "shell-or-spare": 0.234375,
+              "site": 0.234375,
+              "plan": 0.125,
+              "voice": 0,
+              "pdf": 0.53125,
+              "garden": 6.515625,
+              "electron-Browser": 1.34375,
+              "gpu": 5.984375,
+              "electron-Utility": 0.15625,
+              "browser-blank": 0.015625,
+              "terminal": 0.265625,
+              "settings": 0.125,
+              "notification-overlay": 0.109375,
+              "dictation": 0,
+              "prepared-home": 0.140625,
+              "browser": 0.296875
+            },
+            "matched": 68,
+            "entered": 2,
+            "exited": 5
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 146239488,
+            "site": 273108992,
+            "plan": 53653504,
+            "voice": 60276736,
+            "pdf": 474660864,
+            "garden": 907411456,
+            "browser-blank": 25448448,
+            "terminal": 226844672,
+            "settings": 80318464,
+            "notification-overlay": 48963584,
+            "dictation": 40828928,
+            "prepared-home": 129974272,
+            "browser": 86556672
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "revisited",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2476.69,
+          "gpuMiB": 1678.82,
+          "combinedMiB": 4155.51,
+          "combinedBytes": 4357365760,
+          "combinedPrivateRamMiB": 3592.81,
+          "treeCommitMiB": 6968.98,
+          "treeRamMiB": 5046.58,
+          "dedicatedGpuMiB": 93.32,
+          "sharedGpuMiB": 1220.07,
+          "handles": 25022,
+          "freeCommitMiB": 28276,
+          "sampleMs": 377,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 341,
+            "notifications": 34,
+            "unread": 60,
+            "nonGet": 100,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 17,
+            "gardenLinks": 9,
+            "ingestRecovery": 17,
+            "learnStatus": 9,
+            "chatList": 25,
+            "router": 25,
+            "speech": 49,
+            "external": 1368,
+            "profile": 53,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 3445,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 2739,
+            "cpuSecondsPerMinute": 246.09802847754656,
+            "roleSeconds": {
+              "other": 1.328125,
+              "shell-or-spare": 0.609375,
+              "site": 0.015625,
+              "plan": 0.171875,
+              "voice": 0,
+              "pdf": 0.890625,
+              "garden": 3.359375,
+              "electron-Browser": 0.984375,
+              "gpu": 1.71875,
+              "electron-Utility": 0.1875,
+              "browser-blank": 0,
+              "terminal": 0.859375,
+              "settings": 0.1875,
+              "notification-overlay": 0.015625,
+              "dictation": 0,
+              "prepared-home": 0.515625,
+              "browser": 0.390625
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 153841664,
+            "site": 271577088,
+            "plan": 56668160,
+            "voice": 60301312,
+            "pdf": 479002624,
+            "garden": 897613824,
+            "browser-blank": 25448448,
+            "terminal": 249454592,
+            "settings": 82808832,
+            "notification-overlay": 49012736,
+            "dictation": 40828928,
+            "prepared-home": 129785856,
+            "browser": 100655104
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "switched",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2525.91,
+          "gpuMiB": 1237.66,
+          "combinedMiB": 3763.57,
+          "combinedBytes": 3946389504,
+          "combinedPrivateRamMiB": 3242.5,
+          "treeCommitMiB": 6633.66,
+          "treeRamMiB": 4733.45,
+          "dedicatedGpuMiB": 79.97,
+          "sharedGpuMiB": 819.57,
+          "handles": 25032,
+          "freeCommitMiB": 28628,
+          "sampleMs": 349,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 513,
+            "notifications": 36,
+            "unread": 117,
+            "nonGet": 102,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 28,
+            "router": 25,
+            "speech": 52,
+            "external": 1374,
+            "profile": 56,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 3793,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 8320,
+            "cpuSecondsPerMinute": 142.76592548076923,
+            "roleSeconds": {
+              "other": 2.609375,
+              "shell-or-spare": 0.9375,
+              "site": 0.03125,
+              "plan": 0.203125,
+              "voice": 0,
+              "pdf": 0.84375,
+              "garden": 8.53125,
+              "electron-Browser": 2.0625,
+              "gpu": 2.90625,
+              "electron-Utility": 0.21875,
+              "browser-blank": 0,
+              "terminal": 0.8125,
+              "settings": 0.15625,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.140625,
+              "browser": 0.34375
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 152002560,
+            "site": 271646720,
+            "plan": 57536512,
+            "voice": 60346368,
+            "pdf": 479301632,
+            "garden": 954093568,
+            "browser-blank": 25448448,
+            "terminal": 240390144,
+            "settings": 82055168,
+            "notification-overlay": 49311744,
+            "dictation": 40828928,
+            "prepared-home": 129789952,
+            "browser": 105857024
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "settled-15",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2455.65,
+          "gpuMiB": 1139.7,
+          "combinedMiB": 3595.36,
+          "combinedBytes": 3770003456,
+          "combinedPrivateRamMiB": 3076.1,
+          "treeCommitMiB": 6461.97,
+          "treeRamMiB": 4573.12,
+          "dedicatedGpuMiB": 96.29,
+          "sharedGpuMiB": 753.82,
+          "handles": 24988,
+          "freeCommitMiB": 28832,
+          "sampleMs": 336,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 531,
+            "notifications": 40,
+            "unread": 127,
+            "nonGet": 102,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 32,
+            "router": 25,
+            "speech": 54,
+            "external": 1381,
+            "profile": 61,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 3843,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 15365,
+            "cpuSecondsPerMinute": 23.67393426618939,
+            "roleSeconds": {
+              "other": 1.34375,
+              "shell-or-spare": 0.078125,
+              "site": 0,
+              "plan": 0,
+              "voice": 0.03125,
+              "pdf": 0.046875,
+              "garden": 2.234375,
+              "electron-Browser": 0.203125,
+              "gpu": 1.984375,
+              "electron-Utility": 0.0625,
+              "browser-blank": 0,
+              "terminal": 0.03125,
+              "settings": 0,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.015625,
+              "browser": 0.03125
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 151764992,
+            "site": 270082048,
+            "plan": 54083584,
+            "voice": 60444672,
+            "pdf": 459919360,
+            "garden": 918204416,
+            "browser-blank": 25448448,
+            "terminal": 230318080,
+            "settings": 78680064,
+            "notification-overlay": 49516544,
+            "dictation": 40828928,
+            "prepared-home": 129789952,
+            "browser": 105857024
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "settled-60",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2457.88,
+          "gpuMiB": 1139.7,
+          "combinedMiB": 3597.58,
+          "combinedBytes": 3772338176,
+          "combinedPrivateRamMiB": 3046.74,
+          "treeCommitMiB": 6464.3,
+          "treeRamMiB": 4544,
+          "dedicatedGpuMiB": 115.89,
+          "sharedGpuMiB": 699.82,
+          "handles": 24944,
+          "freeCommitMiB": 28748,
+          "sampleMs": 365,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 603,
+            "notifications": 51,
+            "unread": 157,
+            "nonGet": 106,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 40,
+            "router": 25,
+            "speech": 61,
+            "external": 1404,
+            "profile": 76,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4013,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 45024,
+            "cpuSecondsPerMinute": 26.46505197228145,
+            "roleSeconds": {
+              "other": 4.75,
+              "shell-or-spare": 0.203125,
+              "site": 0,
+              "plan": 0.109375,
+              "voice": 0.046875,
+              "pdf": 0.21875,
+              "garden": 6.8125,
+              "electron-Browser": 0.96875,
+              "gpu": 6.109375,
+              "electron-Utility": 0.109375,
+              "browser-blank": 0,
+              "terminal": 0.109375,
+              "settings": 0.078125,
+              "notification-overlay": 0.109375,
+              "dictation": 0,
+              "prepared-home": 0.109375,
+              "browser": 0.125
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 151781376,
+            "site": 270082048,
+            "plan": 54427648,
+            "voice": 61120512,
+            "pdf": 462577664,
+            "garden": 915292160,
+            "browser-blank": 25448448,
+            "terminal": 231059456,
+            "settings": 78684160,
+            "notification-overlay": 50323456,
+            "dictation": 40828928,
+            "prepared-home": 129789952,
+            "browser": 105857024
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "minimized-start",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2439.71,
+          "gpuMiB": 1174.68,
+          "combinedMiB": 3614.39,
+          "combinedBytes": 3789963264,
+          "combinedPrivateRamMiB": 3056.46,
+          "treeCommitMiB": 6480.87,
+          "treeRamMiB": 4553.5,
+          "dedicatedGpuMiB": 116.74,
+          "sharedGpuMiB": 723.82,
+          "handles": 24946,
+          "freeCommitMiB": 28617,
+          "sampleMs": 312,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 607,
+            "notifications": 51,
+            "unread": 157,
+            "nonGet": 107,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 40,
+            "router": 25,
+            "speech": 61,
+            "external": 1404,
+            "profile": 76,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4018,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 847,
+            "cpuSecondsPerMinute": 13.282172373081464,
+            "roleSeconds": {
+              "other": 0.03125,
+              "shell-or-spare": 0.015625,
+              "site": 0,
+              "plan": 0,
+              "voice": 0,
+              "pdf": 0,
+              "garden": 0.078125,
+              "electron-Browser": 0.046875,
+              "gpu": 0,
+              "electron-Utility": 0.015625,
+              "browser-blank": 0,
+              "terminal": 0,
+              "settings": 0,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0,
+              "browser": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "minimized",
+          "elapsed": 5384,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2437.86,
+          "gpuMiB": 1168.47,
+          "combinedMiB": 3606.33,
+          "combinedBytes": 3781513216,
+          "combinedPrivateRamMiB": 3054.69,
+          "treeCommitMiB": 6684.88,
+          "treeRamMiB": 4662.66,
+          "dedicatedGpuMiB": 117.89,
+          "sharedGpuMiB": 697.82,
+          "handles": 25251,
+          "freeCommitMiB": 28108,
+          "sampleMs": 378,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 610,
+            "notifications": 53,
+            "unread": 159,
+            "nonGet": 107,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 41,
+            "router": 25,
+            "speech": 62,
+            "external": 1407,
+            "profile": 78,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4032,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 5384,
+            "cpuSecondsPerMinute": 7.835716939078752,
+            "roleSeconds": {
+              "other": 0.390625,
+              "shell-or-spare": 0.015625,
+              "site": 0,
+              "plan": 0,
+              "voice": 0,
+              "pdf": 0,
+              "garden": 0.09375,
+              "electron-Browser": 0.046875,
+              "gpu": 0.078125,
+              "electron-Utility": 0.015625,
+              "browser-blank": 0,
+              "terminal": 0,
+              "settings": 0.03125,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.03125,
+              "browser": 0
+            },
+            "matched": 70,
+            "entered": 2,
+            "exited": 0
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 151232512,
+            "site": 270082048,
+            "plan": 54435840,
+            "voice": 61165568,
+            "pdf": 462888960,
+            "garden": 896348160,
+            "browser-blank": 25448448,
+            "terminal": 231997440,
+            "settings": 76857344,
+            "notification-overlay": 49344512,
+            "dictation": 40828928,
+            "prepared-home": 129794048,
+            "browser": 105857024
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "restored",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2422.31,
+          "gpuMiB": 1300.29,
+          "combinedMiB": 3722.61,
+          "combinedBytes": 3903434752,
+          "combinedPrivateRamMiB": 3167.46,
+          "treeCommitMiB": 6591.13,
+          "treeRamMiB": 4667,
+          "dedicatedGpuMiB": 122.67,
+          "sharedGpuMiB": 767.57,
+          "handles": 24956,
+          "freeCommitMiB": 27910,
+          "sampleMs": 400,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 614,
+            "notifications": 53,
+            "unread": 160,
+            "nonGet": 108,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 67,
+            "gardenLinks": 9,
+            "ingestRecovery": 67,
+            "learnStatus": 9,
+            "chatList": 42,
+            "router": 25,
+            "speech": 63,
+            "external": 1408,
+            "profile": 78,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4041,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 467,
+            "cpuSecondsPerMinute": 104.38972162740899,
+            "roleSeconds": {
+              "other": 0.09375,
+              "shell-or-spare": 0.03125,
+              "site": 0,
+              "plan": 0.03125,
+              "voice": 0,
+              "pdf": 0.03125,
+              "garden": 0.28125,
+              "electron-Browser": 0.125,
+              "gpu": 0.140625,
+              "electron-Utility": 0,
+              "browser-blank": 0,
+              "terminal": 0.03125,
+              "settings": 0.03125,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.015625,
+              "browser": 0
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 2
+          },
+          "rendererRoles": {
+            "shell-or-spare": 4,
+            "site": 9,
+            "plan": 1,
+            "voice": 1,
+            "pdf": 4,
+            "garden": 9,
+            "browser-blank": 1,
+            "terminal": 2,
+            "settings": 1,
+            "notification-overlay": 1,
+            "dictation": 1,
+            "prepared-home": 1,
+            "browser": 1
+          },
+          "rendererBytesByRole": {
+            "shell-or-spare": 146345984,
+            "site": 270086144,
+            "plan": 55578624,
+            "voice": 61165568,
+            "pdf": 463458304,
+            "garden": 890736640,
+            "browser-blank": 25448448,
+            "terminal": 233607168,
+            "settings": 77225984,
+            "notification-overlay": 49008640,
+            "dictation": 40828928,
+            "prepared-home": 125583360,
+            "browser": 100904960
+          },
+          "membership": [
+            [
+              "browser"
+            ],
+            [
+              "browser-blank"
+            ],
+            [
+              "dictation"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "garden"
+            ],
+            [
+              "notification-overlay"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "pdf"
+            ],
+            [
+              "plan"
+            ],
+            [
+              "prepared-home"
+            ],
+            [
+              "settings"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "shell-or-spare"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "site"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "terminal"
+            ],
+            [
+              "voice"
+            ]
+          ]
+        },
+        {
+          "phase": "browser-start-0",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2459.21,
+          "gpuMiB": 1318.45,
+          "combinedMiB": 3777.67,
+          "combinedBytes": 3961171968,
+          "combinedPrivateRamMiB": 3211.34,
+          "treeCommitMiB": 6722,
+          "treeRamMiB": 4729.28,
+          "dedicatedGpuMiB": 121.83,
+          "sharedGpuMiB": 741.82,
+          "handles": 24956,
+          "freeCommitMiB": 27901,
+          "sampleMs": 377,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 722,
+            "notifications": 54,
+            "unread": 184,
+            "nonGet": 130,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 88,
+            "gardenLinks": 9,
+            "ingestRecovery": 88,
+            "learnStatus": 9,
+            "chatList": 64,
+            "router": 25,
+            "speech": 86,
+            "external": 1434,
+            "profile": 81,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4312,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7049,
+            "cpuSecondsPerMinute": 98.1522201730742,
+            "roleSeconds": {
+              "other": 1.890625,
+              "shell-or-spare": 0.46875,
+              "site": 0.03125,
+              "plan": 0.03125,
+              "voice": 0.03125,
+              "pdf": 0.1875,
+              "garden": 4.3125,
+              "electron-Browser": 1.3125,
+              "gpu": 2.296875,
+              "electron-Utility": 0.234375,
+              "browser-blank": 0,
+              "terminal": 0.203125,
+              "settings": 0.0625,
+              "notification-overlay": 0.015625,
+              "dictation": 0,
+              "prepared-home": 0.234375,
+              "browser": 0.21875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-end-0",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2490.25,
+          "gpuMiB": 1296.93,
+          "combinedMiB": 3787.18,
+          "combinedBytes": 3971149824,
+          "combinedPrivateRamMiB": 3210.55,
+          "treeCommitMiB": 6730.97,
+          "treeRamMiB": 4769.93,
+          "dedicatedGpuMiB": 120.56,
+          "sharedGpuMiB": 737.82,
+          "handles": 24952,
+          "freeCommitMiB": 27310,
+          "sampleMs": 405,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 891,
+            "notifications": 57,
+            "unread": 238,
+            "nonGet": 132,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 137,
+            "gardenLinks": 9,
+            "ingestRecovery": 137,
+            "learnStatus": 9,
+            "chatList": 66,
+            "router": 25,
+            "speech": 88,
+            "external": 1438,
+            "profile": 83,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4648,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 8293,
+            "cpuSecondsPerMinute": 133.16954057638972,
+            "roleSeconds": {
+              "other": 2.0625,
+              "shell-or-spare": 0.984375,
+              "site": 0,
+              "plan": 0.109375,
+              "voice": 0,
+              "pdf": 0.78125,
+              "garden": 7.015625,
+              "electron-Browser": 1.625,
+              "gpu": 3.9375,
+              "electron-Utility": 0.375,
+              "browser-blank": 0,
+              "terminal": 0.703125,
+              "settings": 0.1875,
+              "notification-overlay": 0.015625,
+              "dictation": 0.015625,
+              "prepared-home": 0.296875,
+              "browser": 0.296875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-start-1",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2504.49,
+          "gpuMiB": 1629.55,
+          "combinedMiB": 4134.04,
+          "combinedBytes": 4334854144,
+          "combinedPrivateRamMiB": 3543.31,
+          "treeCommitMiB": 7082.5,
+          "treeRamMiB": 5108.21,
+          "dedicatedGpuMiB": 96.04,
+          "sharedGpuMiB": 1018.39,
+          "handles": 24974,
+          "freeCommitMiB": 27354,
+          "sampleMs": 395,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 997,
+            "notifications": 58,
+            "unread": 262,
+            "nonGet": 160,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 158,
+            "gardenLinks": 9,
+            "ingestRecovery": 158,
+            "learnStatus": 9,
+            "chatList": 88,
+            "router": 25,
+            "speech": 112,
+            "external": 1470,
+            "profile": 86,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 4930,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7232,
+            "cpuSecondsPerMinute": 98.77972898230088,
+            "roleSeconds": {
+              "other": 1.71875,
+              "shell-or-spare": 0.75,
+              "site": 0.015625,
+              "plan": 0.0625,
+              "voice": 0,
+              "pdf": 0.171875,
+              "garden": 3.921875,
+              "electron-Browser": 1.046875,
+              "gpu": 3.046875,
+              "electron-Utility": 0.265625,
+              "browser-blank": 0,
+              "terminal": 0.328125,
+              "settings": 0.03125,
+              "notification-overlay": 0,
+              "dictation": 0,
+              "prepared-home": 0.3125,
+              "browser": 0.234375
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-end-1",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2520.23,
+          "gpuMiB": 1210.91,
+          "combinedMiB": 3731.14,
+          "combinedBytes": 3912384512,
+          "combinedPrivateRamMiB": 3158.34,
+          "treeCommitMiB": 6802.34,
+          "treeRamMiB": 4791.62,
+          "dedicatedGpuMiB": 62.75,
+          "sharedGpuMiB": 458.89,
+          "handles": 25258,
+          "freeCommitMiB": 27116,
+          "sampleMs": 423,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 1178,
+            "notifications": 60,
+            "unread": 318,
+            "nonGet": 164,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 207,
+            "gardenLinks": 9,
+            "ingestRecovery": 207,
+            "learnStatus": 9,
+            "chatList": 93,
+            "router": 25,
+            "speech": 118,
+            "external": 1479,
+            "profile": 89,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 5294,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 8491,
+            "cpuSecondsPerMinute": 138.23460134259804,
+            "roleSeconds": {
+              "other": 2.546875,
+              "shell-or-spare": 1.015625,
+              "site": 0.015625,
+              "plan": 0.109375,
+              "voice": 0.015625,
+              "pdf": 0.375,
+              "garden": 7.953125,
+              "electron-Browser": 1.828125,
+              "gpu": 4.015625,
+              "electron-Utility": 0.296875,
+              "browser-blank": 0,
+              "terminal": 0.734375,
+              "settings": 0.109375,
+              "notification-overlay": 0.015625,
+              "dictation": 0.015625,
+              "prepared-home": 0.375,
+              "browser": 0.140625
+            },
+            "matched": 70,
+            "entered": 2,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-start-2",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2512.88,
+          "gpuMiB": 1566.72,
+          "combinedMiB": 4079.6,
+          "combinedBytes": 4277768192,
+          "combinedPrivateRamMiB": 3476.54,
+          "treeCommitMiB": 7053.86,
+          "treeRamMiB": 5067.25,
+          "dedicatedGpuMiB": 119.48,
+          "sharedGpuMiB": 648.89,
+          "handles": 24953,
+          "freeCommitMiB": 28070,
+          "sampleMs": 365,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 1277,
+            "notifications": 62,
+            "unread": 341,
+            "nonGet": 188,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 228,
+            "gardenLinks": 9,
+            "ingestRecovery": 228,
+            "learnStatus": 9,
+            "chatList": 115,
+            "router": 25,
+            "speech": 140,
+            "external": 1505,
+            "profile": 91,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 5556,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7248,
+            "cpuSecondsPerMinute": 116.4114238410596,
+            "roleSeconds": {
+              "other": 1.515625,
+              "shell-or-spare": 1.0625,
+              "site": 0.171875,
+              "plan": 0.078125,
+              "voice": 0.015625,
+              "pdf": 0.59375,
+              "garden": 4.84375,
+              "electron-Browser": 1.3125,
+              "gpu": 3.046875,
+              "electron-Utility": 0.28125,
+              "browser-blank": 0,
+              "terminal": 0.515625,
+              "settings": 0.171875,
+              "notification-overlay": 0.015625,
+              "dictation": 0,
+              "prepared-home": 0.28125,
+              "browser": 0.15625
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 2
+          }
+        },
+        {
+          "phase": "browser-end-2",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2536.42,
+          "gpuMiB": 1309.63,
+          "combinedMiB": 3846.05,
+          "combinedBytes": 4032880640,
+          "combinedPrivateRamMiB": 3256.58,
+          "treeCommitMiB": 6842.78,
+          "treeRamMiB": 4870.57,
+          "dedicatedGpuMiB": 108.75,
+          "sharedGpuMiB": 408.89,
+          "handles": 24945,
+          "freeCommitMiB": 28266,
+          "sampleMs": 358,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 1443,
+            "notifications": 64,
+            "unread": 398,
+            "nonGet": 191,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 277,
+            "gardenLinks": 9,
+            "ingestRecovery": 277,
+            "learnStatus": 9,
+            "chatList": 119,
+            "router": 25,
+            "speech": 144,
+            "external": 1512,
+            "profile": 94,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 5900,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 8299,
+            "cpuSecondsPerMinute": 133.29919267381612,
+            "roleSeconds": {
+              "other": 1.953125,
+              "shell-or-spare": 0.953125,
+              "site": 0,
+              "plan": 0.140625,
+              "voice": 0.015625,
+              "pdf": 0.53125,
+              "garden": 7.078125,
+              "electron-Browser": 1.640625,
+              "gpu": 4.46875,
+              "electron-Utility": 0.34375,
+              "browser-blank": 0,
+              "terminal": 0.84375,
+              "settings": 0.1875,
+              "notification-overlay": 0.03125,
+              "dictation": 0.015625,
+              "prepared-home": 0.203125,
+              "browser": 0.03125
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-start-3",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2536.46,
+          "gpuMiB": 1565.78,
+          "combinedMiB": 4102.24,
+          "combinedBytes": 4301508608,
+          "combinedPrivateRamMiB": 3500,
+          "treeCommitMiB": 7096.84,
+          "treeRamMiB": 5113.61,
+          "dedicatedGpuMiB": 107.53,
+          "sharedGpuMiB": 670.89,
+          "handles": 24961,
+          "freeCommitMiB": 28156,
+          "sampleMs": 387,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 1544,
+            "notifications": 66,
+            "unread": 421,
+            "nonGet": 220,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 298,
+            "gardenLinks": 9,
+            "ingestRecovery": 298,
+            "learnStatus": 9,
+            "chatList": 140,
+            "router": 25,
+            "speech": 166,
+            "external": 1538,
+            "profile": 96,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 6168,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 7188,
+            "cpuSecondsPerMinute": 98.08013355592655,
+            "roleSeconds": {
+              "other": 1.65625,
+              "shell-or-spare": 0.921875,
+              "site": 0.0625,
+              "plan": 0.03125,
+              "voice": 0,
+              "pdf": 0.0625,
+              "garden": 3.84375,
+              "electron-Browser": 1.109375,
+              "gpu": 3.21875,
+              "electron-Utility": 0.25,
+              "browser-blank": 0,
+              "terminal": 0.21875,
+              "settings": 0.03125,
+              "notification-overlay": 0.03125,
+              "dictation": 0,
+              "prepared-home": 0.140625,
+              "browser": 0.171875
+            },
+            "matched": 70,
+            "entered": 0,
+            "exited": 0
+          }
+        },
+        {
+          "phase": "browser-end-3",
+          "elapsed": 0,
+          "renderers": 36,
+          "gpuProcesses": 1,
+          "rendererMiB": 2571.92,
+          "gpuMiB": 1341.82,
+          "combinedMiB": 3913.74,
+          "combinedBytes": 4103856128,
+          "combinedPrivateRamMiB": 3439.49,
+          "treeCommitMiB": 7080.06,
+          "treeRamMiB": 5200.18,
+          "dedicatedGpuMiB": 98.81,
+          "sharedGpuMiB": 432.89,
+          "handles": 25263,
+          "freeCommitMiB": 28071,
+          "sampleMs": 388,
+          "retries": 0,
+          "categories": {
+            "session": 19,
+            "gardenOther": 27,
+            "apiOther": 1709,
+            "notifications": 68,
+            "unread": 478,
+            "nonGet": 222,
+            "greeting": 24,
+            "artifacts": 18,
+            "documents": 347,
+            "gardenLinks": 9,
+            "ingestRecovery": 347,
+            "learnStatus": 9,
+            "chatList": 143,
+            "router": 25,
+            "speech": 170,
+            "external": 1545,
+            "profile": 99,
+            "pageOrAsset": 1190,
+            "hermesOther": 41,
+            "agents": 16,
+            "health": 3
+          },
+          "requests": 6509,
+          "localSiteRequests": 9,
+          "cpu": {
+            "durationMs": 8247,
+            "cpuSecondsPerMinute": 123.22662786467806,
+            "roleSeconds": {
+              "other": 2.609375,
+              "shell-or-spare": 0.921875,
+              "site": 0,
+              "plan": 0.125,
+              "voice": 0.0625,
+              "pdf": 0.375,
+              "garden": 6.453125,
+              "electron-Browser": 1.15625,
+              "gpu": 3.640625,
+              "electron-Utility": 0.3125,
+              "browser-blank": 0,
+              "terminal": 0.625,
+              "settings": 0.125,
+              "notification-overlay": 0.015625,
+              "dictation": 0,
+              "prepared-home": 0.21875,
+              "browser": 0.296875
+            },
+            "matched": 70,
+            "entered": 2,
+            "exited": 0
+          }
+        }
+      ],
+      "switchTiming": {
+        "sharedController": [
+          false,
+          false
+        ],
+        "activateMs": {
+          "count": 50,
+          "p50": 1.3,
+          "p95": 2.2,
+          "max": 2.4
+        },
+        "selectMs": {
+          "count": 50,
+          "p50": 6.1,
+          "p95": 10.6,
+          "max": 114.5
+        },
+        "locateMs": {
+          "count": 50,
+          "p50": 7.3,
+          "p95": 10.9,
+          "max": 11.7
+        },
+        "inputMs": {
+          "count": 50,
+          "p50": 5.5,
+          "p95": 9.7,
+          "max": 12.4
+        },
+        "atClickP95": {
+          "ordinal": 20,
+          "clickMs": 28,
+          "activateMs": 1.2,
+          "observeMs": 2.5,
+          "selectMs": 5.4,
+          "locateMs": 8,
+          "inputMs": 12.4
+        }
+      },
+      "hiddenBrowser": {
+        "blocks": [
+          {
+            "filtered": false,
+            "sent": 50,
+            "skipped": 0,
+            "cpuSeconds": 18.406,
+            "firstClicksMs": {
+              "count": 50,
+              "p50": 25.4,
+              "p95": 36.1,
+              "max": 41
+            },
+            "siteReturnsMs": {
+              "count": 9,
+              "p50": 19.4,
+              "p95": 26.7,
+              "max": 26.7
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 20,
+                "p50": 25.4,
+                "p95": 35.1,
+                "max": 53.8
+              },
+              "outgoingSamples": 1,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 20,
+                "p50": 34.2,
+                "p95": 47.6,
+                "max": 63.4
+              }
+            }
+          },
+          {
+            "filtered": true,
+            "sent": 4,
+            "skipped": 48,
+            "cpuSeconds": 19.563,
+            "firstClicksMs": {
+              "count": 50,
+              "p50": 25.2,
+              "p95": 45.5,
+              "max": 118.6
+            },
+            "siteReturnsMs": {
+              "count": 9,
+              "p50": 16.6,
+              "p95": 27.4,
+              "max": 27.4
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 20,
+                "p50": 26.8,
+                "p95": 33.8,
+                "max": 53.2
+              },
+              "outgoingSamples": 0,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 20,
+                "p50": 34.8,
+                "p95": 47.2,
+                "max": 60.9
+              }
+            }
+          },
+          {
+            "filtered": true,
+            "sent": 4,
+            "skipped": 48,
+            "cpuSeconds": 18.438,
+            "firstClicksMs": {
+              "count": 50,
+              "p50": 25.2,
+              "p95": 30.9,
+              "max": 125.6
+            },
+            "siteReturnsMs": {
+              "count": 9,
+              "p50": 18.3,
+              "p95": 29.7,
+              "max": 29.7
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 20,
+                "p50": 26.4,
+                "p95": 38.7,
+                "max": 53.7
+              },
+              "outgoingSamples": 1,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 20,
+                "p50": 34.3,
+                "p95": 47.9,
+                "max": 61.7
+              }
+            }
+          },
+          {
+            "filtered": false,
+            "sent": 52,
+            "skipped": 0,
+            "cpuSeconds": 16.938,
+            "firstClicksMs": {
+              "count": 50,
+              "p50": 23.8,
+              "p95": 30.7,
+              "max": 119.1
+            },
+            "siteReturnsMs": {
+              "count": 9,
+              "p50": 19.4,
+              "p95": 27.8,
+              "max": 27.8
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 20,
+                "p50": 26.7,
+                "p95": 34.2,
+                "max": 58.8
+              },
+              "outgoingSamples": 1,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 20,
+                "p50": 35,
+                "p95": 43.2,
+                "max": 66.2
+              }
+            }
+          }
+        ],
+        "pooled": [
+          {
+            "filtered": false,
+            "sent": 102,
+            "skipped": 0,
+            "cpuSeconds": 35.344,
+            "firstClicksMs": {
+              "count": 100,
+              "p50": 24.4,
+              "p95": 35.1,
+              "max": 119.1
+            },
+            "siteReturnsMs": {
+              "count": 18,
+              "p50": 19.4,
+              "p95": 27.8,
+              "max": 27.8
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 40,
+                "p50": 25.8,
+                "p95": 35.1,
+                "max": 58.8
+              },
+              "outgoingSamples": 2,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 40,
+                "p50": 34.2,
+                "p95": 47.6,
+                "max": 66.2
+              }
+            }
+          },
+          {
+            "filtered": true,
+            "sent": 8,
+            "skipped": 96,
+            "cpuSeconds": 38,
+            "firstClicksMs": {
+              "count": 100,
+              "p50": 25.2,
+              "p95": 45.2,
+              "max": 125.6
+            },
+            "siteReturnsMs": {
+              "count": 18,
+              "p50": 16.6,
+              "p95": 29.7,
+              "max": 29.7
+            },
+            "pixels": {
+              "firstMatchMs": {
+                "count": 40,
+                "p50": 26.8,
+                "p95": 38.7,
+                "max": 53.7
+              },
+              "outgoingSamples": 1,
+              "otherSamples": 0,
+              "throughClickMs": {
+                "count": 40,
+                "p50": 34.8,
+                "p95": 47.9,
+                "max": 61.7
+              }
+            }
+          }
+        ]
+      },
+      "layout": {
+        "policy": "control",
+        "warmed": 25,
+        "returns": 25,
+        "sites": 9,
+        "resizedReturns": 0,
+        "lostScroll": 0,
+        "emptyReturns": 0,
+        "stable": true,
+        "checks": [
+          {
+            "phase": "loaded",
+            "bound": 25,
+            "inert": 25,
+            "collapsed": 0,
+            "skipped": 0,
+            "zeroViewport": 0,
+            "resized": 0,
+            "scrollChanges": 0
+          },
+          {
+            "phase": "reading",
+            "bound": 25,
+            "inert": 25,
+            "collapsed": 0,
+            "skipped": 0,
+            "zeroViewport": 0,
+            "resized": 0,
+            "scrollChanges": 0
+          },
+          {
+            "phase": "revisited",
+            "bound": 25,
+            "inert": 25,
+            "collapsed": 0,
+            "skipped": 0,
+            "zeroViewport": 0,
+            "resized": 0,
+            "scrollChanges": 0
+          },
+          {
+            "phase": "settled",
+            "bound": 25,
+            "inert": 23,
+            "collapsed": 0,
+            "skipped": 0,
+            "zeroViewport": 0,
+            "resized": 0,
+            "scrollChanges": 0
+          },
+          {
+            "phase": "restored",
+            "bound": 25,
+            "inert": 25,
+            "collapsed": 0,
+            "skipped": 0,
+            "zeroViewport": 0,
+            "resized": 0,
+            "scrollChanges": 0
+          }
+        ]
+      },
+      "serviceErrors": {
+        "recommendations": 0,
+        "agencyAgents": 0
+      },
+      "startupCompositing": "enabled",
+      "focusEmulation": {
+        "checked": 25,
+        "released": 25
+      },
+      "tabEvents": {
+        "shared": true,
+        "verifiedGardens": 9
+      },
+      "broadcasts": {
+        "coalesce": false,
+        "sameRenderer": false,
+        "flushes": 50,
+        "background": 752,
+        "direct": 358,
+        "pair": 202,
+        "switchCpuSeconds": 19.797,
+        "durationMs": 8320
+      },
+      "pressure": {
+        "mode": "limit-control",
+        "verifiedDocuments": 26,
+        "lowEnd": false,
+        "rendererLimit": "",
+        "inspectPartitions": true,
+        "shareSite": false,
+        "smallHeap": false,
+        "events": [
+          {
+            "phase": "loaded",
+            "sent": false,
+            "elapsedMs": 6
+          },
+          {
+            "phase": "switched",
+            "sent": false,
+            "elapsedMs": 4
+          }
+        ]
+      },
+      "reading": {
+        "firstMinute": 0,
+        "lastMinute": 1,
+        "durationMs": 60402,
+        "intervals": 1,
+        "intervalsWithChurn": 1,
+        "cpuSecondsPerMinute": 21.264,
+        "cpuSecondsPerMinuteByRole": {
+          "other": 5.293,
+          "shell-or-spare": 0.233,
+          "site": 0.233,
+          "plan": 0.124,
+          "voice": 0,
+          "pdf": 0.528,
+          "garden": 6.472,
+          "electron-Browser": 1.335,
+          "gpu": 5.945,
+          "electron-Utility": 0.155,
+          "browser-blank": 0.016,
+          "terminal": 0.264,
+          "settings": 0.124,
+          "notification-overlay": 0.109,
+          "dictation": 0,
+          "prepared-home": 0.14,
+          "browser": 0.295
+        },
+        "requests": 371,
+        "localSiteRequests": 0,
+        "handlesChange": -445,
+        "minFreeCommitMiB": 27251
+      },
+      "outsidePresentationMs": {
+        "count": 50,
+        "p50": 18.6,
+        "p95": 23.9,
+        "max": 25.5
+      },
+      "unlockEvicted": false,
+      "pixels": {
+        "firstMatchMs": {
+          "count": 20,
+          "p50": 27,
+          "p95": 35,
+          "max": 59.2
+        },
+        "outgoingSamples": 1,
+        "otherSamples": 0,
+        "throughClickMs": {
+          "count": 20,
+          "p50": 35.4,
+          "p95": 42.3,
+          "max": 67.2
+        }
+      },
+      "switchesMs": {
+        "count": 50,
+        "p50": 2.8,
+        "p95": 6.6,
+        "max": 110.4
+      },
+      "firstClicksMs": {
+        "count": 50,
+        "p50": 22.1,
+        "p95": 28,
+        "max": 123.7
+      },
+      "gardenReturnClicksMs": {
+        "resident": {
+          "count": 9,
+          "p50": 135,
+          "p95": 161,
+          "max": 161
+        }
+      },
+      "revisits": [
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 115.8,
+          "ready": 122,
+          "click": 135
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.1,
+          "ready": 125,
+          "click": 137
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 37.4,
+          "ready": 53,
+          "click": 65
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 107.3,
+          "ready": 115,
+          "click": 127
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 116.8,
+          "ready": 124,
+          "click": 138
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 143.3,
+          "ready": 150,
+          "click": 161
+        },
+        {
+          "role": "garden",
+          "kept": true,
+          "replaced": false,
+          "presentation": 118.1,
+          "ready": 125,
+          "click": 136
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 39,
+          "ready": 54,
+          "click": 65
+        },
+        {
+          "role": "pdf",
+          "kept": true,
+          "replaced": false,
+          "presentation": 115.2,
+          "ready": 122
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 117,
+          "ready": 126
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 64.5,
+          "ready": 72
+        },
+        {
+          "role": "pdf",
+          "kept": false,
+          "replaced": false,
+          "presentation": 112.8,
+          "ready": 119
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 116.2,
+          "ready": 123
+        },
+        {
+          "role": "terminal",
+          "kept": false,
+          "replaced": false,
+          "presentation": 222.6,
+          "ready": 229
+        },
+        {
+          "role": "plan",
+          "kept": false,
+          "replaced": false,
+          "presentation": 113.4,
+          "ready": 123
+        },
+        {
+          "role": "settings",
+          "kept": true,
+          "replaced": false,
+          "presentation": 170.7,
+          "ready": 179
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.2,
+          "ready": 7
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 5.1,
+          "ready": 14
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.4,
+          "ready": 10
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.6,
+          "ready": 9
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 3.7,
+          "ready": 10
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.4,
+          "ready": 10
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 4.2,
+          "ready": 13
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 8.1,
+          "ready": 14
+        },
+        {
+          "role": "site",
+          "kept": false,
+          "replaced": false,
+          "presentation": 6.2,
+          "ready": 14
+        },
+        {
+          "role": "garden",
+          "kept": false,
+          "replaced": false,
+          "presentation": 45.2,
+          "ready": 55,
+          "click": 64
+        }
+      ]
+    }
+  ]
+}

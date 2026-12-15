@@ -28,6 +28,9 @@ import {
   COMPUTER_USE_TOOLS,
   BREADBOARD_USE_TOOLS,
   GADGET_TOOLS,
+  GARDEN_TOOLS,
+  QUARTZ_TOOLS,
+  isRecallEnabled,
   DOCUMENT_SKILL_TOOLS,
   MEMORY_TOOLS,
   WORKFLOW_AUTHORING_TOOLS,
@@ -243,6 +246,9 @@ export const BROKERED_TOOLS: readonly string[] = [
   ...new Set(
     Object.values(CAPABILITY_TOOLS).flat().concat([
       "terminal_execute_command",
+      ...COMPUTER_USE_TOOLS,
+      ...BREADBOARD_USE_TOOLS,
+      ...GARDEN_TOOLS,
       ...ARTIFACT_TOOLS,
       ...GADGET_TOOLS,
       ...MEMORY_TOOLS,
@@ -288,7 +294,6 @@ export const BROKERED_TOOLS: readonly string[] = [
       ...OFFICE_TOOLS,
       ...DOCUMENT_TOOLS,
       ...WATERMARK_TOOLS,
-    ...HUMANIZER_TOOLS,
       ...HUMANIZER_TOOLS,
       ...WORKSPACE_TOOLS,
       "attachment_image",
@@ -761,7 +766,7 @@ function buildToolMap(
   // which keeps its narrower grant-driven path above. The capability token
   // still pins the call to the gardens the server authorized.
   if (authenticated && (surface === "dashboard_terminal" || surface === "garden_chat")) {
-    for (const tool of [...GARDEN_READ_TOOLS, ...GARDEN_WRITE_TOOLS]) map[tool] = true;
+    for (const tool of GARDEN_TOOLS) map[tool] = true;
   }
   // Proposing an automation is inert until the user accepts it, and the moment
   // to propose is whenever the agent notices the repetition -- which is not a
@@ -883,7 +888,8 @@ function buildToolMap(
   // depend on the turn's capability class either. What it can reach is decided
   // by the user's own Recall settings, checked on every call server-side.
   for (const tool of RECALL_TOOLS) {
-    map[tool] = authenticated && (surface === "dashboard_terminal" || surface === "garden_chat");
+    map[tool] = authenticated && isRecallEnabled() &&
+      (surface === "dashboard_terminal" || surface === "garden_chat");
   }
   // "What is happening in Taiwan", "what's on my calendar tomorrow", and
   // "remind me tomorrow" are ordinary authenticated conversation turns, so
@@ -1038,6 +1044,12 @@ function buildToolMap(
     }
   }
   if (surface === "quartz_ai") {
+    // A public turn cannot use the private inventory, files or event log,
+    // even if its plan asked for the generic Garden read capability.
+    const publicTools = new Set<string>(QUARTZ_TOOLS);
+    for (const tool of GARDEN_TOOLS) {
+      if (!publicTools.has(tool)) map[tool] = false;
+    }
     for (const tool of WATCH_TOOLS) map[tool] = false;
     for (const tool of ARTIFACT_TOOLS) map[tool] = false;
     for (const tool of GADGET_TOOLS) map[tool] = false;

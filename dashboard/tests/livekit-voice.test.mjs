@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createVoiceDetector, detectVoiceFrame, closeVoiceDetector } from '../src/lib/speech/livekit-detector.ts';
 import { createVoicePcmEncoder } from '../src/lib/speech/livekit-turns.ts';
-import { createVoiceNarrationQueue, voiceSentenceBoundary } from '../src/lib/speech/voice-conversation.ts';
+import { createVoiceNarrationQueue, voiceSentenceBoundary, VOICE_ANSWER_COALESCE_MS } from '../src/lib/speech/voice-conversation.ts';
 import { createRequire } from 'node:module';
 
 // Reproduce the real desktop process, where Next has already loaded Sharp.
@@ -45,12 +45,14 @@ test('PCM resampling preserves duration across non-integral capture frames and c
   }
 });
 
-test('completed sentences speak during generation, do not replay, and final tail resumes listening once', async () => {
+test('completed sentences speak during generation, do not replay, and final tail resumes listening once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const spoken = [], idle = [];
   const queue = createVoiceNarrationQueue({ startIndex: 0, streamAnswers: true,
     speak: async item => { if (item.text) spoken.push(item.text); }, onIdle: done => idle.push(done), onError: error => { throw error; } });
   const first = 'This is the first complete spoken sentence. ';
   assert.equal(queue.update([{ role: 'assistant', content: first + 'Next' }], true), false);
+  t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   await flush();
   assert.deepEqual(spoken, [first.trim()]);
   queue.update([{ role: 'assistant', content: first + 'Next comes the rest.' }], true);
@@ -62,13 +64,16 @@ test('completed sentences speak during generation, do not replay, and final tail
   assert.deepEqual(idle, [false, true]);
 });
 
-test('barge-in discards queued and late streamed sentences', async () => {
+test('barge-in discards queued and late streamed sentences', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const spoken = [], idle = [];
   let complete;
   const queue = createVoiceNarrationQueue({ startIndex: 0, streamAnswers: true,
     speak: (item, signal) => { spoken.push({ text: item.text, signal }); return new Promise(resolve => { complete = resolve; }); },
     onIdle: value => idle.push(value), onError: error => { throw error; } });
   const messages = [{ role: 'assistant', content: 'Here is the sentence currently playing. Another complete sentence waiting behind it. And the tail.' }];
+  queue.update([{role:'assistant', content:'Here is the sentence currently playing. Another'}], true);
+  t.mock.timers.tick(VOICE_ANSWER_COALESCE_MS);
   queue.update(messages, true);
   queue.cancel(); complete();
   await flush();

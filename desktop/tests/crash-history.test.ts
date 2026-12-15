@@ -83,6 +83,12 @@ test("an unavailable optional log directory does not prevent exporting the remai
   fs.writeFileSync(logsDir, "directory unavailable");
   fs.mkdirSync(crashDumpsDir);
   fs.writeFileSync(path.join(crashDumpsDir, "recent.dmp"), "private test dump");
+  fs.writeFileSync(path.join(crashDumpsDir, "settings.dat"), "Crashpad database configuration");
+  fs.writeFileSync(path.join(crashDumpsDir, "metadata"), "local identifiers");
+  fs.mkdirSync(path.join(crashDumpsDir, "attachments"));
+  fs.writeFileSync(path.join(crashDumpsDir, "attachments", "unrelated.dmp"), "private attachment");
+  fs.mkdirSync(path.join(crashDumpsDir, "Breadboard"));
+  fs.writeFileSync(path.join(crashDumpsDir, "Breadboard", "report.dmp.tmp"), "incomplete");
   const bundle = await writeDiagnosticBundle({ destination: path.join(dir, "report.zip"), logsDir, crashDumpsDir, report: { recovered: true } });
   assert.equal(bundle.files, 2);
   const tar = path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe");

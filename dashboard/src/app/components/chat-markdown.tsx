@@ -22,7 +22,7 @@ import remarkMath from 'remark-math';
 import { parseGodsEyeResult } from '@/lib/gods-eye/view';
 import { isSameTabNavigationClick, rememberWorkflowReturnPath } from '@/lib/workflows/navigation';
 import ChatImageResults from './chat-image-results';
-import ChatMarkdownImage from './chat-markdown-image';
+import ChatMarkdownImage, { ChatFigure } from './chat-markdown-image';
 import { ArtifactLinkContext } from './hermes/artifact-link-context';
 import { remarkLimitImageResults } from '@/lib/hermes/image-results';
 import ChatWeatherResults from './chat-weather-results';
@@ -119,7 +119,65 @@ function normalizeTableCellBreaks(content: string): string {
 }
 
 const remarkPlugins = [remarkGfm, remarkMath, remarkChatDiagrams, remarkChatDetails, remarkLimitImageResults];
-const rehypePlugins = [rehypeKatex];
+const rehypePlugins = [rehypeImageGalleries, rehypeKatex];
+
+function isPicture(node: HastNode): boolean {
+  return node.tagName === 'img' ||
+    (node.tagName === 'a' && node.children?.length === 1 && node.children[0].tagName === 'img');
+}
+
+/**
+ * Collect adjacent image-only paragraphs without moving pictures past prose.
+ * Keep the original img/a nodes for react-markdown's URL sanitization and the
+ * whitespace between blocks for saved selections' character offsets.
+ */
+function rehypeImageGalleries() {
+  function group(parent: HastNode) {
+    if (!parent.children) return;
+    const blocks: HastNode[] = [];
+    let gallery: HastNode[] | null = null;
+    for (const block of parent.children) {
+      if (block.type === 'text' && !block.value?.trim()) {
+        blocks.push(block);
+        continue;
+      }
+      const items = block.tagName === 'p' ? block.children : null;
+      if (!items?.some(isPicture) || !items.every(node => isPicture(node) || node.tagName === 'br' ||
+        (node.type === 'text' && !node.value?.trim()))) {
+        gallery = null;
+        if (annotationBlockContainers.has(block.tagName ?? '')) group(block);
+        blocks.push(block);
+        continue;
+      }
+      if (!gallery) {
+        gallery = [];
+        blocks.push({ type: 'element', tagName: 'div', properties: { className: ['chat-image-gallery'] }, children: gallery });
+      } else {
+        // Move the inter-paragraph separators to their original place within the grid.
+        while (blocks.at(-1)?.type === 'text') gallery.push(blocks.pop()!);
+      }
+      for (const item of items) {
+        if (item.type === 'text') gallery.push(item);
+        else if (isPicture(item)) gallery.push({ type: 'element', tagName: 'figure', properties: {}, children: [item] });
+      }
+    }
+    parent.children = blocks;
+  }
+  return group;
+}
+
+function MarkdownFigure({ node }: { node?: HastNode }) {
+  const child = node?.children?.[0];
+  const link = child?.tagName === 'a' ? child : null;
+  const image = (link ? link.children?.[0] : child)?.properties;
+  const src = String(image?.src ?? '');
+  const alt = String(image?.alt ?? '').trim();
+  if (!src) return alt || null;
+  return (
+    <ChatFigure key={src} src={src} alt={alt} caption={String(image?.title ?? '').trim() || alt}
+      href={String(link?.properties?.href ?? '')} eager />
+  );
+}
 
 const languageNames: Record<string, string> = {
   bash: 'Bash',
@@ -415,6 +473,7 @@ const baseComponents = {
     );
   },
   img: ChatMarkdownImage,
+  figure: MarkdownFigure,
   pre: MarkdownPre,
   blockquote: CopyableBlockquote,
   table: MarkdownTable,

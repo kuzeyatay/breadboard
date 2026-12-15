@@ -1,5 +1,6 @@
 import { SEARCH_PLACES } from "./breadboard-search.ts";
 import { describeTabUrl } from "./desktop-browser-tabs.ts";
+import { isLocalPathInput } from "./local-path-input.ts";
 import { OFFICE_KINDS } from "./office/types.ts";
 
 export interface PathItem { label: string; href: string }
@@ -40,12 +41,14 @@ export function tabPath(pathname: string, search = ""): PathItem[] {
   return label === TERMINAL.label ? [] : [{ label, href: pathname === "/profile" ? "/settings" : pathname }];
 }
 
-export type AddressTarget = { kind: "app" | "web"; href: string } | { kind: "garden"; name: string };
+export type AddressTarget = { kind: "app" | "web"; href: string } | { kind: "garden"; name: string }
+  | { kind: "local"; input: string };
 
-/** Accept a copied app path, a breadcrumb name or trail, or an HTTP(S) address. */
+/** Accept a local file or folder, app path, breadcrumb trail, or HTTP(S) address. */
 export function resolveNavbarAddress(input: string, items: PathItem[], current: string): AddressTarget | null {
   const value = input.trim();
   if (!value) return null;
+  if (isLocalPathInput(value)) return { kind: "local", input: value };
   const here = new URL(current);
   if (value.startsWith("/") || /^https?:\/\//i.test(value)) {
     try {

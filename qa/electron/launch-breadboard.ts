@@ -7,6 +7,10 @@ import type { DiagnosticsCollector } from "./diagnostics";
 
 const ELECTRON_CLOSE_TIMEOUT_MS = 90_000;
 
+function isStartupPage(page: Page): boolean {
+  return !page.isClosed() && /^file:.*\/startup\/index\.html(?:[?#]|$)/i.test(page.url());
+}
+
 export interface NativeDialogPlan {
   openPaths?: readonly string[];
   savePath?: string | null;
@@ -57,14 +61,31 @@ export async function launchBreadboard(
   const repoRoot = run.paths.repoRoot;
   const desktopRoot = path.join(repoRoot, "desktop");
   const packaged = options.packaged === true;
-  const executablePath = options.executablePath ?? electronExecutable(desktopRoot);
+  const shell = run.env["BREADBOARD_QA_RESIDENCY_SHELL"];
+  const developmentApp = run.env["BREADBOARD_QA_REPO_DESKTOP"] === "1";
+  if (developmentApp && (packaged || shell || options.executablePath ||
+      run.env["BREADBOARD_QA_MODE"] !== "1" || !run.electronArgs.includes("--breadboard-dev") ||
+      !run.electronArgs.includes("--breadboard-qa") ||
+      !run.electronArgs.includes("--breadboard-user-data-dir=" + run.paths.userDataDir))) {
+    throw Error("The repo desktop comparison requires a separate development profile");
+  }
+  const executablePath = developmentApp ? path.join(desktopRoot, ".dev-electron", "current", "Breadboard.exe")
+    : options.executablePath ?? electronExecutable(desktopRoot);
+  if (shell && (packaged || !/^\.tmp-qa-shell-[a-zA-Z0-9]{6}$/.test(shell))) {
+    throw Error("The residency shell must be a local isolated desktop build");
+  }
   const args = packaged
     ? ["--disable-gpu", `--breadboard-user-data-dir=${run.paths.userDataDir}`]
-    : [desktopRoot, "--disable-gpu", ...run.electronArgs];
+    : [shell ? path.join(desktopRoot, shell) : desktopRoot, ...(run.env["BREADBOARD_QA_NATIVE_GPU"] === "1" ? [] : ["--disable-gpu"]), ...run.electronArgs];
 
+  let launchArgs = args;
+  if (developmentApp && run.env["BREADBOARD_QA_MANUAL_RENDERER_POLICY"] !== "1") {
+    const { MemorySaver } = createRequire(__filename)(path.join(desktopRoot, "dist/main/memory-saver.js"));
+    launchArgs = new MemorySaver(run.paths.userDataDir, args).launchArgs();
+  }
   const application = await electron.launch({
     executablePath,
-    args,
+    args: launchArgs,
     cwd: packaged ? path.dirname(executablePath) : desktopRoot,
     env: definedEnvironment(run.env),
     acceptDownloads: true,
@@ -98,11 +119,30 @@ export async function launchBreadboard(
     application.on("window", attach);
     for (const page of application.windows()) attach(page);
 
-    if (options.mockNativeDialogs !== false) {
-      await installNativeDialogPlan(application, options.dialogPlan ?? {});
+    // Playwright can lose its first evaluation handle while Electron
+    // initializes. Retry only the idempotent setup on that protocol error.
+    // Never replay a test action, an app launch or an assertion.
+    const installHooks = async () => {
+      if (options.mockNativeDialogs !== false) {
+        await installNativeDialogPlan(application, options.dialogPlan ?? {});
+      }
+      await installExternalOpenInterceptor(application);
+    };
+    try {
+      await installHooks();
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("Resulting promise was garbage collected")) throw error;
+      await application.firstWindow({ timeout: 60_000 });
+      await installHooks();
     }
-    await installExternalOpenInterceptor(application);
-    startupPage = await application.firstWindow({ timeout: 60_000 });
+    // The persistent window's own target can still be about:blank. The
+    // startup preload now belongs to a separate view in the same window.
+    const first = await application.firstWindow({ timeout: 60_000 });
+    const deadline = Date.now() + 5000;
+    while (!application.windows().some(isStartupPage) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    startupPage = application.windows().find(isStartupPage) ?? first;
     attach(startupPage);
   } catch (error) {
     options.diagnostics?.markExpectedShutdown();
@@ -122,11 +162,11 @@ export async function launchBreadboard(
     run,
     startupPage,
     dismissWelcome: async () => {
-      const welcome = application
-        .windows()
-        .find((page) => !page.isClosed() && page.url().startsWith("file:")) ?? startupPage;
+      // The persistent shell, loading overlay and startup view all have
+      // file URLs. Only the startup view owns the continue control.
+      const welcome = application.windows().find(isStartupPage) ?? startupPage;
       const button = welcome.getByRole("button", {
-        name: "Welcome to Breadboard. Click to continue.",
+        name: /^(?:Continue to Breadboard|Welcome to Breadboard\. Click to continue\.)$/,
       });
       const failure = welcome.locator("#failure:not([hidden])");
       await Promise.race([
@@ -140,6 +180,14 @@ export async function launchBreadboard(
         }),
       ]);
       await button.click();
+      // The HTTP view is already loading in a transparent window behind
+      // the welcome screen. Wait until the shell actually hands it over
+      // before a test can sign in or navigate away from that parked page.
+      const deadline = Date.now() + 90_000;
+      while (isStartupPage(welcome)) {
+        if (Date.now() >= deadline) throw new Error("Startup view did not retire after Continue");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
       return waitForDashboardWindow(application);
     },
     dashboardPage: () => waitForDashboardWindow(application),
@@ -181,7 +229,7 @@ async function installExternalOpenInterceptor(
     const scope = globalThis as typeof globalThis & {
       __breadboardQaExternalOpenAttempts?: string[];
     };
-    scope.__breadboardQaExternalOpenAttempts = [];
+    scope.__breadboardQaExternalOpenAttempts ??= [];
     shell.openExternal = (async (url: string) => {
       scope.__breadboardQaExternalOpenAttempts?.push(url);
     }) as typeof shell.openExternal;
@@ -211,7 +259,8 @@ export async function waitForDashboardWindow(
       .windows()
       .find(
         (page) =>
-          !page.isClosed() && /^http:\/\/127\.0\.0\.1:\d+\//.test(page.url()),
+          !page.isClosed() && /^http:\/\/127\.0\.0\.1:\d+\//.test(page.url()) &&
+          !/^\/(?:voice|dictation|notification-overlay)(?:\/|$)/.test(new URL(page.url()).pathname),
       );
     if (candidate) {
       await candidate.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => {});

@@ -65,10 +65,9 @@ test('notifications play decoded speech with zero RTP energy, but genuinely sile
         if (url === '/api/speech/subscription') return Response.json({id:String(peers.length-1),voice:'sol'});
         const id = Number(url.split('/').at(-1).split('?')[0]), peer = peers[id];
         if (options.method === 'POST') {
-          const request = JSON.parse(options.body).text;
-          const prefix = 'Read aloud exactly this text. Say only these words, with no introduction or commentary: ';
-          if (!request.startsWith(prefix)) throw new Error('Missing reading instruction');
-          const text = request.slice(prefix.length); posts.push(text);
+          // The session contains the instructions. Only the script is speakable.
+          const text = JSON.parse(options.body).text;
+          posts.push(text);
           if (!silent) gain.gain.value = 0.2;
           setTimeout(() => {
             gain.gain.value = 0;

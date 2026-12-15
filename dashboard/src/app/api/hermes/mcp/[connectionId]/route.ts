@@ -83,7 +83,7 @@ export async function PATCH(
       }
       return NextResponse.json({
         status: statuses[connection.slug],
-        tools: discovery.tools.filter((tool) =>
+        tools: (discovery.mcpTools ?? discovery.tools).filter((tool) =>
           tool.startsWith(`${connection.slug}_`),
         ),
       });

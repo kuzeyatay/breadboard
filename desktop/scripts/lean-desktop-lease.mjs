@@ -81,7 +81,9 @@ export function leanDesktopLeasePath(repoRoot) {
 }
 
 export function dashboardBuildLeasePath(repoRoot) {
-  return path.join(repoRoot, ".runtime", "dashboard-build.lock.json");
+  // A QA build into its own output (BREADBOARD_DASHBOARD_OUTPUT) has its own lease.
+  const output = process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim();
+  return path.join(repoRoot, ".runtime", output && output !== ".next-desktop" ? `dashboard-build${output}.lock.json` : "dashboard-build.lock.json");
 }
 
 /** Signal zero checks liveness without interrupting the incumbent process. */

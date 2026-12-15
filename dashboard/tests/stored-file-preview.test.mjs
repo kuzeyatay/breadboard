@@ -31,19 +31,45 @@ test('the stored-file route shows what the bytes are, serves safe media inline, 
   const scratch = fs.mkdtempSync(path.join(root, 'node_modules/.cache/stored-file-preview-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const blobs = { fil_png: ['bin', PNG], fil_pdf: ['bin', PDF], fil_html: ['bin', HTML], fil_txt: ['txt', Buffer.from('hello')] };
+  const limit = 2 * 1024 * 1024;
+  blobs.fil_long = ['txt', Buffer.alloc(limit + 400, 0x61)];
+  blobs.fil_empty = ['txt', Buffer.alloc(0)];
+  blobs.fil_large = ['bin', Buffer.concat([PDF, Buffer.alloc(limit)])];
   for (const [id, [, bytes]] of Object.entries(blobs)) fs.writeFileSync(path.join(scratch, id), bytes);
   const stubs = {
     auth: 'export async function requireUserId() { return 1; }',
-    blobs: `export function findStoredFileBlob({ blobId }) { const all = ${JSON.stringify(Object.fromEntries(Object.entries(blobs).map(([id, [format, bytes]]) => [id, { format, byteSize: bytes.length }])))};
+    blobs: `export class StoredFileBlobError extends Error {}
+      export function removeStoredFileBlob() {}
+      export function writeStoredFileBlob() {}
+      export function findStoredFileBlob({ blobId }) { const all = ${JSON.stringify(Object.fromEntries(Object.entries(blobs).map(([id, [format, bytes]]) => [id, { format, byteSize: bytes.length }])))};
       return all[blobId] ? { blobId, path: ${JSON.stringify(scratch.replaceAll('\\', '/'))} + '/' + blobId, ...all[blobId] } : null; }`,
-    fsx: "export { default as externalRuntimeFilesystem } from 'node:fs';",
-    helpers: 'export function apiErrorResponse(error) { return Response.json({ message: String(error?.message ?? error) }, { status: 500 }); }',
+    fsx: `import fs from 'node:fs';
+      export const externalRuntimeFilesystem = {
+        ...fs,
+        readFileSync() { throw Error('A preview read the entire file'); },
+        readSync(fd, target, offset, length, position) {
+          if (position + length > ${limit}) throw Error('Read beyond the text preview');
+          return fs.readSync(fd, target, offset, Math.min(8192, length), position);
+        },
+      };`,
+    helpers: 'export class ApiError extends Error {} export function apiErrorResponse(error) { return Response.json({ message: String(error?.message ?? error) }, { status: 500 }); }',
+    opened: `export const STORE_ONLY_HEADER = 'x-store-only';
+      export function shareFreshUpload() {}
+      export function sweepUnreferencedStoredFileBlobs() {}
+      export function markWebPdfBlob() {}
+      export function sweepOpenedFiles() {}
+      export function isMarkedWebBlob(blob) { return blob.blobId === 'fil_png'; }
+      export function touchWebPdfBlob() {}`,
   };
   const outfile = path.join(scratch, 'route.cjs');
   await esbuild.build({
-    absWorkingDir: root, entryPoints: [path.join(root, 'src/app/api/chat-attachments/files/[blobId]/view/route.ts')],
+    absWorkingDir: root, stdin: { resolveDir: root, contents: `
+      export { GET } from './src/app/api/chat-attachments/files/[blobId]/view/route.ts';
+      export { GET as openedImage } from './src/app/api/chat-attachments/files/route.ts';
+    ` },
     bundle: true, platform: 'node', format: 'cjs', packages: 'external', outfile, logLevel: 'silent',
     plugins: [{ name: 'stubs', setup(build) {
+      build.onResolve({ filter: /\/(storage\/service|stored-file-uploads|document-blob-store|opened-files)\.ts$/ }, () => ({ path: 'opened', namespace: 'stub' }));
       for (const [filter, key] of [[/server-auth$/, 'auth'], [/stored-file-blob-store(\.ts)?$/, 'blobs'], [/external-runtime-filesystem$/, 'fsx'], [/hermes\/route-helpers(\.ts)?$/, 'helpers']]) {
         build.onResolve({ filter }, () => ({ path: key, namespace: 'stub' }));
       }
@@ -51,13 +77,18 @@ test('the stored-file route shows what the bytes are, serves safe media inline, 
     } }],
   });
   const route = require(outfile);
-  const get = (blobId, query = '') => route.GET(new Request(`http://app.test/api/chat-attachments/files/${blobId}/view${query}`), { params: Promise.resolve({ blobId }) });
+  const get = (blobId, query = '', init) => route.GET(new Request(`http://app.test/api/chat-attachments/files/${blobId}/view${query}`, init), { params: Promise.resolve({ blobId }) });
 
   // What a file is comes from its bytes: these three were all stored as plain bytes.
   assert.deepEqual(await (await get('fil_png')).json(), { format: 'bin', textual: false, sizeBytes: PNG.length, media: 'image' });
   assert.equal((await (await get('fil_pdf')).json()).media, 'pdf');
   assert.equal((await (await get('fil_html')).json()).media, null, 'a page is never something to show');
   assert.equal((await (await get('fil_txt')).json()).text, 'hello', 'text still reads as text');
+  const long = await (await get('fil_long')).json();
+  assert.equal(long.truncated, true);
+  assert.equal(long.sizeBytes, limit + 400);
+  assert.equal(long.text, 'a'.repeat(limit));
+  assert.equal((await (await get('fil_empty')).json()).text, '');
 
   // A picture and a PDF are served under their own type, sandboxed; a page is refused.
   const picture = await get('fil_png', '?inline=1');
@@ -65,17 +96,47 @@ test('the stored-file route shows what the bytes are, serves safe media inline, 
   assert.equal(picture.headers.get('content-disposition'), 'inline');
   assert.match(picture.headers.get('content-security-policy'), /sandbox/);
   assert.deepEqual(Buffer.from(await picture.arrayBuffer()), PNG);
-  assert.equal((await get('fil_pdf', '?inline=1')).headers.get('content-type'), 'application/pdf');
+  const pdf = await get('fil_pdf', '?inline=1');
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), PDF);
+  const range = { headers: { range: 'bytes=2-6' } };
+  const image = (id, name) => route.openedImage(new Request(`http://app.test/api/chat-attachments/files?blobId=${id}&name=${name}`, range));
+  assert.equal((await image('fil_html', 'page.png')).status, 404, 'unmarked files stay private');
+  assert.equal((await image('fil_png', 'page.html')).status, 404, 'invalid image names remain refused');
+  const opened = await image('fil_png', 'page.png');
+  assert.equal(opened.status, 206);
+  assert.equal(opened.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await opened.arrayBuffer()), PNG.subarray(2, 7));
+  for (const query of ['?inline=1', '?download=1']) {
+    const part = await get('fil_pdf', query, range);
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-range'), `bytes 2-6/${PDF.length}`);
+    assert.equal(part.headers.get('content-length'), '5');
+    assert.equal(part.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), PDF.subarray(2, 7));
+    const invalid = await get('fil_pdf', query, { headers: { range: 'bytes=10000-' } });
+    assert.equal(invalid.status, 416);
+    const large = await get('fil_large', query);
+    const reader = large.body.getReader();
+    const first = await reader.read();
+    assert(first.value.byteLength > 0 && first.value.byteLength < limit);
+    await reader.cancel();
+  }
+  assert.equal((await get('fil_html', '?inline=1', range)).status, 415);
   assert.equal((await get('fil_html', '?inline=1')).status, 415, 'nothing that could run is served inline');
   assert.equal((await get('fil_txt', '?inline=1')).status, 415);
 
   // A download is saved under the name the file was shared with, not under its storage id.
   const named = await get('fil_png', `?download=1&name=${encodeURIComponent('imaglab.png')}`);
   assert.equal(named.headers.get('content-type'), 'application/octet-stream');
+  assert.deepEqual(Buffer.from(await named.arrayBuffer()), PNG);
   assert.match(named.headers.get('content-disposition'), /^attachment; filename="imaglab\.png"; filename\*=UTF-8''imaglab\.png$/);
   const odd = await get('fil_png', `?download=1&name=${encodeURIComponent('../ö "q".png')}`);
+  await odd.body.cancel();
   assert.equal(odd.headers.get('content-disposition'), `attachment; filename=".. _  q .png"; filename*=UTF-8''..%20%C3%B6%20%20q%20.png`, 'slashes and quotes cannot escape the name; other letters survive');
-  assert.match((await get('fil_png', '?download=1')).headers.get('content-disposition'), /filename="fil_png\.bin"/, 'without a name it falls back to the id');
+  const fallback = await get('fil_png', '?download=1');
+  assert.match(fallback.headers.get('content-disposition'), /filename="fil_png\.bin"/, 'without a name it falls back to the id');
+  await fallback.body.cancel();
   assert.equal((await get('fil_missing')).status, 404);
 });
 

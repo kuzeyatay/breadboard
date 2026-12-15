@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isCrashBundleFile } from "./crash-reports";
 
 const MAX_LOG_BYTES = 50 * 1024 * 1024;
 const MAX_CRASH_DUMP_BYTES = 200 * 1024 * 1024;
@@ -41,6 +42,7 @@ export async function writeDiagnosticBundle(
       path.join(staging, "crash-dumps"),
       MAX_CRASH_DUMP_BYTES,
       MAX_CRASH_DUMP_AGE_MS,
+      isCrashBundleFile,
     );
     // Only a completed archive replaces an earlier export on this volume.
     archiveDir = await fs.promises.mkdtemp(path.join(path.dirname(input.destination), ".breadboard-diagnostics-"));
@@ -70,6 +72,7 @@ async function copyNewest(
   targetDir: string,
   budget: number,
   maxAgeMs: number,
+  include?: (relative: string) => boolean,
 ): Promise<number> {
   const now = Date.now();
   const entries: { file: string; stat: fs.Stats }[] = [];
@@ -82,6 +85,7 @@ async function copyNewest(
       const file = path.join(dir, child.name);
       if (child.isDirectory()) directories.push(file);
       if (!child.isFile()) continue;
+      if (include && !include(path.relative(sourceDir, file))) continue;
       const stat = await optionalSource(fs.promises.lstat(file));
       if (stat?.isFile() && stat.size <= budget && now - stat.mtimeMs <= maxAgeMs) entries.push({ file, stat });
     }

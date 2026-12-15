@@ -1,6 +1,6 @@
 "use client";
 
-// Liquid glass (github.com/bilalgursen/liquid-glass, MIT, vendored verbatim in
+// Liquid glass (github.com/bilalgursen/liquid-glass, MIT, vendored in
 // src/vendor/liquid-glass) on the Terminal's existing widgets, buttons and
 // search field. Each keeps its markup; this passes the library's own settings:
 // GlassCard's for cards and buttons, GlassSearch's for the search field.
@@ -10,15 +10,14 @@
 // nothing and the element keeps its CSS look; that look also shows before the
 // first glass frame and without WebGL2.
 //
-// The glass pictures what lies behind it with the library's DOM snapshot. The
-// wallpaper and rings are a canvas there (components/ambient-canvas.tsx), so
-// the snapshot sees them as they are. That canvas tells the glass when to
-// picture it again.
+// The glass and wallpaper use the same rendered frame. The DOM snapshot
+// remains the fallback for pages without the wallpaper.
 
-import { createContext, startTransition, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, startTransition, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { GlassLayer, GlassStyles, type GlassDroplet, type GlassOptics } from "@/vendor/liquid-glass/glass-layer";
 import { GlassLens } from "@/vendor/liquid-glass/glass-lens";
+import { GlassButton, type GlassButtonProps } from "@/vendor/liquid-glass/glass-button";
 
 export const TerminalGlassContext = createContext(false);
 /** Whether the Terminal is in its dark theme: light glass is shaded more lightly. */
@@ -37,6 +36,8 @@ const TerminalGlassDark = createContext(true);
 const CARD_OPTICS: GlassOptics = {
   bendMode: "bezel",
   bendDepth: 0.45,
+  // GlassLayer already measures the host. Cap the bend there, in the same pass.
+  bezelLimit: 28,
   refraction: 3,
   dispersion: 0.3,
   frostMix: 1,
@@ -52,9 +53,6 @@ const CARD_BLUR = 1;
 /** Light theme: a white frost and more blur, Apple's "regular" glass in light mode. */
 const LIGHT_TINT = 0.32;
 const LIGHT_BLUR = 4;
-/** The bevel is a share of half the glass's shorter side; past this many px a big card's bevel reads as four flat bands. */
-const BEVEL_MAX_PX = 28;
-const BEVEL_SHARE = 0.45;
 const CARD_SHADOW = "0 16.5px 36px rgba(0, 0, 0, 0.08), 0 26.4px 55.9px rgba(0, 0, 0, 0.08)";
 
 /** glass-search.tsx OPTICS, tint 0.74 and blur 3.5: the field as the docs draw it. */
@@ -75,17 +73,14 @@ const SEARCH_OPTICS: GlassOptics = {
 };
 /** The kit picks white or black glass from the nearest painted ancestor, read only on resize: the theme decides it instead (and remounting on a theme switch re-reads everything else). */
 const SEARCH_OPTICS_DARK: GlassOptics = { ...SEARCH_OPTICS, tintColor: "#000000" };
+/** A widget's glass keeps the widget's own colour: no tint here, so its CSS `--glass-tint` decides. */
+const FIELD_OPTICS: GlassOptics = { ...SEARCH_OPTICS };
 SEARCH_OPTICS.tintColor = "#ffffff";
 const SEARCH_TINT = 0.74;
 const SEARCH_BLUR = 3.5;
 
-/**
- * What the glass pictures: only the wallpaper canvas (components/ambient-
- * canvas.tsx), which is all that lies behind these widgets. The library's DOM
- * snapshot then reads a dozen boxes instead of walking the page, cheap enough
- * to follow the wallpaper on every frame it draws (profiled: the page walk was
- * most of the glass's cost).
- */
+// GlassLayer uses this backdrop to opt into the shared texture. Limit its
+// fallback snapshot to the same canvas while the first frame is pending.
 const BACKDROP = "[data-combined-home]";
 const EXCEPT = "[data-combined-home] > :not([data-ambient-canvas])";
 
@@ -99,28 +94,24 @@ const EXCEPT = "[data-combined-home] > :not([data-ambient-canvas])";
  *  its canvas grows in steps and its picture of the page is reused instead of retaken each frame. */
 const SEARCH_SLACK = { y: 420, fixedWidth: true };
 
-export function TerminalGlass({ look = "card", hue, droplet, restHeight }: { look?: "card" | "search"; hue?: string | null; droplet?: GlassDroplet; restHeight?: number }) {
+/** `field`: the search field's glass on a widget that never grows (no slack). */
+/** `swell`: the card wobbles under the pointer as a widget that opens a panel does (the quote). */
+export function TerminalGlass({ look = "card", hue, droplet, restHeight, swell = false }: { look?: "card" | "search" | "field"; hue?: string | null; droplet?: GlassDroplet; restHeight?: number; swell?: boolean }) {
   const enabled = useContext(TerminalGlassContext);
   const dark = useContext(TerminalGlassDark);
   const markerRef = useRef<HTMLSpanElement>(null);
 
-  // The element itself is the glass host (GlassLayer takes its parent).
-  // Its size and corners set how wide the bevel may be: BEVEL_MAX_PX, and no
-  // wider than its corner radius, or the bevel creases at each corner.
-  const [half, setHalf] = useState(0);
-  const [radius, setRadius] = useState(Infinity);
+  // Geometry is read by the visible GlassLayer. A second layout measurement
+  // and React commit per card used to stall the Gardens switcher.
   useLayoutEffect(() => {
     const host = markerRef.current?.parentElement;
     if (!enabled || !host) return;
     host.setAttribute("data-glass-host", "");
-    const measure = () => {
-      const h = Math.round(Math.min(host.offsetWidth, host.offsetHeight) / 2);
-      setHalf(h);
-      setRadius(Math.min(h, Math.round(parseFloat(getComputedStyle(host).borderTopLeftRadius) || 0)));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(host);
+    // The grid fades its canvas in directly on readiness, without installing
+    // an observer and a timer on every card including the ones offscreen.
+    if (host.parentElement?.hasAttribute("data-garden-grid")) {
+      return () => host.removeAttribute("data-glass-host");
+    }
     // When the glass first draws, the widget's own fill gives way to it over a
     // moment (combined-home.module.css), not from one frame to the next.
     let arriving = 0;
@@ -131,7 +122,6 @@ export function TerminalGlass({ look = "card", hue, droplet, restHeight }: { loo
     });
     ready.observe(host, { attributes: true, attributeFilter: ["data-glass-ready"] });
     return () => {
-      ro.disconnect();
       ready.disconnect();
       window.clearTimeout(arriving);
       host.removeAttribute("data-glass-arriving");
@@ -154,20 +144,18 @@ export function TerminalGlass({ look = "card", hue, droplet, restHeight }: { loo
     for (const [k, v] of Object.entries(soft)) host.style.setProperty(k, v);
     return () => { for (const k of Object.keys(soft)) host.style.removeProperty(k); };
   }, [enabled, dark, look]);
-  const depth = half > 0 ? Math.max(0.05, Math.min(BEVEL_SHARE, Math.min(BEVEL_MAX_PX, radius) / half)) : BEVEL_SHARE;
   const cardOptics = useMemo<GlassOptics>(() => ({
     ...CARD_OPTICS,
-    bendDepth: Math.round(depth * 100) / 100,
     // The kit's inner shading greys a light wallpaper's glass at the bevel.
     ...(dark ? {} : { inner: 0.25, fresnel: 0.6, tintColor: "#ffffff" }),
-  }), [depth, dark]);
+  }), [dark]);
 
   if (!enabled) return null;
   return (
     <>
-      {look === "search"
-        ? <GlassLayer key={dark ? "dark" : "light"} material="clear" tint={SEARCH_TINT} blur={SEARCH_BLUR} swell={false} droplet={droplet} restHeight={restHeight} slack={SEARCH_SLACK} optics={dark ? SEARCH_OPTICS_DARK : SEARCH_OPTICS} backdrop={BACKDROP} except={EXCEPT} />
-        : <GlassLayer key={dark ? "dark" : "light"} material="clear" tint={dark ? 0 : LIGHT_TINT} blur={dark ? CARD_BLUR : LIGHT_BLUR} swell={false} optics={cardOptics} backdrop={BACKDROP} except={EXCEPT} />}
+      {look !== "card"
+        ? <GlassLayer key={dark ? "dark" : "light"} material="clear" tint={SEARCH_TINT} blur={SEARCH_BLUR} swell={false} droplet={droplet} restHeight={restHeight} slack={look === "search" ? SEARCH_SLACK : undefined} optics={look === "field" ? FIELD_OPTICS : dark ? SEARCH_OPTICS_DARK : SEARCH_OPTICS} backdrop={BACKDROP} except={EXCEPT} />
+        : <GlassLayer key={dark ? "dark" : "light"} material="clear" tint={dark ? 0 : LIGHT_TINT} blur={dark ? CARD_BLUR : LIGHT_BLUR} swell={swell} optics={cardOptics} backdrop={BACKDROP} except={EXCEPT} />}
       {/* A garden card's own colour as a line just inside its edge. */}
       {/* GlassCard's drop shadow (the library clears the host's own). */}
       <span ref={markerRef} aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit]"
@@ -180,14 +168,27 @@ export function TerminalGlass({ look = "card", hue, droplet, restHeight }: { loo
 }
 
 /**
+ * The kit's GlassButton (liquidglass.onemorethink.dev/docs/button): clear glass that swells
+ * on hover with wobbly springs, grows when pressed and stretches after a pointer that drags it.
+ * Over the ambient wallpaper it pictures only the wallpaper canvas, as the widgets do;
+ * elsewhere it pictures the page. Light theme: frosted white, as the cards are.
+ */
+export function TerminalGlassButton({ tint, ...props }: GlassButtonProps) {
+  const scene = useContext(TerminalGlassContext);
+  const dark = useContext(TerminalGlassDark);
+  const layer = useMemo(() => ({
+    blur: dark ? CARD_BLUR : LIGHT_BLUR,
+    ...(scene ? { backdrop: BACKDROP, except: EXCEPT } : {}),
+  }), [scene, dark]);
+  return <GlassButton size="sm" tint={tint ?? (dark ? 0.12 : LIGHT_TINT)} layer={layer} {...props} />;
+}
+
+/**
  * glass-tabs.tsx (GlassTabs, size md) on a solid track: the selection
  * slides as a glass lens that magnifies what it passes. GlassTabs takes its
  * radiogroup from @ui-sdk/react; this is the plain radiogroup GlassLens
  * documents instead (one tab stop, arrow keys move the selection).
  */
-/** About how long the lens takes to slide to the next tab (measured 2026-12-09). */
-const LENS_SLIDE_MS = 320;
-
 export function TerminalGlassTabs<T extends string>({ options, value, onValueChange, dark, label }: {
   options: readonly { value: T; label: ReactNode }[];
   value: T;
@@ -195,20 +196,15 @@ export function TerminalGlassTabs<T extends string>({ options, value, onValueCha
   dark: boolean;
   label: string;
 }) {
-  // The lens slides at once; the page under it (a gardens grid of glass cards)
-  // changes once it has landed. Changed at once, even as a transition, the new
-  // cards' glass and every other panel re-picturing the page took the frames
-  // the slide needed (300-390 ms in the desktop app): the lens stuttered.
+  // The highlight responds in this input turn. Let React prepare the grid
+  // concurrently, so a second pick can supersede an unfinished switch.
   const [shown, setShown] = useState(value);
   const [was, setWas] = useState(value);
   if (was !== value) { setWas(value); setShown(value); }
-  const landing = useRef(0);
-  useEffect(() => () => window.clearTimeout(landing.current), []);
   const pick = (next: T) => {
+    if (next === shown) return;
     setShown(next);
-    window.clearTimeout(landing.current);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    landing.current = window.setTimeout(() => startTransition(() => onValueChange(next)), reduced ? 0 : LENS_SLIDE_MS);
+    startTransition(() => onValueChange(next));
   };
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;

@@ -26,9 +26,9 @@ import {
   type InitiativeSettings,
   type SkipReason,
 } from "./gate.ts";
-import { SCOUT_REVISION } from "./minds.ts";
+import { reviewedSuggestion, SCOUT_REVISION } from "./minds.ts";
 import { timelyResearchLead } from "./opportunities.ts";
-import { discoveryContext, discoveryLead, discoveryMessage, discoveryObservations, discoveryProfile, observedIn, type DiscoveryInput } from "./discovery.ts";
+import { discoveryContext, discoveryLead, discoveryObservations, discoveryProfile, discoveryStillGrounded, discoveryTriggers, type DiscoveryInput } from "./discovery.ts";
 import type { DailyRhythm } from "./places.ts";
 import type { InitiativeFinding, InitiativeItem, InitiativeStore } from "./store.ts";
 
@@ -58,6 +58,7 @@ export interface Signal {
   title: string;
   summary: string;
   timestamp?: string;
+  relatedIds?: string[];
   check?: { kind: "failed-routine" | "overlap"; at: string };
 }
 
@@ -81,6 +82,8 @@ export interface ScoutInput {
   interestMap: string | null;
   refreshInterestMap: boolean;
   newSignals: Signal[];
+  /** Previously seen observations that may change the meaning of a new signal. */
+  relatedSignals?: Signal[];
   openItems: InitiativeItem[];
   /** What was already told or turned down, so it is not proposed again. */
   told: Array<{ key: string; claim: string }>;
@@ -91,6 +94,8 @@ export interface ScoutInput {
 
 export interface ResearchFinding {
   worthTelling: boolean;
+  /** A sendable reminder of what prompted an unsolicited suggestion. */
+  opening?: string;
   claim: string;
   evidence: string;
   sourceUrls: string[];
@@ -110,6 +115,11 @@ export interface ResearchFinding {
   /** The research answer in full, kept with the finding. */
   raw: string;
 }
+
+/** Recovered from the currently permitted sources, never saved on a queued item. */
+export type ResearchSubject = InitiativeItem & {
+  triggers?: Array<Pick<Signal, "source" | "title" | "timestamp"> & { quote: string }>;
+};
 
 export interface InitiativeDeps {
   now: () => Date;
@@ -131,12 +141,13 @@ export interface InitiativeDeps {
     readOnly?: boolean,
   ) => Promise<ResearchFinding | "runtime_off" | "turn_not_started" | null>;
   planDiscovery?: (userId: number, input: DiscoveryInput, claimRetry: () => boolean) => Promise<unknown>;
-  discover?: (userId: number, item: InitiativeItem, owner: string, prior: string[], now: Date,
+  discover?: (userId: number, item: ResearchSubject, owner: string, prior: string[], now: Date,
     claimCall: () => boolean) => Promise<ResearchFinding | null>;
   judge: (userId: number, input: {
     now: Date;
-    item: InitiativeItem;
+    item: ResearchSubject;
     finding: ResearchFinding;
+    readerMessage: string | null;
     ownerModel: string;
     told: Array<{ key: string; claim: string }>;
   }, claimRetry?: () => boolean) => Promise<FindingScores | null>;
@@ -272,7 +283,7 @@ export async function runMorningBrief(
       store.recordRun(userId, { startedAt: at, outcome: "practice", reason: "brief", researchTurns: 1, detail: message });
       return { outcome: "practice", message };
     }
-    const delivery = await deliveryGate(userId, deps, true);
+    const delivery = await deliveryGate(userId, deps, "brief");
     if (!delivery.ok) {
       store.recordRun(userId, { startedAt: at, outcome: "skipped", reason: delivery.reason, researchTurns: 1 });
       return { outcome: "skipped", reason: delivery.reason };
@@ -295,14 +306,15 @@ const SPEAKING_ONLY: ReadonlySet<SkipReason> = new Set([
 ]);
 
 /** Recheck the owner's switches and local time after a potentially long turn. */
-async function deliveryGate(userId: number, deps: InitiativeDeps, brief = false) {
+async function deliveryGate(userId: number, deps: InitiativeDeps, kind: "brief" | "discovery" | "notice") {
   const now = deps.now();
   const settings = deps.store.settings(userId);
+  const brief = kind === "brief";
   if (settings.mode !== "on" || (brief && !settings.morningBrief)) return { ok: false, reason: "off" } as const;
   return sendGate({
     now, settings,
     lastSentAt: brief ? null : latest(deps.store.lastSentAt(userId), deps.store.briefState(userId).sentAt),
-    ownerActive: deps.ownerActive(userId, OWNER_ACTIVE_MINUTES),
+    ownerActive: kind !== "discovery" && deps.ownerActive(userId, OWNER_ACTIVE_MINUTES),
     allowanceUsedPercent: await deps.allowanceUsedPercent(userId),
     telegramReady: deps.telegramReady(userId),
   });
@@ -365,7 +377,8 @@ export async function runInitiativePass(
         return lead ? [lead.candidate.key] : [];
       }));
     }
-    const delivery = await deliveryGate(userId, deps);
+    const discovery = store.itemByKey(userId, finding.subjectKey)?.origin === "discovery";
+    const delivery = await deliveryGate(userId, deps, discovery ? "discovery" : "notice");
     if (!delivery.ok) return finish("skipped", { reason: delivery.reason, finding });
     const current = store.pendingDelivery(userId, deps.now().getTime(), currentChecks);
     if (current?.id !== finding.id || !finding.messageText) return finish("quiet", { reason: "no_subject" });
@@ -382,11 +395,15 @@ export async function runInitiativePass(
     // Silence is feedback: settle what nobody answered before deciding anything.
     store.sweepIgnored(userId, at);
 
+    // A verified discovery is new information even during a desktop chat.
+    // Keep the existing pause on other work without consuming its signals.
+    const webDiscovery = Boolean(deps.discover && deps.planDiscovery) && settings.sources.web !== false;
+    const discoveryOnly = !practice && deps.ownerActive(userId, OWNER_ACTIVE_MINUTES);
     const gate = sendGate({
       now,
       settings: options.dryRun && settings.mode === "off" ? { ...settings, mode: "practice" } : settings,
       lastSentAt: latest(store.lastSentAt(userId), store.briefState(userId).sentAt),
-      ownerActive: deps.ownerActive(userId, OWNER_ACTIVE_MINUTES),
+      ownerActive: discoveryOnly && !webDiscovery,
       allowanceUsedPercent: await deps.allowanceUsedPercent(userId),
       telegramReady: deps.telegramReady(userId),
     });
@@ -396,6 +413,12 @@ export async function runInitiativePass(
 
     const waiting = !practice ? store.pendingDelivery(userId, at) : null;
     if (waiting) return await deliver(waiting);
+    const day = localDay(now);
+    const discoveryMarker = `discovery-plan:${day}`;
+    if (discoveryOnly && !store.newSignalIds(userId, [discoveryMarker]).size &&
+        !store.researchable(userId, at).some(item => item.origin === "discovery")) {
+      return finish("skipped", { reason: "owner_active" });
+    }
 
     // A dry run is the owner asking for one pass on purpose: it spends from
     // their allowance knowingly, so the daily ceiling on unattended work
@@ -423,7 +446,9 @@ export async function runInitiativePass(
       return lead ? [[lead.candidate.key, lead] as const] : [];
     }));
     const fresh = store.newSignalIds(userId, signals.map((signal) => signal.id));
-    const newSignals = signals.filter((signal) => fresh.has(signal.id)).slice(0, 24);
+    const newSignals = discoveryObservations(signals.filter(signal => fresh.has(signal.id)));
+    const related = new Set(newSignals.flatMap(signal => signal.relatedIds ?? []));
+    const relatedSignals = signals.filter(signal => related.has(signal.id) && !newSignals.includes(signal)).slice(0, 10);
     trace.newSignals = newSignals.length;
     // A scout whose idea of a good subject has since changed: what it queued
     // and nobody looked into goes, and its note on the owner is rewritten.
@@ -431,9 +456,6 @@ export async function runInitiativePass(
     if (outdatedScout) store.retireScoutItems(userId, at);
     const map = outdatedScout ? null : store.interestMap(userId);
     const mapStale = options.rescout === true || !map || at - map.at >= INTEREST_MAP_TTL_MS;
-    const webDiscovery = Boolean(deps.discover && deps.planDiscovery) && settings.sources.web !== false;
-    const day = localDay(now);
-    const discoveryMarker = `discovery-plan:${day}`;
     const availableSubjects = () => store.researchable(userId, at)
       .filter(item => item.origin !== "discovery" || webDiscovery)
       .filter(item => item.origin !== "scout" || !item.key.startsWith("timed-check-") || timely.has(item.key));
@@ -444,7 +466,10 @@ export async function runInitiativePass(
       store.clearPendingJudgment(userId, pending.itemId);
       pending = null;
     }
-    const newChecks = [...timely.values()].filter(({ candidate }) => !store.itemByKey(userId, candidate.key));
+    if (discoveryOnly && pending && !researchable.some(item => item.id === pending?.itemId && item.origin === "discovery")) {
+      return finish("skipped", { reason: "owner_active" });
+    }
+    const newChecks = discoveryOnly ? [] : [...timely.values()].filter(({ candidate }) => !store.itemByKey(userId, candidate.key));
     const lastWork = store.lastWork(userId);
     const retryIncomplete = pending || (lastWork && ["scout_incomplete", "research_incomplete", "judgment_incomplete", "runtime_off", "turn_not_started"].includes(lastWork.reason ?? ""));
     const rested = options.force || !lastWork || at - lastWork.at >= (retryIncomplete ? TICK_INTERVAL_MS : WORK_INTERVAL_MS);
@@ -488,13 +513,14 @@ export async function runInitiativePass(
         else trace.scoutUnavailable = true;
       } else trace.scoutUnavailable = true;
     }
-    if (!pending && scoutNeeded && claimBackgroundCall()) {
+    if (!discoveryOnly && !pending && scoutNeeded && claimBackgroundCall()) {
       const scouted = await deps.scout(userId, {
         now,
         ownerModel,
         interestMap: map?.text ?? null,
         refreshInterestMap: mapStale,
         newSignals,
+        relatedSignals,
         openItems: store.listItems(userId, "open"),
         told,
         closedKeys: [
@@ -521,6 +547,7 @@ export async function runInitiativePass(
     }
 
     const picks = researchable
+      .filter(item => !discoveryOnly || item.origin === "discovery")
       .filter((item) => item.protected || !ledger.mutedCategories.has(item.category))
       .sort((left, right) =>
         Number(right.id === pending?.itemId) - Number(left.id === pending?.itemId) ||
@@ -533,10 +560,12 @@ export async function runInitiativePass(
     }
 
     // ------------------------------------------------- look into the best
-    for (const item of picks) {
+    for (const picked of picks) {
+      const item = picked.origin === "discovery"
+        ? { ...picked, triggers: discoveryTriggers(picked, signals) } : picked;
       const savedResearch = item.id === pending?.itemId ? pending.finding : null;
       if (!savedResearch && spent.researchTurns + researchTurns >= DAILY_RESEARCH_TURNS) break;
-      if (item.origin === "discovery" && !observedIn(observations, item.sourceQuote)) {
+      if (item.origin === "discovery" && !discoveryStillGrounded(observations, item)) {
         if (!options.dryRun) store.setItemStatus(userId, item.key, "closed", at);
         continue;
       }
@@ -593,7 +622,8 @@ export async function runInitiativePass(
         return finish("skipped", { reason });
       };
       if (!claimBackgroundCall()) return defer("daily_budget");
-      const judgment = await deps.judge(userId, { now: deps.now(), item, finding: researched, ownerModel, told }, claimBackgroundCall);
+      const readerMessage = reviewedSuggestion(item, researched);
+      const judgment = await deps.judge(userId, { now: deps.now(), item, finding: researched, readerMessage, ownerModel, told }, claimBackgroundCall);
       if (!judgment) return defer("judgment_incomplete");
       const scores = normalizeScores(judgment);
       // No link that was read means nothing is sourced, whatever was scored,
@@ -647,10 +677,11 @@ export async function runInitiativePass(
         continue;
       }
 
-      if (item.origin !== "discovery" && !claimBackgroundCall()) return defer("daily_budget");
-      const message = item.origin === "discovery" ? discoveryMessage(researched)
-        : (await deps.compose(userId, item, { ...researched, sourceUrls }, claimBackgroundCall)).trim();
+      if (readerMessage === null && !claimBackgroundCall()) return defer("daily_budget");
+      const message = readerMessage ?? (await deps.compose(userId, item, { ...researched, sourceUrls }, claimBackgroundCall)).trim();
       if (!message) {
+        settleItem();
+        if (savedResearch) store.clearPendingJudgment(userId, item.id);
         store.recordFinding(userId, { ...record, status: "rejected", rejectReason: "no_wording" }, at);
         continue;
       }

@@ -56,7 +56,7 @@ app.whenReady().then(async () => {
   await base.loadURL(origin + "/garden/em1");
   const state = () => manager.tabs.stateFor(base);
   const baseId = state().activeId;
-  const visible = contents => window.contentView.children.some(view =>
+  const visible = contents => manager.tabs.viewChildren(window).some(view =>
     view.webContents === contents && view.getBounds().x === 0 && view.getBounds().y === 32 && state().presentedId === state().activeId);
   const loadedTab = async url => {
     const tab = await until(() => state().tabs.find(candidate => candidate.url === url && !candidate.loading), `loaded tab ${url}`);
@@ -75,7 +75,7 @@ app.whenReady().then(async () => {
   assert.equal(state().navigationPending, true, "the reader keeps its navigation progress while waiting");
   assert.equal(base.getURL(), origin + "/garden/em1", "reader document remains intact");
   assert.equal(await base.executeJavaScript("document.querySelector('#draft').value"), "reader state kept");
-  assert.equal(window.contentView.children.some(view => view.webContents?.getURL() === pathToFileURL(scene).href), false,
+  assert.equal(manager.tabs.viewChildren(window).some(view => view.webContents?.getURL() === pathToFileURL(scene).href), false,
     "the separate loading scene must not cover the reader");
   releaseLecture();
   const lecture = await loadedTab(origin + "/gardens/em1/pdf/lecture#page=3");

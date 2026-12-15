@@ -51,6 +51,39 @@ test("fenced code is content, not prose, and survives intact", () => {
   assert.match(out, /then read it, slowly\./);
 });
 
+test("literal spans survive every split, including just after an opening backtick", () => {
+  for (const literal of [
+    "`a—b`",
+    "``a`—b``",
+    "~~~text\na — b\n~~~",
+    "````md\n```\na — b\n```\n````",
+    "[source](https://example.org/a—b)",
+    "[file](docs/(notes)—v1.md)",
+    "https://example.org/a—b",
+    "$a—b$",
+    "$$a — b$$",
+    "\\(a — b\\)",
+    "\\[a — b\\]",
+  ]) {
+    const raw = `See — ${literal} — then continue.`;
+    const expected = `See, ${literal}, then continue.`;
+    assert.equal(stripEmDashes(raw), expected);
+    assert.equal(streamed([...raw]), expected);
+    for (let i = 1; i < raw.length; i++) {
+      assert.equal(streamed([raw.slice(0, i), raw.slice(i)]), expected, `${literal}, split ${i}`);
+    }
+  }
+});
+
+test("markup streams immediately and a price does not open a formula", () => {
+  const filter = createEmDashFilter();
+  assert.equal(filter.push("Run — `"), "Run, `");
+  assert.equal(filter.push("a—b"), "a—b");
+  assert.equal(filter.push("` now."), "` now.");
+  assert.equal(filter.flush(), "");
+  assert.equal(streamed([..."Costs $10—12 — with tax."]), "Costs $10 to 12, with tax.");
+});
+
 test("chunking cannot change the result", () => {
   const text = [
     `Bread answers ${EM} then stops.`,

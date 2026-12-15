@@ -16,6 +16,7 @@ import {
 import { assertWindowsCommitHeadroom, dashboardBuildMemoryPlan } from "./commit-preflight.mjs";
 import { isTransientDashboardBuildFailure } from "./dashboard-build-retry.mjs";
 import { assertSafeDashboardTraces } from "./dashboard-trace-safety.mjs";
+import { checkServerChunks } from "./dashboard-server-chunks.mjs";
 import { verifyLiveKitRuntime } from "./verify-livekit-runtime.mjs";
 import {
   claimDashboardBuildLease,
@@ -130,7 +131,7 @@ function runDashboardBuildAttempt() {
         } : {}),
         BREADBOARD_DESKTOP_BUILD: "1",
         BREADBOARD_BUILD_DATA_ROOT: buildDataRoot,
-        BREADBOARD_NEXT_DIST_DIR: ".next-desktop",
+        BREADBOARD_NEXT_DIST_DIR: process.env.BREADBOARD_DASHBOARD_OUTPUT?.trim() || ".next-desktop",
       },
     });
     let output = "";
@@ -245,8 +246,10 @@ function verifyStandalonePathLengths(standaloneDashboard) {
 // gets the same production-like artifact rather than each copying a subset.
 try {
   assertSafeDashboardTraces(repoRoot);
+  const { output, standaloneDashboard } = dashboardBuildPaths(repoRoot);
+  const chunks = checkServerChunks(output, path.basename(output), { stageMissing: true });
+  console.log(`[desktop] Verified ${chunks.javascript} compiled server modules, staged ${chunks.staged} trace omissions`);
   refreshStandaloneDashboardAssets(repoRoot);
-  const { standaloneDashboard } = dashboardBuildPaths(repoRoot);
   const bootstrap = spawnSync(process.execPath, [
     "-e", 'require("./node_modules/next"); require("./node_modules/next/dist/server/lib/start-server");',
   ], {

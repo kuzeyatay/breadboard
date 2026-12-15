@@ -154,7 +154,9 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
       function App(){
         const [currentPage,setCurrentPage]=useState(1);window.setPdfPage=setCurrentPage;
         const container=useRef(null);
-        const pdf=useRef({numPages:65,getPage:async n=>{
+        // A range-loaded document has no final byte count until getData runs.
+        const pdf=useRef({numPages:65,getDownloadInfo:()=>window.downloaded
+          ? Promise.resolve({length:4}) : new Promise(()=>{}),getPage:async n=>{
           window.pageReads.push(n);
           return {getTextContent:async()=>({items:window.scanned?[]:[{str:window.pdfText??'Lecture 3'}]})};
         }});
@@ -213,7 +215,10 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
     if (url.pathname === '/api/pdf-assistant/view-decision') { response.question=JSON.parse(raw).question; decisions.push(response); return; }
     if (url.pathname === '/api/chat-attachments/documents') {
       uploads.push(request.headers['x-pdf-ocr-pages']);
-      response.end(JSON.stringify({blobId:`doc_${'a'.repeat(32)}`,format:'pdf',text:'Lecture 3, including OCR from the scanned page.',sizeBytes:4})); return;
+      const text = uploads.at(-1) === '[40]'
+        ? '[[Page 40]]\nScanned text\n[[Page 41]]\n[This page has not been transcribed.]'
+        : 'Lecture 3, including OCR from the scanned page.';
+      response.end(JSON.stringify({blobId:`doc_${'a'.repeat(32)}`,format:'pdf',text,sizeBytes:4})); return;
     }
     if (url.pathname === '/api/hermes/sessions' && request.method === 'POST') {
       creations.push(JSON.parse(raw));
@@ -294,7 +299,7 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
 
   // Reproduce the reported stall after the context decision but before upload.
   // The worker deliberately ignores AbortSignal, like PDF.js getData/saveDocument.
-  await page.evaluate(() => { window.readPdfBytes=()=>new Promise(resolve=>{window.finishOldPdfRead=resolve;}); });
+  await page.evaluate(() => { window.downloaded=true; window.readPdfBytes=()=>new Promise(resolve=>{window.finishOldPdfRead=resolve;}); });
   await page.getByRole('textbox',{name:'Message'}).fill('Stop a stuck PDF worker');
   await page.getByRole('button',{name:'Send',exact:true}).click();
   await waitUntil(() => decisions.length > 0);
@@ -309,7 +314,7 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
   await waitUntil(() => decisions.length > 0);
   decisions.shift().end('{"captureView":false}');
   await page.waitForFunction(() => window.panel.preparationLabel==='Preparing the PDF file');
-  await page.clock.fastForward(30_001);
+  await page.clock.fastForward(31_001);
   await page.waitForFunction(() => window.panel.runState==='error' && !window.panel.preparationLabel);
   assert.match(await page.evaluate(() => window.panel.error), /Preparing the PDF file took too long.*Regenerate/);
   assert.equal(turns.length, 1, 'a timed-out worker cannot dispatch an answer');
@@ -343,7 +348,8 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
   answers.shift().end('data: {"type":"delta","text":"Recovered answer."}\n\n');
   await page.waitForFunction(() => window.panel.runState==='completed');
   // A scan can use the assistant-requested viewport directly, without any OCR.
-  await page.evaluate(() => { window.scanned=true;window.setPdfPage(39); });
+  // Use different bytes for the new scan. An unchanged PDF reuses its saved reading.
+  await page.evaluate(() => { window.scanned=true;window.readPdfBytes=async()=>new Uint8Array([37,80,68,70,1]);window.setPdfPage(39); });
   await page.getByRole('textbox',{name:'Message'}).fill('What does transient state mean?');
   await page.getByRole('button',{name:'Send',exact:true}).click();
   await waitUntil(() => decisions.length > 0);
@@ -471,7 +477,7 @@ test('PDF sends render immediately, cancel preparation, and publish viewing pres
 
   // Reproduce the screenshot: a request can stall before the server planner runs.
   // Continue automatically using the frozen send-time view, even after scrolling.
-  await page.evaluate(() => window.setPdfPage(20));
+  await page.evaluate(() => { window.readPdfBytes=async()=>new Uint8Array([37,80,68,70,2]);window.setPdfPage(20); });
   await page.waitForFunction(() => document.querySelector('.page').dataset.pageNumber==='20');
   const beforeFallback = turns.length;
   await page.getByRole('textbox',{name:'Message'}).fill('What are Chebyshev filters and what do I need to know about them?');

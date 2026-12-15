@@ -8,7 +8,15 @@ const { TabManager } = require('../../dist/main/tab-manager.js');
 const { IPC_CHANNELS, isTabsCommand } = require('../../dist/shared/ipc-contract.js');
 const [dir] = process.argv.slice(2);
 app.setPath('userData', path.join(dir, 'profile'));
+// The inactive test window still needs frames for card measurements.
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.on('window-all-closed', () => {});
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
+    if (level === 'error') console.error(sourceId, lineNumber, message);
+  });
+});
 const until = async (probe, label) => {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
@@ -39,7 +47,7 @@ app.whenReady().then(async () => {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ entries: [...entries.values()], acknowledged: mutations.map(m => m.operationId) })); return;
     }
     if (['/menu.js','/menu.css','/answer.js','/owner.js'].includes(req.url)) {
-      res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript' : 'text/css');
+      res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       res.end(fs.readFileSync(path.join(dir, req.url.slice(1)))); return;
     }
     res.setHeader('Content-Type', 'text/html');
@@ -61,6 +69,7 @@ app.whenReady().then(async () => {
     preloadPath: path.resolve(__dirname, '../../dist/preload/preload.js'), loadingHtmlPath: () => loading, recoveryHtmlPath: () => loading,
     theme: () => 'dark', openWindow: () => {}, log: console.log });
   manager.setBrowserUrl(origin + '/browser'); manager.setNewTabUrl(origin + '/new-tab');
+  ipcMain.handle('breadboard:read-terminal-data', () => null);
   ipcMain.handle(IPC_CHANNELS.getTabsState, event => manager.stateFor(event.sender));
   ipcMain.handle(IPC_CHANNELS.tabsCommand, (event, command) => isTabsCommand(command) && manager.handleCommand(event.sender, command));
   const window = new BrowserWindow({ show: false, width: 1400, height: 900,
@@ -103,10 +112,10 @@ app.whenReady().then(async () => {
     await page.executeJavaScript(`(() => { getSelection().removeAllRanges(); const rect=document.querySelector('#passage').getBoundingClientRect();
       document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:rect.left+5,clientY:rect.top+10})); })()`);
   };
-  const answerView = async () => {
+  const answerView = async (except) => {
     let answer;
     await until(async()=>{
-      answer=webContents.getAllWebContents().find(w=>w.getURL().startsWith(origin+'/browser/inline-answer'));
+      answer=webContents.getAllWebContents().find(w=>w!==except && w.getURL().startsWith(origin+'/browser/inline-answer'));
       return answer && !answer.isLoading() && await answer.executeJavaScript('Boolean(document.querySelector(".bb-inline-answer"))');
     },'webpage answer overlay');
     return answer;
@@ -138,8 +147,8 @@ app.whenReady().then(async () => {
   assert.equal(await page.executeJavaScript('typeof window.breadboardDesktop'), 'undefined');
   assert.equal(await manager.handleCommand(page, { type: 'browser-selection-action', action: 'highlight', value: 'pink' }), false);
   assert.equal(await popup.executeJavaScript('getComputedStyle(document.querySelector(".desktop-title-bar")).display'), 'none');
-  assert.deepEqual(await popup.executeJavaScript('Array.from(document.querySelectorAll("button")).map(b=>b.textContent.trim()).filter(Boolean)'), ['Ask in chat', 'Ask here']);
-  assert.equal(await popup.executeJavaScript('Math.round(document.querySelector(".bb-chat-selection-menu").getBoundingClientRect().width)'), 390);
+  assert.deepEqual(await popup.executeJavaScript('Array.from(document.querySelectorAll("button")).map(b=>b.textContent.trim()).filter(Boolean)'), ['Ask in chat', 'Ask here', 'Leave a crumb']);
+  assert.equal(await popup.executeJavaScript('Math.round(document.querySelector(".bb-chat-selection-menu").getBoundingClientRect().width)'), 506);
   // Save an image for visual QA outside the temporary profile.
   const artifactDir = process.env.BREADBOARD_HIGHLIGHT_QA_DIR;
   const capture=async(contents,name)=>{
@@ -169,20 +178,23 @@ app.whenReady().then(async () => {
   await clickSaved();
   await until(async()=>{
     popup=webContents.getAllWebContents().find(w=>w.getURL().startsWith(origin+'/browser/selection-popover'));
-    return popup && await popup.executeJavaScript('document.querySelector("textarea")?.value === "Remember this passage"');
+    return popup && !popup.isLoading() && await popup.executeJavaScript('document.querySelector("textarea")?.value === "Remember this passage"');
   },'clicking a highlight reopens its note');
   await manager.handleCommand(popup,{type:'browser-selection-close'});
   popup = await select(); failSave = true;
   await click(popup, 'Highlight pink');
   await until(() => popup.executeJavaScript('Boolean(document.querySelector("[role=alert]"))'), 'honest save failure');
-  assert.equal(await marks('blue'), 1); assert.equal(await marks('pink'), 0);
+  // A noted passage uses the dotted note style, retaining its color in storage.
+  const savedPassage = () => [...documents.values()][0].values().next().value;
+  assert.equal(await marks('note'), 1); assert.equal(savedPassage().color, 'blue');
   failSave = false; await click(popup, 'Highlight pink');
-  await until(async () => await marks('pink') === 1, 'retry save');
+  await until(() => savedPassage().color === 'pink', 'retry save');
   popup = await select('#second'); await click(popup, 'Highlight green');
   await until(async () => await marks('green') === 1, 'second independent highlight');
   popup = await select('#second'); await click(popup, 'Remove highlight');
   await until(async () => await marks('green') === 0, 'erase second highlight');
-  assert.equal(await marks('pink'), 1, 'erasing one passage preserves another');
+  assert.equal(await marks('note'), 1, 'erasing one passage preserves another');
+  assert.equal(savedPassage().color, 'pink');
   popup = await select();
   await popup.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="Ask here").click()');
   await until(() => manager.stateFor(chrome).tabs.some(tab => tab.browser?.selection?.reference?.mode === 'inline'), 'Ask here handoff');
@@ -191,21 +203,40 @@ app.whenReady().then(async () => {
   assert.equal(manager.stateFor(chrome).tabs.find(tab=>tab.browser?.selection).browser.terminalOpen,false,'Ask here leaves the webpage width intact');
   let answer=await answerView();
   await checkOverlay(answer,'.bb-inline-answer',16);
-  assert.equal(await answer.executeJavaScript(`document.querySelector(${JSON.stringify('[aria-label="Saved highlight note"]')})?.textContent`), 'Remember this passage');
+  assert.equal(await answer.executeJavaScript(`document.querySelector('[aria-label="Saved highlight note"] p')?.textContent`), 'Remember this passage');
   await until(()=>answer.executeJavaScript('Boolean(document.querySelector("textarea"))'),'webpage question editor');
-  const nativeAnswer=window.contentView.children.find(view=>view.webContents?.id===answer.id);
-  const nativePage=window.contentView.children.find(view=>view.webContents?.id===page.id);
+  const nativeAnswer=manager.viewChildren(window).find(view=>view.webContents?.id===answer.id);
+  const nativePage=manager.viewChildren(window).find(view=>view.webContents?.id===page.id);
   const answerBounds=nativeAnswer.getBounds(), pageBounds=nativePage.getBounds();
   assert.ok(answerBounds.x>=pageBounds.x && answerBounds.x+answerBounds.width<=pageBounds.x+pageBounds.width);
   assert.ok(answerBounds.y>=pageBounds.y && answerBounds.y+answerBounds.height<=pageBounds.y+pageBounds.height);
-  const nativeStack=window.contentView.children.map(view=>view.webContents?.id);
+  const nativeStack=manager.viewChildren(window).map(view=>view.webContents?.id);
   assert.ok(nativeStack.indexOf(answer.id)>nativeStack.indexOf(page.id),'answer is above the webpage: '+nativeStack.join(',')+' answer='+answer.id+' page='+page.id);
   assert.equal(await manager.handleCommand(page,{type:'browser-answer-action',action:{requestId:selected.requestId,selectionId:selected.reference.id,action:'delete'}}),false);
   await answer.executeJavaScript('document.querySelector("textarea").focus()'); await answer.insertText('Explain this passage');
+  const tabId = manager.stateFor(chrome).selfId;
+  const otherTabId = manager.stateFor(window.webContents).selfId;
+  const activate = async id => {
+    await manager.handleCommand(window.webContents, { type: 'activate', id });
+    await until(() => manager.stateFor(window.webContents).presentedId === id, 'tab presented ' + id);
+  };
+  await activate(otherTabId);
+  assert.equal(answer.isDestroyed(), false, 'switching tabs keeps the question editor alive');
+  assert.equal(nativeAnswer.getVisible(), false, 'the question must not cover the other tab');
+  assert.equal(manager.stateFor(answer).notificationPageVisible, false, 'a parked answer is not being read');
+  await activate(tabId);
+  await until(() => manager.stateFor(answer).notificationPageVisible, 'question returns with the website');
+  assert.equal(await answer.executeJavaScript('document.querySelector("textarea").value'), 'Explain this passage');
   await answer.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="Ask").click()');
   await until(()=>answer.executeJavaScript('document.body.textContent.includes("Thinking")'),'pending answer appears');
   await checkOverlay(answer,'.bb-inline-answer',16);
+  await activate(otherTabId);
+  assert.equal(await manager.handleCommand(chrome, { type: 'browser-selection-conversation', requestId: 'stale',
+    id: selected.reference.id, url: selected.url, conversationId: 'conv_unrelated' }), false, 'late replies cannot bind a different request');
   await chrome.executeJavaScript('window.finishOwnerAnswer()');
+  await until(() => savedPassage().conversationId === 'conv_saved', 'a background answer binds its conversation');
+  assert.equal(nativeAnswer.getVisible(), false, 'the background reply cannot show over another tab');
+  await activate(tabId);
   await until(()=>answer.executeJavaScript('document.body.textContent.includes("A saved explanation.")'),'streamed answer appears above webpage');
   for (const theme of ['light','dark']) {
     await answer.executeJavaScript(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
@@ -226,6 +257,28 @@ app.whenReady().then(async () => {
   const initialAnswerX=nativeAnswer.getBounds().x;
   await answer.executeJavaScript(`document.querySelector(${JSON.stringify('[aria-label="Move answer"]')}).dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`);
   await until(()=>nativeAnswer.getBounds().x===initialAnswerX+10,'shared move control moves the native card');
+  await activate(otherTabId);
+  await activate(tabId);
+  page.focus();
+  await until(() => manager.stateFor(answer).notificationPageVisible, 'answer returns after website gets focus');
+  assert.equal(nativeAnswer.getBounds().x, initialAnswerX+10, 'switching tabs preserves the dragged card position');
+  const firstPage = page;
+  await manager.handleCommand(chrome, { type: 'browser', url: origin + '/page-second' });
+  const secondId = manager.stateFor(chrome).activeId;
+  await until(() => {
+    page = webContents.getAllWebContents().find(w => w.getURL() === origin + '/page-second');
+    return page && !page.isLoading() && manager.stateFor(chrome).presentedId === secondId;
+  }, 'second website');
+  popup = await select('#second');
+  await popup.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="Ask here").click()');
+  const secondAnswer = await answerView(answer);
+  assert.equal(nativeAnswer.getVisible(), false);
+  await activate(tabId);
+  await page.loadURL(origin + '/page-third');
+  await until(() => secondAnswer.isDestroyed(), 'background navigation releases only its own card');
+  assert.equal(nativeAnswer.getVisible(), true, 'the first answer stays visible when another site navigates');
+  await manager.handleCommand(chrome, { type: 'close', id: secondId });
+  page = firstPage;
   window.setContentSize(1250,820);
   await new Promise(resolve=>setTimeout(resolve,150));
   const resizedPage=nativePage.getBounds(), resizedAnswer=nativeAnswer.getBounds();
@@ -244,8 +297,40 @@ app.whenReady().then(async () => {
   await capture(answer,'website-answer.png');
   assert.equal(await chrome.executeJavaScript('window.ownerQuestion.selection.sourceUrl'),origin+'/page','Terminal receives the actual webpage source');
   assert.equal(await manager.handleCommand(chrome, { type: 'browser-selection-conversation', id: selected.reference.id, url: selected.url, conversationId: 'conv_saved' }), true);
+  await page.loadURL(origin + '/page-other');
+  await until(() => answer.isDestroyed(), 'the card does not cover a different document');
+  assert.equal(manager.stateFor(chrome).tabs.find(tab => tab.id === tabId).browser.selection, undefined);
+  page.navigationHistory.goBack();
+  await until(() => page.getURL() === origin + '/page' && !page.isLoading(), 'back to annotated page');
+  answer = await answerView();
+  await until(() => answer.executeJavaScript('document.body.textContent.includes("A saved explanation.")'), 'Back restores the open answer automatically');
+  assert.equal(manager.stateFor(answer).notificationPageVisible, true);
+  await page.executeJavaScript('history.replaceState({}, "", location.href)');
+  await page.executeJavaScript('scrollTo(0, 900)');
+  await until(() => manager.stateFor(answer).notificationPageVisible === false, 'off-screen mark hides the answer');
+  await activate(otherTabId);
+  await activate(tabId);
+  assert.equal(manager.stateFor(answer).notificationPageVisible, false, 'switching back does not reveal an off-screen answer');
+  await page.executeJavaScript('scrollTo(0, 0)');
+  await until(() => manager.stateFor(answer).notificationPageVisible, 'answer follows the passage back on screen');
+  await page.executeJavaScript('history.pushState({}, "", "#other-section")');
+  await until(() => answer.isDestroyed(), 'a different route has its own annotations');
+  await page.executeJavaScript('history.back()');
+  answer = await answerView();
+  await until(() => answer.executeJavaScript('document.body.textContent.includes("A saved explanation.")'), 'in-page Back restores the open answer');
+  await answer.executeJavaScript('document.querySelector(\'[aria-label="Close answer"]\').click()');
+  await until(() => answer.isDestroyed(), 'explicit close dismisses the card');
+  await page.loadURL(origin + '/page');
+  await until(async () => !page.isLoading() && await marks('answer') === 1, 'closed annotation remains highlighted after refresh');
+  assert.equal(manager.stateFor(chrome).tabs.find(tab => tab.id === tabId).browser.selection, undefined, 'an explicitly closed answer stays closed');
+  await clickSaved();
+  answer = await answerView();
+  await activate(otherTabId);
+  await activate(tabId);
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until(() => answer.isDestroyed(), 'Escape on the focused website closes its returned card');
   // Reopen creates a new renderer; only the durable store can restore this annotation.
-  const tabId = manager.stateFor(chrome).selfId;
   const closedPageId = page.id; const closedChromeId = chrome.id;
   await manager.handleCommand(chrome, { type: 'close', id: tabId });
   await manager.handleCommand(window.webContents, { type: 'browser', url: origin + '/page' });

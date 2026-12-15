@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
   };
   const captureFind = async name => {
     const bar = findSurface();
-    assert.ok(window.contentView.children.some(view => view.webContents === bar && view.getBounds().y >= 0));
+    assert.ok(manager.viewChildren(window).some(view => view.webContents === bar && view.getBounds().y >= 0));
     assert.equal(await bar.executeJavaScript("document.querySelector('form').checkVisibility()"), true);
     if (!process.env.BREADBOARD_MENU_QA_DIR) return;
     let capture;
@@ -213,7 +213,7 @@ app.whenReady().then(async () => {
   }, "browser chrome and page load");
   await until(() => chrome.executeJavaScript("Boolean(document.querySelector('[aria-label=\"Browser menu\"]'))"), "menu button renders");
   assert.equal(await page.executeJavaScript("typeof window.breadboardDesktop"), "undefined");
-  const pageView = () => window.contentView.children.find(view => view.webContents?.id === page.id);
+  const pageView = () => manager.viewChildren(window).find(view => view.webContents?.id === page.id);
   await until(pageView, 'external view attached after first paint');
   await until(() => {
     const state = manager.stateFor(chrome);
@@ -263,7 +263,7 @@ app.whenReady().then(async () => {
   shortcut(page, "F", ["control"]);
   await until(() => findUI.executeJavaScript(`document.activeElement?.matches('${findInput}')`), "Ctrl+F from website focuses find bar");
   await trackSound();
-  assert.equal(window.contentView.children.at(-1).webContents, findSurface(), "find bar remains above the native website view");
+  assert.equal(manager.viewChildren(window).at(-1).webContents, findSurface(), "find bar remains above the native website view");
   await findUI.insertText("needle");
   try {
     await until(() => manager.stateFor(chrome).tabs.find(tab => tab.browser)?.browser.find?.matches === 3, "Chromium finds three matches");

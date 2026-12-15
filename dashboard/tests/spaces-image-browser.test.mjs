@@ -13,25 +13,51 @@ const stubs = {
   "@/app/components/use-page-appearance": "export const usePageAppearance = () => ({theme: 'light'});",
   "@/app/workflows/components/workflow-proposals": "export const WorkflowProposals = () => null;",
   "@/app/workflows/teach/teach-client": "export const loadTeachAvailability = async () => ({available:true});",
+  "../stores/workflow-store": `import { create } from "zustand";
+    export const useWorkflowStore = create(() => ({ name: "Poster" }));
+    window.renameWorkflow = name => useWorkflowStore.setState({name});`,
 };
 const bundle = await build({
   stdin: { resolveDir: dashboard, loader: "tsx", contents: `
     import {createRoot} from "react-dom/client";
     import SpacesHome from "./src/app/spaces/spaces-home";
-    createRoot(document.querySelector("#app")).render(<SpacesHome ownerKey="test" />);` },
+    import {RunDrawer} from "./src/app/workflows/components/run-drawer";
+    import {useRunStore} from "./src/app/workflows/stores/run-store";
+    const root = createRoot(document.querySelector("#app"));
+    if (location.pathname === "/workflows") {
+      useRunStore.getState().start();
+      useRunStore.getState().finish({ status: "success", runId: "run", output: "Result" });
+      root.render(<RunDrawer workflowId="workflow" />);
+    } else root.render(<SpacesHome ownerKey="test" />);` },
   outfile: "ui.js", write: false, bundle: true, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "private-launcher", setup(builder) {
-    builder.onResolve({ filter: /.*/ }, ({ path }) => path in stubs ? { path, namespace: "fixture" } : undefined);
-    builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: stubs[path] }));
+    builder.onResolve({ filter: /^(next\/|@\/app\/|\.\.\/stores\/)/ }, ({ path }) => path in stubs ? { path, namespace: "fixture" } : undefined);
+    builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: stubs[path], resolveDir: dashboard }));
   } }],
 });
 
-test("the Image dialog retries in place and opens the generated file in the correct viewer", async t => {
+let browser;
+test.before(async () => {
   const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, chromium.executablePath(),
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(value => value && fs.existsSync(value));
-  const browser = await chromium.launch({ executablePath, headless: true });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ executablePath, headless: true });
+});
+test.after(() => browser?.close());
+
+async function browserPage(t) {
   const page = await browser.newPage();
+  t.after(() => page.close());
+  return page;
+}
+
+async function render(page, path = "/spaces") {
+  await page.goto("http://spaces.test" + path);
+  await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".css")).text });
+  await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".js")).text });
+}
+
+test("the Image dialog retries in place and opens the generated file in the correct viewer", async t => {
+  const page = await browserPage(t);
   const workspaces = [{ name: "Studio", slug: "studio" }];
   const records = [];
   const calls = [];
@@ -64,9 +90,7 @@ test("the Image dialog retries in place and opens the generated file in the corr
     return route.fulfill({ json: { workflows: [] } });
   });
   const launch = async () => {
-    await page.goto("http://spaces.test/spaces");
-    await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".css")).text });
-    await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith(".js")).text });
+    await render(page);
     await expect(page.getByRole("button", { name: /Image Generate from a prompt/ })).toBeEnabled();
   };
   await launch();
@@ -137,4 +161,103 @@ test("the Image dialog retries in place and opens the generated file in the corr
   await page.getByRole("button", { name: "Docs .docx" }).click();
   await page.getByRole("button", { name: "Create blank" }).click();
   await expect(page).toHaveURL("http://spaces.test/spaces/edit?garden=root-2&file=document");
+});
+
+test("cancelling while preparing the first image leaves Spaces usable and never submits a render", async t => {
+  const page = await browserPage(t);
+  await page.route("http://spaces.test/**", route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === "/spaces") return route.fulfill({ contentType: "text/html", body: '<div id="app"></div>' });
+    return route.fulfill({ json: { files: [], workspaces: [], workflows: [] } });
+  });
+  await render(page);
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.renders = 0;
+    window.fetch = (url, init) => {
+      if (url === "/api/spaces/images") window.renders++;
+      if (url !== "/api/clusters") return fetch(url, init);
+      window.pendingRoot = true;
+      window.rootSignal = init.signal;
+      return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
+    };
+  });
+  const image = page.getByRole("button", { name: /Image Generate from a prompt/ });
+  await image.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Prompt").fill("A still life");
+  await dialog.getByRole("button", { name: "Generate image" }).click();
+  await page.waitForFunction(() => window.pendingRoot);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await page.evaluate(() => window.rootSignal?.aborted), true);
+  await expect(image).toBeEnabled();
+  assert.equal(await page.evaluate(() => window.renders), 0);
+});
+
+test("a broken workflow response keeps Spaces usable and a retry displays the restored list", async t => {
+  const page = await browserPage(t);
+  let attempts = 0;
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("http://spaces.test/**", route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === "/spaces") return route.fulfill({ contentType: "text/html", body: '<div id="app"></div>' });
+    if (pathname === "/api/workflows/local") {
+      return route.fulfill({ json: { workflows: ++attempts === 1 ? {} : [{ id: "flow", name: "My workflow" }] } });
+    }
+    return route.fulfill({ json: { files: [], workspaces: [] } });
+  });
+  await render(page);
+  await expect(page.getByRole("alert")).toContainText("workflows");
+  await expect(page.getByRole("button", { name: /Image Generate from a prompt/ })).toBeEnabled();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("cell", { name: "My workflow", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("workflow saves wait for a valid destination list and keep the original selection throughout a save", async t => {
+  const page = await browserPage(t);
+  const saves = [];
+  let attempts = 0;
+  const pending = Promise.withResolvers();
+  t.after(() => pending.resolve());
+  await page.route("http://spaces.test/**", async route => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === "/workflows") return route.fulfill({ contentType: "text/html", body: '<div id="app"></div>' });
+    if (pathname === "/api/clusters" && request.method() === "GET") {
+      if (++attempts === 1) return route.fulfill({ status: 503, json: { error: "Try again" } });
+      return route.fulfill({ json: { clusters: [{ name: "Studio", slug: "studio" }, { name: "Root", slug: "root-2" }] } });
+    }
+    if (pathname === "/api/workflows/workflow/save-output") {
+      const body = request.postDataJSON();
+      saves.push(body);
+      await pending.promise;
+      return route.fulfill({ json: { file: { id: "file", name: "Poster.md", gardenId: body.gardenId } } });
+    }
+    return route.abort();
+  });
+  await page.addInitScript(() => localStorage.setItem("breadboard:office:workspace", "none"));
+  await render(page, "/workflows");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  const workspace = page.getByLabel("Workspace", { exact: true });
+  await expect(page.getByRole("alert")).toContainText("workspaces");
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(workspace).toBeEnabled();
+  await expect(workspace).toHaveValue("");
+  await save.click();
+  await expect.poll(() => saves.length).toBe(1);
+  await page.evaluate(() => window.renameWorkflow("Renamed"));
+  await expect(workspace).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Saving." })).toBeDisabled();
+  pending.resolve();
+  const open = page.getByRole("link", { name: "Open it" });
+  await expect(open).toHaveAttribute("href", "/spaces/edit?garden=root-2&file=file");
+  await page.getByRole("button", { name: "Save again" }).click();
+  await workspace.selectOption("studio");
+  await save.click();
+  await expect(open).toHaveAttribute("href", "/garden/studio?file=file&fileGarden=studio");
+  assert.deepEqual(saves.map(save => save.gardenId), ["root-2", "studio"]);
 });

@@ -1,6 +1,9 @@
 "use client";
 
 import type { HermesSurface } from "@/lib/hermes/config.ts";
+import { cacheWeight } from "../cache-weight.ts";
+import { AUTH_CHANGED_EVENT } from "../auth-events.ts";
+import { cacheBoundsEnabled, expireStale } from "../resource-experiments.ts";
 
 export interface HermesSessionSnapshot {
   id?: unknown;
@@ -38,6 +41,58 @@ const detailFreshUntil = new Map<string, number>();
 const recentPrefetches = new Map<string, number>();
 const PREFETCH_REUSE_MS = 5_000;
 const DETAIL_CACHE_FRESH_MS = 5_000;
+const DETAIL_CACHE_BYTES = 8 * 1024 * 1024;
+const SUMMARY_CACHE_BYTES = 2 * 1024 * 1024;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+let accountGeneration = 0;
+
+function forgetDetail(key: string) {
+  details.delete(key);
+  detailFreshUntil.delete(key);
+  recentPrefetches.delete(key);
+}
+
+// A selected session can still receive streamed updates that renew its
+// transcript. By default expire only unclaimed speculative reads, once both
+// the normal freshness and the prefetch reuse interval have elapsed.
+function expiresAt(key: string) {
+  const reuse = recentPrefetches.get(key);
+  if (!cacheBoundsEnabled && reuse === undefined) return Infinity;
+  return Math.max(reuse ?? 0, detailFreshUntil.get(key) ?? 0);
+}
+
+function scheduleExpiry() {
+  if ((!cacheBoundsEnabled && !expireStale) || expiry !== undefined) return;
+  const next = Math.min(...Array.from(detailFreshUntil.keys(), expiresAt), ...Array.from(summaries.values(), item => item.expiresAt));
+  if (!Number.isFinite(next)) return;
+  expiry = setTimeout(() => {
+    expiry = undefined;
+    const now = Date.now();
+    for (const key of detailFreshUntil.keys()) if (expiresAt(key) <= now) forgetDetail(key);
+    for (const [key, entry] of summaries) if (entry.expiresAt <= now) summaries.delete(key);
+    scheduleExpiry();
+  }, Math.max(0, next - Date.now()));
+  expiry.unref?.();
+}
+
+function retainDetail(key: string, value: HermesSessionSnapshot) {
+  if (cacheBoundsEnabled) {
+    details.delete(key);
+    if (cacheWeight(value) > DETAIL_CACHE_BYTES) return forgetDetail(key);
+  }
+  details.set(key, value);
+  detailFreshUntil.set(key, Date.now() + DETAIL_CACHE_FRESH_MS);
+  let bytes = 0;
+  if (cacheBoundsEnabled) for (const item of details.values()) bytes += cacheWeight(item);
+  while (details.size > 12 || bytes > DETAIL_CACHE_BYTES) {
+    const oldest = details.keys().next().value!;
+    if (cacheBoundsEnabled) bytes -= cacheWeight(details.get(oldest));
+    forgetDetail(oldest);
+  }
+  // Streamed edits to a selected session do not need a sweep. A prefetch
+  // schedules its own timer only after it has a reusable response.
+  if (cacheBoundsEnabled) scheduleExpiry();
+}
 
 function abortReason(signal: AbortSignal): unknown {
   return (
@@ -133,6 +188,7 @@ export async function loadHermesSessionSummaries(
   surface: HermesSurface,
   options: { force?: boolean; signal?: AbortSignal } = {},
 ): Promise<HermesSessionSnapshot[]> {
+  const generation = accountGeneration;
   const pending = summaryRequests.get(surface);
   if (pending) {
     return followSharedRequest(pending, options.signal).then(withoutDeleting);
@@ -165,7 +221,18 @@ export async function loadHermesSessionSummaries(
       if (!response.ok) throw new Error("Chats could not be loaded.");
       const data = await response.json().catch(() => ({ sessions: [] }));
       const value = Array.isArray(data.sessions) ? data.sessions : [];
-      summaries.set(surface, { expiresAt: Date.now() + SUMMARY_TTL_MS, value });
+      if (controller.signal.aborted) throw abortReason(controller.signal);
+      if (accountGeneration !== generation) throw new DOMException("The account changed.", "AbortError");
+      if (summaryRequests.get(surface) === request) {
+        if (cacheBoundsEnabled && cacheWeight(value) > SUMMARY_CACHE_BYTES) {
+          // A forced refresh supersedes the older value even when its
+          // replacement is too large to keep between reads.
+          summaries.delete(surface);
+        } else {
+          summaries.set(surface, { expiresAt: Date.now() + SUMMARY_TTL_MS, value });
+          scheduleExpiry();
+        }
+      }
       return value as HermesSessionSnapshot[];
     })
     .finally(() => {
@@ -195,8 +262,14 @@ function withoutDeleting(
 export function invalidateHermesSessionSummaries(surface?: HermesSurface): void {
   // Every surface contributes to the terminal's history.
   summaries.delete("dashboard_terminal");
-  if (surface) summaries.delete(surface);
-  else summaries.clear();
+  summaryRequests.delete("dashboard_terminal");
+  if (surface) {
+    summaries.delete(surface);
+    summaryRequests.delete(surface);
+  } else {
+    summaries.clear();
+    summaryRequests.clear();
+  }
 }
 
 function detailKey(surface: HermesSurface, id: string): string {
@@ -209,9 +282,7 @@ export function cachedHermesSessionDetail(
 ): HermesSessionSnapshot | null {
   const key = detailKey(surface, id);
   if ((detailFreshUntil.get(key) ?? 0) <= Date.now()) {
-    details.delete(key);
-    detailFreshUntil.delete(key);
-    recentPrefetches.delete(key);
+    forgetDetail(key);
     return null;
   }
   return details.get(key) ?? null;
@@ -232,10 +303,12 @@ export async function loadHermesSessionDetail(
     signal?: AbortSignal;
   } = {},
 ): Promise<HermesSessionSnapshot> {
+  const generation = accountGeneration;
   const key = detailKey(surface, id);
   const pending = detailRequests.get(key);
   if (pending) {
     const shared = await followSharedRequest(pending, options.signal);
+    if (accountGeneration !== generation) throw new DOMException("The account changed.", "AbortError");
     if (!options.revalidateAfterPending) return shared;
     if (options.signal?.aborted) throw abortReason(options.signal);
     return loadHermesSessionDetail(surface, id, { signal: options.signal });
@@ -273,15 +346,9 @@ export async function loadHermesSessionDetail(
       if (!data?.session || typeof data.session !== "object") {
         throw new Error("This chat could not be loaded.");
       }
-      details.set(key, data.session as HermesSessionSnapshot);
-      detailFreshUntil.set(key, Date.now() + DETAIL_CACHE_FRESH_MS);
-      // Keep a bounded in-memory working set; old transcripts can be fetched again.
-      while (details.size > 12) {
-        const oldest = details.keys().next().value as string;
-        details.delete(oldest);
-        detailFreshUntil.delete(oldest);
-        recentPrefetches.delete(oldest);
-      }
+      if (controller.signal.aborted) throw abortReason(controller.signal);
+      if (accountGeneration !== generation) throw new DOMException("The account changed.", "AbortError");
+      if (detailRequests.get(key) === request) retainDetail(key, data.session);
       return data.session as HermesSessionSnapshot;
     })
     .finally(() => {
@@ -307,7 +374,10 @@ export function prefetchHermesSessionDetail(
   const cached = cachedHermesSessionDetail(surface, id);
   if (cached) return Promise.resolve(cached);
   return loadHermesSessionDetail(surface, id).then((session) => {
-    recentPrefetches.set(key, Date.now() + PREFETCH_REUSE_MS);
+    if (details.get(key) === session) {
+      recentPrefetches.set(key, Date.now() + PREFETCH_REUSE_MS);
+      scheduleExpiry();
+    }
     return session;
   });
 }
@@ -320,14 +390,29 @@ export function updateCachedHermesSessionMessages(
   const key = detailKey(surface, id);
   const cached = details.get(key);
   if (cached) {
-    details.set(key, { ...cached, messages });
-    detailFreshUntil.set(key, Date.now() + DETAIL_CACHE_FRESH_MS);
+    retainDetail(key, { ...cached, messages });
   }
 }
 
 export function invalidateHermesSessionDetail(surface: HermesSurface, id: string): void {
   const key = detailKey(surface, id);
-  details.delete(key);
-  detailFreshUntil.delete(key);
-  recentPrefetches.delete(key);
+  forgetDetail(key);
+  detailRequests.delete(key);
+}
+
+if (typeof window !== "undefined") {
+  const clearAccount = () => {
+    accountGeneration++;
+    for (const request of summaryRequests.values()) request.abandon();
+    for (const request of detailRequests.values()) request.abandon();
+    summaries.clear();
+    details.clear();
+    detailFreshUntil.clear();
+    recentPrefetches.clear();
+    deletingSessions.clear();
+    clearTimeout(expiry);
+    expiry = undefined;
+  };
+  window.addEventListener(AUTH_CHANGED_EVENT, clearAccount);
+  window.addEventListener("storage", event => { if (event.key === "nextauth.message") clearAccount(); });
 }

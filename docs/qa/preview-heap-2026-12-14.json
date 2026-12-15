@@ -1,0 +1,98 @@
+{
+  "engine": "Chromium 159.0.4402.55",
+  "metric": "post-GC JS heap delta in bytes",
+  "runs": 5,
+  "rows": [
+    {
+      "mode": "eager",
+      "median": 7639148,
+      "medianMiB": 7.285,
+      "savedVsEagerMiB": 0,
+      "bytes": [
+        7642368,
+        7639148,
+        7638916,
+        7639120,
+        7639532
+      ]
+    },
+    {
+      "mode": "empty",
+      "median": 36312,
+      "medianMiB": 0.035,
+      "savedVsEagerMiB": 7.251,
+      "bytes": [
+        36312,
+        36312,
+        36312,
+        36312,
+        36312
+      ]
+    },
+    {
+      "mode": "hardware",
+      "median": 3718460,
+      "medianMiB": 3.546,
+      "savedVsEagerMiB": 3.739,
+      "bytes": [
+        3718252,
+        3718460,
+        3719068,
+        3706508,
+        3718972
+      ]
+    },
+    {
+      "mode": "cad",
+      "median": 3332288,
+      "medianMiB": 3.178,
+      "savedVsEagerMiB": 4.107,
+      "bytes": [
+        3334332,
+        3331892,
+        3330692,
+        3332884,
+        3332288
+      ]
+    },
+    {
+      "mode": "vimax",
+      "median": 2435668,
+      "medianMiB": 2.323,
+      "savedVsEagerMiB": 4.962,
+      "bytes": [
+        2435456,
+        2435668,
+        2436028,
+        2436976,
+        2435668
+      ]
+    },
+    {
+      "mode": "vox",
+      "median": 2492216,
+      "medianMiB": 2.377,
+      "savedVsEagerMiB": 4.908,
+      "bytes": [
+        2492796,
+        2492056,
+        2492056,
+        2492612,
+        2492216
+      ]
+    },
+    {
+      "mode": "socials",
+      "median": 963568,
+      "medianMiB": 0.919,
+      "savedVsEagerMiB": 6.366,
+      "bytes": [
+        963568,
+        963568,
+        963568,
+        963448,
+        963568
+      ]
+    }
+  ]
+}

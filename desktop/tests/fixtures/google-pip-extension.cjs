@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
   await manager.handleCommand(window.webContents,{type:'browser',url:web});
   const page=await until(()=>webContents.getAllWebContents().find(c=>c.getURL()===web+'/'&&!c.isLoading()),'video page');
   await until(()=>page.executeJavaScript('document.querySelector("video").readyState>=2'),'video playing');
-  await until(()=>window.contentView.children.some(view=>view.webContents?.id===page.id)&&!manager.stateFor(window.webContents).navigationPending,'browser revealed');
+  await until(()=>manager.viewChildren(window).some(view=>view.webContents?.id===page.id)&&!manager.stateFor(window.webContents).navigationPending,'browser revealed');
   const chrome=webContents.getAllWebContents().find(c=>c.getURL()===origin+'/browser');
   const sourceId=manager.stateFor(chrome).selfId;
   const original=path.join(dir,'extension');
@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
     await new Promise(resolve=>setTimeout(resolve,250));
     await chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]').click()");
     popup=await until(()=>webContents.getAllWebContents().find(c=>c.getURL().startsWith(origin+'/browser/extensions-popover')&&!c.isLoading()),'extensions popup');
-    await until(()=>window.contentView.children.find(view=>view.webContents?.id===popup.id)?.getBounds().y>0,'popup visible');
+    await until(()=>manager.viewChildren(window).find(view=>view.webContents?.id===popup.id)?.getBounds().y>0,'popup visible');
   };
   const click=async selector=>{
     await until(()=>popup.executeJavaScript('Boolean(document.querySelector('+JSON.stringify(selector)+') && !document.querySelector('+JSON.stringify(selector)+').disabled)'),'action available: '+selector);
@@ -102,7 +102,7 @@ app.whenReady().then(async () => {
   await until(()=>manager.stateFor(chrome).tabs.some(tab=>tab.url===web+'/other'),'another browser tab');
   assert.equal(await page.executeJavaScript('!!document.pictureInPictureElement'),true);
   manager.handleCommand(chrome,{type:'activate',id:sourceId});
-  await until(()=>window.contentView.children.some(view=>view.webContents?.id===page.id)&&!manager.stateFor(chrome).navigationPending,'source reattached');
+  await until(()=>manager.viewChildren(window).some(view=>view.webContents?.id===page.id)&&!manager.stateFor(chrome).navigationPending,'source reattached');
   page.sendInputEvent({type:'keyDown',keyCode:'P',modifiers:['alt']});page.sendInputEvent({type:'keyUp',keyCode:'P',modifiers:['alt']});
   await until(()=>page.executeJavaScript('!document.pictureInPictureElement && !document.querySelector("video").hasAttribute("__pip__")'),'Alt+P invokes Google to exit');
   await openPopup();

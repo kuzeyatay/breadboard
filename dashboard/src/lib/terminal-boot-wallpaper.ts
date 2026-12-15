@@ -31,10 +31,15 @@ export function bootWallpaperImage(
 ): string | null {
   const [W, H] = [64, 40];
   let saved: BootWallpaper;
-  try { saved = JSON.parse(kept ?? "null"); } catch { return null; }
-  if (!saved || saved.v !== 2) return null;
-  const bytes = atob(saved.px);
-  if (bytes.length !== W * H * 3) return null;
+  let bytes: string;
+  if (!kept || kept.length > W * H * 4 + 128) return null;
+  try {
+    saved = JSON.parse(kept);
+    if (!saved || saved.v !== 2 || !Number.isFinite(saved.t) || saved.t < 0 || saved.t > now ||
+        typeof saved.random !== "boolean" || typeof saved.px !== "string" || saved.px.length !== W * H * 4) return null;
+    bytes = atob(saved.px);
+    if (bytes.length !== W * H * 3) return null;
+  } catch { return null; }
   const rgb = (hsl: string) => {
     const [h, s, l] = (hsl.match(/[\d.]+/g) ?? []).map(Number);
     const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
@@ -51,8 +56,12 @@ export function bootWallpaperImage(
     return from.map((v, i) => v + (to[i] - v) * e);
   };
   const base = dark ? [9, 16, 20] : [238, 243, 237];
-  const [was, is] = saved.random ? [light(saved.t), light(now)] : [base, base];
+  // Reduced motion always uses the same palette. Rebasing it to the clock
+  // would flash a different color on every reload.
+  const cycling = saved.random && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [was, is] = cycling ? [light(saved.t), light(now)] : [base, base];
   const along = was.map((v, i) => v - base[i]);
+  const delta = is.map((v, i) => v - was[i]);
   const length = along.reduce((sum, v) => sum + v * v, 0) || 1;
   const canvas = document.createElement("canvas");
   canvas.width = W;
@@ -60,12 +69,16 @@ export function bootWallpaperImage(
   const context = canvas.getContext("2d");
   if (!context) return null;
   const image = context.createImageData(W, H);
-  for (let i = 0; i < W * H; i++) {
-    const pixel = [0, 1, 2].map(c => bytes.charCodeAt(i * 3 + c));
-    // How much of the light is in this pixel, over the background.
-    const amount = Math.max(0, Math.min(1, pixel.reduce((sum, v, c) => sum + (v - base[c]) * along[c], 0) / length));
-    for (let c = 0; c < 3; c++) image.data[i * 4 + c] = pixel[c] + amount * (is[c] - was[c]);
-    image.data[i * 4 + 3] = 255;
+  // This runs synchronously before paint. Avoid allocating arrays and
+  // closures per pixel, and copy album and static palettes unchanged.
+  for (let i = 0, out = 0; i < bytes.length; i += 3, out += 4) {
+    const r = bytes.charCodeAt(i), g = bytes.charCodeAt(i + 1), b = bytes.charCodeAt(i + 2);
+    const amount = cycling ? Math.max(0, Math.min(1,
+      ((r - base[0]) * along[0] + (g - base[1]) * along[1] + (b - base[2]) * along[2]) / length)) : 0;
+    image.data[out] = r + amount * delta[0];
+    image.data[out + 1] = g + amount * delta[1];
+    image.data[out + 2] = b + amount * delta[2];
+    image.data[out + 3] = 255;
   }
   context.putImageData(image, 0, 0);
   return canvas.toDataURL();

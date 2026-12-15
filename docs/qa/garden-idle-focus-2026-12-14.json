@@ -1,0 +1,199 @@
+{
+  "arm": "defaults",
+  "scenario": "return",
+  "complete": false,
+  "stoppedBecause": "Windows reserve reached at final reading sample",
+  "display": {
+    "electron": "43.8.10",
+    "scale": 1.25,
+    "size": {
+      "width": 1536,
+      "height": 960
+    },
+    "refresh": 60,
+    "gpu": "enabled"
+  },
+  "count": 5,
+  "pins": false,
+  "build": {
+    "desktop/dist/main/tab-manager.js": "2200d970314a353cfb9bafd17833b5ba23ed1f2f1ba9f09f15b363f39548e38b",
+    "desktop/dist/preload/preload.js": "03f1f7ca2fbbdbd386573773fc708526d04ab7cd53297c6d4ed0e13732207f88",
+    "desktop/dist/main/runtime-process.js": "f3d52e73d0a81e7d1671d38375f0d71afe571ea94b6d2a7b0ffb307c4304bc35",
+    "desktop/resources/bin/breadboard-runtime.exe": "ef0168d846c0da81db3395353b138a351d6ae86c0ceda49edf4df16bf4dd9639",
+    "dashboard/.next-desktop/breadboard-build-manifest.json": "81e2e7aeb5420b8b021adbeb8b12ce8610d6f89964df54ef83d153c21edc1957",
+    "dashboard/.next-desktop/BUILD_ID": "e255882a4b010f26388ff664467eb695effd5f7bff040e0f07cc32db62a4f0d8"
+  },
+  "revision": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+  "opens": [
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 0,
+      "ready": 4
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 580.5,
+      "ready": 864
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 347,
+      "ready": 814
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 436,
+      "ready": 2126
+    },
+    {
+      "role": "garden",
+      "kept": false,
+      "presentation": 313.2,
+      "ready": 886
+    }
+  ],
+  "samples": [
+    {
+      "phase": "first",
+      "elapsed": 0,
+      "combinedMiB": 1376.42,
+      "renderersAndGpu": 11,
+      "treeCommitMiB": 5060.02,
+      "freeCommitMiB": 13527
+    },
+    {
+      "phase": "opening",
+      "elapsed": 0,
+      "combinedMiB": 2157.18,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 5852.17,
+      "freeCommitMiB": 12874
+    },
+    {
+      "phase": "reading-start",
+      "elapsed": 0,
+      "combinedMiB": 2153.08,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 5838.49,
+      "freeCommitMiB": 12516
+    },
+    {
+      "phase": "reading",
+      "elapsed": 60349,
+      "combinedMiB": 1402.57,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3693.6,
+      "freeCommitMiB": 14707
+    },
+    {
+      "phase": "reading",
+      "elapsed": 120335,
+      "combinedMiB": 1398.91,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3702.89,
+      "freeCommitMiB": 15311
+    },
+    {
+      "phase": "reading",
+      "elapsed": 180353,
+      "combinedMiB": 1397.81,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3782.2,
+      "freeCommitMiB": 11379
+    },
+    {
+      "phase": "reading",
+      "elapsed": 240365,
+      "combinedMiB": 1393.99,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3708.89,
+      "freeCommitMiB": 13276
+    },
+    {
+      "phase": "reading",
+      "elapsed": 300350,
+      "combinedMiB": 1402.79,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3720.5,
+      "freeCommitMiB": 13977
+    },
+    {
+      "phase": "reading",
+      "elapsed": 360355,
+      "combinedMiB": 1399.3,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3789.05,
+      "freeCommitMiB": 13299
+    },
+    {
+      "phase": "reading",
+      "elapsed": 420442,
+      "combinedMiB": 1403.64,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3759.11,
+      "freeCommitMiB": 11500
+    },
+    {
+      "phase": "reading",
+      "elapsed": 480362,
+      "combinedMiB": 1384.48,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3735.26,
+      "freeCommitMiB": 11975
+    },
+    {
+      "phase": "reading",
+      "elapsed": 540393,
+      "combinedMiB": 1354.74,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3669.68,
+      "freeCommitMiB": 12925
+    },
+    {
+      "phase": "reading",
+      "elapsed": 600413,
+      "combinedMiB": 1357.51,
+      "renderersAndGpu": 15,
+      "treeCommitMiB": 3678.03,
+      "freeCommitMiB": 12505
+    }
+  ],
+  "revisits": [],
+  "focusCheck": {
+    "before": {
+      "loading": false,
+      "pageLoading": false,
+      "learning": false,
+      "hidden": true,
+      "keepalive": false,
+      "textChange": false,
+      "checkboxChange": false,
+      "richText": false,
+      "selectChange": false,
+      "captured": true,
+      "devtools": false,
+      "audible": false,
+      "mainFrameLoading": false
+    },
+    "after": {
+      "loading": false,
+      "pageLoading": false,
+      "learning": false,
+      "hidden": true,
+      "keepalive": false,
+      "textChange": false,
+      "checkboxChange": false,
+      "richText": false,
+      "selectChange": false,
+      "captured": false,
+      "devtools": false,
+      "audible": false,
+      "mainFrameLoading": false
+    },
+    "changed": true
+  }
+}

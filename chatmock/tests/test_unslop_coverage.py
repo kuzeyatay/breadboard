@@ -288,6 +288,28 @@ class UnslopRequestCoverageTests(unittest.TestCase):
             self.assertIn(MARKER, system)
             self.assertIn(EXPLANATION_RULE, system)
 
+    def test_chat_and_responses_explain_before_naming_in_both_style_modes(self) -> None:
+        profile = Path(self.skill_dir.name) / "references" / "style-profile.md"
+        profile.write_text("VOICE_OVERRIDE: dry humor.", encoding="utf-8")
+        messages, payload = self._hermes_turn()
+        for compact in ("true", "false"):
+            with self.subTest(compact=compact), patch.dict(os.environ, {"UNSLOP_COMPACT_CHAT": compact}):
+                chat = maybe_unslop_messages(messages, payload)[0]["content"]
+                responses = maybe_unslop_instructions(messages[0]["content"], payload)
+                self.assertEqual(chat, responses)
+                self.assertEqual(chat.count("ordinary words before naming"), 1)
+                self.assertEqual(chat.count(EXPLANATION_RULE), 1)
+                self.assertIn("without defining them again", chat)
+                self.assertIn("Never invent a cause", chat)
+                self.assertIn("VOICE_OVERRIDE", chat)
+                self.assertNotIn("Keep the request's language, structure and roughly its length", chat)
+                self.assertIn("When revising", chat)
+                self.assertIn("Keep the writer's voice", chat)
+                if compact == "true":
+                    self.assertIn("quotations, citations and uncertainty", chat)
+                    self.assertIn("Keep wording that already works", chat)
+                self.assertEqual(MARKER in chat, compact == "false")
+
     def test_saved_profile_and_reverting_to_defaults_reach_the_next_turn(self) -> None:
         profile = Path(self.skill_dir.name) / "references" / "style-profile.md"
         profile.write_text("PERSONAL_VOICE: short sentences, dry humor.", encoding="utf-8")

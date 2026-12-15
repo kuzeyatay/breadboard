@@ -1,3 +1,4 @@
+import { hermesToolNames } from "./helpers/hermes-tool-names.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -55,10 +56,9 @@ test("Design opens chat images in Doory inside Spaces, with Bread in the corner,
   assert.match(bridge, /\[aria-label\^="Account menu for"\]\{display:none/);
 });
 
-test("Hermes generates verified image artifacts and renders the full image above its menu", () => {
+test("Hermes generates verified image artifacts and renders the full image above its menu", async () => {
   const route = source("../src/app/api/hermes/tools/artifacts/route.ts");
   const scopes = source("../src/lib/hermes/tool-scopes.ts");
-  const adapter = source("../src/lib/agent-runtime/adapters/hermes.ts");
   const configTool = source("../../hermes-config/tool/artifact.ts");
   const pythonTool = source("../../hermes-agent/plugins/breadboard/__init__.py");
   const prompt = source("../../hermes-config/system/main-assistant.md");
@@ -67,7 +67,7 @@ test("Hermes generates verified image artifacts and renders the full image above
   const preview = source("../src/app/components/hermes/artifact-image-preview.tsx");
 
   assert.match(scopes, /"artifact_image_generate"/);
-  assert.match(adapter, /"artifact_image_generate"/);
+  assert.ok((await hermesToolNames()).includes("artifact_image_generate"));
   assert.match(configTool, /export const image_generate = tool/);
   assert.match(configTool, /"artifact_image_generate"/);
   assert.match(configTool, /ChatGPT is always tried first/);

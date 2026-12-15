@@ -1,5 +1,8 @@
 import { parseVoiceOpener, type VoiceOpenerAssessment } from './voice-opener.ts';
-import { recommendationCandidates, recommendationPriority, recommendationSubjects, usefulRecommendation } from './quality.ts';
+import { tabRequest } from '../suggestion-voice.ts';
+import { evidenceConnections } from './connections.ts';
+import { cardReason, evidenceReason, safeCardText } from './reasons.ts';
+import { promptValue, recommendationCandidates, recommendationPriority, recommendationSubjects, usefulRecommendation } from './quality.ts';
 
 export type RecommendationSource = 'gmail' | 'outlook' | 'calendar' | 'recall' | 'screen-time' | 'garden' | 'chat' | 'task'
   | 'memory' | 'schedule' | 'hook' | 'connection';
@@ -14,6 +17,8 @@ export interface RecommendationEvidence {
   title: string;
   summary: string;
   sender?: string;
+  /** Names only. A reference does not establish a document's contents. */
+  attachmentNames?: string[];
   calendarAttachment?: boolean;
   timestamp?: string;
   gardenSlug?: string;
@@ -91,14 +96,16 @@ export function parseRecommendations(value: unknown, evidence: readonly Recommen
   return value.flatMap((item): Recommendation[] => {
     if (!item || typeof item !== 'object') return [];
     const { prompt, sourceIds } = item;
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 240 || /[\r\n<>]/.test(prompt) ||
-        !Array.isArray(sourceIds) || !sourceIds.length || sourceIds.length > 3 ||
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 240 || !safeCardText(prompt) ||
+        !Array.isArray(sourceIds) || !sourceIds.length || sourceIds.length > 4 || new Set(sourceIds).size !== sourceIds.length ||
         sourceIds.some(id => typeof id !== 'string' || !known.has(id))) return [];
-    const text = prompt.trim();
-    if (seen.has(text.toLowerCase())) return [];
+    const text = tabRequest(prompt);
+    if (!text || seen.has(text.toLowerCase())) return [];
     seen.add(text.toLowerCase());
     const voice = parseVoiceOpener(item.voice);
+    const reason = cardReason(item.reason, sourceIds.map(id => known.get(id)!));
     return [{ id: sourceIds.join('|'), prompt: text, sourceIds, ...(voice ? { voice } : {}),
+      ...(reason && reason !== text ? { reason } : {}),
       sourceLabel: [...new Set(sourceIds.map(id => { const item = known.get(id)!; return item.source === 'connection' ? item.title : SOURCE_LABELS[item.source]; }))].join(' · ') }];
   }).slice(0, limit);
 }
@@ -123,7 +130,7 @@ export function recommendationBasis(card: Pick<Recommendation, 'sourceIds'>, kno
   if (!sources.length || sources.some(item => !item)) return null;
   // The card API returns this key. Fingerprint content without copying mail
   // snippets and conversation excerpts into the response or persisted board.
-  const content = JSON.stringify(sources.map(item => [item!.id, item!.title, item!.summary, item!.sender, item!.calendarAttachment, item!.calendar]));
+  const content = JSON.stringify(sources.map(item => [item!.id, item!.title, item!.summary, item!.sender, item!.calendarAttachment, item!.attachmentNames, item!.calendar, item!.timestamp]));
   let hash = 2166136261;
   for (let i = 0; i < content.length; i++) hash = Math.imul(hash ^ content.charCodeAt(i), 16777619);
   return hash.toString(36);
@@ -136,11 +143,18 @@ function scoreRecommendation(item: Recommendation, known: ReadonlyMap<string, Re
   const source = sources[0];
   const family = source.source === 'outlook' ? 'gmail' : source.source === 'calendar' ? (source.calendar?.kind ?? 'event') : source.source;
   const priority = recommendationPriority(source, context);
-  const webReason = context.surface === 'web-search' && source.source === 'recall'
+  const reason = context.surface === 'web-search' && source.source === 'recall'
     ? `Recall suggested this because you recently viewed “${source.title}”.`
-    : undefined;
-  return { item: { ...item, ...(webReason ? { reason: webReason } : {}), ...(source.lesson ? {lesson:source.lesson}:{}), usefulness: recommendationUsefulness(priority) }, family,
-    score: priority + (sources.length > 1 ? 12 : 0), subjects: recommendationSubjects(item, known) };
+    : item.reason ?? evidenceReason(sources, context);
+  const connections = sources.length > 1 ? evidenceConnections(sources) : [];
+  // Extra citations alone don't make a card any better. Reward a connection
+  // that changes a decision without labelling that decision more urgent.
+  const bonus = connections[0]?.relation === 'subject-and-overlap' ? 26 :
+    connections.length ? 12 + Math.min(6,connections[0].weight) : 0;
+  const value = context.surface === 'web-search' ? (sources.length > 1 ? 8 : 0)
+    : source.lesson ? 0 : promptValue(item.prompt, sources);
+  return { item: { ...item, ...(reason ? { reason } : {}), ...(source.lesson ? {lesson:source.lesson}:{}), usefulness: recommendationUsefulness(priority) }, family,
+    score: priority + bonus + value, subjects: recommendationSubjects(item, known) };
 }
 
 /**
@@ -168,11 +182,11 @@ export function selectRecommendations(candidates: readonly Recommendation[], evi
   const pool = candidates.filter(applies).map(item => scoreRecommendation(item, known, context));
   // A new email can turn two independent cards already on screen into one
   // better task. The ordinary one-slot replacement cannot merge those cards.
-  const syntheses = pool.filter(candidate => !candidate.item.fallback && candidate.item.sourceIds.length > 1)
+  const syntheses = pool.filter(candidate => candidate.item.sourceIds.length > 1)
     .sort((a, b) => b.score - a.score);
   for (const candidate of syntheses) {
     const covered = slots.filter(slot => overlaps(candidate, [slot]));
-    if (!covered.length || !covered.every(slot => candidate.score > slot.score &&
+    if (!covered.length || !covered.every(slot => (!candidate.item.fallback || slot.item.fallback) && candidate.score > slot.score &&
       slot.item.sourceIds.every(id => candidate.item.sourceIds.includes(id)))) continue;
     slots.splice(slots.indexOf(covered[0]), 1, candidate);
     for (const slot of covered.slice(1)) slots.splice(slots.indexOf(slot), 1);

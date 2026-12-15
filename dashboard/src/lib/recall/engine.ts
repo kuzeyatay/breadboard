@@ -52,11 +52,10 @@ export function buildEngineArgs(
     "--data-dir",
     config.dataDir,
   ];
-  // Never delete: 0 keeps every recording and row. compact-history.ts drops
-  // the bulky accessibility trees of past frames instead, which is what made
-  // the database grow ~770 MB a day. The Runtime launches from
-  // desktop/runtime-v2/manifests/services.json; a test holds the two together.
-  args.push("--retention-days", "0");
+  // Keep the engine's broader deletion policy off. Only an explicit local
+  // video policy may expire replay. Runtime maintains older accessibility data.
+  args.push("--visual-check-interval-ms", "10000", "--video-quality", "low",
+    "--min-capture-interval-ms", "1000", "--prioritize-input-latency", "--retention-days", "0");
   if (!settings.captureAudio) args.push("--disable-audio");
   for (const window of settings.excludedWindows) {
     args.push("--ignored-windows", window);

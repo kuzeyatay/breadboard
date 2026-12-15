@@ -89,6 +89,8 @@
 }
 
 .starField[data-animation-ready="true"] .comet {
+  /* At the display's rate (ambient-frame-governor.ts): a falling star stepped at 15 a second. */
+  --bb-ambient-fps: display;
   animation: cometPass var(--comet-duration) linear var(--comet-delay) infinite;
   will-change: transform, opacity;
 }

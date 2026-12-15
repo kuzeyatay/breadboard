@@ -1,0 +1,653 @@
+{
+  "fingerprints": {
+    "control": "55a3e8c2a9a8f2decc4ef339b35c212f33d5e1ee0da3605b2000997d80639c2b",
+    "candidate": "4a919eefcfc8ed3d9a009caa0357c361ff1428c83df373535b8622f7a626e7b9"
+  },
+  "tabs": 26,
+  "pairs": 5,
+  "switches": 50,
+  "rows": [
+    {
+      "pair": 0,
+      "arm": "control",
+      "hash": "d17013167c7f692a42f1b08db45a93c55feb505320c6e1c6efdea0495bce68b4",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 27.8,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6512,
+        "cpuSecondsPerMinute": 7.486179361179361,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 24304,
+        "privateBytes": 1318985728,
+        "privateWorkingSetBytes": 927768576,
+        "handles": 13637,
+        "gpuDedicatedBytes": 3784704,
+        "gpuSharedBytes": 64815104,
+        "samplerCpuMs": 141
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 20.5,
+        "p95": 32.8,
+        "p99": 33
+      },
+      "usableMs": {
+        "p50": 21.4,
+        "p95": 33.7,
+        "p99": 33.9
+      }
+    },
+    {
+      "pair": 0,
+      "arm": "control",
+      "hash": "342264d76c0b103fb7470f9b104dd1ef18c498737020d6ad6513289f5b0fad30",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 107.5,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6580,
+        "cpuSecondsPerMinute": 6.553951367781155,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23035,
+        "privateBytes": 1311649792,
+        "privateWorkingSetBytes": 921694208,
+        "handles": 13615,
+        "gpuDedicatedBytes": 7028736,
+        "gpuSharedBytes": 61571072,
+        "samplerCpuMs": 188
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 22.3,
+        "p95": 38.8,
+        "p99": 56.9
+      },
+      "usableMs": {
+        "p50": 23.6,
+        "p95": 41,
+        "p99": 60.4
+      }
+    },
+    {
+      "pair": 1,
+      "arm": "control",
+      "hash": "819f244ba486e1b6c3bbfe8118767962e6d686de94c4ce947825004b9daa8119",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 13.9,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6648,
+        "cpuSecondsPerMinute": 7.3330324909747295,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 22738,
+        "privateBytes": 1327333376,
+        "privateWorkingSetBytes": 935276544,
+        "handles": 13634,
+        "gpuDedicatedBytes": 8904704,
+        "gpuSharedBytes": 61833216,
+        "samplerCpuMs": 203
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 22.7,
+        "p95": 33,
+        "p99": 33.1
+      },
+      "usableMs": {
+        "p50": 23.6,
+        "p95": 34.2,
+        "p99": 34.5
+      }
+    },
+    {
+      "pair": 1,
+      "arm": "candidate",
+      "hash": "39d55b7911a63907715e7124c2deee16c338c76eece2b94a7dcf7ef3e3ce7ee1",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 27.2,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6509,
+        "cpuSecondsPerMinute": 10.51428790904901,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23466,
+        "privateBytes": 1299558400,
+        "privateWorkingSetBytes": 899768320,
+        "handles": 13626,
+        "gpuDedicatedBytes": 13844480,
+        "gpuSharedBytes": 56852480,
+        "samplerCpuMs": 141
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 29.9,
+        "p95": 32.9,
+        "p99": 45.4
+      },
+      "usableMs": {
+        "p50": 30.7,
+        "p95": 33.8,
+        "p99": 46.2
+      }
+    },
+    {
+      "pair": 2,
+      "arm": "candidate",
+      "hash": "d2f1de155f1130e940cf0a404f53326874d137d8298a3eb57d923536d115718d",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 14.2,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6461,
+        "cpuSecondsPerMinute": 8.125677139761647,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23944,
+        "privateBytes": 1275330560,
+        "privateWorkingSetBytes": 873381888,
+        "handles": 13606,
+        "gpuDedicatedBytes": 14663680,
+        "gpuSharedBytes": 54231040,
+        "samplerCpuMs": 109
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 29.8,
+        "p95": 33.1,
+        "p99": 33.3
+      },
+      "usableMs": {
+        "p50": 30.6,
+        "p95": 34.3,
+        "p99": 34.7
+      }
+    },
+    {
+      "pair": 2,
+      "arm": "control",
+      "hash": "3f34dbb2166ebb22878468bd9dd0b44858d989683e2a164211a20e52bfd4d1e1",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 12.5,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6492,
+        "cpuSecondsPerMinute": 8.37569316081331,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23767,
+        "privateBytes": 1326477312,
+        "privateWorkingSetBytes": 929988608,
+        "handles": 13605,
+        "gpuDedicatedBytes": 14147584,
+        "gpuSharedBytes": 54755328,
+        "samplerCpuMs": 125
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 30.6,
+        "p95": 33,
+        "p99": 33.2
+      },
+      "usableMs": {
+        "p50": 31.3,
+        "p95": 34.3,
+        "p99": 34.8
+      }
+    },
+    {
+      "pair": 3,
+      "arm": "control",
+      "hash": "33c464f7d9ae0f6bc7b1d477a3663f2388c7366a780cbc750568f7ab27fb14d2",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 22,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6443,
+        "cpuSecondsPerMinute": 10.476486108955456,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 24107,
+        "privateBytes": 1492594688,
+        "privateWorkingSetBytes": 1094307840,
+        "handles": 13613,
+        "gpuDedicatedBytes": 17285120,
+        "gpuSharedBytes": 53706752,
+        "samplerCpuMs": 125
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 30.3,
+        "p95": 34.1,
+        "p99": 57.6
+      },
+      "usableMs": {
+        "p50": 31,
+        "p95": 35.1,
+        "p99": 58.3
+      }
+    },
+    {
+      "pair": 3,
+      "arm": "candidate",
+      "hash": "58196b8c26ff6b7d15278c625998dd61a0afdc05da727b05166cd58a71159050",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 17.6,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6519,
+        "cpuSecondsPerMinute": 5.033364012885412,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23840,
+        "privateBytes": 1319464960,
+        "privateWorkingSetBytes": 917909504,
+        "handles": 13576,
+        "gpuDedicatedBytes": 17285120,
+        "gpuSharedBytes": 51871744,
+        "samplerCpuMs": 125
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 29.6,
+        "p95": 33.1,
+        "p99": 33.4
+      },
+      "usableMs": {
+        "p50": 30.2,
+        "p95": 34.3,
+        "p99": 34.7
+      }
+    },
+    {
+      "pair": 4,
+      "arm": "candidate",
+      "hash": "d8a1e54dc1f2c85e74078933bc1a6a871ed57e9f28b154a96d4a512b273b25c7",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 23.2,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6443,
+        "cpuSecondsPerMinute": 6.8388173211237,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 23997,
+        "privateBytes": 1321185280,
+        "privateWorkingSetBytes": 933552128,
+        "handles": 13586,
+        "gpuDedicatedBytes": 11526144,
+        "gpuSharedBytes": 59473920,
+        "samplerCpuMs": 94
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 20.8,
+        "p95": 33.2,
+        "p99": 34.2
+      },
+      "usableMs": {
+        "p50": 21.5,
+        "p95": 35.1,
+        "p99": 49.2
+      }
+    },
+    {
+      "pair": 4,
+      "arm": "control",
+      "hash": "390ffd18655b2272002c05d2bd0865f5ba8e7b90440e29f099fef6d4dd84807a",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 13.5,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6410,
+        "cpuSecondsPerMinute": 5.557722308892355,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 24379,
+        "privateBytes": 1291075584,
+        "privateWorkingSetBytes": 897228800,
+        "handles": 13634,
+        "gpuDedicatedBytes": 15720448,
+        "gpuSharedBytes": 53182464,
+        "samplerCpuMs": 78
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 29.5,
+        "p95": 33.2,
+        "p99": 41.8
+      },
+      "usableMs": {
+        "p50": 30.4,
+        "p95": 34.9,
+        "p99": 42.4
+      }
+    },
+    {
+      "pair": 5,
+      "arm": "control",
+      "hash": "3f70eb2414f239a14ebfa5840d5d33746f72cee2a7a666f3cc2144e7076b533c",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 31.1,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6454,
+        "cpuSecondsPerMinute": 7.698713975828944,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 24133,
+        "privateBytes": 1321111552,
+        "privateWorkingSetBytes": 922927104,
+        "handles": 13629,
+        "gpuDedicatedBytes": 13844480,
+        "gpuSharedBytes": 54755328,
+        "samplerCpuMs": 94
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 29.5,
+        "p95": 33.3,
+        "p99": 33.4
+      },
+      "usableMs": {
+        "p50": 31.1,
+        "p95": 34.4,
+        "p99": 35.1
+      }
+    },
+    {
+      "pair": 5,
+      "arm": "candidate",
+      "hash": "622c08cc9a3bdd11fa577766ef9f2b4dbef0be11afcd23c9095472e9053fb478",
+      "version": "43.8.10",
+      "display": {
+        "scale": 1.25,
+        "size": {
+          "width": 1536,
+          "height": 960
+        },
+        "refresh": 60
+      },
+      "flags": {
+        "TAB_SLEEP": "default",
+        "TAB_RESTORE": "default",
+        "TAB_PRESSURE": "default",
+        "TAB_PREPARE": "default",
+        "THROTTLE_MINIMIZED": "default",
+        "TRIM_SPARES": "default",
+        "COALESCE_BACKGROUND_TABS": "default"
+      },
+      "firstSourceMs": 11.2,
+      "reading": {
+        "name": "reading",
+        "durationMs": 6444,
+        "cpuSecondsPerMinute": 8.874534450651769,
+        "matched": 39,
+        "entered": 0,
+        "exited": 0,
+        "processes": 39,
+        "freeCommitMiB": 24281,
+        "privateBytes": 1321689088,
+        "privateWorkingSetBytes": 918867968,
+        "handles": 13581,
+        "gpuDedicatedBytes": 14155776,
+        "gpuSharedBytes": 57114624,
+        "samplerCpuMs": 141
+      },
+      "unexpected": 0,
+      "visibleMs": {
+        "p50": 20.9,
+        "p95": 44.6,
+        "p99": 46.4
+      },
+      "usableMs": {
+        "p50": 21.6,
+        "p95": 47.1,
+        "p99": 56
+      }
+    }
+  ],
+  "pooled": {
+    "control": {
+      "switches": 250,
+      "visibleMs": {
+        "p50": 29.7,
+        "p95": 33.1,
+        "p99": 41.8
+      },
+      "usableMs": {
+        "p50": 30.6,
+        "p95": 34.4,
+        "p99": 42.4
+      },
+      "medianCpuSecondsPerMinute": 7.698713975828944
+    },
+    "candidate": {
+      "switches": 250,
+      "visibleMs": {
+        "p50": 29.6,
+        "p95": 33.2,
+        "p99": 45.4
+      },
+      "usableMs": {
+        "p50": 30.3,
+        "p95": 34.7,
+        "p99": 49.2
+      },
+      "medianCpuSecondsPerMinute": 8.125677139761647
+    }
+  }
+}

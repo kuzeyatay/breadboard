@@ -5,6 +5,7 @@
 // it alive across dashboard restarts until that same owner explicitly stops it.
 
 import { RecallError } from "./errors.ts";
+import { invalidateRecorderProbes } from "./health-probes.ts";
 import { normalizeExcludedWindows, type RecallSettings } from "./policy.ts";
 import type { SupervisedServiceLifecycleState } from "../supervisor-control.ts";
 import { runtimeControlTransports } from "../runtime-control-transport.ts";
@@ -313,7 +314,7 @@ export async function reconcileRecallRuntime(
     body,
     RECONCILE_TIMEOUT_MS,
     env,
-  );
+  ).finally(invalidateRecorderProbes);
   if (
     !isRecord(value) ||
     !hasExactKeys(value, [

@@ -6,6 +6,7 @@ import { ArrowUpRight, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
 
 import { startNavigationProgress } from './navigation-progress';
+import { presentedInterval } from '@/lib/presented-work';
 import {
   CHAT_RESPONSE_SEEN_EVENT,
   TASK_COMPLETION_NOTIFICATION_EVENT,
@@ -22,7 +23,7 @@ import {
   chatNotificationUrls,
   chatNotificationKind,
   isChatNotificationRecord,
-  isChatNotificationRecordViewed,
+  createChatNotificationViewCheck,
   isOrganizationNotificationSurface,
   sameChatNotificationTarget,
   sendChatNotificationReply,
@@ -33,6 +34,7 @@ import {
 } from '@/lib/chat-notification-inbox';
 import { publishDesktopNotificationToast, handleWebsiteNotification, respondToWebsiteNotificationPermission, openDesktopNotificationTarget, onDesktopNotificationOverlayVisibility, reportDesktopChatNotifications, onDesktopChatNotificationDelivered, type DesktopChatNotification } from '@/lib/desktop-notification-overlay';
 import { desktopTabsBridge } from '@/lib/desktop-browser-tabs';
+import { listenToTabState } from '@/lib/desktop-tab-events';
 import { VOICE_ASSISTANT_CHANNEL } from '@/lib/speech/assistant-preferences';
 import { dismissNotificationSpeech, notificationRequestTime, publishNotificationSpeech, type NotificationInboxSnapshot, type NotificationSpeechNotice } from '@/lib/speech/notification-events';
 import { isNotificationPageActive, subscribeNotificationViews } from '@/lib/notification-view-presence';
@@ -311,6 +313,7 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
     if (!notificationCenter) setInboxStatus('ready');
     const visible: ChatNotificationRecord[] = [];
     const readAlready: string[] = [];
+    const isChatNotificationRecordViewed = createChatNotificationViewCheck();
     for (const record of incoming) {
       if (hiddenIdsRef.current.has(record.id)) continue;
       if (isChatNotificationRecordViewed(record)) {
@@ -419,7 +422,7 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
     // Pages and native overlays have separate JS realms. Retire a visible
     // card as soon as any tab starts showing its target, without another poll.
     const dismissViewed = () => {
-      const hidden = hideNotifications(record => isChatNotificationRecordViewed(record));
+      const hidden = hideNotifications(createChatNotificationViewCheck());
       if (hidden.length) void postChatNotificationDismissal({ dismiss: hidden.map(record => record.id) }).then(saved => {
         if (!saved) for (const record of hidden) hiddenIdsRef.current.delete(record.id);
       });
@@ -439,14 +442,9 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
       }
     };
     pollWhenVisible();
-    const timer = window.setInterval(pollWhenVisible, POLL_INTERVAL_MS);
-    document.addEventListener('visibilitychange', pollWhenVisible);
-    window.addEventListener('focus', pollWhenVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', pollWhenVisible);
-      window.removeEventListener('focus', pollWhenVisible);
-    };
+    return presentedInterval(pollWhenVisible, POLL_INTERVAL_MS, {
+      focus: true, keepAlive: () => desktopOverlay,
+    }).stop;
   }, [desktopOverlay, pollChatNotifications]);
 
   useEffect(() => {
@@ -889,7 +887,7 @@ export function Toaster({
       announce();
     };
     let receivedState = false;
-    const unsubscribeRegions = desktop?.onTabsState(state => { receivedState = true; updateRegions(state); });
+    const unsubscribeRegions = listenToTabState(desktop, state => { receivedState = true; updateRegions(state); });
     if (desktop) void desktop.getTabsState().then(state => { if (!receivedState) updateRegions(state); }).catch(() => undefined);
     const unsubscribe = mode === 'desktop-overlay' ? onDesktopNotificationOverlayVisibility(visible => {
       nativeVisible = visible;

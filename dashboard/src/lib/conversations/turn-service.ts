@@ -10,6 +10,7 @@ import { botTurnPersona, turnRespondent } from "../bots/team.ts";
 import { hermesPromptText } from "../agent-runtime/hermes-prompt.ts";
 import { agentPreferencesContext } from "../agent-preferences/store.ts";
 import { askHereThread, selectionSourceAnswer } from "./ask-here-thread.ts";
+import { inlineQuestionTrail } from "./inline-questions.ts";
 import {
   chatMessageAttachments,
   type ChatAttachment,
@@ -801,6 +802,9 @@ export async function startConversationTurn(
     .filter((message) => message.role === "user" && !presentConversationMessage(message).metadata.chatCoordination)
     .slice(-8)
     .map((message) => message.content);
+  const inlineBranch = input.textSelection?.mode === "inline"
+    ? inlineQuestionTrail(currentConversationMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+    : undefined;
   let resolvedResources = resolveVerifiedFilesystemReferences(
     goalObjective ?? input.text,
     currentConversationMessages,
@@ -1593,6 +1597,22 @@ export async function startConversationTurn(
       activeGardenId: session.row.cluster_id,
     });
   }
+  // Start independent reads together. Garden lookup, web grounding and history
+  // expansion can each wait on a different provider.
+  const personalQuery = {
+    userId: input.conversation.user_id, conversationId: input.conversation.id,
+    query: resolved.userText || input.text, gardenId: session.row.cluster_id, surface: input.surface,
+    temporary: input.conversation.temporary, personalize: input.personalize,
+    internal: Boolean(input.internalAgentContinuation || input.chatCoordination),
+    suppliedSubject: Boolean(input.attachments?.length || input.textSelection || context.pageTitle),
+  };
+  const personalizeGardens = input.personalize !== false && !personalQuery.temporary &&
+    !personalQuery.internal && input.surface !== "quartz_ai";
+  const earlierChats = earlierChatContext({ ...personalQuery, fast: input.voice === true }).catch(() => "");
+  const personalEvidence = personalTurnPrompt({
+    ...personalQuery, query: input.text, focus: context.pageTitle || input.textSelection?.sourceTitle,
+  });
+  const activity = recentActivityContext({ ...personalQuery, allowedTools: decision.allowedTools });
   const gardenGrounding: TerminalGardenGrounding =
     // Every surface: Quartz too. Grounding reads only the Gardens this viewer
     // may open (listAuthorizedGardens), so a reader never sees another's notes.
@@ -1609,9 +1629,9 @@ export async function startConversationTurn(
           // speech (no time for a second model call), and worker hand-backs.
           // A highlight question is a person asking; its passage names the
           // subject the bridge looks for in the user's other Gardens.
-          bridge: input.personalize !== false && !input.voice &&
-            !input.internalAgentContinuation,
-          priorRequests,
+          personalize: personalizeGardens,
+          bridge: personalizeGardens && !input.voice,
+          priorRequests: inlineBranch?.recall ?? priorRequests,
           selection: input.textSelection?.quote,
         })
       : { attempted: false, sources: [], context: "" };
@@ -1741,10 +1761,6 @@ export async function startConversationTurn(
   // model-to-model continuation is not a user request at all — neither is worth
   // a decider call.
   voicePhase("documents");
-  // Started before the grounding decision so recall's model call (query
-  // expansion) overlaps it instead of adding to the turn's wait.
-  const earlierChats = earlierChatContext({ userId: input.conversation.user_id, conversationId: input.conversation.id, query: resolved.userText || input.text,
-        gardenId: session.row.cluster_id, surface: input.surface, temporary: input.conversation.temporary, personalize: input.personalize, internal: Boolean(input.internalAgentContinuation || input.chatCoordination), fast: input.voice === true }).catch(() => "");
   const webGroundingVerdict = await adjudicateWebGrounding({ userId: input.conversation.user_id,
     request: resolved.userText || input.text,
     plannerRequired: prepared.plan.requiresWebEvidence,
@@ -1778,7 +1794,9 @@ export async function startConversationTurn(
     surface: input.surface,
     decision,
     requiresWebEvidence: webGroundingVerdict.required,
+    researchPlan: input.textSelection ? null : webGroundingVerdict.required ? researchPlan : researchPipeline,
     userText: resolved.userText || input.text,
+    priorRequests: inlineBranch?.questions ?? priorRequests,
     // Compatibility evidence input; original document text travels in turn context.
     suppliedEvidence: suppliedEvidenceText(documents.inlineAttachments),
     conversationPublicId: input.conversation.public_id,
@@ -1800,16 +1818,12 @@ export async function startConversationTurn(
     additional: [
       input.internalAgentContinuation || input.chatCoordination ? "" :
         answerFeedbackContext(input.conversation, currentConversationMessages, input.textSelection?.sourceMessageId),
-      await personalTurnPrompt({ userId: input.conversation.user_id, conversationId: input.conversation.id, query: input.text,
-        focus:context.pageTitle || input.textSelection?.sourceTitle,
-        gardenId: session.row.cluster_id, surface: input.surface, temporary: input.conversation.temporary, personalize: input.personalize, internal: Boolean(input.internalAgentContinuation || input.chatCoordination) }),
+      await personalEvidence,
       // "We talked about X before": the earlier chat may be on any surface.
       await earlierChats,
       // What the user was just doing in their other chats and PDFs, so the
       // answer can connect to it (the Math 1 question before a Neuro Comp one).
-      await recentActivityContext({ userId: input.conversation.user_id, conversationId: input.conversation.id, query: resolved.userText || input.text,
-        gardenId: session.row.cluster_id, surface: input.surface, temporary: input.conversation.temporary, personalize: input.personalize,
-        internal: Boolean(input.internalAgentContinuation || input.chatCoordination), allowedTools: decision.allowedTools }),
+      await activity,
       // Not on a quick question about a selection: the answer there is a few lines in a popover.
       input.textSelection?.mode === "inline" ? "" : chatWorkspaceNotice(db, input.conversation.public_id),
       superAgentInventory
@@ -2002,6 +2016,7 @@ export async function startConversationTurn(
         input.textSelection,
         selectionSourceMessage,
         selectionThread,
+        inlineBranch?.anchor,
       )
     : input.directMessageContext
     ? `${input.directMessageContext}\n\nYour user's current message:\n${defaultRuntimeText}`
@@ -2175,6 +2190,7 @@ export async function startConversationTurn(
     instruction: resolved.userText || input.text,
     dispatch: {
       teamApproval: preflight.commandBypass,
+      personalize: personalizeGardens,
       ...(input.chatCoordination ? { approvalModeFixed: true } : {}),
       // Read by the capability decision layer: a turn nobody can answer gets no card.
       interactive: approvalPolicy.interactive,

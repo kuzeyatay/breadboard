@@ -1090,11 +1090,26 @@ impl JobStore {
     pub fn durable_service_snapshots(
         &self,
     ) -> Result<Vec<DurableServiceSnapshot>, DurableServiceStoreError> {
+        let batch = crate::service_environment::runtime_optimization_enabled(std::env::var_os(
+            "BREADBOARD_RUNTIME_BATCH_STATUS",
+        ));
+        self.read_service_snapshots(batch)
+    }
+
+    fn read_service_snapshots(
+        &self,
+        batch: bool,
+    ) -> Result<Vec<DurableServiceSnapshot>, DurableServiceStoreError> {
         let mut connection = self
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if batch {
+            let snapshots = batched_service_snapshots_tx(&transaction)?;
+            transaction.commit()?;
+            return Ok(snapshots);
+        }
         let mut statement =
             transaction.prepare("SELECT service_id FROM runtime_services ORDER BY service_id")?;
         let service_ids = statement
@@ -2131,47 +2146,83 @@ fn service_admission_block_tx(
     connection: &Connection,
     service_id: &str,
 ) -> Result<Option<AdmissionDenial>, DurableServiceStoreError> {
-    let row = connection
-        .query_row(
-            "SELECT code, resource, required_headroom_mb,
-                    available_headroom_mb, retryable, reason, blocked_at
-             FROM runtime_service_admission_blocks WHERE service_id=?1",
-            params![service_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((code, resource, required, available, retryable, reason, blocked_at)) = row else {
-        return Ok(None);
-    };
+    let mut statement = connection.prepare(
+        "SELECT code, resource, required_headroom_mb,
+                available_headroom_mb, retryable, reason, blocked_at
+         FROM runtime_service_admission_blocks WHERE service_id=?1",
+    )?;
+    let mut rows = statement.query(params![service_id])?;
+    rows.next()?
+        .map(|row| row_to_admission_denial(row, service_id))
+        .transpose()
+}
+
+fn row_to_admission_denial(
+    row: &Row<'_>,
+    service_id: &str,
+) -> Result<AdmissionDenial, DurableServiceStoreError> {
     let denial = AdmissionDenial {
-        code,
-        resource,
-        required_headroom_mb: from_i64_u64(required, service_id)?,
-        available_headroom_mb: from_i64_u64(available, service_id)?,
-        retryable: match retryable {
+        code: row.get("code")?,
+        resource: row.get("resource")?,
+        required_headroom_mb: from_i64_u64(row.get("required_headroom_mb")?, service_id)?,
+        available_headroom_mb: from_i64_u64(row.get("available_headroom_mb")?, service_id)?,
+        retryable: match row.get::<_, i64>("retryable")? {
             0 => false,
             1 => true,
             _ => {
                 return Err(DurableServiceStoreError::CorruptService(service_id.into()));
             }
         },
-        reason,
+        reason: row.get("reason")?,
     };
-    let _blocked_at_ms = from_i64_u64(blocked_at, service_id)?;
+    let _blocked_at_ms = from_i64_u64(row.get("blocked_at")?, service_id)?;
     if !service_admission_denial_is_closed(&denial) {
         return Err(DurableServiceStoreError::CorruptService(service_id.into()));
     }
-    Ok(Some(denial))
+    Ok(denial)
+}
+
+/// Read a consistent status set in one statement. Cache only the SQL plan.
+/// The indexed lookups deliberately constrain both service and state so they
+/// never aggregate the unbounded history of released leases.
+fn batched_service_snapshots_tx(
+    connection: &Connection,
+) -> Result<Vec<DurableServiceSnapshot>, DurableServiceStoreError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {SERVICE_COLUMNS},
+                b.service_id IS NOT NULL AS blocked, b.code, b.resource, b.required_headroom_mb,
+                b.available_headroom_mb, b.retryable, b.reason, b.blocked_at,
+                (SELECT COUNT(*) FROM runtime_service_leases
+                 WHERE service_id=s.service_id AND lifecycle_state='pending') AS pending_count,
+                (SELECT COUNT(*) FROM runtime_service_leases
+                 WHERE service_id=s.service_id AND lifecycle_state='active') AS active_count,
+                (SELECT MIN(expires_at) FROM runtime_service_leases
+                 WHERE service_id=s.service_id AND lifecycle_state IN ('pending','active')) AS next_expiry
+         FROM runtime_services AS s
+         LEFT JOIN runtime_service_admission_blocks AS b USING (service_id)
+         ORDER BY s.service_id"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut snapshots = Vec::new();
+    while let Some(row) = rows.next()? {
+        let service = row_to_service(row)?;
+        let id = &service.service_id;
+        let denial = if row.get::<_, bool>("blocked")? {
+            Some(row_to_admission_denial(row, id)?)
+        } else {
+            None
+        };
+        let pending = from_i64_u32(row.get("pending_count")?, id)?;
+        let active = from_i64_u32(row.get("active_count")?, id)?;
+        snapshots.push(service_snapshot(
+            service,
+            denial,
+            pending,
+            active,
+            row.get("next_expiry")?,
+        )?);
+    }
+    Ok(snapshots)
 }
 
 fn service_snapshot_tx(
@@ -2187,8 +2238,24 @@ fn service_snapshot_tx(
         params![service_id],
         |row| row.get::<_, Option<i64>>(0),
     )?;
+    service_snapshot(
+        service,
+        admission_denial,
+        pending_leases,
+        active_leases,
+        next_expiry,
+    )
+}
+
+fn service_snapshot(
+    service: ServiceRow,
+    admission_denial: Option<AdmissionDenial>,
+    pending_leases: u32,
+    active_leases: u32,
+    next_expiry: Option<i64>,
+) -> Result<DurableServiceSnapshot, DurableServiceStoreError> {
     let next_lease_expiry_ms = next_expiry
-        .map(|value| from_i64_u64(value, service_id))
+        .map(|value| from_i64_u64(value, &service.service_id))
         .transpose()?;
     if admission_denial.is_some()
         && (!matches!(
@@ -3761,6 +3828,152 @@ mod tests {
             ServiceStartupPolicy::OnDemand,
             ResourceClass::LocalModel,
         )
+    }
+
+    #[test]
+    fn batched_status_preserves_order_denials_and_current_lease_evidence() {
+        let (_directory, store) = store();
+        assert!(store.read_service_snapshots(true).unwrap().is_empty());
+        let blocked = registration("blocked");
+        store.register_durable_service(&blocked, 100).unwrap();
+        let denial = store
+            .begin_durable_service_acquire(
+                &blocked,
+                &admission_profile("blocked", RuntimeMode::Lean, 64),
+                "denied",
+                500,
+                101,
+                AdmissionPolicy::default(),
+                || {
+                    Ok(SystemCommit {
+                        total_mb: 0,
+                        limit_mb: crate::ADMISSION_RESERVE_FLOOR_MB,
+                    })
+                },
+            )
+            .unwrap();
+        assert!(matches!(denial, DurableServiceAcquireResult::Denied(_)));
+        let pending = registration("starting");
+        let first = acquire(&store, &pending, "first", 102);
+        let _second = acquire(&store, &pending, "second", 103);
+        let ready = insert_ready_idle_heavyweight(&store, "active", 1, 200);
+        let _active = acquire(&store, &ready, "live", 104);
+        let verify = || {
+            let batch = store.read_service_snapshots(true).unwrap();
+            assert_eq!(batch, store.read_service_snapshots(false).unwrap());
+            assert_eq!(batch, store.durable_service_snapshots().unwrap());
+            assert_eq!(batch.len(), 3);
+            assert_eq!(batch[0].active_leases, 1);
+            assert!(batch[1].admission_denial.is_some());
+            batch[2].clone()
+        };
+        let before = verify();
+        assert_eq!(before.pending_leases, 2);
+        assert_eq!(before.next_lease_expiry_ms, Some(602));
+        store
+            .release_durable_service_lease(&first, ServiceLeaseReleaseReason::Explicit, 105)
+            .unwrap();
+        let after = verify();
+        assert_eq!(after.pending_leases, 1);
+        assert_eq!(after.next_lease_expiry_ms, Some(603));
+        // A corrupt blocked row must still fail closed.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE runtime_service_admission_blocks SET reason=char(10) WHERE service_id='blocked'",
+                [],
+            )
+            .unwrap();
+        for batch in [false, true] {
+            assert!(matches!(
+                store.read_service_snapshots(batch),
+                Err(DurableServiceStoreError::CorruptService(id)) if id == "blocked"
+            ));
+        }
+    }
+
+    #[test]
+    #[ignore = "isolated SQLite status microbenchmark"]
+    fn benchmark_batched_service_snapshots() {
+        use std::time::Instant;
+
+        #[cfg(windows)]
+        fn cpu_us() -> u64 {
+            use windows_sys::Win32::Foundation::FILETIME;
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+            // SAFETY: the current process pseudo-handle is always valid.
+            // All four output buffers are separate writable FILETIMEs.
+            let ok = unsafe {
+                GetProcessTimes(
+                    GetCurrentProcess(),
+                    &mut created,
+                    &mut exited,
+                    &mut kernel,
+                    &mut user,
+                )
+            };
+            assert_ne!(ok, 0);
+            let ticks = |time: FILETIME| {
+                (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+            };
+            (ticks(kernel) + ticks(user)) / 10
+        }
+
+        let (_directory, store) = store();
+        for i in 0..40 {
+            store
+                .register_durable_service(&registration(&format!("service_{i}")), 100)
+                .unwrap();
+        }
+        // Keep history much larger than the live set to expose full-table scans.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000)
+                 INSERT INTO runtime_service_leases (
+                     lease_id, service_id, generation, lifecycle_state, created_at, updated_at,
+                     expires_at, released_at, release_reason
+                 ) SELECT 'lease_' || i, 'service_' || (i % 40), 1, 'released', 1, 2, 3, 2, 'success'
+                   FROM n;",
+            )
+            .unwrap();
+        let reference = store.read_service_snapshots(false).unwrap();
+        assert_eq!(reference.len(), 40);
+        assert_eq!(store.read_service_snapshots(true).unwrap(), reference);
+        for pair in 0..5 {
+            let first = pair % 2 == 1;
+            for batch in [first, !first] {
+                let mut timings = [0; 100];
+                #[cfg(windows)]
+                let cpu_start = cpu_us();
+                let start = Instant::now();
+                for elapsed in &mut timings {
+                    let sample = Instant::now();
+                    std::hint::black_box(store.read_service_snapshots(batch).unwrap());
+                    *elapsed = sample.elapsed().as_micros();
+                }
+                let mean = start.elapsed().as_micros() / timings.len() as u128;
+                #[cfg(windows)]
+                let cpu = cpu_us() - cpu_start;
+                timings.sort_unstable();
+                #[cfg(windows)]
+                print!("cpu_us={cpu} ");
+                println!(
+                    "batch={batch} mean_us={mean} p95_us={} p99_us={}",
+                    timings[94], timings[98]
+                );
+            }
+        }
     }
 
     #[test]

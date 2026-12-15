@@ -4,14 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { speakNotification } from "@/lib/speech/notification-speech";
 import { playVoiceCue } from "@/lib/speech/voice-cues";
+import { voiceCompanionBridge } from "@/lib/speech/voice-window";
+import { onAuthChangeHint } from "@/lib/auth-events";
 
 type Ring = { id: number; state: "ringing" | "playing"; expiresAt: number };
 type Action = "poll" | "answer" | "decline" | "spoken" | "failed";
+const signedOut = new Error("Sign in to receive calls.");
 
 async function request(action: Action, receiver: string, id?: number, keepalive = false) {
   const response = await fetch("/api/initiative/calls", { method: "POST", cache: "no-store", keepalive,
     headers: { "content-type": "application/json" }, body: JSON.stringify({ action, receiver, id }),
     signal: AbortSignal.timeout(6000) });
+  if (response.status === 401) throw signedOut;
   if (!response.ok) throw new Error("The call is no longer available.");
   return response.json();
 }
@@ -34,43 +38,84 @@ export default function InitiativeCallReceiver() {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     let polling = false;
+    let denied = false;
+    let authRevision = 0;
+    // The persistent native microphone window can report document.hidden
+    // false while closed. Only advertise a receiver whose controls can open.
+    const companion = voiceCompanionBridge();
+    let open = !companion, receivedOpen = false;
+    const presented = () => open && !document.hidden;
     async function poll() {
       clearTimeout(timer);
-      if (!active || polling) return;
-      if (document.hidden && !current.current) return;
+      if (!active || denied || polling || (!presented() && !current.current)) return;
       polling = true;
       let delay = 4000;
       const revision = version.current;
+      const session = authRevision;
       try {
         const result = await request("poll", client);
+        if (session !== authRevision) { delay = 0; return; }
         if (!result.enabled) delay = 60_000;
         if (active && revision === version.current && !busy.current) {
           if (!result.call) { audio.current?.abort(); show(null); }
           else show(result.call);
         }
-      } catch {
-        if (active && current.current && Date.now() >= current.current.expiresAt) {
+      } catch (error) {
+        if (!active) return;
+        // A session change invalidates both late 401s and stale rings.
+        if (session !== authRevision) { delay = 0; return; }
+        if (error === signedOut) {
+          denied = true;
+          version.current++;
+          busy.current = false;
+          audio.current?.abort();
+          show(null);
+          return;
+        }
+        if (current.current && Date.now() >= current.current.expiresAt) {
           audio.current?.abort(); show(null);
         }
         delay = 12_000;
       } finally {
         polling = false;
-        if (active) timer = setTimeout(poll, delay);
+        if (active && !denied && (presented() || current.current)) timer = setTimeout(poll, delay);
       }
     }
-    const refresh = () => { if (!document.hidden) void poll(); };
+    const refresh = () => { if (presented()) void poll(); };
+    const auth = () => {
+      authRevision++;
+      denied = false;
+      if (presented() || current.current) void poll();
+    };
+    const visible = () => {
+      if (!presented()) {
+        if (!current.current) clearTimeout(timer);
+      } else if (denied) auth();
+      else refresh();
+    };
+    const stopAuth = onAuthChangeHint(auth);
+    const stopOpen = companion?.onOpen(value => {
+      receivedOpen = true;
+      open = value;
+      visible();
+    });
+    void companion?.state().then(value => {
+      if (active && !receivedOpen) { open = value; visible(); }
+    }).catch(() => {});
     const changed = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("breadboard:initiative-settings") : null;
     if (changed) changed.onmessage = refresh;
     window.addEventListener("breadboard:initiative-settings", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("visibilitychange", visible);
     void poll();
     return () => {
       active = false;
       version.current++;
       clearTimeout(timer);
+      stopOpen?.();
+      stopAuth();
       changed?.close();
       window.removeEventListener("breadboard:initiative-settings", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", visible);
       const last = current.current;
       if (last) void request(last.state === "playing" ? "failed" : "decline", client, last.id, true).catch(() => {});
       audio.current?.abort();

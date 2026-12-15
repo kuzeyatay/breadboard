@@ -11,10 +11,12 @@ import { chromium } from 'playwright';
 test('navigation progress survives redirects, repeated starts, and interrupted completion', { timeout: 45_000 }, async (t) => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const globals = fs.readFileSync(new URL('../src/app/globals.css', import.meta.url), 'utf8');
-  const progressCss = globals.slice(globals.indexOf('.bb-nav-progress {'), globals.indexOf('@keyframes learn-progress-pulse'));
+  // Start at the component, not the earlier PDF-only rule that hides it.
+  const progressCss = globals.slice(globals.indexOf('\n.bb-nav-progress {'), globals.indexOf('@keyframes learn-progress-pulse'));
   const css = await postcss([tailwindcss({ base: root })]).process(`
     @import "tailwindcss" source(none);
     @source "./src/app/components/navigation-progress.tsx";
+    @source "./src/app/components/navigation-progress-bar.tsx";
     ${progressCss}
   `, { from: `${root}/navigation-progress-fixture.css` });
   const bundle = await esbuild.build({
@@ -23,6 +25,7 @@ test('navigation progress survives redirects, repeated starts, and interrupted c
       import { createRoot } from 'react-dom/client';
       import { flushSync } from 'react-dom';
       import NavigationProgress, { startNavigationProgress, cancelNavigationProgress } from './src/app/components/navigation-progress';
+      import NavigationProgressBar from './src/app/components/navigation-progress-bar';
       import { usePageLoading } from './src/app/components/use-page-loading';
       const listeners = new Set();
       let desktop = { enabled: true, activeId: 1, selfId: 1, tabs: [], extensions: [], navigationPending: false };
@@ -39,6 +42,8 @@ test('navigation progress survives redirects, repeated starts, and interrupted c
       window.cancel = () => flushSync(cancelNavigationProgress);
       function App() {
         const [pending, setPending] = useState(false);
+        const [handoff, setHandoff] = useState(null);
+        window.setHandoff = value => flushSync(() => setHandoff(value));
         const [, render] = useState(0);
         usePageLoading(pending);
         window.setPagePending = value => flushSync(() => setPending(value));
@@ -46,7 +51,9 @@ test('navigation progress survives redirects, repeated starts, and interrupted c
           history.pushState({}, '', path);
           flushSync(() => render(value => value + 1));
         };
-        return <><NavigationProgress /><main>Current website remains visible</main></>;
+        return <>{handoff === null ? <NavigationProgress /> :
+          <NavigationProgressBar trackedNavigationPending={handoff} trackedStartDelayMs={120} />}
+          <main>Current website remains visible</main></>;
       }
       createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);
     ` },
@@ -175,5 +182,15 @@ test('navigation progress survives redirects, repeated starts, and interrupted c
   }));
   assert.deepEqual(motion, { fade: '0s', fill: '0s' });
   await page.evaluate(() => window.cancel());
+  // A fast Terminal handoff should finish without creating a progress flash.
+  await page.evaluate(() => window.setHandoff(true));
+  await tick(75);
+  assert.equal((await state()).hidden, true);
+  await page.evaluate(() => window.setHandoff(false));
+  await tick(200);
+  assert.equal((await state()).hidden, true);
+  await page.evaluate(() => window.setHandoff(true));
+  await tick(150);
+  assert.equal((await state()).busy, true, 'a page still waiting for a frame shows progress');
   assert.deepEqual(errors, []);
 });

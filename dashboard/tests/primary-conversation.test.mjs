@@ -18,6 +18,7 @@ const { default: db } = await import("../src/lib/db.ts");
 const { primaryPhoneTarget } = await import("../src/lib/messaging/primary-target.ts");
 const { ensurePrimaryConversation } = await import("../src/lib/conversations/primary.ts");
 const { deliverPrimaryTurn } = await import("../src/lib/conversations/primary-mirror.ts");
+const { recordAttendance } = await import("../src/lib/messaging-notifications/presence.ts");
 const { createConversation, reserveConversationTurn, completeAssistantMessage, renameConversation, updateConversation } = await import("../src/lib/conversations/store.ts");
 const { applyGeneratedConversationTitle } = await import("../src/lib/conversations/title-service.ts");
 const { recordDeliveredOwnerMessage } = await import("../src/lib/hermes/messaging-service.ts");
@@ -92,6 +93,21 @@ test("Bread adopts the existing owner chat and mirrors desktop turns once to lin
   for (const [channel, sent] of sentByChannel) {
     for (let i=0; i<2; i++) await deliverPrimaryTurn(db, 1, channel, async (_target, message) => { sent.push(message); });
     assert.deepEqual(sent.slice(2), ["The assignment is due Friday at noon."]);
+  }
+  // Don't text a desktop echo or receipt. The pending final answer still
+  // belongs to the owner if they leave the desktop while Bread is working.
+  recordAttendance(db, 1);
+  const active = { ...task, clientMessageId: "desktop-while-active" };
+  reserveConversationTurn(active);
+  for (const channel of ["telegram","whatsapp"]) {
+    for (let i=0; i<3; i++) await deliverPrimaryTurn(db, 1, channel, async () => assert.fail("active mirror"));
+  }
+  recordAttendance(db, 1, Date.now() - 20_000);
+  completeAssistantMessage({ conversationId:primary.id,clientMessageId:active.clientMessageId,content:"Here’s the final answer." });
+  for (const channel of ["telegram","whatsapp"]) {
+    const sent = [];
+    for (let i=0; i<3; i++) await deliverPrimaryTurn(db,1,channel,async (_,text) => sent.push(text));
+    assert.deepEqual(sent,["Here’s the final answer."]);
   }
   const ordinary = createConversation({ userId: 1, title: "Another chat" });
   const other = reserveConversationTurn({ ...task, conversation: ordinary });

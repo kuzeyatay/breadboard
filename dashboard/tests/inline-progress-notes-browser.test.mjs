@@ -17,6 +17,8 @@ const stylesheet = path.join(root, 'src/app/globals.css');
 test('live notes type in, keep their place when sealed, pulse, and show a dot for an unanswered steer', {timeout: 90_000}, async t => {
   const css = (await postcss([tailwindcss({base: root})]).process(readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
   const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
+    external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer"],
     alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
     import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
     import InlineProgressNotes from '@/app/components/hermes/inline-progress-notes';
@@ -69,7 +71,7 @@ test('live notes type in, keep their place when sealed, pulse, and show a dot fo
   ], true), sentence);
   const waiting = page.locator('[data-progress-waiting]');
   await expect(waiting).toBeVisible();
-  await expect(waiting).toHaveText('Reading your message');
+  await expect(waiting).toHaveText('Thinking');
   await expect(waiting.locator('span[aria-hidden]')).toHaveClass(/animate-pulse/);
   await expect(notes.nth(1).locator('span[aria-hidden]')).not.toHaveClass(/animate-pulse/);
   assert.deepEqual(errors, []);
@@ -78,6 +80,8 @@ test('live notes type in, keep their place when sealed, pulse, and show a dot fo
 test('a held-back answer types in as a normal message; other answers show whole', {timeout: 90_000}, async t => {
   const css = (await postcss([tailwindcss({base: root})]).process(readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
   const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
+    external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer"],
     alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
     import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
     import {holdAnswer,TypeInAnswer} from '@/app/components/hermes/inline-progress-notes';
@@ -110,9 +114,11 @@ test('a held-back answer types in as a normal message; other answers show whole'
   assert.equal(await page.locator('[data-answer="c2"]').innerText(), answer);
 });
 
-test('Garden turns: a steer sits among the live notes with a reading dot, then above the finished turn', {timeout: 90_000}, async t => {
+test('Garden turns: a steer sits among the live notes with a Thinking dot, then above the finished turn', {timeout: 90_000}, async t => {
   const css = (await postcss([tailwindcss({base: root})]).process(readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
   const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
+    external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer"],
     alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
     import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
     import {IntermediateTurn} from '@/app/components/hermes/inline-progress-notes';
@@ -141,15 +147,15 @@ test('Garden turns: a steer sits among the live notes with a reading dot, then a
   const steer = {id: 'steer:1', content: 'give one clear connected example', offset: 0, noteIndex: 1};
   await page.evaluate((correction) => window.set({corrections: [correction]}), steer);
   const progress = page.locator('[data-inline-progress]');
-  // Order: the note, then the steer bubble, then the pulsing reading dot.
+  // Order: the note, then the steer bubble, then the pulsing Thinking dot.
   await expect(progress).toContainText('I jumped to the update too quickly.');
   await expect(progress).toContainText(steer.content);
-  await expect(page.locator('[data-progress-waiting]')).toContainText('Reading your message');
+  await expect(page.locator('[data-progress-waiting]')).toHaveText('Thinking');
   const order = await progress.evaluate((el) => el.innerText.indexOf('I jumped') < el.innerText.indexOf('give one') &&
-    el.innerText.indexOf('give one') < el.innerText.indexOf('Reading your message'));
-  assert.ok(order, 'note, steer, reading dot');
+    el.innerText.indexOf('give one') < el.innerText.indexOf('Thinking'));
+  assert.ok(order, 'note, steer, Thinking dot');
 
-  // Bread answers the steer with a new note: the reading dot goes away.
+  // Bread answers the steer with a new note: the Thinking dot goes away.
   await page.evaluate(() => window.set({notes: ['I jumped to the update too quickly.', 'Starting again from the OR gate.']}));
   await expect(page.locator('[data-progress-waiting]')).toHaveCount(0);
 

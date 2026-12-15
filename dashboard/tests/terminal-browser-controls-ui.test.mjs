@@ -122,7 +122,9 @@ test('Terminal matches the browser toolbar and supports path, history, website a
           } else {
             const startGap = address.x - refresh.x - refresh.width;
             const endGap = actions[0].x - address.x - address.width;
-            assert.ok(startGap >= 0 && startGap <= 12 && endGap >= 0 && endGap <= 12, 'address fills the space between Refresh and Downloads');
+            assert.ok(startGap >= 0 && endGap >= 0, 'address clears Refresh and Downloads');
+            assert.ok(Math.abs(address.x + address.width / 2 - width / 2) <= 1, 'wide address bar is centered on the window');
+            assert.equal(address.width, 680, 'wide address bar uses the desktop width');
           }
         }
         const fieldStyles = [];
@@ -247,6 +249,14 @@ test('Terminal matches the browser toolbar and supports path, history, website a
     await page.keyboard.press('Alt+d');
     await expect(field).toBeFocused();
     await expect(field).toHaveValue('/garden');
+    const localPath = '"C:\\Users\\Reader\\Study notes\\Biology #1.md"';
+    await field.fill(localPath);
+    await field.press('Enter');
+    await expect.poll(()=>page.evaluate(()=>commands.at(-1))).toEqual({
+      type:'open-local-document', input:localPath, targetTabId:1, generation:1, presentationRevision:1,
+    });
+    await expect(field).not.toBeFocused();
+    await page.keyboard.press('Alt+d');
     await field.fill('Terminal/Gardens/Renamed garden');
     await field.press('Enter');
     await page.waitForURL(origin+'/garden/math-1');

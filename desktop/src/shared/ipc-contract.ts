@@ -9,6 +9,7 @@ export const IPC_CHANNELS = {
   getStartupState: "breadboard:get-startup-state",
   retryService: "breadboard:retry-service",
   openLogs: "breadboard:open-logs",
+  openCrashReports: "breadboard:open-crash-reports",
   copyDiagnostics: "breadboard:copy-diagnostics",
   exportDiagnostics: "breadboard:export-diagnostics",
   quit: "breadboard:quit",
@@ -68,6 +69,8 @@ export const IPC_CHANNELS = {
   getBrowserDownloads: "breadboard:get-browser-downloads",
   browserDownloadCommand: "breadboard:browser-download-command",
   savePdfDownload: "breadboard:save-pdf-download",
+  getMemorySaver: "breadboard:get-memory-saver",
+  setMemorySaver: "breadboard:set-memory-saver",
   getDownloadSettings: "breadboard:get-download-settings",
   setDownloadPrompt: "breadboard:set-download-prompt",
   chooseDownloadDirectory: "breadboard:choose-download-directory",
@@ -186,6 +189,8 @@ export interface TabsState {
   windowFocused?: boolean;
   /** Focused and someone is actually there: recent input, or the pointer on this window's screen. */
   windowAttended?: boolean;
+  /** Private to the trusted notification overlay. Separate from window focus. */
+  desktopNotificationsActive?: boolean;
   /** The Profile switch. Off, the strip is empty and every shortcut is inert. */
   enabled: boolean;
   activeId: number | null;
@@ -215,6 +220,8 @@ export interface TabsState {
   selfId: number | null;
   /** This hidden Terminal is preparing its initial widgets for the next open. */
   preparingNewTab?: boolean;
+  /** One-shot hint requested only from the document being restored. */
+  restoreTicket?: number;
   tabs: TabView[];
   groups?: TabGroup[];
   savedGroups?: Array<TabGroup & { tabCount: number }>;
@@ -327,6 +334,12 @@ export interface BrowserHlsStream {
 export interface BrowserDownloadsSnapshot {
   items: BrowserDownload[];
   error: string | null;
+}
+
+/** The saved choice can differ from Chromium's current startup policy. */
+export interface MemorySaverState {
+  enabled: boolean;
+  active: boolean;
 }
 
 export interface DownloadSettingsState {
@@ -521,6 +534,7 @@ type TabsAction =
   | { type: "browser-adblock-site-enabled"; enabled: boolean; site: string }
   | { type: "browser-shell-context"; ownerKey: string }
   | { type: "page-loading"; id: number; documentGeneration: number; pending: boolean }
+  | { type: "restore-ready"; id: number; documentGeneration: number; ticket: number }
   | { type: "auth-sync" }
   | { type: "navigation-check"; url: string }
   | { type: "notification-targets"; urls: string[] }
@@ -561,6 +575,8 @@ type TabsAction =
   | { type: "browser-agent"; runId: string; url?: string }
   | { type: "browser-agent-close"; runId: string }
   | { type: "browser-navigate"; input: string }
+  | { type: "open-local-document"; input: string }
+  | { type: "local-document-ready" }
   | { type: "browser-google-attachment"; query?: string }
   | { type: "browser-stop" }
   | { type: "browser-menu"; x: number; y: number; profileLabel: string }
@@ -576,7 +592,7 @@ type TabsAction =
   | { type: "browser-selection-resize"; height: number }
   | { type: "browser-selection-close" }
   | { type: "browser-selection-action"; action: "highlight" | "note" | "remove" | "chat" | "inline"; value?: string | null }
-  | { type: "browser-selection-conversation"; id: string; url: string; conversationId: string }
+  | { type: "browser-selection-conversation"; id: string; url: string; conversationId: string; requestId?: string }
   | { type: "browser-selection-delete"; id: string; url: string }
   | { type: "browser-answer-ready" }
   | { type: "browser-answer-state"; state: BrowserInlineAnswerState }
@@ -621,6 +637,7 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
       return typeof command.enabled === "boolean" && typeof command.site === "string" && command.site.length > 0 && command.site.length <= 253;
     case "browser-shell-context": return typeof command.ownerKey === "string" && command.ownerKey.length <= 256;
     case "page-loading": return Number.isSafeInteger(command.id) && Number.isSafeInteger(command.documentGeneration) && typeof command.pending === "boolean";
+    case "restore-ready": return Number.isSafeInteger(command.id) && Number.isSafeInteger(command.documentGeneration) && Number.isSafeInteger(command.ticket) && Number(command.ticket) > 0;
     case "auth-sync": return true;
     case "notification-targets":
     case "notification-open":
@@ -710,6 +727,11 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
       );
     case "browser-navigate":
       return typeof command.input === "string" && command.input.length <= 8_192;
+    case "open-local-document":
+      return typeof command.input === "string" && command.input.length <= 32_767 &&
+        !/[\0\r\n]/.test(command.input) && /^["']?(?:[a-z]:[\\/]|file:)/i.test(command.input);
+    case "local-document-ready":
+      return true;
     case "browser-google-attachment":
       return (command.query === undefined || (typeof command.query === "string" && command.query.length <= 8_192)) &&
         command.path === undefined && command.filePath === undefined && command.files === undefined;
@@ -747,6 +769,7 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
         typeof command.url === "string" && command.url.length <= 1800;
     case "browser-selection-conversation":
       return typeof command.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(command.id) &&
+        (command.requestId === undefined || (typeof command.requestId === "string" && command.requestId.length > 0 && command.requestId.length <= 128)) &&
         typeof command.url === "string" && command.url.length <= 1800 &&
         typeof command.conversationId === "string" && /^conv_[A-Za-z0-9_-]{1,120}$/.test(command.conversationId);
     case "browser-organization": return typeof command.open === "boolean" && (command.width === undefined || (typeof command.width === "number" && Number.isFinite(command.width)));

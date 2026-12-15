@@ -482,6 +482,66 @@ test("a quota-classified worker failure checkpoint reaches the upload dialog ver
   assert.equal(payloads.at(-1), "[DONE]");
 });
 
+test("ZIP ingestion reports unreadable and partial archives without exposing private parser output", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const { emptyIngestTokenUsage } = await import("../src/lib/ingest-token-usage.ts");
+  const { publicIngestFailureMessage, serializeRuntimeV2DocumentIngestionResult } = await import(
+    "../scripts/runtime-v2-document-ingestion-worker.mjs"
+  );
+  const identity = { jobId: "job_zip", workerInstanceId: "worker_zip", attempt: 1 };
+  const model = "selected-model";
+  async function terminalEvent(state, content) {
+    const job = { ...identity, state, failureMessage: "Runtime job execution failed." };
+    const eventType = state === "failed" ? "worker-checkpoint" : "worker-complete";
+    const response = createRuntimeIngestSseResponse({
+      authority: { userId: 42, gardenId: "garden-1", conversationId: null },
+      job, model, startedAt: Date.now(),
+      control: {
+        async replay(_authority, _jobId, after) {
+          return {
+            nextAfter: 1, terminal: true, hasMore: false,
+            events: after ? [] : [{ ...identity, eventType, sequence: 1, workerSequence: 1 }],
+          };
+        },
+        async inspect() { return job; },
+        async readOutput() { return { content }; },
+      },
+    });
+    const payloads = await ssePayloads(response);
+    assert.equal(payloads.at(-1), "[DONE]");
+    return JSON.parse(payloads.at(-2));
+  }
+
+  const error = new Error("private-path/secret-scan.pdf");
+  error.name = "UnreadableArchiveError";
+  const message = publicIngestFailureMessage({ error });
+  assert.match(message, /ZIP.*PDFs.*slides.*text.*OCR/u);
+  assert.doesNotMatch(message, /private-path|secret-scan/u);
+  assert.equal(publicIngestFailureMessage({ error: new AggregateError([error]) }), message);
+  const failure = await terminalEvent("failed", {
+    protocolVersion: 1, identity, stage: "processing", step: "Reading ZIP.",
+    tokenUsage: null, failure: { error: message, visionError: null }, revision: 1, updatedAt: 102,
+  });
+  assert.equal(failure.error, message);
+
+  const result = JSON.parse(serializeRuntimeV2DocumentIngestionResult({
+    identity, completionSequence: 1,
+    value: {
+      success: true, filename: "Lecture.ZIP", slug: "lecture", sourceRelPath: "sources/lecture.md",
+      wordCount: 12, topicCount: 0, imageCount: 0, mapGenerated: false, durationMs: 1,
+      tokenUsage: { ...emptyIngestTokenUsage(), model }, screenshotWarning: error.message,
+    },
+  }));
+  const partial = await terminalEvent("succeeded", result);
+  assert.equal(partial.type, "result");
+  assert.match(partial.screenshotWarning, /ZIP.*skipped.*source note/u);
+  assert.doesNotMatch(partial.screenshotWarning, /private-path|secret-scan/u);
+  result.result.screenshotWarning += error.message;
+  assert.equal((await terminalEvent("succeeded", result)).type, "error");
+});
+
 test("terminal inspect drains the completion event committed after the first replay", async () => {
   process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
   await import("../scripts/learn-worker-import-hook.mjs");

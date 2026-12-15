@@ -9,6 +9,7 @@
 import { resolveRecallApiKey } from "./api-key.ts";
 import { getRecallConfig, type RecallConfig } from "./config.ts";
 import { RecallError } from "./errors.ts";
+import { invalidateRecorderProbes, statusHealth } from "./health-probes.ts";
 
 export interface RecallHealth {
   status: string;
@@ -238,8 +239,13 @@ export class RecallClient {
 
   }
 
-  /** Liveness + what the engine is currently capturing. */
-  async health(): Promise<RecallHealth> {
+  /** Pass an owner only for observational status polls. Startup always probes directly. */
+  health(owner?: number): Promise<RecallHealth> {
+    if (owner === undefined || (this.apiKey && this.apiKey !== this.config.apiKey)) return this.readHealth();
+    return statusHealth(owner, this.config, () => this.readHealth());
+  }
+
+  private async readHealth(): Promise<RecallHealth> {
     const raw = readRecord(await this.request("/health", {
       timeoutMs: this.config.healthTimeoutMs,
     }));
@@ -401,7 +407,8 @@ export class RecallClient {
 
   /** Start or stop microphone capture. Screen capture is not affected. */
   async setAudioCapture(enabled: boolean): Promise<void> {
-    await this.request(enabled ? "/audio/start" : "/audio/stop", { method: "POST" });
+    await this.request(enabled ? "/audio/start" : "/audio/stop", { method: "POST" })
+      .finally(invalidateRecorderProbes);
   }
 }
 

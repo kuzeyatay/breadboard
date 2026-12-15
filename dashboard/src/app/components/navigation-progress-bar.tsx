@@ -29,8 +29,9 @@ function isModifiedClick(event: MouseEvent): boolean {
 }
 
 /** The same top-edge bar in web pages and the persistent desktop shell. */
-export default function NavigationProgressBar({ trackedNavigationPending, routeKey = '', listenToNavigation = false, renderBar = true, onPendingChange }: {
+export default function NavigationProgressBar({ trackedNavigationPending, trackedStartDelayMs = 0, routeKey = '', listenToNavigation = false, renderBar = true, onPendingChange }: {
   trackedNavigationPending: boolean;
+  trackedStartDelayMs?: number;
   routeKey?: string;
   listenToNavigation?: boolean;
   /** Keep tracking navigation when the desktop shell owns the visible bar. */
@@ -153,9 +154,9 @@ export default function NavigationProgressBar({ trackedNavigationPending, routeK
       previousTrackedPendingRef.current = trackedNavigationPending;
       if (trackedNavigationPending) beginNavigation();
       else finishNavigation();
-    }, 0);
+    }, trackedNavigationPending ? trackedStartDelayMs : 0);
     return () => window.clearTimeout(timer);
-  }, [beginNavigation, trackedNavigationPending, finishNavigation]);
+  }, [beginNavigation, trackedNavigationPending, trackedStartDelayMs, finishNavigation]);
 
   useEffect(() => {
     if (previousRouteRef.current === routeKey) return;

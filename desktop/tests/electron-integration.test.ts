@@ -280,6 +280,7 @@ app.whenReady().then(async () => {
       "onNotificationToast",
       "onStartupState",
       "onTabsState",
+      "openCrashReports",
       "openLogsFolder",
       "openMicrophoneSettings",
       "openTeachController",

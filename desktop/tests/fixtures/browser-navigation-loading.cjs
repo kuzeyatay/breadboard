@@ -170,17 +170,17 @@ app.whenReady().then(async () => {
   const page = await until(() => webContents.getAllWebContents().find(wc => wc.getURL() === web + "/first"), "destination document");
   await until(() => releaseImage && readyDocuments.has(page.id), "DOM ready with a pending resource");
   assert.equal(page.isLoading(), true);
-  assert.equal(window.contentView.children.some(view => view.webContents === page), false, "DOM readiness must not reveal the page before loading finishes");
+  assert.equal(manager.viewChildren(window).some(view => view.webContents === page), false, "DOM readiness must not reveal the page before loading finishes");
   await assertHome("DOM-ready still retains browser home while the blue bar runs");
   releaseImage(); releaseImage = null;
   await until(async () => !active().loading && (await presentation()).native === "true", "destination revealed");
-  await until(() => window.contentView.children.some(view => view.webContents === page), "native view attached after shell reveal");
+  await until(() => manager.viewChildren(window).some(view => view.webContents === page), "native view attached after shell reveal");
   await until(async () => (await presentation()).hidden === "true", "blue bar complete");
 
   // Later navigation keeps the existing native page; it never exposes home.
   command({ type: "browser-navigate", input: web + "/second" });
   await until(() => releaseDocument && active().loading, "second held navigation");
-  assert.equal(window.contentView.children.some(view => view.webContents === page), true);
+  assert.equal(manager.viewChildren(window).some(view => view.webContents === page), true);
   assert.equal(page.getURL(), web + "/first", "the outgoing document stays current until the response arrives");
   assert.equal((await presentation()).native, "true");
   command({ type: "browser-stop" });
@@ -211,7 +211,7 @@ app.whenReady().then(async () => {
   await until(() => !manager.stateFor(chrome).tabs.find(tab => tab.id === browserId).loading, "background load completed");
   assert.equal(manager.stateFor(chrome).activeId, baseId, "late page completion must not steal focus");
   command({ type: "activate", id: browserId });
-  await until(() => window.contentView.children.some(view => view.webContents === page), "loaded browser reselected");
+  await until(() => manager.viewChildren(window).some(view => view.webContents === page), "loaded browser reselected");
   assert.equal((await presentation()).native, "true");
 
   // Ordinary result clicks keep the same native view, including redirects.
@@ -223,7 +223,7 @@ app.whenReady().then(async () => {
   await until(async () => (await presentation()).busy === "true", "result click blue bar");
   assert.equal(page.getURL(), web + "/third");
   assert.equal((await presentation()).native, "true");
-  assert.equal(window.contentView.children.some(view => view.webContents === page), true);
+  assert.equal(manager.viewChildren(window).some(view => view.webContents === page), true);
   releaseDocument(); releaseDocument = null;
   await until(() => releaseImage, "redirected result image");
   releaseImage(); releaseImage = null;
@@ -242,10 +242,10 @@ app.whenReady().then(async () => {
   await until(async () => (await presentation()).busy === "true", "outgoing result blue bar");
   const assertOutgoing = () => {
     assert.equal(manager.stateFor(chrome).navigationPending, true);
-    assert.equal(window.contentView.children.some(view => view.webContents === page), true, "results remain attached");
-    const shell = window.contentView.children.find(view => view.webContents === linkedChrome);
+    assert.equal(manager.viewChildren(window).some(view => view.webContents === page), true, "results remain attached");
+    const shell = manager.viewChildren(window).find(view => view.webContents === linkedChrome);
     assert.ok(shell && shell.getBounds().y < 0, "destination home remains offscreen");
-    assert.equal(window.contentView.children.some(view => view.webContents.getURL().includes('loading.html')), false, "result navigation uses only the top bar");
+    assert.equal(manager.viewChildren(window).some(view => view.webContents.getURL().includes('loading.html')), false, "result navigation uses only the top bar");
   };
   assertOutgoing();
   await new Promise(resolve => setTimeout(resolve, REVEAL_MAX_WAIT_MS + 100));
@@ -255,8 +255,8 @@ app.whenReady().then(async () => {
   await until(() => releaseImage && readyDocuments.has(linkedPage.id), "new result pending image");
   assertOutgoing();
   releaseImage(); releaseImage = null;
-  await until(() => !manager.stateFor(chrome).navigationPending && window.contentView.children.some(view => view.webContents === linkedPage), "new result revealed");
-  assert.equal(window.contentView.children.some(view => view.webContents === page), false);
+  await until(() => !manager.stateFor(chrome).navigationPending && manager.viewChildren(window).some(view => view.webContents === linkedPage), "new result revealed");
+  assert.equal(manager.viewChildren(window).some(view => view.webContents === page), false);
   await until(async () => (await presentation()).hidden === "true", "outgoing result bar complete");
   window.destroy();
   shellServer.closeAllConnections(); external.closeAllConnections();

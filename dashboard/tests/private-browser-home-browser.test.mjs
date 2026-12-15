@@ -22,7 +22,7 @@ test('private home keeps Terminal layout and sends searches only to its private 
     plugins: [{ name: 'unrelated-panels', setup(build) {
       build.onResolve({ filter: /(?:dashboard-agent-terminal|settings-dialog|use-chat-greeting)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path.endsWith('use-chat-greeting')
-        ? 'export const useChatGreeting=()=>({greeting:null});' : 'export default function Panel(){return null}', loader: 'js' }));
+        ? 'export const useChatGreeting=()=>({greeting:null,suggestions:[]});' : 'export default function Panel(){return null}', loader: 'js' }));
     } }],
   });
   const globalsPath = path.join(root, 'src/app/globals.css');
@@ -69,14 +69,16 @@ test('private home keeps Terminal layout and sends searches only to its private 
       window.state = { ...window.state, tabs: window.state.tabs.map(tab => ({ ...tab, browser: { ...tab.browser, ...changes } })) };
       for (const listener of listeners) listener(window.state);
     };
-    window.enablePersistentShell = () => {
-      window.state = { ...window.state, persistentShell: true };
+    window.enablePersistentShell = (chromeZoom = 1) => {
+      window.state = { ...window.state, persistentShell: true, chromeZoom };
       for (const listener of listeners) listener(window.state);
     };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/browser`, { waitUntil: 'domcontentloaded' });
   const home = page.locator('[data-private-home]');
   await home.waitFor();
+  const chromeHeight = await page.locator('.browser-bookmarks-bar').evaluate(node => node.getBoundingClientRect().bottom);
+  assert.equal(chromeHeight, 52 + 34, 'toolbar and bookmarks occupy the native website inset');
   const search = home.getByRole('combobox');
   assert.equal(await page.locator('.browser-start-copy, .browser-side-rail').count(), 0);
   assert.equal(await home.getByRole('heading', { level: 1 }).count(), 1);
@@ -101,6 +103,8 @@ test('private home keeps Terminal layout and sends searches only to its private 
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'narrow windows have no horizontal overflow');
   await page.evaluate(() => window.enablePersistentShell());
   await page.locator('[data-browser-content-id="7"]').waitFor();
+  // Force vertical overflow even with the shorter browser toolbar.
+  await page.setViewportSize({ width: 540, height: 600 });
   await home.getByRole('button', { name: 'Add shortcut', exact: true }).scrollIntoViewIfNeeded();
   assert.ok(await home.evaluate(node => node.scrollTop > 0), 'private home scrolls within the native shell in a narrow window');
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -115,6 +119,16 @@ test('private home keeps Terminal layout and sends searches only to its private 
   await page.evaluate(() => window.updateBrowser({ address: 'https://example.com/private', pageReady: true }));
   await home.waitFor({ state: 'hidden' });
   await page.locator('.browser-side-rail').waitFor();
+  for (const zoom of [1, 1.25, 0.8, 1]) {
+    const tops = await page.evaluate(async zoom => {
+      window.enablePersistentShell(zoom);
+      await new Promise(requestAnimationFrame);
+      return ['.browser-side-rail', '.browser-terminal-drawer'].map(selector =>
+        document.querySelector(selector).getBoundingClientRect().top * zoom);
+    }, zoom);
+    assert.ok(tops.every(top => Math.abs(top - chromeHeight) < 0.1),
+      `rail and drawer meet the bookmarks at ${zoom}x zoom, got ${tops.join(', ')}`);
+  }
   await page.evaluate(() => window.updateBrowser({ address: '', private: false }));
   await page.getByRole('main', { name: 'Regular Terminal' }).waitFor();
   assert.deepEqual(errors, []);

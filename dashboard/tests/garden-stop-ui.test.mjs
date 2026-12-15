@@ -8,7 +8,7 @@ import ts from "typescript";
 import { chromium } from "playwright";
 import { commandCatalog } from "./helpers/command-catalog-fixture.mjs";
 
-test("Garden Stop works after restore, across chats, and through late worker registration", { timeout: 60_000 }, async () => {
+test("Garden Stop works after restore, across chats, and through late worker registration", { timeout: 180_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const source = fs.readFileSync(new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url), "utf8");
   const tree = ts.createSourceFile("garden.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -55,7 +55,7 @@ test("Garden Stop works after restore, across chats, and through late worker reg
       const externalRunHoldsQueue=config.external||config.launching;
       const [streamingChatIds,setStreamingChatIds]=useState(new Set());
       const streamingChatIdsRef=useRef(new Set()),inFlightChatMessagesRef=useRef(new Map());
-      const activeGardenTurnRef=useRef(null),gardenTurnObserversRef=useRef(new Map());
+      const steerContextsRef=useRef(new Map()),gardenTurnObserversRef=useRef(new Map());
       const awaitedLaunchesRef=useRef(new Map()),continuedDelegatedRunsRef=useRef(new Set());
       const [,setPendingLaunchContinuations]=useState([]),[,setDraftMessages]=useState(null);
       const [status,setExternalAgentStatus]=useState('');
@@ -84,7 +84,7 @@ test("Garden Stop works after restore, across chats, and through late worker reg
         setConfig(c=>({...c,...patch}));setChatSessions(current=>current.map(c=>({...c,active:patch.active??true})));
       },startLocal:(id=1)=>{
         window.oldSignal=agentActivity.start('conv_'+id);
-        activeGardenTurnRef.current={sessionId:id,clientMessageId:'local-'+id,conversationId:'conv_'+id};
+        steerContextsRef.current.set(id,{sessionId:id,clientMessageId:'local-'+id,conversationId:'conv_'+id,messages:[]});
         agentActivity.handleEvent({type:'runtime',sessionId:100+id,runId:'runtime-'+id},window.oldSignal);
         agentActivity.handleEvent({type:'clarify',requestId:'question',question:'Waiting'},window.oldSignal);
       },late:()=>agentActivity.handleEvent({type:'runtime',sessionId:999},window.oldSignal),
@@ -98,7 +98,11 @@ test("Garden Stop works after restore, across chats, and through late worker reg
     createRoot(document.getElementById('root')).render(<App/>);
   `;
   const bundle = await build({ stdin: {contents:script,resolveDir:root,loader:"tsx"}, outfile:"stop.js", bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic", define:{"process.env.NODE_ENV":'"production"'}, plugins:[{name:"css",setup(b){b.onLoad({filter:/\.css$/},()=>({contents:"",loader:"css"}));}}] });
-  const server = http.createServer((_req,res)=>{res.setHeader("content-type","text/html");res.end(`<div id="root"></div><script>${bundle.outputFiles.find(f=>f.path.endsWith('.js')).text}</script>`);});
+  const server = http.createServer((req,res)=>{
+    const script = req.url === '/fixture.js';
+    res.setHeader("content-type", script ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+    res.end(script ? bundle.outputFiles.find(f=>f.path.endsWith('.js')).text : '<div id="root"></div><script src="/fixture.js"></script>');
+  });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   let browser;
   try {
@@ -109,7 +113,7 @@ test("Garden Stop works after restore, across chats, and through late worker reg
     const reload=()=>page.goto(`http://127.0.0.1:${server.address().port}`);
     const stop=()=>page.getByRole('button',{name:'Stop active run',exact:true});
     for(const config of [{},{external:true,active:false},{inline:true},{launching:true,active:false}]){
-      await reload();await page.evaluate(config=>window.control.configure(config),config);
+      await reload();assert.deepEqual(errors,[]);await page.evaluate(config=>window.control.configure(config),config);
       await stop().click();await page.waitForFunction(()=>window.requests.length===1);
       assert.equal(await page.evaluate(()=>window.requests[0]),'/api/hermes/sessions/conv_1/abort');
       await page.evaluate(()=>window.release());

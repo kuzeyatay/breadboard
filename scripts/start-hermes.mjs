@@ -214,9 +214,19 @@ const agencyAgentsPath = [
   .map((candidate) => path.resolve(candidate))
   .find((candidate) => existsSync(path.join(candidate, "divisions.json")));
 
+// Desktop supplies this path explicitly. The standalone development runtime
+// otherwise drops computer_use when the driver isn't on the user's PATH.
+const bundledDriver = path.join(
+  repoRoot, "desktop", "resources", "bin", "cua-driver",
+  process.platform === "win32" ? "cua-driver.exe" : "cua-driver",
+);
+const computerUseDriver = process.env.HERMES_CUA_DRIVER_CMD?.trim()
+  || (existsSync(bundledDriver) ? bundledDriver : undefined);
+
 const env = {
   ...process.env,
   ...(agencyAgentsPath ? { AGENCY_AGENTS_PATH: agencyAgentsPath } : {}),
+  ...(computerUseDriver ? { HERMES_CUA_DRIVER_CMD: computerUseDriver } : {}),
   PYTHONUNBUFFERED: "1",
   PYTHONDONTWRITEBYTECODE: "1",
   HERMES_HOME: hermesHome,

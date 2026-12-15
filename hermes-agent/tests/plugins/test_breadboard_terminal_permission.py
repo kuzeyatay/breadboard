@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import plugins.breadboard as breadboard
 import tools.approval as approval
@@ -196,6 +197,31 @@ def test_a_command_that_outlives_its_slice_is_collected_not_abandoned(monkeypatc
     assert collected["exitCode"] == 0
     assert "pagefile.sys" in collected["stdout"]
     assert _SlowScanConnection.timeouts == [135, 135, 135]
+
+
+def test_collection_respects_granted_long_deadline_and_child_identity(monkeypatch):
+    class LongCommand(_SlowScanConnection):
+        collections = []
+
+        def request(self, *args, **kwargs):
+            assert kwargs["headers"]["X-Agent-Session-ID"] == "root-session"
+            assert kwargs["headers"]["X-Agent-Subagent-ID"] == "child"
+            super().request(*args, **kwargs)
+
+    monkeypatch.setattr(breadboard, "HTTPConnection", LongCommand)
+    # The second poll occurs 30 min into a granted 45 min command.
+    clock = iter([0, 100, 1_800])
+    monkeypatch.setattr(breadboard, "time", SimpleNamespace(monotonic=clock.__next__))
+    result = breadboard._terminal_collect(
+        {"running": True, "commandId": "scan-1", "maxRuntimeMs": 2_700_000},
+        route="/api/hermes/tools/terminal",
+        secret="test-secret",
+        durable_session_id="root-session",
+        subagent_task_id="child",
+    )
+    assert LongCommand.collections == ["scan-1", "scan-1"]
+    assert result["exitCode"] == 0
+    assert not result["timedOut"]
 
 
 def test_collection_stops_at_the_budget_and_reports_partial_output(monkeypatch):

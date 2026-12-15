@@ -419,6 +419,23 @@ export async function cleanupQaEnvironment(
   };
 }
 
+/** Keep the smoke test and lifecycle fixture on the same dashboard mode.
+ * The three numeric overrides apply to the legacy Electron policy only.
+ * Runtime V2 uses the service manifest and its own trusted Node options. */
+export function qaDashboardEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {
+    BREADBOARD_DESKTOP_DASHBOARD_MODE: source["BREADBOARD_QA_DASHBOARD_MODE"] === "hot" ? "hot" : "standalone",
+  };
+  for (const key of ["BREADBOARD_DASHBOARD_DEV_HEAP_MB", "BREADBOARD_DASHBOARD_TREE_SOFT_LIMIT_MB",
+    "BREADBOARD_DASHBOARD_TREE_HARD_LIMIT_MB"]) {
+    const value = source[key]?.trim();
+    if (!value) continue;
+    if (!/^\d+$/.test(value)) throw new Error(`${key} must be a whole number.`);
+    result[key] = value;
+  }
+  return result;
+}
+
 function controlledEnvironment(
   paths: QaRunPaths,
   options: CreateQaEnvironmentOptions,

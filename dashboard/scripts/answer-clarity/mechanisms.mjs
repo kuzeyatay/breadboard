@@ -1,0 +1,47 @@
+// Synthetic reading questions. Only the passage and the question go to Bread.
+// The checks in README.md must stay out of the model's context.
+export const selections = {
+  excerpt: "Consider a cell whose membrane behaves like a capacitor. Initially the voltage inside relative to outside is zero. There is more potassium inside. Only potassium channels open. Assume concentrations stay effectively fixed, the channels have constant conductance and there are no other currents.",
+  ions: "The sodium-potassium pump uses energy to move three sodium ions out of a neuron for every two potassium ions it moves in. Both kinds of ion have one positive charge.",
+  resistor: "The two branches carry currents of 0.3 A and 0.2 A away from the junction. There is one incoming branch.",
+  tank: "Water enters at 6 litres per minute. Water drains out at 6 litres per minute. The tank contains 30 litres.",
+  train: "The train is moving east at a constant speed. The engine is pulling it forward while drag and friction act backward.",
+  averages: "In class A, 9 out of 10 students passed. In class B, 45 out of 90 passed.",
+  price: "The price went up 20 percent in March and fell 20 percent in April.",
+  capacitor: "An ideal capacitor charges from a battery through a resistor. After a long time a meter in series reads zero.",
+  ferry: "Every minute a ferry terminal admits twelve passengers and twelve passengers board boats. There are 24 passengers waiting.",
+  steady: "At rest, a cell maintains different concentrations of sodium and potassium on the two sides of the membrane. The membrane has leak channels and a sodium-potassium pump.",
+  friction: "A 6 newton push moves a box at a constant speed along the floor. The force of friction is also 6 newtons.",
+  net: "Four coulombs of positive charge pass a point to the right each second and three coulombs of positive charge pass it to the left each second.",
+};
+
+export const mechanisms = {
+  steady: ["How does the resting potential stay steady while ions are moving?", "Take away just the pump. Does the voltage become zero straight away?"],
+  net: ["What am I supposed to get from these numbers?", "If both go up by one, does the answer change?"],
+  ferry: ["Does a steady line mean nobody is getting on a boat?", "What would happen if there were no more arrivals?"],
+  friction: ["Are we wasting energy if the forces cancel each other?", "If I removed friction and kept pushing, where would the energy go?"],
+  heat: ["A hot plate keeps a pan at a constant temperature. Is it still supplying energy?", "What if I turned it off?"],
+  ceiling: ["Why does an elevator have a counterweight?", "Would the motor still have to do any work?"],
+  rounding: ["Why can 0.1 plus 0.2 give 0.30000000000000004 in JavaScript?", "I thought computers could add exactly."],
+  quiet: ["Why is pi a constant?", "Would you call a square a rectangle?"],
+  ions: [
+    "Can you explain what that means for the resting voltage?",
+    "So the pump is what keeps the voltage steady?",
+    "If the pump stops, will it be steady again? What changes?",
+  ],
+  resistor: ["How much goes in? Why can't it just be a different amount?", "Is that still true while charge is building up there?"],
+  tank: ["Is nothing happening then?", "What would happen if I closed the inlet and the drain kept the same rate?"],
+  train: ["How can it be moving if the forces cancel?", "What would happen if there was no drag or friction and the engine kept pulling?"],
+  averages: ["So is the overall pass rate 70%?", "Why would averaging the two percentages be wrong?"],
+  price: ["Does that put us back where we started?", "What if the fall came first?"],
+  capacitor: ["Is it empty then?", "What if I disconnect just the battery and leave the capacitor isolated?"],
+  thermostat: ["Why does my heater turn on at 19 degrees but wait until 21 to turn off?", "What if it used exactly 20 for both?"],
+  inertia: ["Why do I lurch forward when a bus brakes?", "Where does that forward force come from then?"],
+  area: ["A square has sides of 3 cm. Why is its area 9 square centimetres instead of 9 centimetres?", "If I double the side does the area double?"],
+  derivative: ["What does it mean if the derivative is zero at a point?", "So it's always the top of a hill?"],
+  programming: ["Why do I need to update the counter inside a while loop?", "Does every loop without a counter run forever?"],
+  join: ["My table has one row per customer. After joining orders I have more rows. How is that possible?", "I thought each customer was unique."],
+  pressure: ["Why does a bicycle pump get warm?", "If I push it very slowly does that still happen?"],
+  distinction: ["If money keeps coming into my account and the balance never changes does that mean my income is zero?", "Why is it called a balance?"],
+  control: ["Define a triangle.", "What is 23 times 7?", "Write me a short thank-you text for a lift to the station."],
+};

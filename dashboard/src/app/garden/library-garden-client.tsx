@@ -25,6 +25,7 @@ import { useQuartzNavigationProgress } from './use-quartz-navigation-progress';
 import GardenDocumentEditorBridge from './garden-document-editor-bridge';
 import GardenMarkdownArtifacts from './garden-markdown-artifacts';
 import GardenFilesBridge from './garden-files-bridge';
+import { GardenPdfProvider } from './garden-pdf-view';
 
 interface Props {
   src: string;
@@ -395,6 +396,7 @@ export default function LibraryGardenClient({ src, title, userId, view, quartzVi
         />
       </div>
 
+      <GardenPdfProvider>
       <GardenAssistantSwitch
         key={activeCluster ?? view}
         knowledge={activeCluster ? undefined : { userId, scope: libraryView === 'organization' ? 'organizations' : libraryView === 'private' ? 'mine' : 'public', title }}
@@ -416,6 +418,7 @@ export default function LibraryGardenClient({ src, title, userId, view, quartzVi
       <GardenDocumentEditorBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
       <GardenMarkdownArtifacts iframeRef={iframeRef} quartzOrigin={quartzOrigin} />
       <GardenFilesBridge iframeRef={iframeRef} quartzOrigin={quartzOrigin} onSelectCluster={setActiveCluster} onSelectDocument={setActiveMarkdown} onAsk={setAssistantSelection} />
+      </GardenPdfProvider>
     </div>
   );
 }

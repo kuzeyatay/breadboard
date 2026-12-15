@@ -1,5 +1,6 @@
 import type { ChatNotificationTarget } from './chat-notification-inbox';
 import type { DesktopTabsState } from './desktop-browser-tabs';
+import { listenToTabState } from './desktop-tab-events.ts';
 import { isNotificationElementVisible, visibleNotificationMessageKeys, notificationHostWindows, setNotificationVisibleRects } from './chat-notification-visibility.ts';
 import { acknowledgeVisibleChatMessages } from './chat-notification-receipts.ts';
 
@@ -51,6 +52,26 @@ export function isNotificationPageActive(): boolean {
 // seen only after input in this page while it was on screen. Until then the
 // notice stays; the next scroll, key or mouse move over the page retires it.
 let lastInputAt = 0;
+let lastTrustedInput = 0;
+let lastAttendancePost = 0;
+
+// The trusted overlay can still show Windows alerts over a different app.
+// In a browser require real input in a foreground page. Neither signal marks
+// a message read or changes whether a Windows notification should appear.
+function reportAttendance() {
+  const now = Date.now();
+  if (now - lastAttendancePost < 7_000 || pageHidden) return;
+  if (!desktopState?.desktopNotificationsActive) {
+    if (!isNotificationPageActive()) return;
+    if (desktopState?.windowAttended !== true && (!lastTrustedInput || now - lastTrustedInput >= 90_000)) return;
+  }
+  lastAttendancePost = now;
+  void fetch('/api/chat-notifications', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attended: true }), priority: 'low', signal: AbortSignal.timeout(4_000),
+  }).catch(() => { /* An unreachable dashboard simply lets the lease expire. */ });
+}
+
 let awaitingInput = false;
 type VisibleSpan = { since: number; lastSeen: number };
 const targetVisibleSince = new Map<string, VisibleSpan>();
@@ -139,6 +160,7 @@ function publish(): void {
 
 function publishLease(heartbeat: boolean): void {
   if (!storageKey) return;
+  if (heartbeat) reportAttendance();
   targetSnapshot = undefined;
   awaitingInput = false;
   const visibleTargets = currentTargets();
@@ -193,8 +215,12 @@ function start(): void {
   // Input over this page is the proof that someone is looking at it. Only
   // republish when something on screen is waiting for that proof.
   const inputEvents = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
-  const onInput = () => {
+  const onInput = (event: Event) => {
     lastInputAt = Date.now();
+    if (event.isTrusted) {
+      lastTrustedInput = lastInputAt;
+      reportAttendance();
+    }
     if (awaitingInput) schedule();
   };
   for (const host of hosts) for (const type of inputEvents) host.addEventListener(type, onInput, { capture: true, passive: true });
@@ -221,15 +247,17 @@ function start(): void {
     : (desktopHost as VisibilityHost | undefined)?.breadboardDesktop;
   let disposed = false;
   let receivedState = false;
-  const unsubscribe = desktop?.onTabsState?.((state) => {
+  const unsubscribe = listenToTabState(desktop, (state) => {
     receivedState = true;
     desktopState = state;
+    if (state.windowAttended || state.desktopNotificationsActive) reportAttendance();
     if (desktopHost) setNotificationVisibleRects(desktopHost, state.notificationVisibleRects);
     publish();
   });
   void desktop?.getTabsState?.().then((state) => {
     if (disposed || receivedState) return;
     desktopState = state;
+    if (state.windowAttended || state.desktopNotificationsActive) reportAttendance();
     if (desktopHost) setNotificationVisibleRects(desktopHost, state.notificationVisibleRects);
     publish();
   }).catch(() => undefined);
@@ -261,6 +289,7 @@ function start(): void {
     document.removeEventListener('visibilitychange', publish);
     try { window.localStorage.removeItem(storageKey!); } catch { /* optional storage */ }
     desktopState = undefined;
+    lastTrustedInput = lastAttendancePost = 0;
     if (desktopHost) setNotificationVisibleRects(desktopHost, undefined);
     storageKey = undefined;
     lastPublished = undefined;
@@ -296,43 +325,52 @@ export function subscribeNotificationViews(listener: () => void): () => void {
   return () => { listeners.delete(listener); stopIfUnused(); };
 }
 
-/** Read synchronously before displaying an inbox response, including in a
- * newly created overlay that missed the page's original opened event. */
-export function readNotificationViewTargets(): unknown[] {
-  const viewed: unknown[] = currentTargets();
-  if (typeof window === 'undefined') return viewed;
+// Read the other windows once per synchronous inbox pass. Never append their
+// targets to currentTargets(): its array is shared by local readers this turn.
+function readOtherViews() {
+  const viewed: unknown[] = [];
+  const selections = new Set<string>();
+  if (typeof window === 'undefined') return { viewed, selections };
   try {
     const storage = window.localStorage;
-    for (let index = 0; index < storage.length; index++) {
+    const now = Date.now();
+    for (let index = 0, length = storage.length; index < length; index++) {
       const key = storage.key(index);
       if (!key?.startsWith(STORAGE_PREFIX) || key === storageKey) continue;
       try {
         const lease = JSON.parse(storage.getItem(key) ?? 'null') as ViewLease | null;
-        if (lease && Number.isFinite(lease.expiresAt) &&
-            lease.expiresAt > Date.now() && lease.expiresAt <= Date.now() + LEASE_MS &&
-            Array.isArray(lease.targets)) viewed.push(...lease.targets);
+        if (!lease || !Number.isFinite(lease.expiresAt) ||
+            lease.expiresAt <= now || lease.expiresAt > now + LEASE_MS) continue;
+        if (Array.isArray(lease.targets)) viewed.push(...lease.targets);
+        if (Array.isArray(lease.inlineSelectionIds)) {
+          for (const id of lease.inlineSelectionIds) if (typeof id === 'string') selections.add(id);
+        }
       } catch { /* Ignore incomplete or stale leases from another renderer. */ }
     }
   } catch { /* Local suppression still works without storage. */ }
-  return viewed;
+  return { viewed, selections };
+}
+
+/** Read synchronously before displaying an inbox response, including in a
+ * newly created overlay that missed the page's original opened event. */
+export function readNotificationViews() {
+  const local = currentTargets();
+  const { viewed, selections } = readOtherViews();
+  let localSelections: string[] | undefined;
+  return {
+    targets: [...local, ...viewed],
+    includesSelection(id: string) {
+      localSelections ??= currentInlineSelections();
+      return localSelections.includes(id) || selections.has(id);
+    },
+  };
+}
+
+export function readNotificationViewTargets(): unknown[] {
+  return readNotificationViews().targets;
 }
 
 /** Includes visible answers in other renderers, such as the native toast overlay. */
 export function isInlineSelectionNotificationViewed(selectionId: string): boolean {
-  if (currentInlineSelections().includes(selectionId)) return true;
-  if (typeof window === 'undefined') return false;
-  try {
-    const storage = window.localStorage;
-    for (let index = 0; index < storage.length; index++) {
-      const key = storage.key(index);
-      if (!key?.startsWith(STORAGE_PREFIX) || key === storageKey) continue;
-      try {
-        const lease = JSON.parse(storage.getItem(key) ?? 'null') as ViewLease | null;
-        if (lease && Number.isFinite(lease.expiresAt) &&
-            lease.expiresAt > Date.now() && lease.expiresAt <= Date.now() + LEASE_MS &&
-            Array.isArray(lease.inlineSelectionIds) && lease.inlineSelectionIds.includes(selectionId)) return true;
-      } catch { /* Ignore stale or incomplete leases. */ }
-    }
-  } catch { /* Local suppression still works without storage. */ }
-  return false;
+  return currentInlineSelections().includes(selectionId) || readOtherViews().selections.has(selectionId);
 }

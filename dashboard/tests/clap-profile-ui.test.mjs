@@ -153,7 +153,7 @@ test('profile saves actions directly, calibrates locally, and reviews workflows 
   const workflowTabPromise=page.waitForEvent('popup');await page.evaluate(()=>window.emitClaps());const workflowTab=await workflowTabPromise;await workflowTab.waitForLoadState();
   assert.match(workflowTab.url(),/\/workflows\?workflow=wf_example&clapReview=1$/);assert.equal(h.fixture.executions,0);await workflowTab.close();await page.bringToFront();
   await page.evaluate(()=>window.savePreferences({...window.clapSnapshot().preferences,enabled:false},false));
-  await page.getByRole('textbox',{name:'When I clap…'}).fill('Do something');await page.getByRole('button',{name:'Save action'}).click();
+  await page.getByRole('textbox',{name:'When I clap.',exact:true}).fill('Do something');await page.getByRole('button',{name:'Save action'}).click();
   await page.getByRole('status').filter({hasText:'Saved.'}).waitFor();assert.deepEqual(h.fixture.action.action,{kind:'assistant',prompt:'Do something'});
   const qa=path.join(h.root,'.tmp-clap-controls-qa');fs.mkdirSync(qa,{recursive:true});
   await page.evaluate(()=>{history.pushState({},'', '/profile?profile');window.dispatchEvent(new Event('test-route'));});

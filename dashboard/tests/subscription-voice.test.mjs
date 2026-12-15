@@ -30,12 +30,14 @@ function voiceChannel({ confirm = true } = {}) {
     emit(message) { this.onmessage?.({ data: JSON.stringify(message) }); },
     send(data) {
       this.sent.push(JSON.parse(data));
-      if (confirm) queueMicrotask(() => this.emit(JSON.parse(data).type==='session.context.append'
-        ? {type:'session.context.appended',start_ms:contextClock,end_ms:++contextClock}
-        : {type:'session.updated'}));
+      if (JSON.parse(data).type === 'session.update') {
+        this.emit({ type: 'error', error: { code: 'immutable_field_update' } });
+      } else if (JSON.parse(data).type === 'session.context.append') {
+        queueMicrotask(() => this.emit({ type:'session.context.appended', start_ms:contextClock, end_ms:++contextClock }));
+      }
     },
   };
-  queueMicrotask(() => channel.emit({ type: 'session.started' }));
+  if (confirm) queueMicrotask(() => channel.emit({ type: 'session.started' }));
   return channel;
 }
 
@@ -316,34 +318,34 @@ async function waitFor(predicate) {
   }
 }
 
-test('subscription playback applies the saved voice and waits for the live session acknowledgment', async t => {
+test('subscription playback waits for session start without rewriting the immutable voice', async t => {
   const fixture = transportFixture(t, { confirm: false });
   let connected = false;
   const connection = connectSubscriptionVoice().then(voice => { connected = true; return voice; });
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
-  assert.deepEqual(fixture.peer.channel.sent, [{ type: 'session.update', session: { audio: { output: { voice: 'sol' } } } }]);
-  assert.equal(connected, false, 'no caller can start speech before its voice is applied');
-  fixture.peer.channel.emit({ type: 'session.updated' });
+  await waitFor(() => fixture.players.some(player => player.srcObject));
+  assert.equal(connected, false, 'no speech before the media session starts');
+  fixture.peer.channel.emit({ type: 'session.started', session: { status: 'active' } });
   const voice = await connection;
+  assert.deepEqual(fixture.peer.channel.sent, [], 'a redundant voice update terminates the real session');
   assert.equal(connected, true);
   await voice.close();
 });
 
-test('buffered microphone input waits for voice acknowledgment and remote media readiness', async t => {
+test('buffered microphone input waits for session start and remote media readiness', async t => {
   const fixture = transportFixture(t, { confirm: false, inboundPackets: 0 });
   let ready = 0, complete = false;
   const connecting = connectSubscriptionVoice({ microphone: {}, onInputReady: () => ready++ }).then(voice => { complete = true; return voice; });
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
+  await waitFor(() => fixture.players.some(player => player.srcObject));
   fixture.peer.connectionState = 'connected'; fixture.peer.onconnectionstatechange(); fixture.peer.onconnectionstatechange();
   assert.equal(ready, 0, 'a connected transport alone cannot drain the first words');
   fixture.inboundPackets = 10;
   assert.equal(ready, 0); assert.equal(complete, false);
-  fixture.peer.channel.emit({ type: 'session.updated' });
+  fixture.peer.channel.emit({ type: 'session.started', session: { audio: { output: { voice: 'sol' } } } });
   const voice = await connecting; assert.equal(ready, 1); await voice.close();
 });
 
 test('dictation starts when input media is ready without waiting for unused speaker setup', async t => {
-  const fixture = transportFixture(t, { confirm: false, inboundPackets: 0, outboundPackets: 0 });
+  const fixture = transportFixture(t, { inboundPackets: 0, outboundPackets: 0 });
   let ready = 0;
   const connecting = connectSubscriptionVoice({ microphone: {}, inputOnly: true, onInputReady: () => ready++ });
   await waitFor(() => fixture.peer?.channel);
@@ -489,7 +491,7 @@ test('local RTP and voice confirmation cannot start speech before remote audio i
   const fixture = transportFixture(t, { inboundPackets: 0 });
   let connected = false;
   const connection = connectSubscriptionVoice().then(voice => { connected = true; return voice; });
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
+  await waitFor(() => fixture.players.some(player => player.srcObject));
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(connected, false);
   fixture.inboundPackets = 9;
@@ -507,7 +509,7 @@ test('a remote media startup timeout releases the session without posting a scri
   let offset = 0;
   t.mock.method(Date, 'now', () => now() + offset);
   const rejected = assert.rejects(connectSubscriptionVoice(), /audio connection did not become ready/);
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
+  await waitFor(() => fixture.players.some(player => player.srcObject));
   await new Promise(resolve => setTimeout(resolve, 100));
   offset = 16000;
   await rejected;
@@ -744,8 +746,8 @@ test('concurrent scripts cannot overlap and interrupted output cannot be reused'
 test('a different acknowledged voice fails and closes the session instead of reading with it', async t => {
   const fixture = transportFixture(t, { confirm: false });
   const rejected = assert.rejects(connectSubscriptionVoice(), /selected a different voice/);
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
-  fixture.peer.channel.emit({ type: 'session.updated', session: { audio: { output: { voice: 'cove' } } } });
+  await waitFor(() => fixture.players.some(player => player.srcObject));
+  fixture.peer.channel.emit({ type: 'session.started', session: { audio: { output: { voice: 'cove' } } } });
   await rejected;
   assert.equal(fixture.deletes, 1);
   assert.equal(fixture.peer.connectionState, 'closed');
@@ -755,7 +757,7 @@ test('voice confirmation can be cancelled and missing selections never fall back
   const fixture = transportFixture(t, { confirm: false });
   const controller = new AbortController();
   const rejected = assert.rejects(connectSubscriptionVoice({ signal: controller.signal }), { name: 'AbortError' });
-  await waitFor(() => fixture.peer?.channel?.sent.length === 1);
+  await waitFor(() => fixture.players.some(player => player.srcObject));
   controller.abort();
   await rejected;
   assert.equal(fixture.deletes, 1);
@@ -1401,6 +1403,22 @@ test('conversational wording reaches the separate reader without adding delivery
   sessions[1].deliver('Read this exact sentence.'); await plain;
 });
 
+test('conversational delivery cues stay in quiet context and model-written hesitations stay in the script', { timeout: 10000 }, async t => {
+  const { sessions, posts, requests, peers } = conversationFixture(t);
+  const voice = await connectSubscriptionVoice({ microphone: {} }); t.after(() => voice.close());
+  const text = "I'd go with, uh, the smaller one. It'll fit in your bag.";
+  const reading = voice.speak(text, true);
+  await waitFor(() => posts.length === 1);
+  const context = peers[1].channel.sent.find(event => event.type === 'session.context.append');
+  assert.match(context.content[0].text, /pause briefly at a change of thought/);
+  assert.match(context.content[0].text, /written hesitation/);
+  assert.equal(requests[0], text);
+  assert.equal(posts[0].text, text);
+  sessions[1].deliver(text.replace('uh,', 'uhh,')); await reading;
+  assert.equal(sessions.length, 2, 'a stretched hesitation keeps the reader warm');
+  assert.equal(voice.isHealthy(), true);
+});
+
 test('conversation spells explicit temperature units out and still delivers every sentence', { timeout: 10000 }, async t => {
   const { sessions, posts } = conversationFixture(t);
   const voice = await connectSubscriptionVoice({ microphone: {} }); t.after(() => voice.close());
@@ -1807,6 +1825,88 @@ test('confirmed final transcription keeps the short guard even after an earlier 
   const started=performance.now();const result=voice.finishTranscript({settleFinal:true});offset+=250;
   assert.equal(await result,'Hello there.');
   assert.ok(performance.now()-started<400,'finalized speech does not inherit the unfinished-recognition wait');
+});
+
+test('a brief overlap keeps live words audible and restores only the active reader', { timeout: 5000 }, async t => {
+  const f = conversationFixture(t);
+  const voice = await connectSubscriptionVoice({ microphone: {} });
+  t.after(() => voice.close());
+  const script = 'Here is the first sentence. Keep listening for the second.';
+  const reading = voice.speak(script);
+  await waitFor(() => f.posts.length === 1);
+  const [input, reader] = f.players.filter(player => player.srcObject);
+  assert.equal(reader.volume, 1);
+  voice.hold(true);
+  assert.ok(reader.volume > 0 && reader.volume < 1, 'a moving stream cannot pause by muting');
+  assert.equal(input.volume, 0);
+  voice.hold(false);
+  assert.equal(reader.volume, 1);
+  assert.equal(input.volume, 0);
+  f.sessions[1].deliver(script);
+  await reading;
+  voice.hold(true);
+  voice.hold(false);
+  assert.equal(reader.volume, 0, 'a late release cannot reopen the drained track');
+  assert.equal(voice.isHealthy(), true);
+  assert.deepEqual(f.requests, [script]);
+  assert.deepEqual(f.deleted, []);
+});
+
+test('a hold during quiet preparation survives activation and a real cut stays silent', async t => {
+  const f = conversationFixture(t);
+  const voice = await connectSubscriptionVoice({ microphone: {} });
+  t.after(() => voice.close());
+  await voice.prepareSpeaker();
+  const channel = f.peers[1].channel;
+  const pending = holdReadingContext(channel);
+  const reading = voice.speak('This reply will be interrupted.');
+  await waitFor(() => pending.length === 1);
+  voice.hold(true);
+  assert.ok(f.players.every(player => player.volume === 0));
+  channel.emit({ type: 'session.context.appended', end_ms: 50 });
+  await waitFor(() => f.posts.length === 1);
+  assert.ok(f.players.some(player => player.volume > 0 && player.volume < 1));
+  voice.stopSpeaking();
+  voice.hold(false);
+  await reading;
+  assert.ok(f.players.every(player => player.volume === 0));
+  assert.equal(f.posts.length, 1);
+});
+
+test('a wordless overlap releases promptly but pending recognition keeps its full allowance', { timeout: 3500 }, async t => {
+  const f = conversationFixture(t);
+  const voice = await connectSubscriptionVoice({ microphone: {} });
+  t.after(() => voice.close());
+  t.mock.timers.enable({ apis: ['Date'], now: 10000 });
+  voice.hold(true);
+  const noise = voice.finishTranscript({ settleFinal: true });
+  t.mock.timers.tick(1300);
+  assert.equal(await noise, '');
+  const channel = f.peers[0].channel;
+  channel.emit({ type: 'turn.created', turn: { id: 'later', role: 'user' } });
+  const words = voice.finishTranscript({ settleFinal: true });
+  t.mock.timers.tick(1500);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  channel.emit({ type: 'input_transcript.added', start_ms: 10, end_ms: 500, item: { id: 'part', text: 'Wait' } });
+  channel.emit({ type: 'turn.done', turn: { id: 'later', role: 'user', start_ms: 10, end_ms: 500, transcript: 'Wait' } });
+  t.mock.timers.tick(300);
+  assert.equal(await words, 'Wait');
+});
+
+test('an untimed relay completion leaves the second sentence audible across a breath', { timeout: 4000 }, async t => {
+  const f = conversationFixture(t);
+  const voice = await connectSubscriptionVoice({ microphone: {} });
+  t.after(() => voice.close());
+  const script = 'The first sentence is short. The second sentence follows a pause.';
+  const reading = voice.speak(script);
+  await waitFor(() => f.posts.length === 1);
+  f.sessions[1].deliver(script);
+  await new Promise(resolve => setTimeout(resolve, 650));
+  assert.ok(f.players.some(player => player.volume === 1), 'the next sentence must still reach the speaker');
+  f.peers[1].energy += 0.1;
+  await reading;
+  assert.ok(f.players.every(player => player.volume === 0));
+  assert.deepEqual(f.requests, [script]);
 });
 
 test('audio timeline keeps later sentences audible across an early completion and a natural pause', async t => {

@@ -97,8 +97,8 @@ app.whenReady().then(async () => {
     const x = initialBounds.x + 150, y = initialBounds.y + 20;
     if (nativeHitTest) assert.equal(await nativeHitTest(x, y), 1,
       'Windows must route the website header as client input, not a window drag region');
-    const receiver = [...window.contentView.children].reverse().find(view => {
-      const bounds = view.getBounds();
+    const receiver = [...manager.viewChildren(window)].reverse().find(view => {
+      const bounds = manager.viewBounds(window, view);
       return view.webContents && x >= bounds.x && x < bounds.x + bounds.width &&
         y >= bounds.y && y < bounds.y + bounds.height;
     });
@@ -117,7 +117,7 @@ app.whenReady().then(async () => {
       rows: list.querySelectorAll('.browser-suggestion-row').length };
   })()`);
   const assertVisible = tabs => {
-    const children = window.contentView.children;
+    const children = manager.viewChildren(window);
     for (const tab of tabs) {
       assert.ok(children.indexOf(tab.browser.view) > children.indexOf(tab.view),
         "focusing the address bar must keep websites above opaque browser home");
@@ -139,6 +139,7 @@ app.whenReady().then(async () => {
       "every history row must receive input below the bookmarks bar, without body clipping");
     const capture = await host.shell.contents.capturePage();
     const size = capture.getSize();
+    // The capture is of the shell's native view (in a unified window, the whole window).
     const bounds = host.shell.view.getBounds();
     const bitmap = capture.toBitmap();
     for (const row of rows) {
@@ -160,15 +161,22 @@ app.whenReady().then(async () => {
       throw error;
     }
     assert.equal(await host.shell.contents.executeJavaScript("document.activeElement.classList.contains('browser-address-input')"), true);
+    // Suggestions are fetched; size the dropdown once both rows have arrived.
+    await until(async () => ((await dropdownMetrics())?.rows ?? 0) >= 2, "both suggestion rows arrive");
+    // Measure the opened list, not a frame of its opening animation.
+    await host.shell.contents.executeJavaScript(`Promise.all(
+      document.querySelector('#browser-address-suggestions').getAnimations({ subtree: true }).map(animation => animation.finished)
+    )`);
     const dropdown = await dropdownMetrics();
     assert.ok(dropdown.height >= 96, `both suggestion rows must be visible, not collapsed into a strip: ${JSON.stringify(dropdown)}`);
-    assert.ok(dropdown.scrollHeight <= dropdown.clientHeight, "two suggestions fit without scrolling");
-    assert.ok(host.shell.view.getBounds().height >= Math.floor(dropdown.bottom) - 2,
+    assert.ok(dropdown.scrollHeight <= dropdown.clientHeight, `two suggestions fit without scrolling: ${JSON.stringify(dropdown)}`);
+    // A unified window's shell draws the larger chrome on its next frame.
+    await until(() => manager.chromeBounds(host.window).height >= Math.floor(dropdown.bottom) - 2,
       "the native toolbar must extend below the suggestion rows");
     await host.shell.contents.executeJavaScript(`Promise.all(
       document.querySelector('#browser-address-suggestions').getAnimations().map(animation => animation.finished)
     )`);
-    await until(async () => host.shell.view.getBounds().height >= Math.ceil((await dropdownMetrics()).bottom),
+    await until(async () => manager.chromeBounds(host.window).height >= Math.ceil((await dropdownMetrics()).bottom),
       "the native toolbar includes the full dropdown after its entrance animation");
     await assertDropdownPainted();
   };
@@ -194,7 +202,7 @@ app.whenReady().then(async () => {
     command({ type: "activate", id: first.id });
     await until(() => !host.pending && host.presentedId === first.id, "original website restored");
     await clickUpperPage();
-    assert.ok(!window.contentView.children.includes(draggable.browser.view),
+    assert.ok(!manager.viewChildren(window).includes(draggable.browser.view),
       "inactive websites must release their native drag-region provider");
     assert.deepEqual(await metrics(), initialMetrics, "switching preserves viewport, scroll and unsaved input");
     if (cycle < 2) {
@@ -234,14 +242,14 @@ app.whenReady().then(async () => {
   await host.shell.contents.executeJavaScript("document.querySelector('.browser-address-input').blur()");
   await until(() => host.shell.contents.executeJavaScript("!document.querySelector('#browser-address-suggestions')"),
     "blur removes the visible dropdown");
-  await until(() => host.shell.view.getBounds().height === initialBounds.y,
+  await until(() => manager.chromeBounds(host.window).height === initialBounds.y,
     "the renderer retries stale dismissal and releases the native input area");
   await clickUpperPage();
   manager.shellCommand = shellCommand;
   assert.equal(await host.shell.contents.executeJavaScript(
     `window.breadboardDesktop.tabs(${JSON.stringify({type:"browser-address-suggestions",open:false,...staleTarget})})`
   ), true, "a stale page generation must not prevent the toolbar from releasing its native input area");
-  assert.equal(host.shell.view.getBounds().height, initialBounds.y,
+  assert.equal(manager.chromeBounds(host.window).height, initialBounds.y,
     "no invisible toolbar remains over the top of the website after dismissal");
   manager.broadcast(host);
   await openSuggestions(first);
@@ -261,7 +269,7 @@ app.whenReady().then(async () => {
     "background website loading must not close the focused address dropdown");
   assertVisible([first]);
   const afterEmbeddedLoad = await dropdownMetrics();
-  assert.ok(host.shell.view.getBounds().height >= Math.floor(afterEmbeddedLoad.bottom) - 2,
+  assert.ok(manager.chromeBounds(host.window).height >= Math.floor(afterEmbeddedLoad.bottom) - 2,
     "the full dropdown stays above the website after an iframe starts loading");
   assert.deepEqual(first.browser.view.getBounds(), initialBounds);
   assert.deepEqual(await metrics(), initialMetrics, "background loading preserves the page viewport and draft");
@@ -282,12 +290,12 @@ app.whenReady().then(async () => {
   const compact = await dropdownMetrics();
   assert.ok(compact.scrollHeight > compact.clientHeight, "long lists scroll inside short windows");
   assert.ok(compact.bottom < window.getContentSize()[1], "suggestions fit inside the real window");
-  await until(() => host.shell.view.getBounds().height >= Math.floor(compact.bottom) - 2,
+  await until(() => manager.chromeBounds(host.window).height >= Math.floor(compact.bottom) - 2,
     "the native toolbar includes the compact dropdown");
   window.setContentSize(...originalSize);
   await until(async () => (await dropdownMetrics()).height >= 359, "resizing larger restores the full dropdown");
   await closeSuggestions(first);
-  await until(() => host.shell.view.getBounds().height === initialBounds.y, "Escape restores toolbar height and page input");
+  await until(() => manager.chromeBounds(host.window).height === initialBounds.y, "Escape restores toolbar height and page input");
   // A failure also needs native space below the bookmarks bar. Opening or
   // closing address suggestions must not overwrite that independent extent.
   const beforeErrorBounds = first.browser.view.getBounds();
@@ -303,7 +311,7 @@ app.whenReady().then(async () => {
     return { bottom: bounds.bottom, left: bounds.left, right: bounds.right,
       clickable: dismiss.contains(document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2)) };
   })()`);
-  await until(async () => host.shell.view.getBounds().height >= Math.ceil((await errorMetrics()).bottom), "download error crosses the native toolbar boundary");
+  await until(async () => manager.chromeBounds(host.window).height >= Math.ceil((await errorMetrics()).bottom), "download error crosses the native toolbar boundary");
   assert.equal((await errorMetrics()).clickable, true, "the error's bottom action is visible and clickable");
   assert.ok((await errorMetrics()).left >= 0 && (await errorMetrics()).right <= window.getContentSize()[0]);
   assert.deepEqual(first.browser.view.getBounds(), beforeErrorBounds, "an error must not resize the website");
@@ -314,11 +322,14 @@ app.whenReady().then(async () => {
   await host.shell.contents.executeJavaScript("document.querySelector('.browser-address-input').focus()");
   await until(() => first.browser.addressSuggestionsOpen, "suggestions and the error coexist");
   await closeSuggestions(first);
-  assert.ok(host.shell.view.getBounds().height >= Math.ceil((await errorMetrics()).bottom), "closing suggestions must not clip an existing error");
+  assert.ok(manager.chromeBounds(host.window).height >= Math.ceil((await errorMetrics()).bottom), "closing suggestions must not clip an existing error");
   await host.shell.contents.executeJavaScript("document.querySelector('[aria-label=\"Dismiss downloads error\"]').click()");
-  await until(() => host.shell.view.getBounds().height === initialBounds.y, "dismissing the error restores website input");
+  await until(() => manager.chromeBounds(host.window).height === initialBounds.y, "dismissing the error restores website input");
   manager.openToolbarPopover = openPopover;
   await clickUpperPage();
+  // Leaving the address bar keeps its draft for 120 ms (a refocus resumes it);
+  // a unified window opens the next tab fast enough to land inside that.
+  await until(() => host.shell.contents.executeJavaScript("document.querySelector('.browser-address-input').value !== 'field'"), "the page click drops the address draft");
   command({ type: "browser", url: origin + "/other" });
   const second = host.tabs.find(tab => tab.id === host.activeId);
   await until(() => !host.pending && second.browser.ready, "second website ready");
@@ -346,7 +357,7 @@ app.whenReady().then(async () => {
   assertVisible([second]);
   assert.deepEqual([local.view.getBounds(), second.browser.view.getBounds()], mixedBounds);
   await closeSuggestions(second);
-  await until(() => host.shell.view.getBounds().height === initialBounds.y,
+  await until(() => manager.chromeBounds(host.window).height === initialBounds.y,
     "closing history restores the toolbar beside the active local pane");
   window.destroy();
   server.closeAllConnections();

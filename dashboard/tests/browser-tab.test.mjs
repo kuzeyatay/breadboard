@@ -98,10 +98,8 @@ test("browser tabs share Breadboard's strip and use a trusted address toolbar", 
     globals,
     /\.browser-address-form\s*\{[\s\S]*?background: color-mix\(in srgb, var\(--paper-raised\) 62%, transparent\);[\s\S]*?backdrop-filter: blur\(11px\) saturate\(145%\)/,
   );
-  assert.match(
-    globals,
-    /\.browser-side-rail\s*\{[\s\S]*?top: calc\(var\(--breadboard-navbar-height\) \+ 34px\)/,
-  );
+  assert.match(globals, /\.browser-side-rail\s*\{[^}]*top: var\(--browser-chrome-top\)/);
+  assert.match(globals, /\.browser-terminal-drawer\s*\{[^}]*top: var\(--browser-chrome-top\)/);
   assert.doesNotMatch(globals, /\.browser-flower-strip/);
   assert.match(globals, /\.browser-terminal-drawer\[data-open="true"\]/);
   assert.match(globals, /--browser-terminal-width, 640px/);
@@ -282,9 +280,10 @@ test("browser bookmarks persist in desktop storage per profile and occupy truste
   assert.match(client, /<BrowserSiteIcon src=\{bookmark\.iconUrl\}/);
   assert.match(client, /navigate\(bookmark\.url\)/);
   assert.match(client, /removeBookmark\(bookmark\.url\)/);
-  assert.match(globals, /\.browser-bookmarks-bar\s*\{[\s\S]*?flex: 0 0 34px/);
+  assert.match(globals, /--browser-bookmarks-height: 34px/);
+  assert.match(globals, /\.browser-bookmarks-bar\s*\{[^}]*flex: 0 0 var\(--browser-bookmarks-height\)/);
   assert.match(globals, /\.browser-bookmarks-bar\s*\{[\s\S]*?padding: 3px 10px 3px 14px/);
-  assert.match(globals, /top: calc\(var\(--breadboard-navbar-height\) \+ 34px\)/);
+  assert.match(globals, /--browser-chrome-height: calc\(var\(--breadboard-navbar-height\) \+ var\(--browser-bookmarks-height\)\)/);
 });
 
 test("the trusted rail opens resizable Terminal, History, and Starred panels", () => {

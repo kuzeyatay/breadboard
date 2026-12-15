@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { desktopTabsBridge, type DesktopTabsState } from '@/lib/desktop-browser-tabs';
+import { listenToTabState } from '@/lib/desktop-tab-events';
+import { presentedInterval } from '@/lib/presented-work';
 import { captureClaps, type ClapGesture } from '@/lib/speech/clap/capture';
 import { AUDIO_FOCUS_EVENT, AUDIO_LOCK, audioFocusChannel, foregroundAudioActive, holdForegroundAudio } from '@/lib/speech/clap/audio-focus';
 import { clapSnapshot, clapServerSnapshot, gestureSettings, loadClapControls, subscribeClapControls, updateClapRuntime } from '@/lib/speech/clap/client';
@@ -180,15 +182,18 @@ export default function ClapListenerProvider() {
     for (const type of ['play', 'pause', 'ended', 'volumechange', 'emptied']) document.addEventListener(type, mediaChanged, true);
     for (const media of document.querySelectorAll('audio,video')) mediaChanged({ target: media } as unknown as Event);
     audioFocusChannel();
-    const unsubscribe = subscribeClapControls(sync);
     const updateDesktop = (state: DesktopTabsState) => { desktopState = state; sync(); };
-    const unsubscribeDesktop = desktop?.onTabsState(updateDesktop);
+    const unsubscribeDesktop = listenToTabState(desktop, updateDesktop);
     if (desktop) void desktop.getTabsState().then(updateDesktop);
     const refresh = () => { void loadClapControls(lifecycle.signal).catch(error => {
       if (alive && !lifecycle.signal.aborted) updateClapRuntime({ status: 'error', issue: String(error.message || error) });
     }); };
     syncRef.current = sync; refresh();
-    const authTimer = window.setInterval(refresh, 60_000);
+    // Never suspend identity checks for a microphone owner or parallel listener.
+    const authTimer = presentedInterval(refresh, 60_000, {
+      keepAlive: () => Boolean(owner || clapSnapshot().active || clapSnapshot().snapActive || clapSnapshot().mode !== 'actions'),
+    });
+    const unsubscribe = subscribeClapControls(() => { sync(); authTimer.sync(); });
     document.addEventListener('visibilitychange', focusChanged);
     window.addEventListener('focus', focusChanged); window.addEventListener('blur', focusChanged);
     window.addEventListener(AUDIO_FOCUS_EVENT, audioChanged);
@@ -196,7 +201,7 @@ export default function ClapListenerProvider() {
     return () => {
       alive = false; lifecycle.abort(); stop(); actionController.current?.abort();
       presence.close();
-      unsubscribe(); unsubscribeDesktop?.(); window.clearTimeout(timer); window.clearInterval(authTimer);
+      unsubscribe(); unsubscribeDesktop?.(); window.clearTimeout(timer); authTimer.stop();
       document.removeEventListener('visibilitychange', focusChanged); window.removeEventListener(AUDIO_FOCUS_EVENT, audioChanged);
       window.removeEventListener('focus', focusChanged); window.removeEventListener('blur', focusChanged);
       window.removeEventListener('breadboard:clap-action-changed', refresh); syncRef.current = () => {};

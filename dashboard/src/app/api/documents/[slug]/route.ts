@@ -236,6 +236,7 @@ function documentsToDeleteForSource(
         ...frontmatterArrayValue(sourceData, "source_images"),
         frontmatterStringValue(sourceData, "source_pdf"),
         frontmatterStringValue(sourceData, "source_presentation"),
+        frontmatterStringValue(sourceData, "source_archive"),
         frontmatterStringValue(sourceData, "source_media"),
       ].filter(Boolean),
     };
@@ -253,6 +254,8 @@ function documentsToDeleteForSource(
   if (sourcePdf) assetUrls.add(sourcePdf);
   const sourcePresentation = frontmatterStringValue(sourceData, "source_presentation");
   if (sourcePresentation) assetUrls.add(sourcePresentation);
+  const sourceArchive = frontmatterStringValue(sourceData, "source_archive");
+  if (sourceArchive) assetUrls.add(sourceArchive);
   const sourceMedia = frontmatterStringValue(sourceData, "source_media");
   if (sourceMedia) assetUrls.add(sourceMedia);
 

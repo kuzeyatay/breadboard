@@ -1,6 +1,6 @@
 import {
   isNotificationPageActive,
-  isInlineSelectionNotificationViewed,
+  readNotificationViews,
   readNotificationViewTargets,
   setNotificationViewTargets,
 } from './notification-view-presence.ts';
@@ -252,18 +252,37 @@ export function isChatNotificationTargetViewed(target: ChatNotificationTarget): 
       : !viewed.observeMessages && sameChatNotificationTarget(viewed, target));
 }
 
-export function isChatNotificationRecordViewed(record: Pick<ChatNotificationRecord, 'id' | 'target' | 'messageKeys' | 'inlineSelectionId' | 'clarification' | 'approval'>): boolean {
+type ViewableRecord = Pick<ChatNotificationRecord, 'id' | 'target' | 'messageKeys' | 'inlineSelectionId' | 'clarification' | 'approval'>;
+
+/** Create a fresh predicate for each synchronous list operation. Empty lists
+ * and records already hidden by the caller don't need a storage scan. */
+export function createChatNotificationViewCheck(): (record: ViewableRecord) => boolean {
+  let views: ReturnType<typeof readNotificationViews> | undefined;
+  let targets: ChatNotificationTarget[] | undefined;
+  return record => {
+    views ??= readNotificationViews();
+    targets ??= views.targets.filter(isChatNotificationTarget);
+    return matchesViewedRecord(record, targets) ||
+      Boolean(record.inlineSelectionId && views.includesSelection(record.inlineSelectionId));
+  };
+}
+
+export function isChatNotificationRecordViewed(record: ViewableRecord): boolean {
+  return createChatNotificationViewCheck()(record);
+}
+
+function matchesViewedRecord(record: ViewableRecord, targets: ChatNotificationTarget[]): boolean {
   const keys = record.messageKeys ?? (record.clarification
     ? [`question:${record.clarification.requestId}`]
     : record.approval ? [`approval:${record.approval.requestId}`]
     : [`message:${record.id.replace(/^msg_/, '')}`]);
-  return readNotificationViewTargets().filter(isChatNotificationTarget).some(viewed =>
+  return targets.some(viewed =>
     viewed.surface === 'garden_learn'
       ? record.target.surface === 'garden_learn' && viewed.gardenSlug === record.target.gardenSlug &&
         (viewed.chatId === LEARN_NOTIFICATION_ANY_JOB || viewed.chatId === record.target.chatId)
       : sameChatNotificationTarget(viewed, record.target) &&
-        (!viewed.observeMessages || viewed.visibleMessageKeys?.some(key => keys.includes(key)))) ||
-    Boolean(record.inlineSelectionId && isInlineSelectionNotificationViewed(record.inlineSelectionId));
+        (!viewed.observeMessages || (Array.isArray(viewed.visibleMessageKeys) &&
+          viewed.visibleMessageKeys.some(key => keys.includes(key)))));
 }
 
 function publishNotificationViews(): void {

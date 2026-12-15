@@ -1,6 +1,7 @@
 "use client";
 
 import { loadingIconMotion } from "@/app/components/loading-icon-motion";
+import { useTabLifecycle } from "@/app/components/use-tab-lifecycle";
 
 import {
   useCallback,
@@ -15,7 +16,7 @@ import { OptionalComponentsSection } from "./optional-components-section";
 import { invalidateAssistantPreferences, patchAssistantPreferences } from "@/lib/assistant-bootstrap-client";
 import { useRouter } from "next/navigation";
 import SignOutButton from "@/app/components/sign-out-button";
-import { FileArchive, RefreshCw } from "lucide-react";
+import { FileArchive, FolderOpen, RefreshCw } from "lucide-react";
 
 import BackLink from "@/app/components/back-link";
 import NavbarPath from "@/app/components/navbar-path";
@@ -25,6 +26,7 @@ import DefaultModelPanel, { FallbackModelPanel } from "./default-model-panel";
 
 import BrowserProfilePanel from "./browser-profile-panel";
 import DownloadSettingsPanel from "./download-settings-panel";
+import MemorySaverPanel from "./memory-saver-panel";
 import ContactsPanel from "./contacts-panel";
 import CalendarSyncPanel from "./calendar-sync-panel";
 import ClapActionPanel from "./clap-action-panel";
@@ -2354,19 +2356,40 @@ function ExportDiagnosticsButton() {
     }
   }
 
+  async function showCrashReports() {
+    if (!control?.openCrashReports) return;
+    setStatus(null);
+    if (!await control.openCrashReports().catch(() => false)) {
+      setStatus({ ok: false, text: "Couldn’t open the crash reports folder. Try Export diagnostics." });
+    }
+  }
+
   return (
     <div className="flex flex-col items-end gap-1">
-      <button
-        type="button"
-        onClick={() => void exportBundle()}
-        disabled={busy}
-        aria-busy={busy}
-        title="Save a zip of redacted logs, crash dumps and runtime state to attach to a bug report. Nothing is uploaded."
-        className="neu-button flex items-center gap-1.5 rounded-lg border border-gray-800 px-3.5 py-2 text-sm text-gray-400 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
-      >
-        <FileArchive className="h-4 w-4 shrink-0" aria-hidden />
-        <span aria-live="polite">{busy ? "Exporting." : "Export diagnostics"}</span>
-      </button>
+      <div className="flex flex-wrap justify-end gap-2">
+        {control.openCrashReports && (
+          <button
+            type="button"
+            onClick={() => void showCrashReports()}
+            title="Open local crash reports. Export diagnostics includes the original dumps."
+            className="neu-button flex items-center gap-1.5 rounded-lg border border-gray-800 px-3.5 py-2 text-sm text-gray-400 transition-colors hover:border-gray-600 hover:text-white"
+          >
+            <FolderOpen className="h-4 w-4 shrink-0" aria-hidden />
+            Crash reports
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void exportBundle()}
+          disabled={busy}
+          aria-busy={busy}
+          title="Save a local ZIP with logs, crash reports, dumps and Runtime status. Dumps may contain private memory. Review before sharing."
+          className="neu-button flex items-center gap-1.5 rounded-lg border border-gray-800 px-3.5 py-2 text-sm text-gray-400 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
+        >
+          <FileArchive className="h-4 w-4 shrink-0" aria-hidden />
+          <span aria-live="polite">{busy ? "Exporting." : "Export diagnostics"}</span>
+        </button>
+      </div>
       {status && (
         <p
           className={`max-w-56 break-all text-right text-xs ${status.ok ? "text-gray-500" : "text-red-400"}`}
@@ -2543,6 +2566,28 @@ export default function ProfileClient({
 }) {
   const { account, totals, streaks, habit, surfaces, gardens, artifactKinds, agents } = stats;
   const [showNavbarFlowers, setShowNavbarFlowers] = useState(initialNavbarFlowers);
+  const sections = useRef<HTMLElement>(null);
+  useTabLifecycle({
+    protectControls: true,
+    snapshot() {
+      if (!sections.current || !/^\d+$/.test(clapActionUserId) ||
+          !["/profile", "/settings"].includes(location.pathname)) return null;
+      const blocks = Array.from(sections.current.children);
+      const index = blocks.findIndex(block => block.getBoundingClientRect().bottom > 0);
+      if (index < 0) return null;
+      return {
+        version: 1, revision: `settings:${clapActionUserId}:${blocks.length}`, panel: "settings",
+        anchor: String(index), offset: blocks[index].getBoundingClientRect().top,
+      };
+    },
+    restore(record) {
+      if (record.panel !== "settings" || !record.anchor || !/^\d+$/.test(record.anchor) || record.offset == null) return false;
+      const block = sections.current?.children[Number(record.anchor)];
+      if (!block) return false;
+      window.scrollBy({ top: block.getBoundingClientRect().top - record.offset, behavior: "instant" });
+      return true;
+    },
+  });
 
   const surfaceMax = surfaces.reduce((best, entry) => Math.max(best, entry.count), 0);
   const gardenMax = gardens.reduce((best, entry) => Math.max(best, entry.prompts), 0);
@@ -2558,11 +2603,11 @@ export default function ProfileClient({
         <SettingsSectionNav active="/settings" returnTo={returnTo} />
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
+      <main ref={sections} className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
         {/* ------------------------------------------------------ app actions */}
         {/* No profile here: the Crumbs account below is the one profile. */}
         <section className="neu-surface-raised flex flex-wrap items-center justify-end gap-5 rounded-2xl border border-gray-800 p-4">
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <ExportDiagnosticsButton />
             <RestartBreadboardButton />
             <SignOutButton
@@ -2585,6 +2630,8 @@ export default function ProfileClient({
             </SignOutButton>
           </div>
         </section>
+
+        <MemorySaverPanel />
 
         {/* --------------------------------------------------- crumbs account */}
         <div id="crumbs" className="mt-4 scroll-mt-6">

@@ -1636,6 +1636,26 @@
             },
             {
               "kind": "literal",
+              "value": "--video-quality"
+            },
+            {
+              "kind": "literal",
+              "value": "low"
+            },
+            {
+              "kind": "literal",
+              "value": "--min-capture-interval-ms"
+            },
+            {
+              "kind": "literal",
+              "value": "1000"
+            },
+            {
+              "kind": "literal",
+              "value": "--prioritize-input-latency"
+            },
+            {
+              "kind": "literal",
               "value": "--retention-days"
             },
             {

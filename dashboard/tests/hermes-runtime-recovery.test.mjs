@@ -156,7 +156,7 @@ test("Hermes receives the Breadboard PowerShell execution contract", async () =>
     assert.match(request.params.system_prompt, /Assistant: Bread/);
     assert.doesNotMatch(request.params.system_prompt, /You are Hermes Agent/);
     assert.match(request.params.system_prompt, /Windows PowerShell 5\.1/);
-    assert.match(request.params.system_prompt, /enumerate the directory tree only once/);
+    assert.match(request.params.system_prompt, /For a directory total traverse once/);
     assert.match(request.params.system_prompt, /Model: gpt-5\.6-sol/);
     assert.match(request.params.system_prompt, /Provider: chatgpt/);
     assert.doesNotMatch(request.params.system_prompt, /BREADBOARD_CHATMOCK_RESOLVED/);

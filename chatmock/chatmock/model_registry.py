@@ -22,6 +22,13 @@ class ModelSpec:
 
 _MODEL_SPECS = (
     ModelSpec(
+        public_id="gpt-6.3-astra",
+        upstream_id="gpt-6.3-astra",
+        aliases=("gpt6.3-astra", "gpt-6.3-astra-latest"),
+        allowed_efforts=frozenset(("low", "medium", "high", "xhigh", "max")),
+        variant_efforts=("max", "xhigh", "high", "medium", "low"),
+    ),
+    ModelSpec(
         public_id="gpt-6.2-astra",
         upstream_id="gpt-6.2-astra",
         aliases=("gpt6.2-astra", "gpt-6.2-astra-latest"),

@@ -18,6 +18,46 @@ export function memorySample() {
   return { at: Date.now(), heapUsed, heapTotal, external, arrayBuffers, heapLimit: v8.getHeapStatistics().heap_size_limit };
 }
 
+// Test-only, cumulative counts. Neither account identity nor request paths
+// leave the process. Delta consecutive samples to include bursts which would
+// otherwise roll out of the watchdog's fixed-size recent-request ring.
+export function dashboardResourceCounters() {
+  const reads = { goals: 0, chats: 0, notifications: 0, activity: 0, voice: 0, gestures: 0, other: 0 };
+  let total = 0, pending = 0, peak = 0, aborted = 0;
+  return {
+    start(method, path) {
+      total++;
+      pending++;
+      peak = Math.max(peak, pending);
+      if (method !== "GET") return;
+      if (path === "/api/chat-notifications") reads.notifications++;
+      else if (path === "/api/agent-activity") reads.activity++;
+      else if (path === "/api/profile/voice-assistant") reads.voice++;
+      else if (path === "/api/speech/clap-controls") reads.gestures++;
+      else if (/^\/api\/hermes\/sessions\/[^/]+\/goal$/.test(path)) reads.goals++;
+      else if (path === "/api/chat-sessions" || path.startsWith("/api/hermes/sessions")) reads.chats++;
+      else reads.other++;
+    },
+    finish(completed) {
+      pending--;
+      if (!completed) aborted++;
+    },
+    sample() {
+      const profiles = globalThis.__breadboardProfileStats;
+      const entries = profiles instanceof Map ? Array.from(profiles.values()) : [];
+      return {
+        reads: { ...reads }, total, pending, peak, aborted,
+        cpuMicros: process.cpuUsage(),
+        profileCacheEntries: entries.length,
+        profileCacheEstimatedBytes: entries.every(item => Number.isFinite(item?.estimatedBytes))
+          ? entries.reduce((sum, item) => sum + item.estimatedBytes, 0) : null,
+        processListeners: process.eventNames().reduce((sum, event) => sum + process.listenerCount(event), 0),
+        activeResources: process.getActiveResourcesInfo().length,
+      };
+    },
+  };
+}
+
 // Route patterns come from the local build. Unknown paths, search terms and
 // dynamic parameters never enter the crash log.
 export function routeClassifier(manifestPath) {

@@ -148,30 +148,41 @@ export function scheduledChatConfirmationText(
   return `Scheduled “${receipt.title}” (${receipt.cronDescription}).`;
 }
 
-/** The exact phone text emitted when a messaging-origin reminder comes due. */
-export function scheduledReminderText(prompt: string): string {
-  const [headline, ...details] = prompt.trim().split(/\r?\n/);
-  const clean = headline.replace(/\s+/g, " ").trim();
-  const message = clean
-    ? `${clean.charAt(0).toLocaleUpperCase()}${clean.slice(1)}`
-    : "Your reminder is due";
-  return [`Reminder: ${message}${/[.!?]$/u.test(message) ? "" : "."}`, ...details].join("\n");
+/** A routine can be phrased as an action. Leave questions, event names
+ * ("Call with Jo") and full calendar announcements as the person wrote them. */
+export function reminderAction(title: string): string | null {
+  const phrase = title.replace(/^phone away\b/i, "Put your phone away");
+  if (/[?？]$|\bstarts at \d|^(?:call|review) (?:with|of)\b|^review (?:session|meeting)\b|^book club\b/i.test(phrase) ||
+      !/^(?:watch|read|call|send|pick up|take|bring|start|finish|review|put|go|get|check|leave|pay|book|drink|pack|submit|return|water|feed|charge|write|email)\s/i.test(phrase)) return null;
+  const action = phrase[0].toLowerCase() + phrase.slice(1);
+  return /["“”]/u.test(action) ? action : action.replace(/\bmy\b/gi, "your");
+}
+
+export function reminderPlace(location?: string | null) {
+  const place = location?.trim();
+  if (!place) return "";
+  if (/^(?:at|in|on|via)\s/i.test(place)) return " " + place;
+  if (/^online$/i.test(place)) return " online";
+  if (/^(?:zoom|teams|google meet|microsoft teams)\b/i.test(place)) return " on " + place;
+  if (/^(?:room|hall|lab|building|lecture theatre|auditorium)\b/i.test(place)) return " in " + place;
+  return " at " + place;
 }
 
 /**
- * The same reminder as a plain sentence, with no "Reminder:" label. Telegram
- * says reminders in Breadboard's own words; this is what goes out when the
- * model that words them is unavailable.
+ * The chat reminder and the phone fallback share one voice. Keep the saved
+ * class prompt intact for duplicate detection and only tidy it for display.
  */
 export function scheduledReminderSentence(prompt: string): string {
   const [headline, ...details] = prompt.trim().split(/\r?\n/);
-  const clean = headline.replace(/\s+/g, " ").trim();
-  if (!clean) return ["The reminder you set is due now.", ...details].join("\n");
-  return [
-    `You asked me to remind you: ${clean}${/[.!?]$/u.test(clean) ? "" : "."}`,
-    ...details,
-  ].join("\n");
+  const clean = headline.replace(/\s+/g, " ").trim().replace(/^(?:remind me to |reminder:\s*)/i, "")
+    .replace(/(starts at \d{2}:\d{2}) at (.+)$/i, (_, time, place) => time + reminderPlace(place));
+  if (!clean) return "Your reminder is due now.";
+  const action = reminderAction(clean);
+  const sentence = action ? "Time to " + action : clean.charAt(0).toLocaleUpperCase() + clean.slice(1);
+  return [sentence + (/[.!?。！？]$/u.test(sentence) ? "" : "."), ...details].join("\n");
 }
+
+export const scheduledReminderText = scheduledReminderSentence;
 
 export function scheduleTargetLabel(
   job: Pick<ScheduledChatJob, "surface" | "gardenSlug">,

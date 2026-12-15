@@ -3,9 +3,16 @@ import test from "node:test";
 
 import {
   desktopDevEnvironment,
+  desktopDevUserData,
   leanDashboardArgument,
   parseDesktopDevArguments,
 } from "../scripts/dev.mjs";
+
+test("Memory Saver reads the Electron profile selected for the development launch", () => {
+  assert.equal(desktopDevUserData(["--breadboard-user-data-dir=/isolated/profile"], {}, "win32"), "/isolated/profile");
+  assert.match(desktopDevUserData([], { APPDATA: "roaming" }, "win32"), /^roaming[\\/]breadboard-desktop$/);
+  assert.match(desktopDevUserData([], { XDG_CONFIG_HOME: "config" }, "linux"), /^config[\\/]breadboard-desktop$/);
+});
 
 test("ordinary desktop development overwrites an inherited standalone mode with hot", () => {
   const launch = parseDesktopDevArguments(["--inspect-renderer"]);

@@ -1,0 +1,221 @@
+{
+  "browser": "159.0.4402.55",
+  "samples": [
+    {
+      "pair": 0,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 0,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 1,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 1,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 2,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 2,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 3,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 3,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 4,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 4,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 5,
+      "rollback": false,
+      "variants": 1,
+      "warmBytes": 132896,
+      "staleBytes": 18844,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 5,
+      "rollback": true,
+      "variants": 1,
+      "warmBytes": 121380,
+      "staleBytes": 121416,
+      "firstReads": 3,
+      "totalReads": 6
+    },
+    {
+      "pair": 0,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 0,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 1,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 1,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 2,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 2,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 3,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 3,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 4,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 4,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 5,
+      "rollback": false,
+      "variants": 32,
+      "warmBytes": 2519052,
+      "staleBytes": 38544,
+      "firstReads": 65,
+      "totalReads": 130
+    },
+    {
+      "pair": 5,
+      "rollback": true,
+      "variants": 32,
+      "warmBytes": 2496116,
+      "staleBytes": 2496152,
+      "firstReads": 65,
+      "totalReads": 130
+    }
+  ]
+}

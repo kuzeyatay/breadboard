@@ -188,7 +188,7 @@ test('voice mode speaks thinking updates, queues answers, and cancels late audio
       await page.clock.fastForward(2_000);
       assert.equal(await page.getByRole('button', { name: 'Skip greeting and listen', exact: true }).count(), 1,
         'a greeting delivered near the provider deadline can finish playing');
-      assert.doesNotMatch(await page.locator('.voice-note').textContent() ?? '', /greeting timed out/i);
+      assert.equal(await page.locator('.voice-note').count(), 0, 'neither a timeout nor a detector notice should appear');
       await page.evaluate(() => window.completeSpeech());
       await page.waitForFunction(() => !document.querySelector('button[aria-label="Skip greeting and listen"]'));
       assert.equal(await page.locator('.voice-stage').getAttribute('data-stage'), 'listening');

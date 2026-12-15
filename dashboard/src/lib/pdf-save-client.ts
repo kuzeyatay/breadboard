@@ -1,5 +1,17 @@
 import { gardenBusyRetryDelay } from "./pdf-save-retry.ts";
 
+// Blob snapshots the exact range of a fixed, unshared view.
+export function pdfBodyView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const { buffer, byteOffset, byteLength } = bytes;
+  return buffer instanceof ArrayBuffer && !buffer.resizable
+    ? new Uint8Array(buffer, byteOffset, byteLength)
+    : new Uint8Array(bytes);
+}
+
+export function pdfBlob(bytes: Uint8Array): Blob {
+  return new Blob([pdfBodyView(bytes)], { type: "application/pdf" });
+}
+
 export type PdfSaveSnapshot = {
   state: "saved" | "saving" | "error";
   error: string;
@@ -7,7 +19,7 @@ export type PdfSaveSnapshot = {
 };
 
 type SaveJob = {
-  capture: () => Promise<Uint8Array>;
+  capture: (() => Promise<Uint8Array>) | null;
   bytes: Promise<Uint8Array> | null;
 };
 const queues = new Map<string, PdfSaveQueue>();
@@ -41,6 +53,7 @@ export class PdfSaveQueue {
   }
   snapshot: PdfSaveSnapshot = { state: "saved", error: "", savedAt: "" };
   private jobs: SaveJob[] = [];
+  private failedCaptures = new Set<SaveJob>();
   private running: Promise<boolean> | null = null;
   private listeners = new Set<(snapshot: PdfSaveSnapshot) => void>();
   private idleListeners = new Set<() => void>();
@@ -67,10 +80,15 @@ export class PdfSaveQueue {
   }
 
   private capture(job: SaveJob) {
+    if (job.bytes && !this.failedCaptures.has(job)) return job.bytes;
+    if (!job.capture) throw new Error("Missing PDF capture for an unsaved edit.");
+    this.failedCaptures.delete(job);
     // PDF.js snapshots annotation storage synchronously here, before teardown.
     try { job.bytes = job.capture(); }
     catch (error) { job.bytes = Promise.reject(error); }
-    void job.bytes.catch(() => {});
+    // Upload retries need only the bytes. Keep the document closure for a
+    // serialization retry only if PDF.js failed to produce those bytes.
+    void job.bytes.then(() => { job.capture = null; }, () => { this.failedCaptures.add(job); });
     return job.bytes;
   }
 
@@ -86,7 +104,7 @@ export class PdfSaveQueue {
     const job = this.jobs.at(-1);
     if (!job) return null;
     // PDF.js transfers the input buffer to its worker; keep our upload intact.
-    return (job.bytes ?? this.capture(job)).then(bytes => bytes.slice());
+    return this.capture(job).then(bytes => bytes.slice());
   }
 
   whenIdle(): Promise<void> {
@@ -97,6 +115,9 @@ export class PdfSaveQueue {
   flush(): Promise<boolean> {
     if (this.running) return this.running;
     if (!this.jobs.length) return Promise.resolve(true);
+    // An earlier offline upload must not prevent a later document from
+    // finishing its snapshot. The writes themselves still run in order.
+    for (const job of this.failedCaptures) this.capture(job);
     this.running = this.upload().finally(() => { this.running = null; });
     return this.running;
   }
@@ -106,13 +127,11 @@ export class PdfSaveQueue {
     while (this.jobs.length) {
       const job = this.jobs[0];
       try {
-        let bytes: Uint8Array;
-        try { bytes = await (job.bytes ?? this.capture(job)); }
-        catch (error) { job.bytes = null; throw error; }
+        const bytes = await (job.bytes ?? this.capture(job));
         const response = await this.request(this.url, {
           method: "PUT",
           headers: { "Content-Type": "application/pdf", ...(this.revision === undefined ? {} : { "x-file-revision": String(this.revision) }) },
-          body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          body: pdfBlob(bytes),
         });
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
@@ -151,6 +170,8 @@ type EditablePdf = {
 export class PdfSaveSession {
   private hash: string;
   private document: EditablePdf;
+  private captures = 0;
+  private captureListeners = new Set<() => void>();
   readonly queue: PdfSaveQueue;
 
   constructor(document: EditablePdf, queue: PdfSaveQueue) {
@@ -161,10 +182,25 @@ export class PdfSaveSession {
 
   get dirty() { return this.hash !== this.document.annotationStorage.serializable.hash; }
 
+  /** Only this viewer's unfinished snapshots still require its PDF.js worker. */
+  whenCaptured(): Promise<void> {
+    if (!this.captures) return Promise.resolve();
+    return new Promise(resolve => { this.captureListeners.add(resolve); });
+  }
+
   save(): Promise<boolean> {
     if (!this.dirty) return this.queue.flush();
     this.hash = this.document.annotationStorage.serializable.hash;
-    const document = this.document;
-    return this.queue.enqueue(() => document.saveDocument());
+    // Count each edit once. A failed capture stays outstanding until the
+    // queue retries this same callback and obtains its snapshot.
+    this.captures++;
+    return this.queue.enqueue(async () => {
+      const bytes = await this.document.saveDocument();
+      if (--this.captures === 0) {
+        for (const resolve of this.captureListeners) resolve();
+        this.captureListeners.clear();
+      }
+      return bytes;
+    });
   }
 }

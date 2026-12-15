@@ -64,9 +64,12 @@ export async function POST(
     if (body.textSelection != null && !textSelection) {
       throw new ApiError(400, "invalid_text_selection", "The selected-text reference is invalid.");
     }
-    const text = requireString(
-      body.text || attachmentOnlyMessageText(attachments), "text", 200_000,
-    );
+    // Match the composer's file-only description without exposing generated
+    // reader filenames as uploads. Keep the current page in the actual payload.
+    const typed = typeof body.text === "string" ? body.text.trim() : body.text;
+    const text = requireString(typed || attachmentOnlyMessageText(
+      attachments.filter((file) => !file.context),
+    ) || attachmentOnlyMessageText(attachments), "text", 100_000);
     // Bind retries to the complete input, without storing base64 image bytes
     // in the deduplication table. Text-only request identities stay compatible.
     const requestContent = attachments.length || textSelection
@@ -81,6 +84,11 @@ export async function POST(
       "clientRequestId",
       200,
     );
+    // The canonical store prefixes this id with "steer:" and accepts 8–128
+    // characters. Reject an unsaveable correction before redirecting the run.
+    if (session.row.conversation_id !== null && !/^[A-Za-z0-9._:-]{2,122}$/.test(clientRequestId)) {
+      throw new ApiError(400, "invalid_client_message_id", "The steering request id is invalid.");
+    }
     const assistantContentOffset = parseAssistantContentOffset(
       body.assistantContentOffset,
     );
@@ -229,34 +237,46 @@ export async function POST(
       content: text,
       resultRunId: runId,
       resultMode: "steer",
-    });
-    if (session.row.conversation_id !== null) {
-      try {
-        appendConversationSteerMessage({
-          conversationId: session.row.conversation_id,
-          clientMessageId: `steer:${clientRequestId}`,
-          surface: session.row.surface,
-          content: text,
-          attachments: chatMessageAttachments(attachments),
-          ...(textSelection ? { textSelection } : {}),
-          targetClientMessageId: courseCorrectionTargetClientMessageId,
-          assistantContentOffset,
-          ...(progressNoteIndex !== undefined ? { progressNoteIndex } : {}),
-        });
-      } catch (error) {
-        // Compatibility garden streams own their pending assistant row in the
-        // legacy chat transcript. acceptSteerRequest already persisted the
-        // visible correction there, so absence of a canonical pending row is
-        // expected and must not turn an accepted upstream steer into an error.
-        if (
-          !session.row.chat_session_id ||
-          !(error instanceof ConversationStoreError) ||
-          error.code !== "turn_not_active"
-        ) {
-          throw error;
+      persistCorrection: () => {
+        const clientMessageId = `steer:${clientRequestId}`;
+        if (session.row.conversation_id !== null) {
+          try {
+            return appendConversationSteerMessage({
+              conversationId: session.row.conversation_id,
+              clientMessageId,
+              surface: session.row.surface,
+              content: text,
+              attachments: chatMessageAttachments(attachments),
+              ...(textSelection ? { textSelection } : {}),
+              targetClientMessageId: courseCorrectionTargetClientMessageId,
+              assistantContentOffset,
+              progressNoteIndex,
+            });
+          } catch (error) {
+            if (
+              !session.row.chat_session_id ||
+              !(error instanceof ConversationStoreError) ||
+              error.code !== "turn_not_active"
+            ) {
+              throw error;
+            }
+          }
         }
-      }
-    }
+        // A compatibility stream can own its pending answer in legacy history
+        // alone. Preserve the same identity there so a poll never sees this
+        // correction as the start of another user turn.
+        const files = chatMessageAttachments(attachments);
+        return { metadata: JSON.stringify({
+          clientMessageId,
+          courseCorrection: true,
+          courseCorrectionTargetClientMessageId,
+          courseCorrectionOffset: assistantContentOffset,
+          courseCorrectionNoteIndex: progressNoteIndex,
+          ...(textSelection ? { textSelection } : {}),
+          ...(files.length ? { attachments: files, attachmentNames: files.map((file) => file.name) } : {}),
+        }) };
+      },
+    });
     recordAuditEvent({
       eventType: "run.steered",
       runtimeSessionId: session.row.id,

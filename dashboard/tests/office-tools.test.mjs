@@ -96,15 +96,7 @@ test("every tool is registered with the runtime, in all three places", () => {
     "the route the plugin posts to must exist",
   );
 
-  // An unrecognized route_kind falls through to a premortem-shaped payload the
-  // route does not understand, which would fail only at call time.
-  // Membership, not the exact set: other families join this branch over time,
-  // and pinning the whole list makes an unrelated addition fail here.
-  assert.match(
-    plugin,
-    /route_kind in \{[^}]*"office"[^}]*\}/,
-    "office must produce the {tool, args} payload its route reads",
-  );
+  // test_breadboard_tool_transport.py checks the serialized Office request and toolCallId.
 });
 
 test("the skill resolves ready on the authenticated surfaces, and not on Quartz", () => {

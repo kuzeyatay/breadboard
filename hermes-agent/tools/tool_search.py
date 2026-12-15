@@ -88,6 +88,11 @@ class ToolSearchConfig:
     max_search_limit: int
     always_visible: Tuple[str, ...] = ()
 
+    @property
+    def pinned_names(self) -> Tuple[str, ...]:
+        """Tools that already have a direct schema and need no search slot."""
+        return (*self.always_visible, *EVERYDAY_TOOLS)
+
     @classmethod
     def from_raw(cls, raw: Any) -> "ToolSearchConfig":
         """Build a config from a raw dict / bool / None.
@@ -455,20 +460,15 @@ def bridge_tool_schemas(deferred_count: int) -> List[Dict[str, Any]]:
     about the call sequence the model should follow.
     """
     desc_search = (
-        f"Search {deferred_count} additional tools that are loaded on demand. "
-        "Returns up to ``limit`` matches with name and description. Follow "
-        f"with `{TOOL_DESCRIBE_NAME}` to load a tool's full parameter schema, "
-        f"then `{TOOL_CALL_NAME}` to invoke it. Tools listed at the top of this "
-        "system prompt are already available and do not need to be searched."
+        f"Find one of {deferred_count} on-demand tools by keywords or exact name. "
+        f"If the match includes parameters, go straight to {TOOL_CALL_NAME}. "
+        f"Otherwise use {TOOL_DESCRIBE_NAME} for unknown arguments. Call visible tools directly."
     )
     desc_describe = (
-        f"Load the full JSON schema for one tool returned by `{TOOL_SEARCH_NAME}`. "
-        f"Required before `{TOOL_CALL_NAME}` if the tool's parameters are unknown."
+        "Get a deferred tool's full description and parameters by exact name."
     )
     desc_call = (
-        "Invoke a deferred tool by name with the given arguments. Argument shape "
-        f"matches the tool's schema (see `{TOOL_DESCRIBE_NAME}`). Policy, hooks, "
-        "and approvals run exactly as for any directly-listed tool."
+        "Invoke a deferred tool with its schema arguments. Normal approvals and policy apply."
     )
 
     return [
@@ -482,11 +482,11 @@ def bridge_tool_schemas(deferred_count: int) -> List[Dict[str, Any]]:
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "Keywords describing the capability you need (e.g. 'create github issue').",
+                            "description": "Capability or exact tool name.",
                         },
                         "limit": {
                             "type": "integer",
-                            "description": "Maximum number of results to return. Default 5.",
+                            "description": "Maximum matches.",
                         },
                     },
                     "required": ["query"],
@@ -577,7 +577,7 @@ def assemble_tool_defs(
 
     # Visibility only selects from the already-authorized input; it never adds
     # a tool to a session or changes the underlying call's permission checks.
-    visible, deferrable = classify_tools(incoming, (*config.always_visible, *EVERYDAY_TOOLS))
+    visible, deferrable = classify_tools(incoming, config.pinned_names)
     if not deferrable:
         return AssemblyResult(tool_defs=incoming, activated=False)
 
@@ -618,11 +618,20 @@ def is_bridge_tool(name: str) -> bool:
     return name in BRIDGE_TOOL_NAMES
 
 
-def _format_search_hit(entry: CatalogEntry) -> Dict[str, Any]:
-    return {
+def _format_search_hit(entry: CatalogEntry, *, include_schema: bool = False) -> Dict[str, Any]:
+    hit = {
         "name": entry.name,
         "source": entry.source,
         "source_name": entry.source_name,
+    }
+    if include_schema:
+        # A precise lookup can replace tool_describe. Never present a partial
+        # contract as callable, or let a huge MCP schema flood the history.
+        parameters = entry.schema["function"].get("parameters", {})
+        if len(entry.description) + len(json.dumps(parameters, ensure_ascii=False)) <= 4096:
+            return {**hit, "description": entry.description, "parameters": parameters}
+    return {
+        **hit,
         # Cap description so a chatty MCP server doesn't blow up the result.
         "description": (entry.description or "")[:400],
     }
@@ -645,14 +654,19 @@ def dispatch_tool_search(args: Dict[str, Any],
     else:
         limit = max(1, min(config.max_search_limit, _safe_int(raw_limit, config.search_default_limit)))
 
-    _, deferrable = classify_tools(current_tool_defs)
-    catalog = build_catalog(deferrable)
-    hits = search_catalog(catalog, query, limit=limit)
+    _, deferrable = classify_tools(current_tool_defs, config.pinned_names)
+    # Match only this request's scoped tools. Ranking an exact name by BM25
+    # can bury it under a tool whose description repeats that name.
+    exact = next((td for td in deferrable if td["function"]["name"] == query), None)
+    if exact is not None:
+        hits = build_catalog([exact])
+    else:
+        hits = search_catalog(build_catalog(deferrable), query, limit=limit)
     return json.dumps({
         "query": query,
-        "total_available": len(catalog),
-        "matches": [_format_search_hit(h) for h in hits],
-    }, ensure_ascii=False)
+        "total_available": len(deferrable),
+        "matches": [_format_search_hit(h, include_schema=exact is not None) for h in hits],
+    }, ensure_ascii=False, separators=(",", ":"))
 
 
 def dispatch_tool_describe(args: Dict[str, Any],
@@ -677,7 +691,7 @@ def dispatch_tool_describe(args: Dict[str, Any],
                 "name": name,
                 "description": fn.get("description", ""),
                 "parameters": fn.get("parameters", {}),
-            }, ensure_ascii=False)
+            }, ensure_ascii=False, separators=(",", ":"))
     return json.dumps({
         "error": f"'{name}' is not currently available. Re-run tool_search to refresh.",
     }, ensure_ascii=False)

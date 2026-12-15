@@ -20,6 +20,7 @@ import { SEARCH_LABELS, SEARCH_TYPES, searchPlaces, searchScore, searchTerms, so
 import type { NewTabGarden } from "@/lib/new-tab-gardens";
 import { inlineCompletion, newTabSearchSuggestions, webActivityCompletion, webDestinationUrl, type InlineCompletion, type NewTabSuggestion, type SearchHistoryEntry } from "@/lib/new-tab-search-suggestions";
 import { LOCAL_DOCUMENT_ACCEPT, setLocalDocument } from "@/lib/local-document";
+import { isLocalPathInput, openLocalPathInput } from "@/lib/local-path-input";
 import { useNewTabSearchHistory } from "./use-new-tab-search-history";
 import controls from "./new-tab-controls.module.css";
 import styles from "./new-tab-search.module.css";
@@ -71,6 +72,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const [visible, setVisible] = useState(12);
   const [retry, setRetry] = useState(0);
   const [browserError, setBrowserError] = useState(false);
+  const [pathError, setPathError] = useState<string | null>(null);
   const [attachingToGoogle, setAttachingToGoogle] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const attachmentPending = useRef(false);
@@ -88,11 +90,12 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const resultList = useRef<HTMLUListElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const needle = query.trim();
+  const localPath = isLocalPathInput(needle);
   const current = state?.query === needle ? state : null;
-  const pending = Boolean(needle && !current && active);
+  const pending = Boolean(needle && !localPath && !current && active);
 
   useEffect(() => {
-    if (!active || !needle) return;
+    if (!active || !needle || localPath) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -107,7 +110,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
       }
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [needle, retry, active]);
+  }, [needle, localPath, retry, active]);
 
   useEffect(() => {
     if (!active) return;
@@ -122,7 +125,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
     return () => window.removeEventListener("keydown", focus);
   }, [active]);
 
-  const local: BreadboardSearchResult[] = needle ? [
+  const local: BreadboardSearchResult[] = needle && !localPath ? [
     ...searchPlaces(needle),
     ...gardens.map(garden => ({ id: `garden:${garden.slug}`, type: "garden" as const,
       title: garden.name, href: `/gardens/${encodeURIComponent(garden.slug)}`, context: "Your gardens",
@@ -138,7 +141,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const suggestions = newTabSearchSuggestions(query, history.items, results, browserSearches.items);
   const suggestionsOpen = active && focused && suggestions.length > 0;
   const idlePrompt = !query && highlighted < 0 && firstPrompt !== dismissedPrompt ? firstPrompt : null;
-  const inline = active && focused && needle && caretAtEnd && highlighted < 0 && !accepted && dismissedInline !== query
+  const inline = active && focused && needle && !localPath && caretAtEnd && highlighted < 0 && !accepted && dismissedInline !== query
     ? webActivityCompletion(query, [...browserSearches.items, ...history.items.filter(entry => entry.scope === "web").map(entry => entry.query)], visits.items)
       ?? inlineCompletion(query, [
         { scope: "breadboard", values: history.items.filter(entry => entry.scope === "breadboard").map(entry => entry.query) },
@@ -205,6 +208,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   }, [glass, suggestionsOpen, suggestions.length]);
 
   function clear() {
+    setPathError(null);
     setAccepted(null); setDismissedInline(null);
     setQuery(""); setState(null); setSubmitted(false); setHighlighted(-1); setFocused(true);
     setBrowserError(false); setFilter("all"); setVisible(12); input.current?.focus();
@@ -221,7 +225,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   }
 
   async function attachToGoogle() {
-    if (attachmentPending.current) return;
+    if (attachmentPending.current || localPath) return;
     setAttachmentError(null);
     if (!desktopTabsBridge()) {
       setAttachmentError("Attaching a document to Google is available in Breadboard desktop.");
@@ -278,8 +282,23 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
     } else submit(suggestion.value);
   }
 
-  function searchWeb() {
+  async function searchWeb() {
     if (!needle) return;
+    if (localPath) {
+      if (openingBrowser.current) return;
+      openingBrowser.current = true;
+      startNavigationProgress();
+      try {
+        const failure = await openLocalPathInput(needle, tabs);
+        if (input.current?.value.trim() !== needle) return;
+        setPathError(failure);
+        if (!failure) { setQuery(""); setFocused(false); input.current.blur(); }
+      } finally {
+        openingBrowser.current = false;
+        cancelNavigationProgress();
+      }
+      return;
+    }
     void choose({ value: needle, label: needle, source: "web", scope: "web", href: accepted?.href });
   }
 
@@ -357,7 +376,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           <SuggestionInfo key={inline.value} editorRef={input} reason={inline.reason} />
           <small aria-hidden>{inline.scope === "web" ? "Web" : "Breadboard"}</small>
         </span>}
-        <input ref={input} type="search" value={query} maxLength={200}
+        <input ref={input} data-local-path-input="" type="search" value={query} maxLength={32767}
           onFocus={() => setFocused(true)} onPointerDown={() => setFocused(true)}
           onSelect={event => {
             const field = event.currentTarget;
@@ -365,7 +384,9 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           }}
           onChange={event => {
             if (idlePrompt) setDismissedPrompt(idlePrompt);
-            setQuery(event.target.value); setState(null); setSubmitted(false); setFocused(true);
+            const value = event.target.value;
+            setQuery(isLocalPathInput(value) ? value : value.slice(0, 200));
+            setPathError(null); setState(null); setSubmitted(false); setFocused(true);
             setHighlighted(-1); setVisible(12); setBrowserError(false); setAccepted(null); setDismissedInline(null);
             if (!event.target.value.trim()) onSearchingChange?.(false);
           }}
@@ -384,18 +405,18 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
         {query && <button type="button" onClick={clear} aria-label="Clear search" className={controls.clearSearch}>
           <X size={16} aria-hidden="true" />
         </button>}
-        {query && <button type="button" onClick={searchWeb} aria-label={accepted?.href ? "Open suggested website" : "Search the web"} className={controls.clearSearch}>
+        {query && <button type="button" onClick={searchWeb} aria-label={localPath ? "Open local path" : accepted?.href ? "Open suggested website" : "Search the web"} className={controls.clearSearch}>
           <ArrowUpRight size={18} aria-hidden="true" />
         </button>}
         <button type="button" onClick={() => filePicker.current?.click()} aria-label="Open a document in Breadboard"
-          title="Open a PDF, Office file, image or video in Breadboard" className={glass ? controls.droplet : controls.clearSearch}
+          title="Open a PDF, Office file, Markdown, text, image or video in Breadboard" className={glass ? controls.droplet : controls.clearSearch}
           {...(glass ? dropletProps(1) : {})}>
           <FileText size={18} aria-hidden="true" />
         </button>
         <button type="button" onClick={() => void attachToGoogle()} aria-label="Attach a document to Google Search"
           title="Attach a PDF or image to Google Search (AI Mode)" className={glass ? controls.droplet : controls.clearSearch}
           {...(glass ? dropletProps(0) : {})}
-          disabled={attachingToGoogle} aria-busy={attachingToGoogle}>
+          disabled={attachingToGoogle || localPath} aria-busy={attachingToGoogle}>
           <Plus size={18} aria-hidden="true" />
         </button>
         <input ref={filePicker} type="file" hidden accept={LOCAL_DOCUMENT_ACCEPT} onChange={event => {
@@ -416,8 +437,9 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
           }} />}
       </div>
       {needle && <p id="breadboard-search-hint" className="sr-only">
-        ↑↓ to choose <span>·</span> Enter to {accepted?.href ? "open the suggested page" : accepted?.scope === "breadboard" ? "search Breadboard" : "search the web"} <span>·</span> Esc to close
+        {localPath ? "Press Enter to open this local path" : <>↑↓ to choose <span>·</span> Enter to {accepted?.href ? "open the suggested page" : accepted?.scope === "breadboard" ? "search Breadboard" : "search the web"} <span>·</span> Esc to close</>}
       </p>}
+      {pathError && <div role="alert" className={styles.error}>{pathError}</div>}
       {attachmentError && <div role="alert" className={styles.error}>{attachmentError}
         <button type="button" onClick={() => void attachToGoogle()} disabled={attachingToGoogle}>Retry</button>
       </div>}

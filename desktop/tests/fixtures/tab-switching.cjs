@@ -56,10 +56,12 @@ app.whenReady().then(async () => {
   const activeView = () => host.tabs.find(tab => tab.id === host.activeId).view;
   await until(() => host.shellEnabled, "independent controls enabled");
   manager.tabs.setMemoryPressure("normal");
+  if (host.unified) assert.ok(await host.unified.whenReady(["app"], 5000), "resident app guest ready");
   command({ type: "open", url: origin + "/second" });
   const secondId = state().activeId;
   await selected(secondId);
   second = activeView();
+  if (host.unified) assert.ok(await host.unified.whenReady(["app"], 5000), "second app guest ready");
   command({ type: "open", url: origin + "/third" });
   const thirdId = state().activeId;
   await selected(thirdId);
@@ -104,7 +106,8 @@ app.whenReady().then(async () => {
     const [id, view] = iteration % 2 ? [thirdId, third] : [secondId, second];
     const mutations = [];
     const raised = [];
-    const parent = window.contentView;
+    // The window's logical view tree: guests and native views alike.
+    const parent = host.unified ?? window.contentView;
     const addChildView = parent.addChildView;
     parent.addChildView = function (child, ...args) {
       raised.push(child);
@@ -120,8 +123,9 @@ app.whenReady().then(async () => {
     assert.equal(mutations.length, 0, "resident viewport does not change during selection");
     assert.deepEqual(raised.map(child => child.webContents?.id), [view.webContents.id],
       "only the incoming resident view needs to move");
-    assert.ok(parent.children.indexOf(view) > parent.children.indexOf(view === second ? third : second));
-    assert.ok(parent.children.indexOf(host.shell.view) > parent.children.indexOf(view));
+    const children = manager.tabs.viewChildren(window);
+    assert.ok(children.indexOf(view) > children.indexOf(view === second ? third : second));
+    assert.ok(children.indexOf(host.shell.view) > children.indexOf(view));
     assert.equal(state().navigationPending, false);
     assert.equal(await view.webContents.executeJavaScript("document.querySelector('#draft').value"), "kept");
   }
@@ -145,9 +149,10 @@ app.whenReady().then(async () => {
   await selected(hydratingId);
   const hydrating = activeView();
   assert.equal(await hydrating.webContents.executeJavaScript("document.querySelector('[role=tablist]') === null"), true);
-  assert.ok(window.contentView.children.indexOf(host.shell.view) > window.contentView.children.indexOf(hydrating));
+  assert.ok(manager.tabs.viewChildren(window).indexOf(host.shell.view) > manager.tabs.viewChildren(window).indexOf(hydrating));
 
   manager.tabs.setBrowserUrl(origin + "/browser");
+  if (host.unified) assert.ok(await host.unified.whenReady(["app", "web"], 5000), "resident website guests ready");
   command({ type: "browser", url: origin + "/web-page" });
   const firstBrowser = host.tabs.find(tab => tab.id === host.activeId);
   await selected(firstBrowser.id);
@@ -158,9 +163,64 @@ app.whenReady().then(async () => {
   for (const browserTab of [firstBrowser, secondBrowser, firstBrowser]) {
     command({ type: "activate", id: browserTab.id });
     await selected(browserTab.id);
-    const views = window.contentView.children;
+    const views = manager.tabs.viewChildren(window);
     assert.ok(views.indexOf(browserTab.browser.view) > views.indexOf(browserTab.view), "native website covers the shared panel");
     assert.ok(views.indexOf(host.shell.view) > views.indexOf(browserTab.browser.view), "controls remain above the website");
+  }
+  if (host.unified) {
+    const shell = host.shell.contents;
+    await until(() => shell.executeJavaScript(`!!document.querySelector('[data-tab-id="${firstBrowser.id}"][data-active="true"]')`), "website selected in strip");
+    // Both activations arrive in one task, before either IPC reply. The
+    // older guest can neither stay above the new one nor restore its toolbar.
+    const presses = await shell.executeJavaScript(`(async () => {
+      const desktop = window.breadboardDesktop;
+      const top = () => Number([...document.querySelectorAll('webview')]
+        .filter(el => el.style.visibility === "visible")
+        .sort((a,b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0]?.dataset.slot);
+      const events = [];
+      const stop = desktop.onTabsState(s => events.push([s.activeId, s.selfId, top(), document.getElementById("root").style.height]));
+      const first = desktop.tabs({type:"activate", id:${thirdId}});
+      const preview = top();
+      events.length = 0;
+      const second = desktop.tabs({type:"activate", id:${secondId}});
+      const latest = top();
+      await Promise.all([first, second]);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      stop();
+      return { preview, latest, events };
+    })()`);
+    assert.equal(presses.preview, third.slot, "first press shows the chosen guest synchronously");
+    assert.equal(presses.latest, second.slot, "the newer press wins even if its guest is earlier in the DOM");
+    assert.ok(presses.events.length > 0);
+    for (const event of presses.events) assert.deepEqual(event, [secondId, secondId, second.slot, "32px"], "strip, toolbar and page agree through confirmation");
+    await until(() => third.webContents.executeJavaScript("document.hidden"), "a covered resident guest pauses");
+    assert.equal(await second.webContents.executeJavaScript("document.hidden"), false, "the selected guest is awake");
+
+    // Resize a detached guest and reveal it. A display cycle removes the
+    // incoming page from the compositor for one frame even if it recovers.
+    manager.tabs.setMemoryPressure("critical");
+    await until(() => shell.executeJavaScript(`document.querySelector('[data-slot="${third.slot}"]').style.visibility === "hidden"`), "guest detached");
+    window.setContentSize(1000, 720);
+    const [width, height] = window.getContentSize();
+    await until(() => third.getBounds().width === width && third.getBounds().height === height - 32, "hidden guest resized");
+    const displays = await shell.executeJavaScript(`(async () => {
+      const target = document.querySelector('[data-slot="${third.slot}"]');
+      const values = [];
+      const watcher = new MutationObserver(() => values.push([target.style.visibility, target.style.display]));
+      watcher.observe(target, {attributes:true, attributeFilter:["style"]});
+      await window.breadboardDesktop.tabs({type:"activate", id:${thirdId}});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      watcher.disconnect();
+      return values;
+    })()`);
+    assert.ok(displays.some(([visibility]) => visibility === "visible"));
+    assert.ok(displays.every(([, display]) => display !== "none"), "the guest stays in layout during reveal");
+    await selected(thirdId);
+    await until(() => third.webContents.executeJavaScript(`Math.abs(innerWidth - ${width}) <= 2 && Math.abs(innerHeight - ${height - 32}) <= 2`), "resized guest has its final viewport");
+    const previousDocument = await third.webContents.executeJavaScript("performance.timeOrigin");
+    manager.tabs.reloadActive(window);
+    await until(() => third.webContents.executeJavaScript(`performance.timeOrigin !== ${previousDocument}`).catch(() => false),
+      "a local page without a refresh listener still reloads");
   }
   window.destroy();
   server.closeAllConnections();

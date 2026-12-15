@@ -17,7 +17,7 @@ export default function PdfSaveStatus() {
   }, []);
   const pending = pendingPdfSaves();
   if (!pending.length) return null;
-  return <div className="fixed bottom-4 left-4 z-[10000] max-w-sm rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)] shadow-sm" aria-live="polite">
+  return <div className="fixed bottom-4 left-4 z-[10000] max-w-sm rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)] shadow-sm" aria-live="polite" data-tab-keepalive="true">
     {pending.map(queue => <p key={queue.url} role={queue.snapshot.state === "error" ? "alert" : "status"}>
       {queue.snapshot.state === "error" ? <>
         Could not save {queue.title}: {queue.snapshot.error}{" "}

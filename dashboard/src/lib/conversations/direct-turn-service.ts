@@ -31,6 +31,7 @@ import { modelVerification, providerReplyVerification, type VerificationSummary 
 import { selectedModelForUser } from "../selected-model.ts";
 import type { BrowserTerminalAccess } from "../browser-terminal.ts";
 import { chatTextSelectionQuestionPrompt, type ChatTextSelectionReference } from "../chat-text-selection.ts";
+import { inlineQuestionTrail } from "./inline-questions.ts";
 import { browserTerminalPrompt } from "../hermes/browser-terminal-context.ts";
 import {
   normalizeAssistantReasoningEffort,
@@ -58,7 +59,7 @@ import type { HermesSurface } from "../hermes/config.ts";
 import { personalTurnPrompt } from "../personal-context/resolve.ts";
 import { earlierChatContext, looksPersonal } from "./history-recall.ts";
 import { MEMORY_TOOLS_GUIDE, memoryToolsForResponses, runMemoryTool } from "./memory-tools.ts";
-import { activityMemoryAllowed } from "../recall/activity-memory.ts";
+import { screenMemoryForTurn } from "../recall/activity-memory.ts";
 import { permitted as personalContextPermitted } from "../personal-context/resolve.ts";
 import { answerFeedbackContext } from "../hermes/answer-signals.ts";
 import { ApiError } from "../hermes/route-core.ts";
@@ -70,7 +71,7 @@ import { getActiveRuntimeRun } from "../hermes/run-store.ts";
 import { preservesLiteralTeachingText } from "../teaching-plan.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { capsEmphasisSection } from "../hermes/caps-emphasis.ts";
-import { EXPLANATION_TURN_POLICY, isExplanationRequest } from "../hermes/explanation-turn.ts";
+import { replyDepthPolicy } from "../hermes/explanation-turn.ts";
 import {
   chatCorePrompt,
 } from "../hermes/system-prompts.ts";
@@ -255,8 +256,6 @@ function directSystemPrompt(
     referencedChatContext,
     persona,
     capsEmphasisSection({ userText }),
-    // Agent-off chat teaches by the same standard as every other surface.
-    !directMode && isExplanationRequest(userText) ? EXPLANATION_TURN_POLICY : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -692,12 +691,13 @@ export async function startDirectProviderTurn(
     // below.
     const earlierChats = input.internalAgentContinuation ? Promise.resolve("") : earlierChatContext({
       userId: input.conversation.user_id, conversationId: input.conversation.id, surface: input.surface,
-      gardenId: input.conversation.default_garden_id, query: requestText, personalize: input.personalize === true,
+      gardenId: input.conversation.default_garden_id, query: questionText, personalize: input.personalize === true,
       temporary: input.conversation.temporary, internal: input.internalAgentContinuation,
+      suppliedSubject: Boolean(attachments.length || input.textSelection || input.pageTitle),
     }).catch(() => "");
-    const personalContext = await personalTurnPrompt({
+    const personalContext = personalTurnPrompt({
       userId:input.conversation.user_id, conversationId:input.conversation.id, surface:input.surface,
-      gardenId:input.conversation.default_garden_id, query:requestText, personalize:input.personalize === true,
+      gardenId:input.conversation.default_garden_id, query:questionText, personalize:input.personalize === true,
       focus:input.pageTitle || input.textSelection?.sourceTitle,
       temporary:input.conversation.temporary, internal:input.internalAgentContinuation,
     });
@@ -705,6 +705,10 @@ export async function startDirectProviderTurn(
     // full, the user's other Gardens for passages naming what was asked, and
     // the bridge to pages on other subjects resting on the same idea. Without
     // it, switching Agent mode off cut every answer off from the Gardens.
+    const inlineBranch = input.textSelection?.mode === "inline"
+      ? inlineQuestionTrail(previousMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+      : undefined;
+    const priorRequests = inlineBranch?.questions ?? previousMessages.filter(message => message.role === "user").slice(-5).map(message => message.content);
     const gardenGrounding = input.internalAgentContinuation
       ? null
       : await retrieveTerminalGardenGrounding({
@@ -713,23 +717,28 @@ export async function startDirectProviderTurn(
           plan: planTask({ request: questionText, authenticated: true }),
           hasAttachments: attachments.length > 0,
           activeGardenSlug: directGardenSlug(input.conversation),
-          bridge: input.personalize === true,
-          priorRequests: previousMessages.filter(message => message.role === "user").slice(-5).map(message => message.content),
+          personalize: input.personalize === true && !input.conversation.temporary,
+          bridge: input.personalize === true && !input.conversation.temporary,
+          priorRequests: inlineBranch?.recall ?? priorRequests,
           selection: input.textSelection?.quote,
         }).catch(() => null);
-    const earlierContext = await earlierChats;
+    const [earlierContext, personalEvidence] = await Promise.all([earlierChats, personalContext]);
     // A request about the user's own past may search memory again before it
     // answers (memory-tools.ts): the recall block above is one search, made
     // before the model has thought about the question.
     const memoryQuery = {
       userId: input.conversation.user_id, conversationId: input.conversation.id, surface: input.surface,
-      gardenId: input.conversation.default_garden_id, query: requestText, personalize: input.personalize === true,
+      gardenId: input.conversation.default_garden_id, query: questionText, personalize: input.personalize === true,
       temporary: input.conversation.temporary, internal: input.internalAgentContinuation,
     };
     const memoryTools = !input.internalAgentContinuation && personalContextPermitted(memoryQuery)
-      && (Boolean(earlierContext) || looksPersonal(requestText))
-      ? memoryToolsForResponses(activityMemoryAllowed(input.conversation.user_id))
+      && (Boolean(earlierContext) || looksPersonal(questionText))
+      ? memoryToolsForResponses(screenMemoryForTurn(memoryQuery))
       : null;
+    const replyStyle = input.adhdMode || input.internalAgentContinuation ? "" : replyDepthPolicy(questionText, priorRequests);
+    const focusedRequest = inlineBranch?.anchor && input.textSelection
+      ? chatTextSelectionQuestionPrompt(questionText, input.textSelection, undefined, [], inlineBranch.anchor)
+      : requestText;
     const requestBody = {
       model,
       instructions: directSystemPrompt(
@@ -740,7 +749,7 @@ export async function startDirectProviderTurn(
               request: requestText,
               location: input.currentLocation,
             }),
-        requestText,
+        questionText,
         suppliedEvidenceText(attachments),
         explicitChatReference
           ? composeExplicitCrossConversationContext(explicitChatReference)
@@ -752,12 +761,13 @@ export async function startDirectProviderTurn(
         + (gardenGrounding?.context ? "\n\n" + gardenGrounding.context : "")
         + (earlierContext ? "\n\n" + earlierContext : "")
         + (memoryTools ? "\n\n" + MEMORY_TOOLS_GUIDE : "")
-        + (personalContext ? "\n\n"+personalContext+`\nThis turn can explain the supplied evidence. It cannot ${memoryTools ? "use tools other than the memory lookups, or " : "use tools or "}perform actions.` : "")
+        + (personalEvidence ? "\n\n" + personalEvidence : "")
         + (attachments.some(item => item.type === "image") ? "\n\n" + imageAnnotationPrompt(attachments, reservation.userMessage) : "")
-        + "\n\n" + await browserTerminalPrompt(input.surface !== "quartz_ai" ? input.browserAccess : undefined, false, { userId: input.conversation.user_id }),
+        + "\n\n" + await browserTerminalPrompt(input.surface !== "quartz_ai" ? input.browserAccess : undefined, false, { userId: input.conversation.user_id })
+        + (replyStyle ? "\n\n" + replyStyle : ""),
       input: [
         ...history,
-        currentUserInput(withGardenConnections(requestText, gardenGrounding?.connections), attachments),
+        currentUserInput(withGardenConnections(focusedRequest, gardenGrounding?.connections), attachments),
       ],
       stream: true,
       store: false,

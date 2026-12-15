@@ -101,6 +101,10 @@ test("a review keeps, corrects or drops a view", () => {
   // A correction that breaks a rule leaves nothing to show: the first program was judged wrong.
   const worse = BOUNDARY.replace("root = Col([title, controls, plane])", "root = Col([title, controls, plane, ref])") + '\nref = SearchImage("perceptron diagram")';
   assert.match(answers.reviewOutcome(`USEFUL: HELPFUL\n${worse}`, BOUNDARY, []).dropped, /corrected program was not usable/);
+  const disconnected = 'root = Col([Slider($x, 0, 10), Text("A fixed result")])\n$x = 5';
+  assert.deepEqual(answers.reviewOutcome(`USEFUL: HELPFUL\n${disconnected}`, BOUNDARY, [], "explore"), {
+    dropped: "not useful: no_effect", usefulness: "DECORATIVE",
+  });
   assert.ok("dropped" in answers.reviewOutcome("Looks mostly fine to me.", BOUNDARY, []));
 });
 
@@ -108,7 +112,9 @@ test("the view prompt teaches Plot and no longer asks for a picture on every pag
   const prompt = answers.viewSystemPrompt();
   assert.match(prompt, /PlotLine\(a: number, b: number, c: number/);
   assert.match(prompt, /No SearchImage at all on such a page/);
-  assert.match(prompt, /needs these photos/);
+  assert.match(prompt, /Omit photos already shown in the answer/);
+  assert.match(prompt, /no worthwhile interaction for this brief, return only NONE/);
+  assert.match(prompt, /A label that repeats a slider's value is never a result/);
   assert.doesNotMatch(prompt, /at least one picture|reference figure with SearchImage/);
   assert.match(answers.VIEW_REVIEW_PROMPT, /worse than no picture/);
 });

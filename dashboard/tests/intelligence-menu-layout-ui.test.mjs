@@ -7,10 +7,15 @@ import esbuild from 'esbuild';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import { chromium } from 'playwright';
+import { mergeAssistantModels } from '../src/lib/ai-models.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-test('Quartz menus fit clipped panels while Garden workspace keeps its original anchored layout', { timeout: 60_000 }, async () => {
+test('Quartz menus fit clipped panels while Garden workspace keeps its original anchored layout', { timeout: 60_000 }, async (t) => {
+  const models = mergeAssistantModels([
+    'gpt-oss-120b-medium',
+    ...Array.from({ length: 12 }, (_, i) => 'cliproxy/gemini-' + i),
+  ]);
   const bundle = await esbuild.build({
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React, {useState} from 'react';
@@ -29,13 +34,14 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
           <article><p>At every position, the electromagnetic field has values that determine how a charged particle placed there would move.</p></article>
           <footer><AssistantComposer compact={quartz} viewportBoundedIntelligence={quartz}
             capabilitySurface="garden_chat" value={value} onChange={setValue} onSubmit={()=>{}}
-            canSubmit model={model} models={['gpt-6.2-astra','gpt-6.2-sol','gpt-5.6-terra','gpt-5.6-luna','gpt-5.5','gpt-5.4','gpt-oss-120b-medium', ...Array.from({length:12},(_,i)=>'cliproxy/gemini-'+i)]}
+            canSubmit model={model} models={${JSON.stringify(models)}}
             reasoningEffort={effort} onModelChange={setModel} onReasoningEffortChange={setEffort}/></footer>
         </aside>;
       }
       createRoot(document.getElementById('root')).render(<App/>);
     ` },
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: 'app.js',
+    loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'service-boundaries', setup(builder) {
       builder.onResolve({ filter: /^(next\/dynamic|next\/navigation)$|\/(command-hub|voice-conversation-overlay|speech-dictation-button|settings-(agent-memory|accounts|connections|messaging|guardrails|mcp|providers|recall|speech|voice-calibration))$/ }, args => ({ path: args.path, namespace: 'fixture' }));
@@ -55,7 +61,7 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
   const css = (await postcss([tailwind({ base: root })]).process(cssInput, { from: stylesheet })).css;
   const server = http.createServer((request, response) => {
     const js = request.url === '/app.js';
-    response.setHeader('Content-Type', js ? 'text/javascript' : 'text/html');
+    response.setHeader('Content-Type', js ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8');
     response.end(js ? bundle.outputFiles.find(file=>file.path.endsWith('.js')).text : `<!doctype html><html><head><style>${css}
       body{margin:0;background:var(--paper-bg)}
       #assistant{position:fixed;right:0;top:8px;bottom:0;width:min(586px,calc(100% - 24px));display:flex;flex-direction:column;overflow:hidden;background:var(--paper-raised);border:1px solid var(--line)}
@@ -91,6 +97,13 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
     await trigger.click();
     const modelSearch = menu.getByRole('searchbox', {name:'Search models'});
     const modelList = menu.getByRole('group', {name:'Models',exact:true});
+    await t.test('searching for Astra 6.3 selects its exact model ID and keeps Ultra', async () => {
+      await modelSearch.fill('astra 6.3');
+      assert.deepEqual(await modelList.getByRole('button').allTextContents(), ['GPT-6.3 Astra']);
+      await modelList.getByRole('button', { name: 'GPT-6.3 Astra', exact: true }).click();
+      assert.deepEqual(await page.evaluate(() => window.selection), { model: 'gpt-6.3-astra', effort: 'max' });
+      assert.equal(await trigger.getAttribute('title'), 'Ultra reasoning · GPT-6.3 Astra');
+    });
     await modelSearch.fill('  6.2  ');
     assert.deepEqual(await modelList.getByRole('button').allTextContents(), ['GPT-6.2 Astra', 'GPT-6.2 Sol']);
     await modelList.getByRole('button', {name:'GPT-6.2 Astra',exact:true}).click();
@@ -108,7 +121,7 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
     assert.equal(await modelList.getByRole('button').count(), 0);
     assert.equal(await page.evaluate(()=>window.selection.model), 'gpt-6.2-sol');
     await modelSearch.fill('');
-    assert.equal(await modelList.getByRole('button').count(), 19);
+    assert.equal(await modelList.getByRole('button').count(), models.length);
     await modelSearch.fill('astra');
     await page.keyboard.press('Escape');
     await menu.waitFor({state:'detached'});

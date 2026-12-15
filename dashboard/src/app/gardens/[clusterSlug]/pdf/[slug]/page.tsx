@@ -86,6 +86,7 @@ export default async function PdfSourcePage({
   return (
     <div className="h-screen overflow-hidden bg-gray-950 text-gray-100 flex flex-col">
       <PdfViewerClient
+        viewerUserId={userId}
         clusterSlug={clusterSlug}
         clusterName={data.clusterName}
         documentSlug={slug}

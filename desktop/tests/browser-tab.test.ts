@@ -166,12 +166,12 @@ app.whenReady().then(async () => {
   await until(() => host.shellEnabled, "persistent tab strip ready");
   const opened = await command(base, { type: "browser", url: webOrigin + "/one" });
   await until(() => releaseShellResponse, "held browser shell request");
-  const loadingViewInWindow = () => window.contentView.children.find((view) =>
+  const loadingViewInWindow = () => manager.tabs.viewChildren(window).find((view) =>
     view.webContents?.getURL().includes("loading.html"));
   const coldLoadingVisible = Boolean(loadingViewInWindow());
   // The persistent tab strip presents the selected tab immediately, even
   // when its content shell is still loading. It also owns the toolbar.
-  const shellWhileLoading = host.shell.view.getBounds();
+  const shellWhileLoading = manager.tabs.chromeBounds(host.window);
   const [loadingWidth, loadingHeight] = window.getContentSize();
   window.setContentSize(loadingWidth - 10, loadingHeight - 10);
   const domReadyLoadingVisible = Boolean(loadingViewInWindow());
@@ -186,9 +186,9 @@ app.whenReady().then(async () => {
     !contents.isDestroyed() && contents.getURL() === webOrigin + "/one"), "sandboxed web page");
   await until(() => !host.pending && host.presentedId === first.activeId, "website presented before geometry check");
   const afterSubframeNavigation = await stateIn(base);
-  await until(() => window.contentView.children.some((view) => view.webContents === webContents), "web view attachment");
-  const webView = window.contentView.children.find((view) => view.webContents === webContents);
-  const shellView = window.contentView.children.find((view) => view.webContents === shellContents);
+  await until(() => manager.tabs.viewChildren(window).some((view) => view.webContents === webContents), "web view attachment");
+  const webView = manager.tabs.viewChildren(window).find((view) => view.webContents === webContents);
+  const shellView = manager.tabs.viewChildren(window).find((view) => view.webContents === shellContents);
   const webBounds = webView && webView.getBounds();
   const shellBounds = shellView && shellView.getBounds();
 
@@ -198,7 +198,7 @@ app.whenReady().then(async () => {
   const plusOpened = await command(shellContents, { type: "new" });
   await until(() => releaseNewTabResponse, "held plus-button new tab");
   const plusState = await stateIn(base);
-  const stripVisible = window.contentView.children.includes(host.shell.view) && host.shell.view.getBounds().y === 0;
+  const stripVisible = manager.tabs.viewChildren(window).includes(host.shell.view) && manager.tabs.chromeBounds(host.window).y === 0;
   holdNewTab = false;
   releaseNewTabResponse();
   await command(base, { type: "close", id: plusState.activeId });
@@ -234,10 +234,10 @@ app.whenReady().then(async () => {
 
   await command(shellContents, { type: "activate", id: first.tabs[0].id });
   await until(
-    () => !window.contentView.children.some((view) => view.webContents === webContents),
+    () => !manager.tabs.viewChildren(window).some((view) => view.webContents === webContents),
     "browser page detachment",
   );
-  const webAttachedAfterLeaving = window.contentView.children.includes(webView);
+  const webAttachedAfterLeaving = manager.tabs.viewChildren(window).includes(webView);
   const closed = await command(base, { type: "close", id: first.tabs[1].id });
   await until(async () => (await stateIn(base)).tabs.length === 2, "browser tab close");
   const reopened = await command(base, { type: "reopen" });
@@ -328,7 +328,7 @@ app.whenReady().then(async () => {
       ? state
       : null;
   }, "Back returns to browser home");
-  const homePageDetached = !window.contentView.children.some(
+  const homePageDetached = !manager.tabs.viewChildren(window).some(
     (view) => view.webContents === homePageContents,
   );
   const forwardFromHome = await command(homeShellContents, { type: "forward" });
@@ -458,8 +458,8 @@ app.whenReady().then(async () => {
     assert.equal(result.shellBounds.y, 32, "shared panels start below the native tab strip");
     assert.equal(
       result.webBounds.y,
-      135,
-      "the web begins below the 32px tabs, 69px toolbar, and 34px bookmarks strip",
+      118,
+      "the web begins below the 32px tabs, 52px toolbar, and 34px bookmarks strip",
     );
     assert.equal(result.webBounds.x, 40, "the trusted Terminal launcher remains visible");
     assert.equal(

@@ -21,7 +21,7 @@ const EVIDENCE_LOOKUPS = new Set([
   'map_search', 'map_nearby', 'map_route', 'map_get_selected_place',
   'garden_search', 'garden_grep', 'garden_get_page', 'garden_get_page_context',
   'garden_get_source_excerpt', 'garden_get_source_figure', 'garden_discover_sources',
-  'memory_query', 'gbrain_search', 'gbrain_retrieve', 'image_search',
+  'memory_query', 'gbrain_search', 'gbrain_retrieve', 'image_search', 'attachment_image',
   'browser_terminal', 'tool_search', 'tool_describe', 'capability_search',
 ]);
 

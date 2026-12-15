@@ -28,7 +28,7 @@ function fixture(restored,{duringLoad=()=>{},stop=false,abort=false}={}){
     }}));},
   };
   const stream=new Function(...Object.keys(scope),code+'\nreturn streamEvents;')(...Object.values(scope));
-  return {run:()=>stream('owned-chat',{id:'optimistic-assistant',role:'assistant',clientMessageId:'owned-turn',content:'',pending:true},m=>commits.push(m),()=>{},Date.now(),false,0,controller),
+  return {run:()=>stream('owned-chat',{id:'optimistic-assistant',role:'assistant',clientMessageId:'owned-turn',content:'',pending:true},m=>commits.push(m),()=>{},Date.now(),false,undefined,0,controller),
     commits,states,errors,activities,requests:()=>requests,loads:()=>loads};
 }
 

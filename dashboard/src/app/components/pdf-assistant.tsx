@@ -22,6 +22,8 @@ import {
 } from "./hermes/use-agent-session";
 import { useAssistantIntelligence } from "./use-assistant-intelligence";
 import { useAssistantModels } from "./use-assistant-models";
+import { preparePdfCatalogOnIntent, preparePdfPanelOnIntent } from "@/lib/resource-experiments";
+import { ComposerWarmupDelay } from "./composer-warmup";
 import { usePersonalize } from "./use-personalize";
 import { AUTH_CHANGED_EVENT } from "@/lib/auth-events";
 import { RECOMMENDATION_REFRESH_EVENT } from "@/lib/recommendations/types";
@@ -41,10 +43,9 @@ import {
   attachmentOnlyMessageText,
   CHAT_ATTACHMENT_ACCEPT,
   extractChatAttachments,
-  reusableChatAttachments,
-  visibleChatMessageAttachments,
   type ChatAttachment,
 } from "@/lib/chat-attachments";
+import { recoverPdfView, reusablePdfTurnAttachments } from "@/lib/pdf-sent-view";
 import { chatTextSelectionsOverlap, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
 import { MAX_DOCUMENT_ATTACHMENT_BYTES } from "@/lib/document-attachments";
 import {
@@ -107,6 +108,9 @@ interface Props {
 }
 
 type SentPdfView = Promise<{ snapshot: PdfViewportSnapshot; error?: never } | { snapshot?: never; error: unknown }>;
+
+// The follow-up queue survives the reader unmounting and keeps marker identity.
+const sentViews = new WeakMap<ChatAttachment, SentPdfView>();
 
 const recordedSurfaceHrefs = new Set<string>();
 
@@ -201,7 +205,6 @@ export default function PdfAssistant({
   const mountedRef = useRef(true);
   const pageNumberRef = useRef(pageNumber);
   pageNumberRef.current = pageNumber;
-  const sentViewsRef = useRef(new WeakMap<ChatAttachment, SentPdfView>());
   const session = useAgentSession("dashboard_terminal", {
     concurrentInline: true,
     pageTitle:title, gardenSlug,
@@ -266,6 +269,20 @@ export default function PdfAssistant({
     preparing ||
     ["connecting", "streaming", "waiting"].includes(session.connection);
   const disabled = loading || session.loadingSession;
+  // Only an untouched standalone reader can skip the hidden composer.
+  // Session restoration, draft recovery and the selection layer stay live.
+  // Keep the panel mounted after first use, including while it is closed.
+  const [panelPrepared, setPanelPrepared] = useState(!(preparePdfPanelOnIntent || preparePdfCatalogOnIntent));
+  const needPanel = !panelPrepared && Boolean(onAskInChat || open || openAnswer || selectionMenu || launchedChatId ||
+    composerSelection || chatQuestionTarget || input || chatAttachments.length || addingAttachments ||
+    busy || inlineQuestions.busy || session.sessionId || messages.length || session.activeRunId ||
+    session.runState !== "idle" || session.pendingPermission || session.pendingClarification || session.error);
+  const preparePanel = panelPrepared ? undefined : () => setPanelPrepared(true);
+  const untouched = !panelPrepared && !needPanel;
+  const warmupDelay = preparePdfCatalogOnIntent && !onAskInChat ? (untouched ? null : 0) : 1_000;
+  useEffect(() => {
+    if (needPanel) setPanelPrepared(true);
+  }, [needPanel]);
   const [pageSuggestions, setPageSuggestions] = useState<{ key: string; items: string[] } | null>(null);
   const [personalize] = usePersonalize();
   const [readerRevision, setReaderRevision] = useState(0);
@@ -613,10 +630,12 @@ export default function PdfAssistant({
         documentAttachment = attachment;
       }
     } else {
-      // A streamed PDF downloads its remaining ranges here, so allow for size.
-      const { length } = await pdf.getDownloadInfo();
+      // With disableAutoFetch, getDownloadInfo can stay pending until getBytes
+      // requests the missing ranges. Only use an already-known size, and give
+      // a partially downloaded book the longer, cancellable transfer deadline.
+      const downloaded = await Promise.race([pdf.getDownloadInfo(), Promise.resolve(null)]);
       const bytes = await step("Preparing the PDF file", () => getBytes(),
-        30_000 + Math.ceil(length / (1024 * 1024)) * 1_000);
+        downloaded ? 30_000 + Math.ceil(downloaded.length / (1024 * 1024)) * 1_000 : 180_000);
       signal.throwIfAborted();
       if (bytes.byteLength > MAX_DOCUMENT_ATTACHMENT_BYTES) {
         // An open book can exceed the upload limit. Its size must not block a
@@ -698,30 +717,48 @@ export default function PdfAssistant({
     });
     // Copy visible pixels before any await. Errors only matter if requested.
     const view: SentPdfView = containerRef.current
-      ? capturePdfViewport(containerRef.current).then(
+      ? capturePdfViewport(containerRef.current, pageNumberRef.current).then(
           snapshot => ({ snapshot }), error => ({ error }),
         )
       : Promise.resolve({ error: new Error("The PDF is still loading. Try again when it is ready.") });
-    sentViewsRef.current.set(attachment, view);
+    sentViews.set(attachment, view);
     return attachment;
   }
 
   function sentContext(attachments: readonly ChatAttachment[] = [], selection?: ChatTextSelectionReference) {
-    const attachment = attachments.find(item => sentViewsRef.current.has(item)) ?? captureSentPage(selection);
-    return { attachment, page: attachment.pdfPage!.pageNumber, view: sentViewsRef.current.get(attachment)! };
+    const attachment = attachments.find(item => item.context === "pdf" && item.pdfPage) ?? captureSentPage(selection);
+    const page = attachment.pdfPage!.pageNumber;
+    let view = sentViews.get(attachment);
+    if (!view) {
+      // Reload and Regenerate retain the page number, even after the reader
+      // scrolls. Never substitute pixels from a different page.
+      const pdf = pdfDocumentRef.current;
+      view = pdf
+        ? recoverPdfView(pdf, page, attachments, AbortSignal.timeout(10_000)).then(
+            snapshot => ({ snapshot }), error => ({ error }),
+          )
+        : Promise.resolve({ error: new Error("The PDF is still loading. Try again when it is ready.") });
+      sentViews.set(attachment, view);
+    }
+    return { attachment, page, view };
   }
 
   async function steer(question: string, attachments: readonly ChatAttachment[], selection?: ChatTextSelectionReference, requestId?: string) {
-    question = question.trim() || attachmentOnlyMessageText(attachments.filter(item => item.context !== "pdf"));
+    const files = attachments.filter(item => item.context !== "pdf");
+    question = question.trim() || attachmentOnlyMessageText(files);
+    if (!question) return false;
     const sent = sentContext(attachments, selection);
-    const context = await prepareContext(question, sent.page, sent.view, new AbortController().signal, () => {}, selection);
-    return session.steer(question, [...context, ...attachments.filter(item => item.context !== "pdf")], selection, requestId);
+    return session.steer(question, [sent.attachment, ...files], selection, requestId, async (signal) => {
+      const context = await prepareContext(question, sent.page, sent.view, signal, () => {}, selection);
+      return [...context, ...files];
+    });
   }
 
   async function send(
     question: string,
     selection?: ChatTextSelectionReference,
     options?: AgentSendOptions,
+    source: "draft" | "queued" | "retry" = "draft",
   ) {
     const inline = selection?.mode === "inline";
     const userAttachments = options?.attachments?.filter(item => item.context !== "pdf") ?? [];
@@ -729,17 +766,19 @@ export default function PdfAssistant({
     // Clarification answers belong to the waiting turn and need no new attachments.
     if (!selection && !userAttachments.length && session.pendingClarification) {
       await session.respondToClarification(question);
-      setInput("");
+      if (source === "draft") setInput(current => current.trim() === question ? "" : current);
       return;
     }
     if (
       !question.trim() ||
       (!selection && (busy || preparingRef.current)) ||
       session.loadingSession ||
-      pendingAttachmentsRef.current > 0 ||
+      (source === "draft" && pendingAttachmentsRef.current > 0) ||
       loading
-    )
+    ) {
+      if (source === "queued") throw new Error("The PDF chat is not ready to send yet.");
       return;
+    }
     const sent = sentContext(options?.attachments, selection);
     const draftAttachments = userAttachments.filter(item => chatAttachments.includes(item));
     if (!inline && selection && (busy || preparingRef.current)) await session.abort();
@@ -750,11 +789,13 @@ export default function PdfAssistant({
       setPreparationLabel("Preparing PDF context");
       setError(null);
     }
+    let started = false;
     try {
       const sendOptions: AgentSendOptions = {
         model: intelligence.model,
         reasoningEffort: intelligence.reasoningEffort,
         ...options,
+        queued: source === "queued",
         attachments: [sent.attachment, ...userAttachments],
         prepareAttachments: async (signal) => {
           try {
@@ -771,6 +812,9 @@ export default function PdfAssistant({
         },
         textSelection: selection,
         onTurnStarted: () => {
+          started = true;
+          // A new draft can already be uploading while an earlier turn drains.
+          if (source !== "draft") return;
           setChatAttachments(current => current.filter(item => !draftAttachments.includes(item)));
           if (selection?.mode === "inline") {
             setComposerSelection(current => current?.id === selection.id ? null : current);
@@ -806,15 +850,19 @@ export default function PdfAssistant({
       if (inline && selection) await inlineQuestions.send(question, selection, sendOptions);
       else await session.send(question, sendOptions);
     } catch (failure) {
+      // The queue retains its full payload if no optimistic turn took ownership.
+      if (source === "queued" && !started) throw failure;
       if (!mountedRef.current || generation !== sendGenerationRef.current) return;
       setError(
         failure instanceof Error
           ? failure.message
           : "The PDF context could not be prepared. Please try again.",
       );
-      setInput((current) => current || question);
-      setChatAttachments(current => [...draftAttachments, ...current.filter(item => !draftAttachments.includes(item))]);
-      setComposerSelection(selection ?? null);
+      if (source === "draft") {
+        setInput((current) => current || question);
+        setChatAttachments(current => [...draftAttachments, ...current.filter(item => !draftAttachments.includes(item))]);
+        setComposerSelection(current => current ?? selection ?? null);
+      }
     } finally {
       if (!inline && generation === sendGenerationRef.current) {
         preparingRef.current = false;
@@ -889,6 +937,8 @@ export default function PdfAssistant({
       {!open && (
         <button
           type="button"
+          onPointerEnter={preparePanel}
+          onFocus={preparePanel}
           onClick={() => {
             setOpen(true);
             requestAnimationFrame(() => textareaRef.current?.focus());
@@ -905,6 +955,10 @@ export default function PdfAssistant({
       <aside
         id="pdf-assistant-panel"
         data-pdf-assistant-panel
+        data-pdf-assistant-idle={!open && !busy && !disabled && !inlineQuestions.busy && !openPinId &&
+          !openAnswer && !historyOpen && !selectionMenu && !composerSelection && !input && !chatAttachments.length &&
+          !addingAttachments && !session.pendingClarification && !session.pendingPermission &&
+          !highlightSaveError && !error && !launchedChatId ? "true" : undefined}
         aria-label="PDF assistant"
         style={
           onAskInChat
@@ -999,7 +1053,8 @@ export default function PdfAssistant({
             )}
           </div>
         )}
-        <StarredPdfSourceContext.Provider value={sourceUrl}>
+        {(!preparePdfPanelOnIntent || !untouched) && <StarredPdfSourceContext.Provider value={sourceUrl}>
+        <ComposerWarmupDelay.Provider value={warmupDelay}>
         <AgentRuntimePanel
           compact
           surface="dashboard_terminal"
@@ -1061,7 +1116,7 @@ export default function PdfAssistant({
           captureQueuedAttachments={() => [captureSentPage(composerSelection ?? undefined)]}
           steerableRun={Boolean(session.activeRunId)}
           onSendQueued={(question, attachments, selection) =>
-            send(question, selection, { attachments: [...attachments] })
+            send(question, selection, { attachments: [...attachments] }, "queued")
           }
           onAbort={() => void session.abort()}
           onAbortInline={inlineQuestions.stop}
@@ -1074,15 +1129,13 @@ export default function PdfAssistant({
           onEditAssistantMessage={session.editAssistantMessage}
           onDeleteMessage={session.deleteMessage}
           onRetryMessage={(index, branchGroupId) => {
-            const message = session.messages[index];
+            const message = messages[index];
             if (message?.role === "user")
               void send(message.content, message.textSelection, {
-                historyOverride: session.messages.slice(0, index),
+                historyOverride: messages.slice(0, index),
                 branchGroupId,
-                attachments: reusableChatAttachments(
-                  visibleChatMessageAttachments(message.attachments).attachments,
-                ),
-              });
+                attachments: reusablePdfTurnAttachments(message.attachments),
+              }, "retry");
           }}
           model={intelligence.model}
           models={models}
@@ -1095,7 +1148,7 @@ export default function PdfAssistant({
           onReasoningEffortChange={intelligence.setReasoningEffort}
           intelligenceModes={intelligence.intelligenceModes}
           disabled={disabled}
-          loadingTranscript={session.loadingSession}
+          loadingTranscript={loading || session.loadingSession}
           placeholder="Ask about this PDF."
           viewportBoundedIntelligence
           beforeComposer={
@@ -1154,7 +1207,8 @@ export default function PdfAssistant({
             </div>
           }
         />
-        </StarredPdfSourceContext.Provider>
+        </ComposerWarmupDelay.Provider>
+        </StarredPdfSourceContext.Provider>}
       </aside>
       {openPin && (
         <PdfPinNote

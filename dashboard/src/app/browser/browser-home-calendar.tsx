@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowUpRight, CalendarDays, ChevronUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import OverflowMarquee from "@/app/components/overflow-marquee";
 import { useStartupLoading } from "@/app/components/startup-readiness";
 import { readTerminalData } from "@/lib/terminal-data-client";
@@ -10,13 +10,23 @@ import type { CalendarCollection, CalendarOccurrence } from "@/lib/calendar/type
 import { formatShortDate, formatTimeRange, monthAbbreviation } from "@/lib/calendar/format";
 import { addDays, dateOf, nowStamp, startOfDay, todayDate } from "@/lib/calendar/wallclock";
 import { BrowserSketchOutline } from "./browser-home-widgets";
-import { DockPopover } from "./browser-dock-popovers";
+import { DockPopover, DockTriggerGlass } from "./browser-dock-popovers";
 import styles from "./browser-dock-popovers.module.css";
-import { TerminalGlass } from "@/app/new-tab/terminal-glass";
 
-export default function BrowserHomeCalendar({ open, onOpenChange, active = true }: {
+function calendarHref(date: string | null) {
+  return `/plan?${new URLSearchParams({ view: "calendar", calendarView: "day", ...(date ? { date } : {}) })}`;
+}
+
+function dayLabel(date: string | null, today: string | null) {
+  if (!date || !today) return "";
+  if (date === today) return "Today";
+  return date === dateOf(addDays(startOfDay(today), 1)) ? "Tomorrow" : formatShortDate(date);
+}
+
+export default memo(function BrowserHomeCalendar({ open, onOpenChange, active = true, preparing = false }: {
   open: boolean;
   active?: boolean;
+  preparing?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const cardRef = useRef<HTMLButtonElement>(null);
@@ -24,15 +34,20 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
   const [now, setNow] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [retry, setRetry] = useState(0);
-  useStartupLoading(active && status === "loading");
+  const warm = active || preparing;
+  const refreshRef = useRef<() => void>(() => {});
+  useStartupLoading(warm && status === "loading");
 
   useEffect(() => {
-    if (!active) return;
+    if (!warm) return;
     let disposed = false;
     let request: AbortController | null = null;
+    let lastAttempt = -Infinity;
 
     async function refresh(initial = false) {
-      if (!initial && document.visibilityState === "hidden") return;
+      // Focus and visibility usually arrive as a pair when a window returns.
+      if (!initial && (document.hidden || performance.now() - lastAttempt < 1000)) return;
+      lastAttempt = performance.now();
       request?.abort();
       const controller = new AbortController();
       request = controller;
@@ -66,29 +81,40 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
     }
 
     void refresh(true);
-    const timer = window.setInterval(() => void refresh(), 60_000);
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
+    refreshRef.current = () => void refresh();
     return () => {
       disposed = true;
       request?.abort();
+      refreshRef.current = () => {};
+    };
+  }, [retry, warm]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onFocus = () => refreshRef.current();
+    let timer: number | undefined;
+    const sync = () => {
+      window.clearInterval(timer);
+      if (document.hidden) return;
+      onFocus();
+      timer = window.setInterval(onFocus, 60_000);
+    };
+    sync();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
+      document.removeEventListener("visibilitychange", sync);
     };
-  }, [retry, active]);
+  }, [active]);
 
   const today = now ? dateOf(now) : null;
-  const upcoming = now ? occurrences
+  const upcoming = useMemo(() => now ? occurrences
     .filter((event) => event.end >= now)
-    .sort((left, right) => left.start.localeCompare(right.start)) : [];
+    .sort((left, right) => left.start.localeCompare(right.start)) : [], [occurrences, now]);
   const next = upcoming[0];
   const date = next ? (today && dateOf(next.start) < today ? today : dateOf(next.start)) : today;
-  const calendarHref = (date: string | null) => `/plan?${new URLSearchParams({ view: "calendar", calendarView: "day", ...(date ? { date } : {}) })}`;
-  const dayLabel = (date: string | null) => date && today
-    ? date === today ? "Today" : date === dateOf(addDays(startOfDay(today), 1)) ? "Tomorrow" : formatShortDate(date)
-    : "";
   const eventTime = next?.allDay ? "All day" : next ? formatTimeRange(next.start, next.end) : "";
   const happeningNow = next && !next.allDay && now && next.start <= now;
 
@@ -98,8 +124,8 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
       open={open}
       onOpenChange={onOpenChange}
       trigger={
-        <button ref={cardRef} type="button" className="browser-home-calendar" aria-label="Open calendar widget">
-          <TerminalGlass />
+        <button ref={cardRef} type="button" className="browser-home-calendar" aria-label="Open calendar widget" data-glass-clear="">
+          <DockTriggerGlass look="card" />
           <BrowserSketchOutline targetRef={cardRef} index={3} />
           <span className="browser-home-calendar-heading">
             <CalendarDays size={14} aria-hidden="true" />
@@ -112,7 +138,7 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
               <strong>{date ? Number(date.slice(8, 10)) : "—"}</strong>
             </span>
             <span className="browser-home-calendar-copy">
-              <OverflowMarquee className="browser-home-calendar-when">{happeningNow ? "Now" : next ? dayLabel(date) : "This week"}{eventTime && ` · ${eventTime}`}</OverflowMarquee>
+              <OverflowMarquee className="browser-home-calendar-when">{happeningNow ? "Now" : next ? dayLabel(date, today) : "This week"}{eventTime && ` · ${eventTime}`}</OverflowMarquee>
               <strong title={next?.title}>
                 <OverflowMarquee>{status === "error" ? "Couldn’t load events" : status === "loading" ? "Your upcoming events" : next?.title ?? "No upcoming events"}</OverflowMarquee>
               </strong>
@@ -130,28 +156,7 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
       ) : status === "loading" ? (
         <p className={styles.note} role="status">Loading your upcoming events.</p>
       ) : upcoming.length ? (
-        <ul className={styles.calendarEvents} aria-label="Upcoming events">
-          {upcoming.map((event) => {
-            const eventDate = today && dateOf(event.start) < today ? today : dateOf(event.start);
-            const isNow = !event.allDay && now && event.start <= now;
-            return (
-              <li key={event.key}>
-                <Link href={calendarHref(eventDate)} className={styles.calendarEvent} onClick={() => onOpenChange(false)}>
-                  <span className={styles.calendarDate} aria-hidden="true">
-                    <span>{monthAbbreviation(eventDate)}</span>
-                    <strong>{Number(eventDate.slice(8, 10))}</strong>
-                  </span>
-                  <span className={styles.calendarCopy}>
-                    <small>{isNow ? "Now" : dayLabel(eventDate)} · {event.allDay ? "All day" : formatTimeRange(event.start, event.end)}</small>
-                    <strong>{event.title}</strong>
-                    {event.location && <small>{event.location}</small>}
-                  </span>
-                  <ArrowUpRight size={14} aria-hidden="true" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        <UpcomingEvents events={upcoming} now={now} today={today} onOpenChange={onOpenChange} />
       ) : (
         <p className={styles.note} role="status">No upcoming events this week.</p>
       )}
@@ -160,5 +165,39 @@ export default function BrowserHomeCalendar({ open, onOpenChange, active = true 
         <Link href={calendarHref(date)} onClick={() => onOpenChange(false)}>Open full calendar ↗</Link>
       </footer>
     </DockPopover>
+  );
+});
+
+// Radix mounts this only for the open panel, including its exit animation.
+// The closed card only needs to format the next event.
+function UpcomingEvents({ events, now, today, onOpenChange }: {
+  events: CalendarOccurrence[];
+  now: string | null;
+  today: string | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <ul className={styles.calendarEvents} aria-label="Upcoming events">
+      {events.map((event) => {
+        const eventDate = today && dateOf(event.start) < today ? today : dateOf(event.start);
+        const isNow = !event.allDay && now && event.start <= now;
+        return (
+          <li key={event.key}>
+            <Link href={calendarHref(eventDate)} className={styles.calendarEvent} onClick={() => onOpenChange(false)}>
+              <span className={styles.calendarDate} aria-hidden="true">
+                <span>{monthAbbreviation(eventDate)}</span>
+                <strong>{Number(eventDate.slice(8, 10))}</strong>
+              </span>
+              <span className={styles.calendarCopy}>
+                <small>{isNow ? "Now" : dayLabel(eventDate, today)} · {event.allDay ? "All day" : formatTimeRange(event.start, event.end)}</small>
+                <strong>{event.title}</strong>
+                {event.location && <small>{event.location}</small>}
+              </span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

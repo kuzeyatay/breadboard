@@ -36,11 +36,17 @@ const GADGET = {
   assumptions: [],
   limitations: [],
 };
-const PROGRAM = 'root = Col([title, slider, total])\ntitle = Title("Loan calculator")\n$amount = 1000\nslider = Slider($amount, 100, 5000, 100, "Amount")\ntotal = Text("Total: " + $amount)';
+const PROGRAM = `root = Col([title, slider, total, plot])
+title = Title("Loan calculator")
+$amount = 1000
+slider = Slider($amount, 100, 5000, 100, "Amount")
+total = Text("Monthly cost: " + @Format($amount / 12, "number", 2))
+plot = Plot([PlotPoint($amount, $amount / 12)], 0, 5000, 0, 500, "Loan", "Monthly cost", "One year", true)`;
 
 // The router names what a view is for; a bare VIEW is refused.
 const VIEW = JSON.stringify({ kind: "VIEW", value: "explore", does: "change the amount and see the total" });
 let routeAnswer = "NONE";
+let viewAnswer = PROGRAM;
 // What the second look at a finished view replies: OK, a corrected program, or DROP.
 const PASSED = "USEFUL: HELPFUL\nOK";
 let reviewAnswer = PASSED;
@@ -70,7 +76,7 @@ const server = http.createServer((request, response) => {
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
     // The relevance check keeps the first found picture.
-    const text = kind === "select" ? "[1]" : kind === "reader" ? (typeof readerAnswer === "function" ? readerAnswer() : readerAnswer) : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : PROGRAM;
+    const text = kind === "select" ? "[1]" : kind === "reader" ? (typeof readerAnswer === "function" ? readerAnswer() : readerAnswer) : kind === "route" ? routed : kind === "gadget" ? JSON.stringify(GADGET) : kind === "review" ? (typeof reviewAnswer === "function" ? reviewAnswer() : reviewAnswer) : viewAnswer;
     if (payload.stream) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       for (const piece of text.match(/[\s\S]{1,40}/g)) {
@@ -92,6 +98,7 @@ const source = (file) => fs.readFileSync(path.resolve(import.meta.dirname, "../s
 const { default: db } = await import(src("db.ts"));
 const store = await import(src("conversations/store.ts"));
 const answers = await import(src("generative-ui/interactive-answers.ts"));
+const inbox = await import(src("chat-notifications/store.ts"));
 const gadgets = await import(src("hermes/gadget-service.ts"));
 
 test.after(() => {
@@ -284,7 +291,8 @@ test("a view about a linked video is briefed with a frame of it", async () => {
   assert.match(brief, /PICTURES/);
   assert.match(brief, /https:\/\/i\.ytimg\.com\/vi\/BbYV8UfMJSA\/hqdefault\.jpg — a frame of the video the user is asking about/);
   assert.equal(brief.match(/i\.ytimg\.com/g).length, 1, "the same video is listed once");
-  assert.match(brief, /upload\.wikimedia\.org\/cube\.png — Unit cube/);
+  assert.equal(brief.match(/upload\.wikimedia\.org\/cube\.png/g).length, 1, "the cube stays in the answer, outside the list of permitted pictures");
+  assert.doesNotMatch(brief.split("PICTURES (real images").at(-1), /cube\.png/);
 });
 
 test("a view is reviewed before it is shown, and a dropped one leaves the answer alone", async () => {
@@ -323,6 +331,22 @@ test("picturesFor never lists a URL the conversation did not contain", () => {
     answers.picturesFor("", "", "", ["https://example.org/plot.png"]),
     ["https://example.org/plot.png — an image source the answer used"],
   );
+});
+
+test("the builder can decline a view and a dead control never reaches a reader", async () => {
+  const build = () => answers.generateView({ key: "qa:selective", model: "test", brief: "A possible calculation", pictureUrls: [], value: "explore" });
+  try {
+    let start = calls.length;
+    viewAnswer = "NONE";
+    assert.match((await build()).dropped, /not useful/);
+    assert.deepEqual(calls.slice(start), ["view"], "a decline needs no repair or review");
+    start = calls.length;
+    viewAnswer = 'root = Col([Slider($x, 0, 10), Text("A fixed result")])\n$x = 5';
+    assert.match((await build()).dropped, /no_effect/);
+    assert.deepEqual(calls.slice(start), ["view", "view"], "one repair attempt before withholding");
+  } finally {
+    viewAnswer = PROGRAM;
+  }
 });
 
 test("a correct view that adds nothing is not shown", async () => {
@@ -413,7 +437,7 @@ test("a review verdict written as a page is read as a verdict, never shown as th
   assert.deepEqual(answers.reviewOutcome(asPage("ESSENTIAL"), PROGRAM, []), { program: PROGRAM, usefulness: "ESSENTIAL" });
   assert.deepEqual(answers.reviewOutcome(asPage("DECORATIVE"), PROGRAM, []), { dropped: "not useful: decorative", usefulness: "DECORATIVE" });
   assert.deepEqual(answers.reviewOutcome("USEFUL: HELPFUL\nOK", PROGRAM, []), { program: PROGRAM, usefulness: "HELPFUL" });
-  const corrected = PROGRAM.replace("Loan calculator", "Loan cost").replace('Slider("Amount", $amount, 100, 5000, 100)', 'Slider($amount, 100, 5000, 100, "Amount")');
+  const corrected = PROGRAM.replace("Loan calculator", "Loan cost");
   assert.deepEqual(answers.reviewOutcome(`USEFUL: HELPFUL\n${corrected}`, PROGRAM, []), { program: corrected, usefulness: "HELPFUL" });
 
   routeAnswer = VIEW;
@@ -450,6 +474,26 @@ test("figures are looked for only in Gardens this chat is about and this user ca
     [{ slug: "telecom-qa", name: "TELECOM-QA" }, { slug: "math-qa", name: "MATH-QA" }],
   );
   assert.deepEqual(answers.gardensInScope({ ...conversation, default_garden_id: null }, "No links here."), []);
+  assert.deepEqual(answers.gardensInScope({ ...conversation, default_garden_id: null },
+    "![Lecture](/math-qa/assets/a.png) ![Hidden](/private-qa/assets/b.png)"), [{ slug: "math-qa", name: "MATH-QA" }]);
+});
+
+test("the builder cannot repeat an embedded photo from a source or a previous turn", () => {
+  const photo = "https://example.test/a.jpg";
+  const thumb = "https://example.test/thumb.jpg";
+  const previous = "![Old photo](" + photo + ")";
+  const gallery = '```image-results\n{"items":[{"image":"https://example.test/a.jpg","thumb":"https://example.test/thumb.jpg"}]}\n```';
+  assert.deepEqual(answers.picturesFor("", previous, gallery, [photo, thumb]), []);
+  assert.deepEqual(answers.picturesFor("", previous, "![Photo][id]\n\n[id]: " + photo, [photo]), []);
+  assert.deepEqual(answers.picturesFor("", "", "![Photo](<" + photo + ">)", [photo]), []);
+});
+
+test("only visible pictures prevent a duplicate gallery", () => {
+  assert.ok(answers.answerShowsImages("[![Lens](</math-qa/assets/a b.png>)](/garden/math-qa)"));
+  assert.ok(answers.answerShowsImages("![Figure][local]\n\n[local]: /math-qa/assets/a.png"));
+  assert.ok(answers.answerShowsImages('```image-results\n{"items":[{"image":"https://example.test/a.jpg"}]}\n```'));
+  assert.equal(answers.answerShowsImages('```md\n![Example](a.jpg)\n```'), false);
+  assert.equal(answers.answerShowsImages('```image-results\n{}\n```'), false);
 });
 
 test("an answer saved while the first look is still in flight still gets its second look", async () => {
@@ -554,20 +598,29 @@ test("a view found confusing goes back to the builder once with the reason, inst
   }
 });
 
-test("only a view the user asked to see is announced while it is built", async () => {
+test("an automatic view holds the notification through review and reports its loading phase", async () => {
   routeAnswer = VIEW;
-  // Not asked for: no kind is reported while it is made, so the chat shows no "building" placeholder that might lead to nothing.
+  inbox.ensureChatNotificationSchema(db);
+  inbox.ensureChatNotificationBaseline(db, userId);
   const quiet = turn("compare a 1400 and a 2400 loan over nine years for me");
   await until(() => progress(quiet)?.status === "waiting", "waiting for the answer");
   assert.equal(progress(quiet).kind, undefined);
   assert.equal(await answers.companionKindForTurn(quiet.conversation.id, quiet.clientMessageId, 300), null);
+  const announced = () => inbox.listPendingChatNotifications(db, userId).some(item => item.id === `msg_${quiet.assistantId}`);
+  let reviewPhase;
+  reviewAnswer = () => {
+    reviewPhase = [progress(quiet)?.status, progress(quiet)?.kind, metadata(quiet.assistantId).interactiveAnswer.status, announced()];
+    return PASSED;
+  };
   store.completeAssistantMessage({
     conversationId: quiet.conversation.id, clientMessageId: quiet.clientMessageId,
     content: "A 1400 loan costs less in total than a 2400 loan at the same rate. ".repeat(4), metadata: { toolCalls: [] },
   });
-  const seen = new Set();
-  const ready = await until(() => { const now = progress(quiet); if (now?.status !== "ready") seen.add(now?.kind); return now?.status === "ready" && now; }, "view ready");
-  assert.deepEqual([...seen], [undefined], "never announced before it was ready");
+  assert.equal(announced(), false, "no notification between the text save and the scheduler");
+  const ready = await until(() => progress(quiet)?.status === "ready" && progress(quiet), "view ready");
+  reviewAnswer = PASSED;
+  assert.deepEqual(reviewPhase, ["generating", "view", "generating", false]);
+  assert.equal(announced(), true);
   assert.equal(ready.kind, "view");
 
   // Asked for: it is announced from the start.
@@ -604,6 +657,13 @@ test("a figure in the reader's own documents takes the place of a view nobody as
     // The view is built while the figure is being chosen (waiting for the choice first cost about ten seconds on every view); it is never shown.
     assert.ok(calls.filter((call) => call === "view").length <= views + 1);
     assert.equal(metadata(quiet.assistantId).uiResources.filter((item) => item.kind === "openui-answer").length, 1, "only the figure is attached");
+
+    const illustrated = turn("how do the magnetic field lines of two parallel current loops look and why", undefined, gardenId);
+    store.completeAssistantMessage({ conversationId: illustrated.conversation.id, clientMessageId: illustrated.clientMessageId,
+      content: answer + "\n\n![Field lines](</loops-qa/assets/loops.png>)" });
+    await until(() => progress(illustrated)?.status === "none", "already illustrated");
+    assert.equal(progress(illustrated).reason, "answer_has_images");
+    assert.equal(metadata(illustrated.assistantId).uiResources, undefined);
 
     // Asked to be shown something to play with: the view is built, the document figure does not replace it.
     const asked = turn("show me an interactive view of how the magnetic field lines of two parallel current loops look", undefined, gardenId);

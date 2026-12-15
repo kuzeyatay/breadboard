@@ -16,6 +16,8 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { GlassConfig, LiquidGlass } from "@ybouane/liquidglass";
+import { onPresentationChange, pagePresented } from "@/lib/presented-work";
+import { presentedWorkEnabled } from "@/lib/resource-experiments";
 import {
   createPageSceneSource,
   primeSceneCanvas,
@@ -165,7 +167,7 @@ export function useLiquidGlassBar({
   // it. Drop the cache entry and mark the glasses that sample it.
   const refreshBackdrops = useCallback(() => {
     const instance = instanceRef.current;
-    if (!instance) return;
+    if (!instance || (presentedWorkEnabled && !pagePresented())) return;
     for (const ref of backdropsRef.current) {
       const element = ref.current;
       if (!element) continue;
@@ -180,11 +182,23 @@ export function useLiquidGlassBar({
   useEffect(() => {
     if (phase !== "active") return;
     const observer = new MutationObserver(refreshBackdrops);
-    observer.observe(document.documentElement, {
+    const watch = () => observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-theme", "class"],
     });
-    return () => observer.disconnect();
+    let hidden = false;
+    const unsubscribe = presentedWorkEnabled ? onPresentationChange(presented => {
+      if (!presented) {
+        hidden = true;
+        observer.disconnect();
+      } else {
+        watch();
+        if (hidden) refreshBackdrops();
+        hidden = false;
+      }
+    }) : undefined;
+    if (!presentedWorkEnabled) watch();
+    return () => { unsubscribe?.(); observer.disconnect(); };
   }, [phase, refreshBackdrops]);
 
   // Live page behind the bar. Scrolling only re-blits from the cached raster;
@@ -206,20 +220,13 @@ export function useLiquidGlassBar({
       transparentFloor: () => sceneRef.current?.transparentFloor ?? false,
       onPainted: () => instance.markChanged(canvas),
     });
-    // Floor and sheen immediately, so the bar never sits on white while the
-    // first rasterisation is still in flight.
-    source.repaint();
     sceneSourceRef.current = source;
-    source.scheduleCapture(true);
 
     const onScroll = () => source.repaint();
     const onResize = () => {
       source.repaint();
       source.scheduleCapture();
     };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onResize);
-
     // Attributes are deliberately not watched: hover and focus classes fire
     // constantly and none of them are worth a rasterisation.
     const observer = new MutationObserver((mutations) => {
@@ -227,12 +234,24 @@ export function useLiquidGlassBar({
       if (mutations.every((mutation) => dock.contains(mutation.target))) return;
       source.scheduleCapture();
     });
-    observer.observe(sceneRoot, { subtree: true, childList: true, characterData: true });
-
-    return () => {
+    const disconnect = () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
       observer.disconnect();
+    };
+    const present = (presented: boolean) => {
+      source.setPresented(presented);
+      if (!presented) return disconnect();
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("resize", onResize);
+      observer.observe(sceneRoot, { subtree: true, childList: true, characterData: true });
+    };
+    const unsubscribe = presentedWorkEnabled ? onPresentationChange(present) : undefined;
+    if (!presentedWorkEnabled) present(true);
+
+    return () => {
+      unsubscribe?.();
+      disconnect();
       source.destroy();
       sceneSourceRef.current = null;
     };

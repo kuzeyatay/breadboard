@@ -38,7 +38,7 @@ test("the active ChatMock fallback distinguishes acknowledged work from a change
   const judge = async (_userId, input, claimRetry) => parseJudge(await askBackgroundJson({
     model, baseUrl, fetcher, claimRetry, system: JUDGE_SYSTEM, user: judgeUserContent(input),
     maxTokens: 600, timeoutMs: 80_000,
-  }));
+  }), input.readerMessage);
   const finding = {
     worthTelling: true, claim: known,
     evidence: 'Course inbox, March 10 at 11:57. The owner replied to the coordinator: "Got it, Friday at 14:00." Nothing has changed.',
@@ -116,7 +116,7 @@ for (const [label, profile] of [
         ask: (system, user) => claimCall() ? ask(system, user, claimCall) : null,
       }),
       research: async () => ({ worthTelling: false, claim: "" }),
-      judge: async (_, input, retry) => parseJudge(await ask(JUDGE_SYSTEM, judgeUserContent(input), retry)),
+      judge: async (_, input, retry) => parseJudge(await ask(JUDGE_SYSTEM, judgeUserContent(input), retry), input.readerMessage),
       compose: async () => assert.fail("The discovery should use the reviewed wording."),
       send: async () => assert.fail("Isolated practice cannot deliver."),
     };

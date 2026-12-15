@@ -1,6 +1,7 @@
 "use client";
 
 import { fullSizeSinglePicture } from "./openui-answer-sizes";
+import CompanionPlaceholder from "./companion-placeholder";
 import { Renderer, type ActionEvent, type OpenUIError } from "@openuidev/react-lang";
 import { ThemeProvider } from "@openuidev/intelligent-ui-library";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -15,6 +16,7 @@ import { openUiLibrary } from "@/lib/openui/library";
 
 interface Props {
   resource: OpenUiAnswerResource;
+  onMounted?: (id: string) => void;
   /** A button in the answer asked the assistant something. */
   onFollowUp?: (text: string) => void;
   /** The program is still arriving; render what parses so far. */
@@ -143,14 +145,17 @@ function useFullRoundCorners(ref: RefObject<HTMLElement | null>, active: boolean
   }, [ref, active]);
 }
 
-function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
+function OpenUiAnswer({ resource, onFollowUp, onMounted, streaming = false }: Props) {
   const theme = usePageTheme();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [errors, setErrors] = useState<OpenUIError[]>([]);
   const [notice, setNotice] = useState("");
   const program = useMemo(() => liftComputedState(fullSizeSinglePicture(resource.data.program)), [resource.data.program]);
   // A card being generated right now is on screen already; mount it at once.
-  const ready = useNearViewport(rootRef, streaming);
+  const ready = useNearViewport(rootRef, streaming || Boolean(onMounted));
+  useEffect(() => {
+    if (ready) onMounted?.(resource.id);
+  }, [ready, resource.id, onMounted]);
   useFullRoundCorners(rootRef, ready);
   // Whatever the program says, labels of a drawn figure never print over each other.
   useSeparatedSvgLabels(rootRef, ready);
@@ -195,15 +200,19 @@ function OpenUiAnswer({ resource, onFollowUp, streaming = false }: Props) {
   }, [notice]);
 
   if (!ready) {
+    const photos = program.startsWith("root = Col([strip])");
+    const photoCount = photos ? (program.match(/^p\d+ = Figure\(/gm)?.length ?? 1) : 0;
+    const estimate = photos ? Math.max(1, Math.ceil(photoCount / 3)) * PHOTO_STRIP_HEIGHT : ESTIMATED_HEIGHT;
     return (
       <div
         ref={rootRef}
         className="bb-openui bb-openui-placeholder mb-4 min-w-0"
         data-openui-answer={resource.id}
-        // A photo strip is one row of pictures, far shorter than a view.
-        style={{ height: cardHeights.get(resource.id) ?? (resource.data.program.startsWith("root = Col([strip])") ? PHOTO_STRIP_HEIGHT : ESTIMATED_HEIGHT) }}
+        style={{ height: cardHeights.get(resource.id) ?? estimate }}
         aria-label={resource.title}
-      />
+      >
+        <CompanionPlaceholder kind={photos ? "photos" : "view"} fill />
+      </div>
     );
   }
 

@@ -3,13 +3,15 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { Settings } from "lucide-react";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
-import { browserBookmarksControl, sendDesktopTabsCommand as sendTabsCommand, type DesktopTabsCommand, type DesktopTabView } from "@/lib/desktop-browser-tabs";
+import { browserBookmarksControl, sendDesktopTabsCommand as sendTabsCommand, type DesktopTabsCommand, type DesktopTabsState, type DesktopTabView } from "@/lib/desktop-browser-tabs";
+import { isLocalPathInput, openLocalPathInput } from "@/lib/local-path-input";
 import { BrowserSiteIcon, GoogleGlyph } from "./browser-site-icon";
 import { looksLikeBrowserAddress, searchSuggestions, type SearchSuggestion } from "./browser-recent-searches";
 import { browserAddressDisplayValue } from "./browser-address-display";
 import { useBrowserSavedItems } from "./use-browser-saved-items";
 import { useBrowserRecentSearches } from "./use-browser-recent-searches";
 import { useBrowserAddressSuggestions } from "./use-browser-address-suggestions";
+import { useBrowserToolbarError } from "./use-browser-toolbar-error";
 import { BrowserSuggestionList } from "./browser-suggestion-list";
 import BrowserDownloadsButton from "./browser-downloads-button";
 import BrowserExtensionsButton from "./browser-extensions-button";
@@ -30,10 +32,6 @@ function pageBookmarkTitle(title: string | undefined, pageUrl: string): string {
   }
 }
 
-function looksLikeAddress(value: string): boolean {
-  return looksLikeBrowserAddress(value);
-}
-
 const GOOGLE_SUGGESTION_DEBOUNCE_MS = 60;
 const GOOGLE_SUGGESTION_CACHE_LIMIT = 100;
 const googleSuggestionCache = new Map<string, string[]>();
@@ -45,7 +43,7 @@ function useGoogleSuggestions(query: string): string[] {
     suggestions: [],
   });
   useEffect(() => {
-    if (!value || looksLikeAddress(value)) {
+    if (!value || isLocalPathInput(value) || looksLikeBrowserAddress(value)) {
       const frame = window.requestAnimationFrame(() => {
         setResult({ query: value, suggestions: [] });
       });
@@ -97,6 +95,34 @@ function useGoogleSuggestions(query: string): string[] {
 }
 
 
+/** Only explicit field submissions may open a local file. Keep the draft
+ * editable while waiting and ignore replies after an edit or dismissal. */
+export function useBrowserPathInput(tabs: DesktopTabsState | null) {
+  const [error, setError] = useState<string | null>(null);
+  const pending = useRef<symbol | null>(null);
+  function reset() {
+    pending.current = null;
+    setError(null);
+  }
+  async function open(input: string, onOpened: () => void) {
+    if (pending.current) return;
+    const request = Symbol();
+    pending.current = request;
+    setError(null);
+    const message = await openLocalPathInput(input, tabs);
+    if (pending.current !== request) return;
+    pending.current = null;
+    if (message) setError(message);
+    else onOpened();
+  }
+  return { error, reset, open };
+}
+
+function AddressError({ message }: { message: string }) {
+  const ref = useBrowserToolbarError(true);
+  return <div ref={ref} className="browser-search-suggestions browser-address-suggestions" role="alert">{message}</div>;
+}
+
 /** Shared by web pages and the independent, locally bundled desktop shell. */
 export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, onPanel }: {
   tab?: DesktopTabView;
@@ -104,6 +130,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
   onPanel: (panel: "history" | "visited-pages" | "starred" | "downloads") => void;
 }) {
   const tabs = useDesktopTabs();
+  const pathInput = useBrowserPathInput(tabs);
   const pageTab = tab ?? tabs?.tabs.find(tab => tab.id === (tabs.selfId === undefined ? tabs.activeId : tabs.selfId));
   const browser = pageTab?.browser;
   const privateBrowsing = browser?.private === true;
@@ -142,7 +169,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
   }, []);
   async function navigate(input: string) {
     const value = input.trim();
-    if (!value) return;
+    if (!value || isLocalPathInput(value)) return;
     const submission = ++submissionRef.current.sequence;
     setSubmittedAddress(value); setDraftAddress(null); setAddressFocused(false); setHighlightedAddressSuggestion(-1);
     inputRef.current?.blur();
@@ -157,6 +184,10 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
     const suggestion = highlightedAddressSuggestion >= 0
       ? addressSuggestions[highlightedAddressSuggestion]
       : null;
+    if (!suggestion && isLocalPathInput(address)) {
+      void pathInput.open(address, () => inputRef.current?.blur());
+      return;
+    }
     navigate(suggestion?.value ?? address);
   }
 
@@ -279,6 +310,8 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
           </span>
           <input
             ref={inputRef}
+            data-local-path-input=""
+            aria-invalid={Boolean(pathInput.error)}
             className="browser-address-input"
             role="combobox"
             aria-label="Address and search"
@@ -310,6 +343,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
               if (addressBlurTimer.current !== null) window.clearTimeout(addressBlurTimer.current);
               addressBlurTimer.current = window.setTimeout(() => {
                 addressBlurTimer.current = null;
+                pathInput.reset();
                 setAddressFocused(false);
                 setDraftAddress(null);
                 setHighlightedAddressSuggestion(-1);
@@ -318,6 +352,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
             }}
             onKeyDown={handleAddressKeys}
             onChange={(event) => {
+              pathInput.reset();
               setDraftAddress(event.target.value);
               setAddressFocused(true);
               setHighlightedAddressSuggestion(-1);
@@ -339,6 +374,7 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
             <BrowserExtensionsButton open={browser?.extensionsOpen ?? false} count={tabs?.extensions.length ?? 0}
               onOpen={() => setAddressFocused(false)} />
           </div>
+          {pathInput.error && <AddressError message={pathInput.error} />}
           {addressFocused && addressSuggestions.length ? (
             <BrowserSuggestionList
               id="browser-address-suggestions"
@@ -359,15 +395,17 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
           <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5 16 5v4.5c0 3.5-3 6.2-6 8-3-1.8-6-4.5-6-8V5Z" {...STROKE} /></svg>
           Private
         </span>}
-        <BrowserDownloadsButton active={isActive} open={browser?.downloadsOpen ?? false} />
-        <BrowserMenuControls profileLabel={restoreOwnerKey} onPanel={onPanel} />
-        <button type="button" className="browser-toolbar-button" aria-label="Settings" title="Settings"
-          onClick={() => {
-            if (tabs) void sendDesktopTabsCommand({ type: "browser-open-settings" });
-            else window.location.assign("/settings");
-          }}>
-          <Settings aria-hidden="true" />
-        </button>
+        <div className="browser-navigation-controls">
+          <BrowserDownloadsButton active={isActive} open={browser?.downloadsOpen ?? false} />
+          <BrowserMenuControls profileLabel={restoreOwnerKey} onPanel={onPanel} />
+          <button type="button" className="browser-toolbar-button" aria-label="Settings" title="Settings"
+            onClick={() => {
+              if (tabs) void sendDesktopTabsCommand({ type: "browser-open-settings" });
+              else window.location.assign("/settings");
+            }}>
+            <Settings aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <BrowserBookmarksBar ownerKey={restoreOwnerKey} bookmarkStore={bookmarkStore} navigate={navigate} normalizedAddress={normalizedAddress} />

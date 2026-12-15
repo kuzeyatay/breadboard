@@ -8,7 +8,7 @@ import { SpotifyAmbientProvider } from "@/app/components/spotify-ambient-context
 import { usePageAppearance } from "@/app/components/use-page-appearance";
 import { gardenFileApi, type GardenFileEntry } from "@/lib/garden-files/types";
 import { OFFICE_FOLDER, OFFICE_KINDS, officeKind, spacesEditHref, spacesKindForPath, type OfficeFile, type OfficeKindInfo, type OfficeTab, type OfficeWorkspace } from "@/lib/office/types";
-import { isSpacesRootGarden, readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_DESCRIPTION, SPACES_ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
+import { createSpacesRoot, isSpacesRootGarden, isSpacesWorkspace, readSpacesDestination, resolveSpacesDestination, SPACES_ROOT_NAME, SPACES_WORKSPACE_KEY, storeSpacesDestination } from "@/lib/spaces/root-garden";
 import { WorkflowProposals } from "@/app/workflows/components/workflow-proposals";
 import { loadTeachAvailability, type TeachAvailabilityView } from "@/app/workflows/teach/teach-client";
 import SpacesFileBadge from "./spaces-file-badge";
@@ -103,6 +103,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
     window.history.replaceState(null, "", url);
   }
   const [workflows, setWorkflows] = useState<WorkflowItem[] | null>(null);
+  const [workflowLoadFailed, setWorkflowLoadFailed] = useState(false);
   const [teachAvailability, setTeachAvailability] = useState<TeachAvailabilityView | null>(null);
   const [query, setQuery] = useState("");
   const [starred, setStarred] = useState<Set<string>>(new Set());
@@ -131,7 +132,9 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
       });
       if (controller.signal.aborted) return;
-      if (!Array.isArray(body.files) || !Array.isArray(body.workspaces)) throw new Error(LOAD_ERROR);
+      if (!Array.isArray(body.files) || !body.files.every(file => typeof file?.id === "string" && typeof file.path === "string" &&
+          typeof file.name === "string" && typeof file.gardenName === "string" && typeof file.gardenId === "string") ||
+          !Array.isArray(body.workspaces) || !body.workspaces.every(isSpacesWorkspace)) throw new Error(LOAD_ERROR);
       setTemplates((body.templates ?? []).flatMap(template => {
         const info = officeKind(template.kind);
         return info ? [{ id: template.id, templateId: template.id, info, label: template.name, detail: "." + template.extension }] : [];
@@ -148,11 +151,24 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
   }, []);
   useEffect(() => () => { fileListRequest.current?.abort(); window.clearTimeout(retry.current.timer); }, []);
 
+  const workflowListRequest = useRef<AbortController | null>(null);
   const loadWorkflows = useCallback(async () => {
+    workflowListRequest.current?.abort();
+    const controller = new AbortController();
+    workflowListRequest.current = controller;
     try {
-      const body = await request<{ workflows: WorkflowItem[] }>("/api/workflows/local");
+      const body = await request<{ workflows: WorkflowItem[] }>("/api/workflows/local", {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      });
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(body.workflows) || !body.workflows.every(item => typeof item?.id === "string" && typeof item.name === "string")) {
+        throw new Error("Invalid workflow list");
+      }
       setWorkflows(body.workflows);
-    } catch { setWorkflows(current => current ?? []); }
+      setWorkflowLoadFailed(false);
+    } catch {
+      if (!controller.signal.aborted) setWorkflowLoadFailed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -162,7 +178,7 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
     try { setStarred(new Set(JSON.parse(readStorage(STAR_KEY) ?? "[]") as string[])); } catch { /* no stars yet */ }
     const refresh = () => { if (document.visibilityState === "visible") { void load(); void loadWorkflows(); } };
     document.addEventListener("visibilitychange", refresh);
-    return () => { teachCheck.abort(); document.removeEventListener("visibilitychange", refresh); };
+    return () => { teachCheck.abort(); workflowListRequest.current?.abort(); document.removeEventListener("visibilitychange", refresh); };
   }, [load, loadWorkflows]);
 
   const chooseWorkspace = (slug: string) => { setWorkspace(slug); writeStorage(SPACES_WORKSPACE_KEY, storeSpacesDestination(slug)); };
@@ -175,14 +191,14 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
   });
 
   /** "No workspace" files all live in one Garden called Root, made the first time it is needed. */
-  const targetWorkspace = async (): Promise<OfficeWorkspace> => {
+  const targetWorkspace = async (signal?: AbortSignal): Promise<OfficeWorkspace> => {
     const selected = workspaces.find(garden => garden.slug === workspace);
     if (selected) return selected;
     const root = workspaces.find(isSpacesRootGarden);
     if (root) return root;
-    const { slug } = await request<{ slug: string }>("/api/clusters", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: SPACES_ROOT_NAME, description: SPACES_ROOT_DESCRIPTION }) });
-    const created = { slug, name: SPACES_ROOT_NAME };
-    setWorkspaces(current => [...current, created]);
+    const created = await createSpacesRoot(signal);
+    signal?.throwIfAborted();
+    setWorkspaces(current => current.some(garden => garden.slug === created.slug) ? current : [...current, created]);
     return created;
   };
   const workspaceOptions = <>
@@ -203,12 +219,14 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
     imageRequest.current = controller;
     setBusy(true); setError("");
     try {
-      const garden = await targetWorkspace();
+      const garden = await targetWorkspace(controller.signal);
+      controller.signal.throwIfAborted();
       const { file } = await request<{ file: GardenFileEntry }>("/api/spaces/images", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify({ gardenId: garden.slug, prompt: brief, title, generator }),
       });
       if (!controller.signal.aborted) {
+        if (!file?.id || file.gardenId !== garden.slug) throw new Error("The generated image could not be opened.");
         dialog.current?.close();
         open({ ...file, gardenName: garden.name });
       }
@@ -358,6 +376,8 @@ export default function SpacesHome({ ownerKey }: { ownerKey: string }) {
         </label>
 
         {error && !creating && <p role="alert" className={styles.error}>{error} <button type="button" onClick={() => { setError(""); void load(); }}>Retry</button></p>}
+        {workflowLoadFailed && (tab === "all" || tab === "workflows") && typeof view !== "object" &&
+          <p role="alert" className={styles.error}>Your workflows could not be loaded. <button type="button" onClick={() => void loadWorkflows()}>Retry</button></p>}
 
         <div className={styles.proposals}><WorkflowProposals onOpen={openWorkflow} /></div>
 

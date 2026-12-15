@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CirclePause, CircleAlert, Gauge, Play } from 'lucide-react';
 import { formatTokenCount } from '@/lib/chat-token-usage';
+import { presentedInterval } from '@/lib/presented-work';
 import { GOAL_TURN_EVENT, type GoalTurnSnapshot } from '@/lib/goal-turn-activity';
 
 export type GoalCardStatus =
@@ -132,6 +133,22 @@ export default function GoalCard({
   endpointRef.current = endpoint;
   const requestVersion = useRef(0);
   const mutating = useRef(false);
+  const runningRef = useRef(running);
+  const activeEndpoint = useRef<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof presentedInterval> | null>(null);
+  useEffect(() => {
+    runningRef.current = running;
+    pollRef.current?.sync();
+  }, [running]);
+
+  // A Resume can finish after the page was hidden and its timer removed.
+  // Update the keep-alive decision on every accepted change, including PATCH
+  // and optimistic rollback, without waiting for another successful GET.
+  const updateGoal = useCallback((next: GoalCardState | null) => {
+    activeEndpoint.current = next?.status === 'active' ? endpointRef.current : null;
+    setGoal(next);
+    pollRef.current?.sync();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -143,8 +160,10 @@ export default function GoalCard({
       void fetch(endpoint, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => (response.ok ? await response.json() : null))
       .then((payload: { goal?: GoalCardState | null; turn?: GoalTurnSnapshot | null } | null) => {
-        if (!payload || controller.signal.aborted || version !== requestVersion.current) return;
-        setGoal(payload.goal ?? null);
+        if (controller.signal.aborted || version !== requestVersion.current) return;
+        if (!payload) { poll.settled(false); return; }
+        updateGoal(payload.goal ?? null);
+        poll.settled(true);
         setError(null);
         if (payload.turn) {
           window.dispatchEvent(new CustomEvent(GOAL_TURN_EVENT, {
@@ -159,6 +178,7 @@ export default function GoalCard({
         // the one thing it must never say by accident.
         if (!controller.signal.aborted && version === requestVersion.current &&
             !(cause instanceof DOMException && cause.name === 'AbortError')) {
+          poll.settled(false);
           setError('The goal could not be refreshed.');
         }
       })
@@ -171,15 +191,17 @@ export default function GoalCard({
     if (handoff === null) refresh();
     // Goals also change through tools, API clients and detached continuation;
     // none of those necessarily changes this viewer's run-state refresh key.
-    const timer = window.setInterval(refresh, 5_000);
-    window.addEventListener('focus', refresh);
+    const poll = presentedInterval(refresh, 5_000, {
+      focus: true, keepAlive: () => activeEndpoint.current === endpoint || runningRef.current,
+    });
+    pollRef.current = poll;
     return () => {
       controller.abort();
       if (handoff !== null) window.clearTimeout(handoff);
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      pollRef.current = null;
+      poll.stop();
     };
-  }, [endpoint, refreshKey, sessionId]);
+  }, [endpoint, refreshKey, sessionId, updateGoal]);
 
   // A goal that is not moving does not need a ticking clock, and a complete one
   // has stopped counting for good.
@@ -188,8 +210,7 @@ export default function GoalCard({
     setLiveSeconds(0);
     if (!ticking) return;
     const observedAt = Date.now();
-    const timer = window.setInterval(() => setLiveSeconds(Math.floor((Date.now() - observedAt) / 1_000)), 1_000);
-    return () => window.clearInterval(timer);
+    return presentedInterval(() => setLiveSeconds(Math.floor((Date.now() - observedAt) / 1_000)), 1_000).stop;
   }, [ticking, goal?.goalId, goal?.timeUsedSeconds]);
 
   const send = useCallback(
@@ -202,18 +223,18 @@ export default function GoalCard({
       // rolls back. Waiting on the round trip read as a Stop that did nothing.
       const before = goal;
       setBusy(true);
-      if (optimistic) setGoal(optimistic(before));
+      if (optimistic) updateGoal(optimistic(before));
       try {
         const response = await fetch(target, init);
         if (!response.ok) throw new Error('goal_update_failed');
         const payload = (await response.json()) as { goal?: GoalCardState | null };
         if (endpointRef.current === target && version === requestVersion.current) {
-          setGoal(payload.goal ?? null);
+          updateGoal(payload.goal ?? null);
           setError(null);
         }
       } catch {
         if (endpointRef.current === target && version === requestVersion.current) {
-          if (optimistic) setGoal(before);
+          if (optimistic) updateGoal(before);
           setError('That change to the goal did not take.');
         }
       } finally {
@@ -221,7 +242,7 @@ export default function GoalCard({
         setBusy(false);
       }
     },
-    [goal],
+    [goal, updateGoal],
   );
 
   if (!goal) return null;
@@ -302,7 +323,8 @@ export default function GoalCard({
   };
 
   return (
-    <div className="mb-2 border-b border-[var(--line)]" data-goal-card>
+    <div className="mb-2 border-b border-[var(--line)]" data-goal-card
+      data-tab-keepalive={goal.status === "active" || busy || confirmingAbandon || objectiveDraft !== null || budgetDraft ? "true" : undefined}>
         <div className="flex min-h-9 items-center gap-1.5 px-2">
           <span className={`shrink-0 ${tone}`} aria-hidden="true">
             <GoalIcon status={goal.status} />

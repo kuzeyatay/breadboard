@@ -35,7 +35,6 @@ app.whenReady().then(async () => {
     '@/app/components/use-page-appearance': `export const usePageAppearance=()=>({ready:true,hasWallpaper:false});`,
     '@/app/components/hermes/use-chat-greeting': `export const useChatGreeting=()=>({greeting:{}, suggestions:[]});`,
     '@/app/components/hermes/dashboard-agent-terminal': `export default ()=>null;`,
-    './browser-navigation': `export default ()=>null;`,
     './browser-home-accessories': `export default ()=>null;`,
     '@/app/browser/browser-home-widgets': `
       export const BrowserSketchOutline=()=>null;
@@ -53,11 +52,12 @@ app.whenReady().then(async () => {
       import NewTabSearch from '@/app/new-tab/new-tab-search';
       import TerminalBrowserSurface from '@/app/new-tab/terminal-browser-surface';
       import TerminalBrowserControls from '@/app/new-tab/terminal-browser-controls';
+      import NavbarPath from '@/app/components/navbar-path';
       import BrowserClient from '@/app/browser/browser-client';
       import NavigationProgress from '@/app/components/navigation-progress';
       const home = <section data-fixture-home><NewTabSearch ownerKey="fixture-id" browserOwnerKey="fixture@example.test" gardens={[]} initialHistory={[]}><p>Home shortcuts</p></NewTabSearch></section>;
       createRoot(document.getElementById('root')).render(<><NavigationProgress/>
-        {location.pathname === '/browser' ? <BrowserClient showFlowers={false} restoreOwnerKey="fixture@example.test" home={home}/> : <TerminalBrowserSurface ownerKey="fixture@example.test" showFlowers={false}>{home}<TerminalBrowserControls ownerKey="fixture@example.test" /></TerminalBrowserSurface>}</>);
+        {location.pathname === '/browser' ? <BrowserClient showFlowers={false} restoreOwnerKey="fixture@example.test" home={home}/> : <TerminalBrowserSurface ownerKey="fixture@example.test" showFlowers={false}>{home}<NavbarPath trailingActions={<TerminalBrowserControls ownerKey="fixture@example.test" />} /></TerminalBrowserSurface>}</>);
     ` },
     bundle: true, write: false, outdir: path.join(dir, 'bundle'), format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@': path.join(dashboard, 'src') }, define: { 'process.env.NODE_ENV': '"production"' },
@@ -196,9 +196,13 @@ app.whenReady().then(async () => {
   await clickButton('Back');
   await until(() => browserTab.browser.contents.getURL() === firstWebsite && !browserTab.loading, 'Back restores first website from Terminal');
   await until(() => buttonEnabled('Back to Terminal'), 'first website offers Back to Terminal');
+  await base.mainFrame.executeJavaScript(`window.addEventListener("breadboard:prepare-terminal", () => {
+    window.homePrepared = window.originalSearch.checkVisibility() && document.querySelector("[data-page-refresh]").checkVisibility();
+  }, { once: true })`);
   await clickButton('Back to Terminal');
   await until(() => base.executeJavaScript(`window.originalSearch === document.querySelector('[role=combobox]') && window.originalSearch.checkVisibility() && !!document.querySelector('button[aria-label="Forward"]')`), 'original Terminal controls restored');
   assert.equal(await base.executeJavaScript('window.originalSearch.value'), 'Saved trail maps');
+  assert.equal(await base.executeJavaScript('window.homePrepared'), true, 'Back prepares the original Terminal with its navbar in place');
   assert.equal(host.activeId, originalId);
   assert.equal(manager.tabs.stateFor(base).tabs.find(t => t.id === originalId).browser, undefined);
   // A website can still try to navigate after Back has hidden it.

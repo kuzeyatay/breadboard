@@ -518,6 +518,26 @@ function configureTrustedLearnEnvironment(launch, request) {
   return { layout, request: scopedRequest };
 }
 
+// The native recovery schedule can run before a fresh profile creates its
+// first Garden. No lease can be recovered then. Only absent, direct children
+// of the launch's canonical data root qualify, never a dangling link.
+export function learnRecoveryHasNoContent(dataRoot, request) {
+  if (request.operation !== "recovery") return false;
+  const quartz = path.join(dataRoot, "quartz");
+  const content = path.join(quartz, "content");
+  if (!path.isAbsolute(dataRoot) || request.contentPath !== content) {
+    fail("Learn recovery requires the authoritative content root.");
+  }
+  for (const dir of [dataRoot, quartz, content]) {
+    const metadata = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!metadata && dir !== dataRoot) return true;
+    if (!metadata?.isDirectory() || metadata.isSymbolicLink() || !samePath(fs.realpathSync.native(dir), dir)) {
+      fail("Learn recovery requires a direct content directory.");
+    }
+  }
+  return false;
+}
+
 function redirectApplicationStdout() {
   const diagnosticWrite = process.stderr.write.bind(process.stderr);
   process.stdout.write = (chunk, encoding, callback) =>
@@ -749,10 +769,35 @@ async function runRuntimeV2LearnWorker() {
 
   events.ready();
 
+  const complete = async (value) => {
+    if (cancellationTask) await cancellationTask;
+    if (stop.requested()) return;
+    if (protocolFault) throw protocolFault;
+
+    await heartbeat.stop();
+    if (cancellationTask) await cancellationTask;
+    if (stop.requested()) return;
+    if (protocolFault) throw protocolFault;
+    const completionSequence = events.nextSequence();
+    const result = serializeRuntimeV2LearnResult({
+      identity: launch.identity,
+      completionSequence,
+      operation: request.operation,
+      learnJobId,
+      value,
+    });
+    writeResultOnce(launch.resultPath, result);
+    events.complete(launch.resultRelativePath);
+  };
+
   try {
     heartbeat = events.startHeartbeat();
     await heartbeat.ready;
     if (stop.requested()) return;
+    if (learnRecoveryHasNoContent(launch.dataRoot, request)) {
+      await complete({ recoveredJobIds: [], skippedJobIds: [] });
+      return;
+    }
     await import(pathToFileURL(path.join(path.dirname(ENTRYPOINT_PATH), "learn-worker-import-hook.mjs")).href);
     const quartzPublishModule = await import(
       pathToFileURL(path.join(layout.sourceRoot, "lib", "quartz-publish.ts")).href
@@ -828,24 +873,7 @@ async function runRuntimeV2LearnWorker() {
         },
       );
     }
-    if (cancellationTask) await cancellationTask;
-    if (stop.requested()) return;
-    if (protocolFault) throw protocolFault;
-
-    await heartbeat.stop();
-    if (cancellationTask) await cancellationTask;
-    if (stop.requested()) return;
-    if (protocolFault) throw protocolFault;
-    const completionSequence = events.nextSequence();
-    const result = serializeRuntimeV2LearnResult({
-      identity: launch.identity,
-      completionSequence,
-      operation: request.operation,
-      learnJobId,
-      value,
-    });
-    writeResultOnce(launch.resultPath, result);
-    events.complete(launch.resultRelativePath);
+    await complete(value);
   } catch (error) {
     if (stop.requested()) {
       if (cancellationTask) await cancellationTask;

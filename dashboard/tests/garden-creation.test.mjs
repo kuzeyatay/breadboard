@@ -41,6 +41,7 @@ const stubs = {
   "@/lib/quartz-publish": `export function publishQuartzAfterMutation(reason, options) {
     const state = globalThis.__gardenCreation;
     state.publications.push({reason, options});
+    if (!state.holdPublication) return Promise.resolve();
     return new Promise(resolve => { state.finishPublication = resolve; });
   }`,
   "@/lib/garden-mutation-lease": `export function acquireGardenMutationLease() {
@@ -117,8 +118,8 @@ const request = body => new Request("http://localhost/api/clusters", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
 
-test("two first saves from Spaces share one private Root for the current owner", async t => {
-  const { POST, database, state } = fixture(t);
+test("two first saves from Spaces share one private Root and index it without publishing it empty", async t => {
+  const { POST, database, state, directory } = fixture(t);
   const storage = { name: "Root", description: "Spaces files that belong to no workspace." };
   database.prepare("INSERT INTO clusters (user_id,name,slug) VALUES (9, 'Root', 'root')").run();
   const responses = await Promise.all([POST(request(storage)), POST(request(storage))]);
@@ -126,7 +127,25 @@ test("two first saves from Spaces share one private Root for the current owner",
   assert.ok(first.slug && first.slug !== "root");
   assert.equal(first.slug, second.slug);
   assert.equal(database.prepare("SELECT count(*) AS n FROM clusters WHERE user_id = 7 AND name = 'Root'").get().n, 1);
+  assert.equal(first.cluster.visibility, "private");
+  assert.equal(fs.existsSync(path.join(directory, first.slug, "_index.md")), true);
+  assert.deepEqual(state.indexed, [first.slug]);
+  assert.equal(state.leased, false);
   assert.equal(state.after.length, 1);
+  state.responded = true;
+  await state.after[0]();
+  assert.deepEqual(state.libraryRefreshes, [7]);
+  assert.deepEqual(state.publications, []);
+});
+
+test("a workspace named Root or a folder-scoped garden still publishes on creation", async t => {
+  const { POST, state } = fixture(t);
+  const named = await (await POST(request({ name: "Root", description: "My notes" }))).json();
+  const nested = await (await POST(request({ name: "Root", description: "Spaces files that belong to no workspace.", folder: "Projects" }))).json();
+  assert.notEqual(named.slug, nested.slug);
+  state.responded = true;
+  for (const work of state.after) await work();
+  assert.deepEqual(state.publications.map(call => call.options.gardenSlug), [named.slug, nested.slug]);
 });
 
 test("creation returns the persisted nested garden without scanning the library or waiting for publication", { timeout: 5000 }, async t => {
@@ -163,6 +182,7 @@ test("creation returns the persisted nested garden without scanning the library 
   t.diagnostic(`Create response with 300 existing gardens: ${(performance.now() - started).toFixed(1)} ms (isolated database/filesystem fixture)`);
 
   state.responded = true;
+  state.holdPublication = true;
   let published = false;
   const deferred = state.after[0]().then(() => { published = true; });
   await Promise.resolve();

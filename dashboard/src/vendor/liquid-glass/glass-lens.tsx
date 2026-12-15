@@ -175,6 +175,7 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
     const engine = disabled ? null : getGlassEngine()
     if (!canvas || !root || !ctx || !engine) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const terminal = root.closest<HTMLElement>('[data-combined-home]')
 
     let target: Box | null = null
     let active = false
@@ -305,8 +306,11 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
         wasTraveling = traveling
         // Glass apart from the selection stays clear, on its way out too.
         const open = pressed || traveling || apart
-        if (!open || leaving) delete root.dataset.glassTraveling
-        else if ('glassMoving' in root.dataset) root.dataset.glassTraveling = ''
+        const clear = open && !leaving && 'glassMoving' in root.dataset
+        if (clear !== ('glassTraveling' in root.dataset)) {
+          root.toggleAttribute('data-glass-traveling', clear)
+          view.dirty = true
+        }
         const e = stepSpring(press, open ? 1 : 0, SPRINGS.press, dt)
         const g = stepSpring(bud, leaving ? 0 : 1, SPRINGS.press, dt)
         if (leaving && bud.x < 0.02) {
@@ -367,6 +371,9 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
           surface,
           edgeClear: 0,
           refraction: {
+            // BREADBOARD PATCH: the Gardens track and labels stay put while
+            // the lens slides. Only re-rasterize on a selection/colour change.
+            staticTrack: !!terminal,
             paint: (back, front) => {
               back.translate(padX, padTop)
               front.translate(padX, padTop)
@@ -388,8 +395,8 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
           reflection: {
             height: tall,
             paint: (around, reach) => {
-              drawAround(around, document.body, { left: box.left - padX, top: box.top - padTop, width: root.offsetWidth + 2 * padX, height: root.offsetHeight + padTop + padBottom }, reach, {
-                skip: (el) => el === canvas || el.hasAttribute('data-glass-skip'),
+              drawAround(around, terminal ?? document.body, { left: box.left - padX, top: box.top - padTop, width: root.offsetWidth + 2 * padX, height: root.offsetHeight + padTop + padBottom }, reach, {
+                skip: (el) => el === canvas || el.hasAttribute('data-glass-skip') || (!!terminal && el.parentElement === terminal && !el.hasAttribute('data-ambient-canvas')),
                 onStale: () => {
                   view.dirty = true
                   engine.wake()
@@ -406,6 +413,7 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
         if (!active || 'glassMoving' in root.dataset) return
         root.dataset.glassMoving = ''
         root.dataset.glassTraveling = ''
+        view.dirty = true
       },
       lost: () => {
         clearTimeout(holdTimer)
@@ -440,6 +448,7 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
       return { x: b.left - a.left + w / 2, y: b.top - a.top + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
     }
     const sync = (slide: boolean) => {
+      view.dirty = true
       const keepColor = selectedColor
       const old = target
       const next = measure()

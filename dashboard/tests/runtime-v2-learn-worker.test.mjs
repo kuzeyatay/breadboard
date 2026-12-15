@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   bindRuntimeV2LearnRequest,
+  learnRecoveryHasNoContent,
   loadRuntimeV2LearnLaunch,
   parseRuntimeV2StopRecord,
   serializeRuntimeV2LearnResult,
@@ -16,7 +18,7 @@ import {
 const dashboardRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(dashboardRoot, "..");
 
-function fixture() {
+function fixture({ recovery = false, content = true } = {}) {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-v2-learn-worker-"));
   const identity = {
     jobId: "job_learn_1",
@@ -32,15 +34,15 @@ function fixture() {
   );
   const contentPath = path.join(dataRoot, "quartz", "content");
   fs.mkdirSync(path.join(attemptRoot, "workspace"), { recursive: true });
-  fs.mkdirSync(contentPath, { recursive: true });
-  const request = {
+  if (content) fs.mkdirSync(contentPath, { recursive: true });
+  const request = recovery ? { operation: "recovery" } : {
     operation: "humanizer",
     contentPath,
     enabled: true,
   };
   const executionScope = {
-    userId: 1,
-    gardenId: "garden-1",
+    userId: recovery ? null : 1,
+    gardenId: recovery ? null : "garden-1",
     conversationId: null,
   };
   fs.writeFileSync(path.join(jobRoot, "input.json"), JSON.stringify(request));
@@ -68,6 +70,73 @@ function fixture() {
     request,
   };
 }
+
+test("first-launch Learn recovery completes before any Quartz content exists", t => {
+  const current = fixture({ recovery: true, content: false });
+  t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));
+  const child = spawnSync(process.execPath, [
+    path.join(dashboardRoot, "scripts", "runtime-v2-learn-worker.mjs"), "start.json",
+  ], {
+    cwd: current.attemptRoot, windowsHide: true, encoding: "utf8", timeout: 15_000,
+    env: { ...process.env, BREADBOARD_DATA_DIR: current.dataRoot, NODE_OPTIONS: "" },
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const events = child.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(events.at(-1).type, "complete");
+  const result = JSON.parse(fs.readFileSync(path.join(current.dataRoot, events.at(-1).resultPath), "utf8"));
+  assert.deepEqual(result.identity, current.identity);
+  assert.equal(result.completionSequence, events.at(-1).sequence);
+  assert.deepEqual(result.result, {
+    operation: "recovery", learnJobId: null, value: { recoveredJobIds: [], skippedJobIds: [] },
+  });
+  assert.equal(fs.existsSync(current.contentPath), false);
+  assert.equal(fs.existsSync(path.join(current.dataRoot, "runtime", "learn-worker-failures.jsonl")), false);
+});
+
+test("the first-launch exception only covers a missing direct Quartz path during recovery", t => {
+  const current = fixture({ recovery: true, content: false });
+  t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));
+  const dataRoot = fs.realpathSync.native(current.dataRoot);
+  const quartz = path.join(dataRoot, "quartz");
+  const contentPath = path.join(quartz, "content");
+  const request = { operation: "recovery", contentPath };
+  assert.equal(learnRecoveryHasNoContent(dataRoot, { operation: "plan", contentPath }), false);
+  assert.throws(() => learnRecoveryHasNoContent(dataRoot, { ...request, contentPath: quartz }), /authoritative/);
+  const missing = path.join(dataRoot, "missing");
+  assert.throws(() => learnRecoveryHasNoContent(missing, { ...request, contentPath: path.join(missing, "quartz", "content") }), /direct/);
+  fs.mkdirSync(quartz);
+  assert.equal(learnRecoveryHasNoContent(dataRoot, request), true);
+  fs.writeFileSync(contentPath, "not a directory");
+  assert.throws(() => learnRecoveryHasNoContent(dataRoot, request), /direct/);
+  fs.unlinkSync(contentPath);
+  fs.mkdirSync(contentPath);
+  assert.equal(learnRecoveryHasNoContent(dataRoot, request), false);
+  const note = path.join(contentPath, "index.md");
+  fs.writeFileSync(note, "existing");
+  assert.equal(learnRecoveryHasNoContent(dataRoot, request), false);
+  assert.equal(fs.readFileSync(note, "utf8"), "existing");
+});
+
+test("Learn recovery rejects linked Quartz parents and dangling content links", t => {
+  const current = fixture({ recovery: true, content: false });
+  t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));
+  const dataRoot = fs.realpathSync.native(current.dataRoot);
+  const quartz = path.join(dataRoot, "quartz");
+  const contentPath = path.join(quartz, "content");
+  const target = path.join(dataRoot, "other");
+  const request = { operation: "recovery", contentPath };
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, quartz, kind);
+  assert.throws(() => learnRecoveryHasNoContent(dataRoot, request), /direct/);
+  fs.unlinkSync(quartz);
+  fs.mkdirSync(quartz);
+  fs.symlinkSync(target, contentPath, kind);
+  assert.throws(() => learnRecoveryHasNoContent(dataRoot, request), /direct/);
+  fs.rmdirSync(target);
+  assert.throws(() => learnRecoveryHasNoContent(dataRoot, request), /direct/);
+});
 
 test("Runtime V2 Learn launch accepts only the exact fenced start-file layout", () => {
   const current = fixture();

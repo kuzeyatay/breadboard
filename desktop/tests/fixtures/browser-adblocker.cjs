@@ -101,7 +101,7 @@ app.whenReady().then(async () => {
   await until(() => !manager.stateFor(chrome).navigationPending, "browser presentation settled").catch(async error => {
     console.log("PRESENTATION", JSON.stringify(manager.stateFor(chrome)));
     for (const host of manager.hosts.values()) console.log("HOST", { pending: host.pending?.id, tabs: host.tabs.map(t => ({ id:t.id, loaded:t.loaded, painted:t.painted, attached:t.attached, browserReady:t.browser?.ready, committed:t.browser?.documentCommitted, loading:t.contents.isLoading(), contents:t.contents.id })) });
-    console.log("VIEWS", window.contentView.children.map(v => ({ id:v.webContents?.id, bounds:v.getBounds() })));
+    console.log("VIEWS", manager.viewChildren(window).map(v => ({ id:v.webContents?.id, bounds:v.getBounds() })));
     throw error;
   });
   assert.equal(await manager.handleCommand(chrome, { type: "browser-extensions-popover", x: 600, y: 75 }), true);

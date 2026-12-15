@@ -48,6 +48,12 @@ const OPTIONAL_ELECTRON_GATED_OS_ENVIRONMENT_NAMES: [&str; 7] = [
 /// gateway profile that consumes it.
 const OPTIONAL_ELECTRON_GATED_PRODUCT_ENVIRONMENT_NAMES: &[&str] = &[
     "CHATMOCK_MODEL",
+    "BREADBOARD_CHATMOCK_SINGLE_BLAS",
+    "BREADBOARD_CHATMOCK_IDLE_MODELS",
+    "BREADBOARD_RECALL_INDEX_FIRST",
+    "BREADBOARD_RECALL_SHARE_HEALTH",
+    "BREADBOARD_GARDEN_INDEXED_REVISIONS",
+    "BREADBOARD_RESOURCE_TRACE",
     "SKILLS_CATALOG_DB",
     "SKILLS_CATALOG_SYNC_INTERVAL_MINUTES",
     "BREADBOARD_CALDAV_SYNC_INTERVAL_MS",
@@ -1591,6 +1597,7 @@ impl TrustedWorkerEnvironmentSet {
                 .filter(|(name, _)| {
                     !name.to_string_lossy().starts_with("VLM_OCR_")
                         && !name.to_string_lossy().starts_with("RECALL_")
+                        && !dashboard_resource_experiment(&name.to_string_lossy())
                         && !excluded
                             .iter()
                             .any(|excluded| name.eq_ignore_ascii_case(OsStr::new(excluded)))
@@ -4983,11 +4990,34 @@ fn product_environment_value<'a>(
         .map(|(_, value)| value.as_os_str())
 }
 
+// The runtime reads these overrides directly. Only an explicit zero opts
+// out, and neither override belongs in any service or worker environment.
+pub(crate) fn runtime_optimization_enabled(value: Option<OsString>) -> bool {
+    value.as_deref() != Some(OsStr::new("0"))
+}
+
+fn dashboard_resource_experiment(name: &str) -> bool {
+    matches!(
+        name,
+        "BREADBOARD_RECALL_INDEX_FIRST"
+            | "BREADBOARD_RECALL_SHARE_HEALTH"
+            | "BREADBOARD_GARDEN_INDEXED_REVISIONS"
+            | "BREADBOARD_RESOURCE_TRACE"
+    )
+}
+
 fn insert_product_environment(
     builder: &mut EnvironmentBuilder,
     environment: &TrustedOsEnvironment,
 ) -> Result<(), TrustedServiceEnvironmentError> {
     for (name, value) in &environment.product {
+        // Recall switches support explicit rollback. Tracing is opt-in only.
+        if dashboard_resource_experiment(name)
+            && value != OsStr::new("1")
+            && (*name == "BREADBOARD_RESOURCE_TRACE" || value != OsStr::new("0"))
+        {
+            continue;
+        }
         if *name == "SOCIALS_MANAGER_READY_TIMEOUT_MS" && builder.mode == RuntimeMode::Packaged {
             continue;
         }
@@ -5007,6 +5037,8 @@ fn service_only_product_environment_name(name: &str) -> bool {
     matches!(
         name,
         "BREADBOARD_EMBEDDING_API_KEY"
+            | "BREADBOARD_CHATMOCK_SINGLE_BLAS"
+            | "BREADBOARD_CHATMOCK_IDLE_MODELS"
             | "BREADBOARD_VISUAL_BROWSER_PATH"
             | "BREADBOARD_SPOTIFY_BROWSER_PATH"
             | "AGENT_BROWSER_EXECUTABLE_PATH"
@@ -5529,11 +5561,14 @@ fn build_penecho_environment(
         "PENECHO_AI_IMAGE_FORMAT",
         if sharp_present { "webp" } else { "png" },
     )?;
+    // A board sits inside Quartz, which itself sits inside the dashboard.
+    // Browsers check every ancestor against the frame policy.
     builder.insert(
         "PENECHO_FRAME_ANCESTORS",
         format!(
-            "{} http://127.0.0.1:8081 http://localhost:8081",
-            endpoints.base_url(TrustedServiceEnvironmentSource::Dashboard)
+            "{} {}",
+            endpoints.base_url(TrustedServiceEnvironmentSource::Dashboard),
+            endpoints.base_url(TrustedServiceEnvironmentSource::Quartz)
         ),
     )?;
     builder.insert(
@@ -6791,7 +6826,8 @@ fn build_gateway_environment(
     let mut builder = EnvironmentBuilder::new(mode, profile);
     for (name, value) in &dashboard.pairs {
         let name_text = name.to_string_lossy();
-        if name_text.starts_with("VLM_OCR_")
+        if dashboard_resource_experiment(&name_text)
+            || name_text.starts_with("VLM_OCR_")
             || name_text.starts_with("RECALL_")
             || name_text.starts_with("INTERACTIVE_VISUALIZER_")
             || name_text.starts_with("SCRIBERR_")
@@ -6995,6 +7031,19 @@ fn build_chatmock_environment(
         ledger.join("request-receipts").into_os_string(),
     )?;
     builder.insert("CHATMOCK_ALLOW_ENV_PROVIDER_KEYS", "false")?;
+    // NumPy initializes OpenBLAS at import. On Windows the default thread
+    // pool commits hundreds of MiB even when ONNX handles the actual inference.
+    // Never inherit a user-supplied thread count or affect other Python jobs.
+    if product_environment_value(os_environment, "BREADBOARD_CHATMOCK_SINGLE_BLAS")
+        == Some(OsStr::new("1"))
+    {
+        builder.insert("OPENBLAS_NUM_THREADS", "1")?;
+    }
+    if product_environment_value(os_environment, "BREADBOARD_CHATMOCK_IDLE_MODELS")
+        == Some(OsStr::new("1"))
+    {
+        builder.insert("BREADBOARD_CHATMOCK_IDLE_MODELS", "1")?;
+    }
     builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "true")?;
     // Subscription voice drives `codex app-server`. Point it at the Codex that
     // Optional components installs; ChatMock checks the file on every request,
@@ -7125,16 +7174,19 @@ fn write_runtime_endpoint_receipt(
     endpoints: &ServiceEndpointMap,
     config: &RequiredDesktopConfigV2,
 ) -> Result<(), TrustedServiceEnvironmentError> {
-    let dashboard = endpoints.base_url(TrustedServiceEnvironmentSource::Dashboard);
     let mut urls = BTreeMap::from([
         (
             "chatmock",
             endpoints.base_url(TrustedServiceEnvironmentSource::Chatmock),
         ),
-        ("dashboard", dashboard.clone()),
-        // Quartz is served by the dashboard after the Runtime V2 cutover; the
-        // compatibility key remains for QA and installed diagnostics.
-        ("quartz", dashboard),
+        (
+            "dashboard",
+            endpoints.base_url(TrustedServiceEnvironmentSource::Dashboard),
+        ),
+        (
+            "quartz",
+            endpoints.base_url(TrustedServiceEnvironmentSource::Quartz),
+        ),
     ]);
     if config.gbrain_mode != "disabled" {
         urls.insert(
@@ -9048,6 +9100,88 @@ mod tests {
     }
 
     #[test]
+    fn runtime_optimizations_default_on_and_accept_explicit_rollback() {
+        assert!(runtime_optimization_enabled(None));
+        assert!(runtime_optimization_enabled(Some(OsString::from("1"))));
+        assert!(!runtime_optimization_enabled(Some(OsString::from("0"))));
+        for key in ["BREADBOARD_RUNTIME_FAST_COMMIT", "BREADBOARD_RUNTIME_BATCH_STATUS"] {
+            assert!(!OPTIONAL_ELECTRON_GATED_PRODUCT_ENVIRONMENT_NAMES.contains(&key));
+        }
+    }
+
+    #[test]
+    fn dashboard_resource_switches_allow_recall_rollback_and_stay_scoped() {
+        const FLAGS: [&str; 4] = [
+            "BREADBOARD_RECALL_INDEX_FIRST",
+            "BREADBOARD_RECALL_SHARE_HEALTH",
+            "BREADBOARD_GARDEN_INDEXED_REVISIONS",
+            "BREADBOARD_RESOURCE_TRACE",
+        ];
+        for (mode, raw, expected) in [
+            (
+                RuntimeMode::Hot,
+                ["1", "1", "1", "1"],
+                [Some("1"), Some("1"), Some("1"), Some("1")],
+            ),
+            (
+                RuntimeMode::Lean,
+                ["0", "true", "0", "1"],
+                [Some("0"), None, Some("0"), Some("1")],
+            ),
+            (
+                RuntimeMode::Packaged,
+                ["0", "0", "0", "0"],
+                [Some("0"), Some("0"), Some("0"), None],
+            ),
+            (
+                RuntimeMode::Packaged,
+                ["yes", "1", "yes", "yes"],
+                [None, Some("1"), None, None],
+            ),
+        ] {
+            let (_temporary, paths, config, _) = fixture();
+            let environment = TrustedOsEnvironment::from_captured_values(
+                OsString::from(r"C:\Windows"),
+                Vec::new(),
+                FLAGS
+                    .into_iter()
+                    .zip(raw.map(OsString::from))
+                    .collect(),
+            )
+            .unwrap();
+            let services = TrustedServiceEnvironmentSet::load(
+                mode,
+                &paths,
+                &config,
+                &endpoints(),
+                control(),
+                &environment,
+            )
+            .unwrap();
+            let workers = TrustedWorkerEnvironmentSet::from_service_environments(
+                mode,
+                &services,
+                &paths,
+                &environment,
+            );
+            let dashboard = values(&services.dashboard);
+            for (name, value) in FLAGS.into_iter().zip(expected) {
+                assert_eq!(dashboard.get(name).map(String::as_str), value);
+                for pairs in [
+                    &services.telegram_gateway.pairs,
+                    &services.whatsapp_gateway.pairs,
+                    &services.recall.pairs,
+                    &services.chatmock.pairs,
+                    &services.hermes.pairs,
+                    &workers.background.pairs,
+                ] {
+                    assert!(!pairs.iter().any(|(key, _)| key == OsStr::new(name)));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dashboard_only_credentials_do_not_break_messaging_or_background_launches() {
         for mode in [RuntimeMode::Lean, RuntimeMode::Hot, RuntimeMode::Packaged] {
             let (_temporary, paths, config, _) = fixture();
@@ -10058,6 +10192,47 @@ mod tests {
             video_use["SCRIBERR_API_TOKEN"],
             "external-scriberr-token-0123456789"
         );
+    }
+
+    #[test]
+    fn chatmock_memory_experiments_are_independent_and_service_scoped() {
+        for (blas, idle) in [("1", "1"), ("0", "1"), ("1", "true"), ("2", "0")] {
+            let (_temporary, paths, config, _) = fixture();
+            let os_environment = TrustedOsEnvironment::from_captured_values(
+                OsString::from(r"C:\Windows"),
+                Vec::new(),
+                vec![
+                    ("BREADBOARD_CHATMOCK_SINGLE_BLAS", OsString::from(blas)),
+                    ("BREADBOARD_CHATMOCK_IDLE_MODELS", OsString::from(idle)),
+                ],
+            )
+            .unwrap();
+            let set = TrustedServiceEnvironmentSet::load(
+                RuntimeMode::Hot,
+                &paths,
+                &config,
+                &endpoints(),
+                control(),
+                &os_environment,
+            )
+            .unwrap();
+            let chatmock = values(&set.chatmock);
+            assert_eq!(
+                chatmock.get("OPENBLAS_NUM_THREADS").map(String::as_str),
+                (blas == "1").then_some("1"),
+            );
+            assert_eq!(
+                chatmock.get("BREADBOARD_CHATMOCK_IDLE_MODELS").map(String::as_str),
+                (idle == "1").then_some("1"),
+            );
+            assert!(!chatmock.contains_key("BREADBOARD_CHATMOCK_SINGLE_BLAS"));
+            for other in [&set.dashboard, &set.hermes] {
+                let values = values(other);
+                assert!(!values.contains_key("OPENBLAS_NUM_THREADS"));
+                assert!(!values.contains_key("BREADBOARD_CHATMOCK_SINGLE_BLAS"));
+                assert!(!values.contains_key("BREADBOARD_CHATMOCK_IDLE_MODELS"));
+            }
+        }
     }
 
     #[test]
@@ -12018,6 +12193,33 @@ mod tests {
     }
 
     #[test]
+    fn penecho_frame_ancestors_match_the_assigned_dashboard_and_quartz_origins() {
+        for mode in [RuntimeMode::Hot, RuntimeMode::Lean, RuntimeMode::Packaged] {
+            let (_temporary, paths, config, os_environment) = fixture();
+            let endpoints = endpoints();
+            let services = TrustedServiceEnvironmentSet::load(
+                mode,
+                &paths,
+                &config,
+                &endpoints,
+                control(),
+                &os_environment,
+            )
+            .unwrap();
+            let dashboard = values(&services.dashboard);
+            let penecho = values(&services.penecho);
+            let dashboard_origin = endpoints.base_url(TrustedServiceEnvironmentSource::Dashboard);
+            let quartz_origin = endpoints.base_url(TrustedServiceEnvironmentSource::Quartz);
+            assert_eq!(dashboard["NEXTAUTH_URL"], dashboard_origin);
+            assert_eq!(dashboard["NEXT_PUBLIC_QUARTZ_URL"], quartz_origin);
+            assert_eq!(
+                penecho["PENECHO_FRAME_ANCESTORS"],
+                format!("{dashboard_origin} {quartz_origin}")
+            );
+        }
+    }
+
+    #[test]
     fn runtime_endpoint_receipt_is_sanitized_atomic_and_runtime_owned() {
         let (_temporary, paths, config, os_environment) = fixture();
         let _set = TrustedServiceEnvironmentSet::load(
@@ -12044,7 +12246,11 @@ mod tests {
         assert_eq!(urls["chatmock"], json!("http://127.0.0.1:7737"));
         assert_eq!(urls["dashboard"], json!("http://127.0.0.1:7738"));
         assert_eq!(urls["gbrain"], json!("http://127.0.0.1:7739"));
-        assert_eq!(urls["quartz"], json!("http://127.0.0.1:7738"));
+        assert_eq!(
+            urls["quartz"],
+            json!(endpoints().base_url(TrustedServiceEnvironmentSource::Quartz))
+        );
+        assert_ne!(urls["quartz"], urls["dashboard"]);
         assert!(!urls.contains_key("hermes"));
         let text = String::from_utf8(bytes).unwrap();
         for secret in [CONTROL_TOKEN, HERMES_SESSION_TOKEN, HERMES_TOOL_SECRET] {

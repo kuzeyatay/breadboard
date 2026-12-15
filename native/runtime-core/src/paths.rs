@@ -729,6 +729,46 @@ fn worker_diagnostic_log_relative(identity: &WorkerIdentity) -> String {
     )
 }
 
+// Evict whole lines before appending. Growing a full log and trimming afterwards
+// can double the buffer on every diagnostic, even for a one-byte append.
+fn append_diagnostic_record(
+    retained: &mut Vec<u8>,
+    record: &[u8],
+    maximum_bytes: usize,
+) -> Result<(), PathError> {
+    if record.is_empty() || record.len() > maximum_bytes {
+        return Err(PathError::OversizedFile { maximum_bytes });
+    }
+    // At the exact limit preserve the record itself. A future append supplies
+    // a separator if an unterminated line is still retained.
+    let terminate = !record.ends_with(b"\n") && record.len() < maximum_bytes;
+    let incoming = record.len() + usize::from(terminate);
+    let available = maximum_bytes - incoming;
+    let separator = !retained.is_empty() && !retained.ends_with(b"\n");
+    let excess = (retained.len() + usize::from(separator)).saturating_sub(available);
+    if excess != 0 {
+        // A newline at excess - 1 already frees exactly enough space.
+        let start = retained[excess - 1..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|offset| excess + offset)
+            .unwrap_or(retained.len());
+        retained.drain(..start);
+    }
+    let separate = separator && !retained.is_empty();
+    retained
+        .try_reserve_exact(incoming + usize::from(separate))
+        .map_err(|_| PathError::Io(io::ErrorKind::OutOfMemory.into()))?;
+    if separate {
+        retained.push(b'\n');
+    }
+    retained.extend_from_slice(record);
+    if terminate {
+        retained.push(b'\n');
+    }
+    Ok(())
+}
+
 impl RuntimePaths {
     /// Appends one already-sanitized service diagnostic to a bounded
     /// Runtime-owned log. The entire retained tail is replaced atomically so a
@@ -788,25 +828,7 @@ impl RuntimePaths {
             Err(PathError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
-        if !retained.is_empty() && !retained.ends_with(b"\n") {
-            retained.push(b'\n');
-        }
-        retained.extend_from_slice(record);
-        if !retained.ends_with(b"\n") {
-            retained.push(b'\n');
-        }
-        if retained.len() > maximum_bytes {
-            let overflow = retained.len() - maximum_bytes;
-            let start = retained[overflow..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|relative| overflow + relative + 1)
-                .unwrap_or(overflow);
-            retained.drain(..start);
-        }
-        if retained.is_empty() {
-            retained.push(b'\n');
-        }
+        append_diagnostic_record(&mut retained, record, maximum_bytes)?;
         drop(self.atomic_replace_data_file(relative, &retained, maximum_bytes)?);
         Ok(())
     }
@@ -1094,10 +1116,10 @@ impl RuntimePaths {
         drop(staging);
 
         let pinned = self.pin_existing_data_file(&destination)?;
-        let installed = pinned.read_bounded_revalidated(maximum_bytes)?;
-        if installed != bytes {
+        if !file_matches_bytes(&pinned._file, bytes)? {
             return Err(PathError::FileChanged);
         }
+        pinned.revalidate()?;
         parent_pin.revalidate()?;
         self.data_root.revalidate()?;
         Ok(pinned)
@@ -1834,7 +1856,7 @@ impl RuntimePaths {
             Err(error) => return Err(PathError::Io(error)),
         }
 
-        let mut file = match open_read_pinned(path.absolute()) {
+        let file = match open_read_pinned(path.absolute()) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(PathError::Io(error)),
@@ -1844,16 +1866,12 @@ impl RuntimePaths {
         if length != expected_bytes.len() as u64 || length > maximum_bytes as u64 {
             return Err(PathError::AlreadyStaged(kind));
         }
-        let mut actual = Vec::with_capacity(length as usize);
-        (&mut file)
-            .take(maximum_bytes as u64 + 1)
-            .read_to_end(&mut actual)
-            .map_err(PathError::Io)?;
+        let matches = file_matches_bytes(&file, expected_bytes)?;
         let after = verify_regular_file(&self.data_root, path, &file, true)?;
-        if before != after || actual.len() as u64 != file.metadata().map_err(PathError::Io)?.len() {
+        if before != after || length != file.metadata().map_err(PathError::Io)?.len() {
             return Err(PathError::FileChanged);
         }
-        if actual.as_slice() != expected_bytes {
+        if !matches {
             return Err(PathError::AlreadyStaged(kind));
         }
         self.data_root.revalidate()?;
@@ -2230,6 +2248,25 @@ fn read_bounded(
     read_bounded_open_file(root, path, &mut file, maximum_bytes)
 }
 
+// The caller holds a verified file pin. Compare on that handle, without
+// allocating a second copy of the log or staged input just to verify it.
+fn file_matches_bytes(mut file: &File, expected: &[u8]) -> Result<bool, PathError> {
+    if file.metadata().map_err(PathError::Io)?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(0)).map_err(PathError::Io)?;
+    let mut buffer = [0; 8192];
+    for chunk in expected.chunks(buffer.len()) {
+        let part = &mut buffer[..chunk.len()];
+        file.read_exact(part).map_err(PathError::Io)?;
+        if part != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(file.read(&mut buffer[..1]).map_err(PathError::Io)? == 0
+        && file.metadata().map_err(PathError::Io)?.len() == expected.len() as u64)
+}
+
 fn read_bounded_open_file(
     root: &TrustedRoot,
     path: &ResolvedTrustedPath,
@@ -2248,13 +2285,18 @@ fn read_bounded_open_file(
     if length > maximum_bytes as u64 {
         return Err(PathError::OversizedFile { maximum_bytes });
     }
-    let mut bytes = Vec::with_capacity(length as usize);
-    (&mut *file)
-        .take(maximum_bytes as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(PathError::Io)?;
-    if bytes.len() > maximum_bytes {
-        return Err(PathError::OversizedFile { maximum_bytes });
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length as usize)
+        .map_err(|_| PathError::Io(io::ErrorKind::OutOfMemory.into()))?;
+    bytes.resize(length as usize, 0);
+    file.read_exact(&mut bytes).map_err(PathError::Io)?;
+    if file.read(&mut [0]).map_err(PathError::Io)? != 0 {
+        return Err(if length == maximum_bytes as u64 {
+            PathError::OversizedFile { maximum_bytes }
+        } else {
+            PathError::FileChanged
+        });
     }
     let after = verify_regular_file(root, path, file, true)?;
     if before.volume != after.volume
@@ -3643,6 +3685,63 @@ mod tests {
         ));
         drop(second);
         drop(second_directory);
+    }
+
+    #[test]
+    fn near_full_diagnostic_log_does_not_double_its_allocation() {
+        let limit = 512 * 1024;
+        let mut retained = vec![b'x'; 524_142];
+        retained[255] = b'\n';
+        *retained.last_mut().unwrap() = b'\n';
+        let old_capacity = retained.capacity();
+        let record = [b'y'; 200];
+        append_diagnostic_record(&mut retained, &record, limit).unwrap();
+        assert_eq!(retained.capacity(), old_capacity);
+        assert_eq!(retained.len(), 524_142 - 256 + record.len() + 1);
+        assert!(retained.ends_with(b"y\n"));
+
+        // A short append which does require growth also stays within the cap.
+        let mut retained = vec![b'x'; 524_142];
+        append_diagnostic_record(&mut retained, b"new", limit).unwrap();
+        assert!(retained.capacity() <= limit);
+        assert!(retained.ends_with(b"x\nnew\n"));
+    }
+
+    #[test]
+    fn diagnostic_rotation_respects_line_boundaries_and_exact_limits() {
+        for (old, new, limit, expected) in [
+            ("a\nb\n", "c", 4, "b\nc\n"),
+            ("a\nb", "c", 4, "b\nc\n"),
+            ("old", "new", 7, "new\n"),
+            ("old", "new", 8, "old\nnew\n"),
+            ("old\n", "new\n", 4, "new\n"),
+            ("old", "new", 3, "new"),
+            ("", "x", 1, "x"),
+            ("a", "\n", 1, "\n"),
+        ] {
+            let mut retained = old.as_bytes().to_vec();
+            append_diagnostic_record(&mut retained, new.as_bytes(), limit).unwrap();
+            assert_eq!(retained.as_slice(), expected.as_bytes());
+        }
+        let mut old = b"old".to_vec();
+        for invalid in ["", "oversize"] {
+            assert!(append_diagnostic_record(&mut old, invalid.as_bytes(), 3).is_err());
+            assert_eq!(old, b"old");
+        }
+    }
+
+    #[test]
+    fn installed_file_comparison_checks_late_bytes_and_exact_length() {
+        let mut file = tempfile::tempfile().unwrap();
+        let mut bytes = vec![b'x'; 16_385];
+        file.write_all(&bytes).unwrap();
+        assert!(file_matches_bytes(&file, &bytes).unwrap());
+        assert!(!file_matches_bytes(&file, &bytes[..16_384]).unwrap());
+        bytes[16_384] = b'y';
+        assert!(!file_matches_bytes(&file, &bytes).unwrap());
+        bytes[16_384] = b'x';
+        bytes.push(b'x');
+        assert!(!file_matches_bytes(&file, &bytes).unwrap());
     }
 
     #[test]

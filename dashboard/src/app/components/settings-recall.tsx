@@ -11,6 +11,7 @@
 // about me" should be answerable by looking, not by trusting this copy.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { RecallVideoStorage } from "./recall-video-storage";
 import { RECALL_SETTINGS_CHANGED_EVENT } from "./recall-autostart-lifecycle";
 import { recallStorageMessage } from "@/lib/recall/errors";
 import type { RecallStorageIssue } from "@/lib/recall/runtime-service";
@@ -342,7 +343,7 @@ export default function SettingsRecall() {
               text retrieved in chats is shared with your selected model. Stopping keeps existing recordings.
             </p>
             <p className="mt-1 text-xs leading-5 text-[var(--ink-muted)]">
-              Recall keeps recordings and searchable text for 14 days, with compressed daily summaries for older activity.
+              Video replay and searchable history have separate storage rules. Manage dated screen notes in Settings → Memory.
             </p>
           </div>
           <button
@@ -431,6 +432,8 @@ export default function SettingsRecall() {
           </details>
         ) : null}
       </section>
+
+      {status.install.installed && <RecallVideoStorage />}
 
       {/* --- Never record -------------------------------------------------- */}
       <section data-enter-submit-scope className="space-y-3 rounded-2xl border border-[var(--line)] p-4">

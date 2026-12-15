@@ -1,0 +1,3613 @@
+{
+  "head": "994d39ffe84c010b82f265e9b51fd46b3195244d",
+  "dirty": true,
+  "inputs": {
+    "activity": "c50710261103e3c81154053c81de6618260868f19bc59539c75e4d038dd3a784",
+    "matched": "baf0d53cfd604cfa0bd0a94ccc8814e186ff3eddd70a33004c4642aeeee1b6fe",
+    "matched-repeat": "c3b7ac1956487b34f152a7930f07cc1dafa5cb2b91b1af5be5dcc37509cf73ef",
+    "glass-aa": "ef5f200589bad292af0de75b1c8ce9663a47373eb5f4bf05917ef1ca73096bb8",
+    "glass-ab": "80c05755844badf1399f1a112b61bdd27f8d40f6b172c84d659adf55a3716e3f",
+    "glass-warm-aa": "bc2f94ede0b52aa61b13aabd13ea009590751892d10756e3bbc5925098bafeae",
+    "glass-warm-ab": "dd54b3b55a1fecbcae8753ffbd6c3decaf1735abf2f6c45c5f13c84cb915fdcf"
+  },
+  "resources": {},
+  "physical": {},
+  "activity": [
+    {
+      "kind": "unchanged",
+      "pair": 0,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.7,
+        "p95": 18
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 268.576,
+        "GPU": 1112.825,
+        "Utility": 14.588,
+        "Tab": 1217.14
+      },
+      "idle2500ms": {
+        "Browser": 11.534,
+        "GPU": 13.6,
+        "Utility": 0.066,
+        "Tab": 30.542
+      }
+    },
+    {
+      "kind": "unchanged",
+      "pair": 0,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 11.2,
+        "p95": 17.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 259.297,
+        "GPU": 1054.248,
+        "Utility": 13.217,
+        "Tab": 1167.304
+      },
+      "idle2500ms": {
+        "Browser": 12.578,
+        "GPU": 11.731,
+        "Utility": 0.206,
+        "Tab": 29.302
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 1,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.3,
+        "p95": 16.2
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 275.111,
+        "GPU": 1126.743,
+        "Utility": 11.829,
+        "Tab": 1229.073
+      },
+      "idle2500ms": {
+        "Browser": 12.213,
+        "GPU": 14.068,
+        "Utility": 0.221,
+        "Tab": 29.7
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 1,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 9.5,
+        "p95": 17.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 257.874,
+        "GPU": 1065.784,
+        "Utility": 12.214,
+        "Tab": 1151.032
+      },
+      "idle2500ms": {
+        "Browser": 11.466,
+        "GPU": 11.817,
+        "Utility": 0.064,
+        "Tab": 27.595
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 2,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.8,
+        "p95": 17
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 260.225,
+        "GPU": 1072.675,
+        "Utility": 11.899,
+        "Tab": 1184.276
+      },
+      "idle2500ms": {
+        "Browser": 11.817,
+        "GPU": 13.692,
+        "Utility": 0.079,
+        "Tab": 30.383
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 2,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10,
+        "p95": 18.5
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 276.192,
+        "GPU": 1117.787,
+        "Utility": 13.43,
+        "Tab": 1194.115
+      },
+      "idle2500ms": {
+        "Browser": 12.929,
+        "GPU": 13.129,
+        "Utility": 0.292,
+        "Tab": 29.198
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 3,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 9.2,
+        "p95": 16.1
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 284.995,
+        "GPU": 1155.376,
+        "Utility": 14.767,
+        "Tab": 1194.098
+      },
+      "idle2500ms": {
+        "Browser": 11.74,
+        "GPU": 10.383,
+        "Utility": 0.072,
+        "Tab": 27.732
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 3,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 9.4,
+        "p95": 18.5
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 274.159,
+        "GPU": 1245.106,
+        "Utility": 15.298,
+        "Tab": 1238.395
+      },
+      "idle2500ms": {
+        "Browser": 12.342,
+        "GPU": 11.679,
+        "Utility": 0.075,
+        "Tab": 29.2
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 4,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10,
+        "p95": 17.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 263.611,
+        "GPU": 1096.642,
+        "Utility": 13.162,
+        "Tab": 1141.587
+      },
+      "idle2500ms": {
+        "Browser": 13.258,
+        "GPU": 12.738,
+        "Utility": 0.051,
+        "Tab": 28.947
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 4,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 200
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.6,
+        "p95": 17.5
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 282.663,
+        "GPU": 1147.049,
+        "Utility": 12.226,
+        "Tab": 1224.21
+      },
+      "idle2500ms": {
+        "Browser": 12.274,
+        "GPU": 11.952,
+        "Utility": 0.077,
+        "Tab": 28.372
+      }
+    },
+    {
+      "kind": "baseline",
+      "pair": 5,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 67,
+        "pair": 129,
+        "others": 228
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.1,
+        "p95": 17.3
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 507.701,
+        "GPU": 1127.577,
+        "Utility": 10.331,
+        "Tab": 1496.849
+      },
+      "idle2500ms": {
+        "Browser": 13.302,
+        "GPU": 10.969,
+        "Utility": 0.065,
+        "Tab": 28.619
+      }
+    },
+    {
+      "kind": "candidate",
+      "pair": 5,
+      "tabs": 6,
+      "switches": 50,
+      "sends": {
+        "shell": 50,
+        "pair": 100,
+        "others": 0
+      },
+      "firstMatchingFrameMs": {
+        "p50": 10.6,
+        "p95": 18.2
+      },
+      "pixels": {
+        "samples": 100,
+        "unexpected": 0,
+        "reverted": 0
+      },
+      "switchingCpuMs": {
+        "Browser": 262.129,
+        "GPU": 1037.102,
+        "Utility": 13.889,
+        "Tab": 1180.981
+      },
+      "idle2500ms": {
+        "Browser": 11.612,
+        "GPU": 9.782,
+        "Utility": 0.077,
+        "Tab": 27.84
+      }
+    }
+  ],
+  "matched": {
+    "count": 26,
+    "electron": "43.8.10",
+    "display": {
+      "scale": 1.25,
+      "size": {
+        "width": 1536,
+        "height": 960
+      },
+      "refresh": 60
+    },
+    "cycles": 5,
+    "duration": 5000,
+    "listenerWarnings": 0,
+    "switching": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 9814,
+        "cpuSecondsPerMinute": 36.014,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1392812032,
+        "privateWorkingSetBytes": 990052352,
+        "processes": 39,
+        "samplerCpuMs": 78,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.8,
+          "p95": 42,
+          "p99": 61.6
+        },
+        "usableMs": {
+          "p50": 21.5,
+          "p95": 43.6,
+          "p99": 62.4
+        }
+      },
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 9708,
+        "cpuSecondsPerMinute": 20.763,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1340592128,
+        "privateWorkingSetBytes": 935432192,
+        "processes": 39,
+        "samplerCpuMs": 63,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.7,
+          "p95": 32.6,
+          "p99": 45.8
+        },
+        "usableMs": {
+          "p50": 21.4,
+          "p95": 34,
+          "p99": 46.9
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "durationMs": 9706,
+        "cpuSecondsPerMinute": 28.397,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1310994432,
+        "privateWorkingSetBytes": 914374656,
+        "processes": 39,
+        "samplerCpuMs": 188,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.1,
+          "p95": 40.6,
+          "p99": 46
+        },
+        "usableMs": {
+          "p50": 20.8,
+          "p95": 41.2,
+          "p99": 46.8
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "coalesce",
+        "durationMs": 9801,
+        "cpuSecondsPerMinute": 21.618,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1315962880,
+        "privateWorkingSetBytes": 918876160,
+        "processes": 39,
+        "samplerCpuMs": 109,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.3,
+          "p95": 32.2,
+          "p99": 46.6
+        },
+        "usableMs": {
+          "p50": 20.8,
+          "p95": 33.3,
+          "p99": 47.6
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "coalesce",
+        "durationMs": 9664,
+        "cpuSecondsPerMinute": 23.476,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1321578496,
+        "privateWorkingSetBytes": 922943488,
+        "processes": 39,
+        "samplerCpuMs": 109,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.2,
+          "p95": 32.8,
+          "p99": 33.3
+        },
+        "usableMs": {
+          "p50": 21,
+          "p95": 34.1,
+          "p99": 34.3
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "durationMs": 9768,
+        "cpuSecondsPerMinute": 24.954,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1311719424,
+        "privateWorkingSetBytes": 916172800,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.5,
+          "p95": 31.9,
+          "p99": 44.7
+        },
+        "usableMs": {
+          "p50": 21.2,
+          "p95": 32.7,
+          "p99": 45.9
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "durationMs": 9847,
+        "cpuSecondsPerMinute": 23.992,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1316597760,
+        "privateWorkingSetBytes": 917204992,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.8,
+          "p95": 32.6,
+          "p99": 41.8
+        },
+        "usableMs": {
+          "p50": 21.5,
+          "p95": 33.7,
+          "p99": 42.5
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "coalesce",
+        "durationMs": 9737,
+        "cpuSecondsPerMinute": 22.819,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1309339648,
+        "privateWorkingSetBytes": 908460032,
+        "processes": 39,
+        "samplerCpuMs": 203,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.2,
+          "p95": 45,
+          "p99": 46.4
+        },
+        "usableMs": {
+          "p50": 20.9,
+          "p95": 45.6,
+          "p99": 47.5
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "coalesce",
+        "durationMs": 9734,
+        "cpuSecondsPerMinute": 19.07,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1312043008,
+        "privateWorkingSetBytes": 911429632,
+        "processes": 39,
+        "samplerCpuMs": 78,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20,
+          "p95": 32.7,
+          "p99": 56.3
+        },
+        "usableMs": {
+          "p50": 20.7,
+          "p95": 33.5,
+          "p99": 57.7
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "control",
+        "durationMs": 9581,
+        "cpuSecondsPerMinute": 25.05,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1331392512,
+        "privateWorkingSetBytes": 925970432,
+        "processes": 39,
+        "samplerCpuMs": 78,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 19.9,
+          "p95": 32.6,
+          "p99": 32.9
+        },
+        "usableMs": {
+          "p50": 20.6,
+          "p95": 33.4,
+          "p99": 34.4
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "control",
+        "durationMs": 9690,
+        "cpuSecondsPerMinute": 27.864,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1334734848,
+        "privateWorkingSetBytes": 929239040,
+        "processes": 39,
+        "samplerCpuMs": 78,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.3,
+          "p95": 32.3,
+          "p99": 46.2
+        },
+        "usableMs": {
+          "p50": 20.9,
+          "p95": 33.3,
+          "p99": 47.2
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "coalesce",
+        "durationMs": 9557,
+        "cpuSecondsPerMinute": 21.973,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1336758272,
+        "privateWorkingSetBytes": 932556800,
+        "processes": 39,
+        "samplerCpuMs": 109,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 19.8,
+          "p95": 30.8,
+          "p99": 46.7
+        },
+        "usableMs": {
+          "p50": 20.4,
+          "p95": 31.6,
+          "p99": 47.4
+        }
+      }
+    ],
+    "pooled": {
+      "control": {
+        "switches": 250,
+        "visibleMs": {
+          "p50": 20.3,
+          "p95": 32.6,
+          "p99": 45
+        },
+        "usableMs": {
+          "p50": 21,
+          "p95": 33.4,
+          "p99": 45.9
+        },
+        "unexpected": 0
+      },
+      "coalesce": {
+        "switches": 250,
+        "visibleMs": {
+          "p50": 20,
+          "p95": 32.9,
+          "p99": 46.6
+        },
+        "usableMs": {
+          "p50": 20.7,
+          "p95": 34.1,
+          "p99": 47.5
+        },
+        "unexpected": 0
+      }
+    },
+    "minimized": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 5471,
+        "cpuSecondsPerMinute": 0.685,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1306300416,
+        "privateWorkingSetBytes": 902705152,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "restoreMs": 89.4,
+        "restoredPrivateBytes": 1353506816,
+        "switches": 4,
+        "firstSwitchMs": 8,
+        "restoreCpuMs": 562.5,
+        "restoreDurationMs": 1490,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 18.5,
+          "p95": 45.5,
+          "p99": 45.5
+        },
+        "usableMs": {
+          "p50": 19.1,
+          "p95": 46.4,
+          "p99": 46.4
+        }
+      },
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 5416,
+        "cpuSecondsPerMinute": 0.173,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1288036352,
+        "privateWorkingSetBytes": 882216960,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "restoreMs": 65.5,
+        "restoredPrivateBytes": 1328881664,
+        "switches": 4,
+        "firstSwitchMs": 19.1,
+        "restoreCpuMs": 500,
+        "restoreDurationMs": 1417,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 18.2,
+          "p95": 20.9,
+          "p99": 20.9
+        },
+        "usableMs": {
+          "p50": 19.1,
+          "p95": 21.6,
+          "p99": 21.6
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "durationMs": 5459,
+        "cpuSecondsPerMinute": 0,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1310879744,
+        "privateWorkingSetBytes": 902533120,
+        "processes": 39,
+        "samplerCpuMs": 109,
+        "restoreMs": 58.8,
+        "restoredPrivateBytes": 1346424832,
+        "switches": 4,
+        "firstSwitchMs": 10.7,
+        "restoreCpuMs": 546.875,
+        "restoreDurationMs": 1507,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 29.5,
+          "p95": 30.9,
+          "p99": 30.9
+        },
+        "usableMs": {
+          "p50": 30.1,
+          "p95": 31.6,
+          "p99": 31.6
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "throttle",
+        "durationMs": 5459,
+        "cpuSecondsPerMinute": 0.172,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1294598144,
+        "privateWorkingSetBytes": 884948992,
+        "processes": 39,
+        "samplerCpuMs": 172,
+        "restoreMs": 60.5,
+        "restoredPrivateBytes": 1349009408,
+        "switches": 4,
+        "firstSwitchMs": 50.8,
+        "restoreCpuMs": 546.875,
+        "restoreDurationMs": 1498,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 20.7,
+          "p95": 49.8,
+          "p99": 49.8
+        },
+        "usableMs": {
+          "p50": 21.3,
+          "p95": 50.8,
+          "p99": 50.8
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "trim",
+        "durationMs": 5431,
+        "cpuSecondsPerMinute": 1.208,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1245184000,
+        "privateWorkingSetBytes": 855126016,
+        "processes": 37,
+        "samplerCpuMs": 109,
+        "restoreMs": 81.5,
+        "restoredPrivateBytes": 1347416064,
+        "switches": 4,
+        "firstSwitchMs": 33.7,
+        "restoreCpuMs": 718.75,
+        "restoreDurationMs": 1525,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 33,
+          "p95": 33.2,
+          "p99": 33.2
+        },
+        "usableMs": {
+          "p50": 33.7,
+          "p95": 34.2,
+          "p99": 34.2
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "throttle",
+        "durationMs": 5446,
+        "cpuSecondsPerMinute": 0.344,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1298935808,
+        "privateWorkingSetBytes": 886784000,
+        "processes": 39,
+        "samplerCpuMs": 141,
+        "restoreMs": 76.5,
+        "restoredPrivateBytes": 1335791616,
+        "switches": 4,
+        "firstSwitchMs": 16.3,
+        "restoreCpuMs": 687.5,
+        "restoreDurationMs": 1449,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 20.4,
+          "p95": 21,
+          "p99": 21
+        },
+        "usableMs": {
+          "p50": 21,
+          "p95": 21.7,
+          "p99": 21.7
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "trim",
+        "durationMs": 5436,
+        "cpuSecondsPerMinute": 0.69,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1249394688,
+        "privateWorkingSetBytes": 858443776,
+        "processes": 37,
+        "samplerCpuMs": 63,
+        "restoreMs": 56.3,
+        "restoredPrivateBytes": 1345392640,
+        "switches": 4,
+        "firstSwitchMs": 17.5,
+        "restoreCpuMs": 828.125,
+        "restoreDurationMs": 1489,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 16.6,
+          "p95": 31,
+          "p99": 31
+        },
+        "usableMs": {
+          "p50": 17.5,
+          "p95": 31.7,
+          "p99": 31.7
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "durationMs": 5453,
+        "cpuSecondsPerMinute": 0.688,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1303085056,
+        "privateWorkingSetBytes": 888172544,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "restoreMs": 74.6,
+        "restoredPrivateBytes": 1353551872,
+        "switches": 4,
+        "firstSwitchMs": 12.5,
+        "restoreCpuMs": 937.5,
+        "restoreDurationMs": 1469,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 20.6,
+          "p95": 30,
+          "p99": 30
+        },
+        "usableMs": {
+          "p50": 21.1,
+          "p95": 30.6,
+          "p99": 30.6
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "trim",
+        "durationMs": 5437,
+        "cpuSecondsPerMinute": 0.517,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1243422720,
+        "privateWorkingSetBytes": 851513344,
+        "processes": 37,
+        "samplerCpuMs": 125,
+        "restoreMs": 65.8,
+        "restoredPrivateBytes": 1336745984,
+        "switches": 4,
+        "firstSwitchMs": 31.6,
+        "restoreCpuMs": 1046.875,
+        "restoreDurationMs": 1581,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 30.1,
+          "p95": 31.7,
+          "p99": 31.7
+        },
+        "usableMs": {
+          "p50": 30.8,
+          "p95": 32.5,
+          "p99": 32.5
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "durationMs": 5465,
+        "cpuSecondsPerMinute": 1.372,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1297629184,
+        "privateWorkingSetBytes": 885903360,
+        "processes": 39,
+        "samplerCpuMs": 188,
+        "restoreMs": 85.4,
+        "restoredPrivateBytes": 1334894592,
+        "switches": 4,
+        "firstSwitchMs": 17.5,
+        "restoreCpuMs": 421.875,
+        "restoreDurationMs": 1447,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 16.9,
+          "p95": 25.3,
+          "p99": 25.3
+        },
+        "usableMs": {
+          "p50": 17.5,
+          "p95": 26,
+          "p99": 26
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "throttle",
+        "durationMs": 5445,
+        "cpuSecondsPerMinute": 1.205,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1311383552,
+        "privateWorkingSetBytes": 900554752,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "restoreMs": 67.1,
+        "restoredPrivateBytes": 1353080832,
+        "switches": 4,
+        "firstSwitchMs": 15.4,
+        "restoreCpuMs": 421.875,
+        "restoreDurationMs": 1477,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 21.3,
+          "p95": 31.1,
+          "p99": 31.1
+        },
+        "usableMs": {
+          "p50": 21.8,
+          "p95": 32.1,
+          "p99": 32.1
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "trim",
+        "durationMs": 5431,
+        "cpuSecondsPerMinute": 0.69,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1246666752,
+        "privateWorkingSetBytes": 855846912,
+        "processes": 37,
+        "samplerCpuMs": 141,
+        "restoreMs": 65.1,
+        "restoredPrivateBytes": 1341259776,
+        "switches": 4,
+        "firstSwitchMs": 22.4,
+        "restoreCpuMs": 671.875,
+        "restoreDurationMs": 1486,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 20.2,
+          "p95": 33.2,
+          "p99": 33.2
+        },
+        "usableMs": {
+          "p50": 20.7,
+          "p95": 33.8,
+          "p99": 33.8
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "throttle",
+        "durationMs": 5441,
+        "cpuSecondsPerMinute": 0.345,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1317294080,
+        "privateWorkingSetBytes": 907198464,
+        "processes": 39,
+        "samplerCpuMs": 141,
+        "restoreMs": 53.7,
+        "restoredPrivateBytes": 1342521344,
+        "switches": 4,
+        "firstSwitchMs": 9.8,
+        "restoreCpuMs": 640.625,
+        "restoreDurationMs": 1445,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 18.1,
+          "p95": 21.1,
+          "p99": 21.1
+        },
+        "usableMs": {
+          "p50": 18.7,
+          "p95": 21.7,
+          "p99": 21.7
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "control",
+        "durationMs": 5459,
+        "cpuSecondsPerMinute": 0.687,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1294360576,
+        "privateWorkingSetBytes": 885215232,
+        "processes": 39,
+        "samplerCpuMs": 156,
+        "restoreMs": 79.9,
+        "restoredPrivateBytes": 1335750656,
+        "switches": 4,
+        "firstSwitchMs": 19.2,
+        "restoreCpuMs": 468.75,
+        "restoreDurationMs": 1405,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 18.6,
+          "p95": 22.1,
+          "p99": 22.1
+        },
+        "usableMs": {
+          "p50": 19.2,
+          "p95": 22.6,
+          "p99": 22.6
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "control",
+        "durationMs": 5474,
+        "cpuSecondsPerMinute": 1.541,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1289355264,
+        "privateWorkingSetBytes": 897875968,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "restoreMs": 64.8,
+        "restoredPrivateBytes": 1342726144,
+        "switches": 4,
+        "firstSwitchMs": 13.7,
+        "restoreCpuMs": 546.875,
+        "restoreDurationMs": 1438,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 15,
+          "p95": 31.9,
+          "p99": 31.9
+        },
+        "usableMs": {
+          "p50": 15.6,
+          "p95": 32.5,
+          "p99": 32.5
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "trim",
+        "durationMs": 5416,
+        "cpuSecondsPerMinute": 0,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1246191616,
+        "privateWorkingSetBytes": 856379392,
+        "processes": 37,
+        "samplerCpuMs": 125,
+        "restoreMs": 74.8,
+        "restoredPrivateBytes": 1338535936,
+        "switches": 4,
+        "firstSwitchMs": 11.8,
+        "restoreCpuMs": 921.875,
+        "restoreDurationMs": 1526,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 11.2,
+          "p95": 20.1,
+          "p99": 20.1
+        },
+        "usableMs": {
+          "p50": 11.8,
+          "p95": 20.6,
+          "p99": 20.6
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "throttle",
+        "durationMs": 5480,
+        "cpuSecondsPerMinute": 0.513,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1299288064,
+        "privateWorkingSetBytes": 888827904,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "restoreMs": 84.1,
+        "restoredPrivateBytes": 1345650688,
+        "switches": 4,
+        "firstSwitchMs": 32.1,
+        "restoreCpuMs": 562.5,
+        "restoreDurationMs": 1526,
+        "restoredProcesses": 39,
+        "visibleMs": {
+          "p50": 30.3,
+          "p95": 31.4,
+          "p99": 31.4
+        },
+        "usableMs": {
+          "p50": 30.9,
+          "p95": 32.1,
+          "p99": 32.1
+        }
+      }
+    ]
+  },
+  "matched-repeat": {
+    "count": 26,
+    "electron": "43.8.10",
+    "display": {
+      "scale": 1.25,
+      "size": {
+        "width": 1536,
+        "height": 960
+      },
+      "refresh": 60
+    },
+    "cycles": 5,
+    "duration": 5000,
+    "listenerWarnings": 0,
+    "switching": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 9558,
+        "cpuSecondsPerMinute": 27.366,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1346039808,
+        "privateWorkingSetBytes": 936112128,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 19.8,
+          "p95": 32.9,
+          "p99": 57.2
+        },
+        "usableMs": {
+          "p50": 20.4,
+          "p95": 33.7,
+          "p99": 58.3
+        }
+      },
+      {
+        "pair": 0,
+        "arm": "control",
+        "durationMs": 9657,
+        "cpuSecondsPerMinute": 26.6,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1326190592,
+        "privateWorkingSetBytes": 915722240,
+        "processes": 39,
+        "samplerCpuMs": 125,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.2,
+          "p95": 33,
+          "p99": 45.8
+        },
+        "usableMs": {
+          "p50": 20.8,
+          "p95": 34,
+          "p99": 46.8
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "durationMs": 9662,
+        "cpuSecondsPerMinute": 33.281,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1303076864,
+        "privateWorkingSetBytes": 901115904,
+        "processes": 39,
+        "samplerCpuMs": 141,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.3,
+          "p95": 32.9,
+          "p99": 32.9
+        },
+        "usableMs": {
+          "p50": 20.9,
+          "p95": 34,
+          "p99": 34.1
+        }
+      },
+      {
+        "pair": 1,
+        "arm": "coalesce",
+        "durationMs": 9638,
+        "cpuSecondsPerMinute": 21.011,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1298481152,
+        "privateWorkingSetBytes": 897130496,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 19.9,
+          "p95": 44.8,
+          "p99": 47.9
+        },
+        "usableMs": {
+          "p50": 20.6,
+          "p95": 45.6,
+          "p99": 48.6
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "coalesce",
+        "durationMs": 9681,
+        "cpuSecondsPerMinute": 23.145,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1306464256,
+        "privateWorkingSetBytes": 903761920,
+        "processes": 39,
+        "samplerCpuMs": 63,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.4,
+          "p95": 32.6,
+          "p99": 46.8
+        },
+        "usableMs": {
+          "p50": 20.9,
+          "p95": 33.8,
+          "p99": 48.4
+        }
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "durationMs": 9620,
+        "cpuSecondsPerMinute": 25.435,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1303928832,
+        "privateWorkingSetBytes": 902225920,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.1,
+          "p95": 30.3,
+          "p99": 30.5
+        },
+        "usableMs": {
+          "p50": 21,
+          "p95": 31,
+          "p99": 31.3
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "durationMs": 9833,
+        "cpuSecondsPerMinute": 29.747,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1300008960,
+        "privateWorkingSetBytes": 899190784,
+        "processes": 39,
+        "samplerCpuMs": 78,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 26.3,
+          "p95": 33.4,
+          "p99": 43.8
+        },
+        "usableMs": {
+          "p50": 27.3,
+          "p95": 34.3,
+          "p99": 44.4
+        }
+      },
+      {
+        "pair": 3,
+        "arm": "coalesce",
+        "durationMs": 9839,
+        "cpuSecondsPerMinute": 23.059,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1304903680,
+        "privateWorkingSetBytes": 902160384,
+        "processes": 39,
+        "samplerCpuMs": 172,
+        "messages": 237,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 20.8,
+          "p95": 34,
+          "p99": 46.3
+        },
+        "usableMs": {
+          "p50": 21.5,
+          "p95": 35.1,
+          "p99": 47.2
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "coalesce",
+        "durationMs": 9872,
+        "cpuSecondsPerMinute": 26.59,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1301303296,
+        "privateWorkingSetBytes": 899039232,
+        "processes": 39,
+        "samplerCpuMs": 141,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 23.6,
+          "p95": 43.7,
+          "p99": 55.1
+        },
+        "usableMs": {
+          "p50": 24.3,
+          "p95": 45,
+          "p99": 55.9
+        }
+      },
+      {
+        "pair": 4,
+        "arm": "control",
+        "durationMs": 9781,
+        "cpuSecondsPerMinute": 28.659,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1318707200,
+        "privateWorkingSetBytes": 911564800,
+        "processes": 39,
+        "samplerCpuMs": 94,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 25.6,
+          "p95": 40.3,
+          "p99": 41.3
+        },
+        "usableMs": {
+          "p50": 26.3,
+          "p95": 41,
+          "p99": 42
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "control",
+        "durationMs": 9957,
+        "cpuSecondsPerMinute": 30.789,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1323315200,
+        "privateWorkingSetBytes": 915898368,
+        "processes": 39,
+        "samplerCpuMs": 63,
+        "messages": 950,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 26.7,
+          "p95": 33.3,
+          "p99": 46.5
+        },
+        "usableMs": {
+          "p50": 27.5,
+          "p95": 34.4,
+          "p99": 47.7
+        }
+      },
+      {
+        "pair": 5,
+        "arm": "coalesce",
+        "durationMs": 10081,
+        "cpuSecondsPerMinute": 26.597,
+        "entered": 0,
+        "exited": 0,
+        "privateBytes": 1323933696,
+        "privateWorkingSetBytes": 916439040,
+        "processes": 39,
+        "samplerCpuMs": 156,
+        "messages": 200,
+        "switches": 50,
+        "visibleMs": {
+          "p50": 31.5,
+          "p95": 34.3,
+          "p99": 35.4
+        },
+        "usableMs": {
+          "p50": 32.2,
+          "p95": 35,
+          "p99": 36.2
+        }
+      }
+    ],
+    "pooled": {
+      "control": {
+        "switches": 250,
+        "visibleMs": {
+          "p50": 22.2,
+          "p95": 32.9,
+          "p99": 41.3
+        },
+        "usableMs": {
+          "p50": 22.9,
+          "p95": 34.1,
+          "p99": 42
+        },
+        "unexpected": 0
+      },
+      "coalesce": {
+        "switches": 250,
+        "visibleMs": {
+          "p50": 21.7,
+          "p95": 34.5,
+          "p99": 46.8
+        },
+        "usableMs": {
+          "p50": 22.5,
+          "p95": 35.3,
+          "p99": 48.4
+        },
+        "unexpected": 0
+      }
+    },
+    "minimized": null
+  },
+  "glass-aa": {
+    "config": {
+      "controlOnly": true,
+      "unified": true,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "comparison": {
+      "dark": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.89,
+            "candidate": 59.891,
+            "slowerPairs": 1
+          },
+          "p95Ms": {
+            "baseline": 16.859,
+            "candidate": 16.855,
+            "slowerPairs": 3
+          },
+          "p99Ms": {
+            "baseline": 17.025,
+            "candidate": 17.065,
+            "slowerPairs": 2
+          },
+          "peakMs": {
+            "baseline": 17.267,
+            "candidate": 17.311,
+            "slowerPairs": 3
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 0
+          },
+          "inputP95Ms": {
+            "baseline": 32.831,
+            "candidate": 32.833,
+            "slowerPairs": 3
+          }
+        },
+        "review": [
+          "Scene timing unmatched or skewed by more than 1 s"
+        ],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            4.903,
+            0.408,
+            0.177,
+            0.081,
+            -0.567
+          ],
+          "medianAbsoluteDeltaPct": 0.408
+        }
+      },
+      "light": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.888,
+            "candidate": 59.889,
+            "slowerPairs": 4
+          },
+          "p95Ms": {
+            "baseline": 16.859,
+            "candidate": 16.873,
+            "slowerPairs": 4
+          },
+          "p99Ms": {
+            "baseline": 17.051,
+            "candidate": 16.963,
+            "slowerPairs": 2
+          },
+          "peakMs": {
+            "baseline": 17.335,
+            "candidate": 17.268,
+            "slowerPairs": 2
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 1
+          },
+          "inputP95Ms": {
+            "baseline": 32.827,
+            "candidate": 32.861,
+            "slowerPairs": 4
+          }
+        },
+        "review": [],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            -0.161,
+            -0.081,
+            0.266,
+            0.407,
+            -0.304
+          ],
+          "medianAbsoluteDeltaPct": 0.266
+        }
+      }
+    },
+    "pairs": {
+      "dark": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225605010,
+            "cardCopies": 1183,
+            "wallpaperUploads": 120,
+            "durationMs": 4004.985,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.946,
+            "p99Ms": 17.138,
+            "peakMs": 17.301,
+            "missedPct": 0,
+            "inputP95Ms": 32.926,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601353,
+            "cardCopies": 1241,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.064,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.92,
+            "p99Ms": 17.136,
+            "peakMs": 17.672,
+            "missedPct": 0,
+            "inputP95Ms": 32.837,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612656,
+            "cardCopies": 1226,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.623,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.859,
+            "p99Ms": 17.009,
+            "peakMs": 17.126,
+            "missedPct": 0,
+            "inputP95Ms": 32.835,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612749,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.486,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.951,
+            "p99Ms": 17.334,
+            "peakMs": 17.381,
+            "missedPct": 0,
+            "inputP95Ms": 32.863,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624043,
+            "cardCopies": 1129,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.937,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.873,
+            "p99Ms": 17.025,
+            "peakMs": 17.267,
+            "missedPct": 0,
+            "inputP95Ms": 32.831,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624050,
+            "cardCopies": 1131,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.972,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.825,
+            "p99Ms": 17.065,
+            "peakMs": 17.311,
+            "missedPct": 0,
+            "inputP95Ms": 32.833,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635240,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4008.573,
+            "distinctFrames": 240,
+            "fps": 59.88,
+            "p95Ms": 16.819,
+            "p99Ms": 16.994,
+            "peakMs": 17.117,
+            "missedPct": 0,
+            "inputP95Ms": 32.762,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635250,
+            "cardCopies": 1232,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.577,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.831,
+            "p99Ms": 16.927,
+            "peakMs": 16.959,
+            "missedPct": 0,
+            "inputP95Ms": 32.795,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646667,
+            "cardCopies": 1234,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.687,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.827,
+            "p99Ms": 17.225,
+            "peakMs": 17.315,
+            "missedPct": 0,
+            "inputP95Ms": 32.76,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646537,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.757,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.855,
+            "p99Ms": 16.962,
+            "peakMs": 16.979,
+            "missedPct": 0,
+            "inputP95Ms": 32.745,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ],
+      "light": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601358,
+            "cardCopies": 1240,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.623,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.859,
+            "p99Ms": 16.96,
+            "peakMs": 17.08,
+            "missedPct": 0,
+            "inputP95Ms": 32.819,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601449,
+            "cardCopies": 1238,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.895,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.873,
+            "p99Ms": 16.963,
+            "peakMs": 17.632,
+            "missedPct": 0,
+            "inputP95Ms": 32.807,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612649,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.927,
+            "distinctFrames": 240,
+            "fps": 59.892,
+            "p95Ms": 16.882,
+            "p99Ms": 17.051,
+            "peakMs": 17.386,
+            "missedPct": 0,
+            "inputP95Ms": 32.811,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612654,
+            "cardCopies": 1226,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.678,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.921,
+            "p99Ms": 17.044,
+            "peakMs": 17.166,
+            "missedPct": 0,
+            "inputP95Ms": 32.861,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624044,
+            "cardCopies": 1129,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.811,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 16.8,
+            "p99Ms": 16.894,
+            "peakMs": 17.335,
+            "missedPct": 0,
+            "inputP95Ms": 32.865,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624074,
+            "cardCopies": 1132,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.801,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.781,
+            "p99Ms": 16.816,
+            "peakMs": 17.268,
+            "missedPct": 0,
+            "inputP95Ms": 49.487,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635349,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.713,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 16.809,
+            "p99Ms": 17.091,
+            "peakMs": 17.309,
+            "missedPct": 0,
+            "inputP95Ms": 32.827,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635253,
+            "cardCopies": 1232,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.025,
+            "distinctFrames": 240,
+            "fps": 59.886,
+            "p95Ms": 16.817,
+            "p99Ms": 16.854,
+            "peakMs": 16.921,
+            "missedPct": 0,
+            "inputP95Ms": 32.86,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646665,
+            "cardCopies": 1234,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.709,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.883,
+            "p99Ms": 17.098,
+            "peakMs": 17.592,
+            "missedPct": 0,
+            "inputP95Ms": 32.874,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646552,
+            "cardCopies": 1220,
+            "wallpaperUploads": 119,
+            "durationMs": 4007.88,
+            "distinctFrames": 237,
+            "fps": 58.645,
+            "p95Ms": 17.035,
+            "p99Ms": 20.357,
+            "peakMs": 83.403,
+            "missedPct": 2.075,
+            "inputP95Ms": 66.153,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "glass-ab": {
+    "config": {
+      "controlOnly": false,
+      "unified": true,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "comparison": {
+      "dark": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.889,
+            "candidate": 59.889,
+            "slowerPairs": 2
+          },
+          "p95Ms": {
+            "baseline": 16.855,
+            "candidate": 16.925,
+            "slowerPairs": 3
+          },
+          "p99Ms": {
+            "baseline": 17.079,
+            "candidate": 17.24,
+            "slowerPairs": 4
+          },
+          "peakMs": {
+            "baseline": 17.33,
+            "candidate": 17.481,
+            "slowerPairs": 4
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 0
+          },
+          "inputP95Ms": {
+            "baseline": 32.876,
+            "candidate": 32.871,
+            "slowerPairs": 2
+          }
+        },
+        "review": [
+          "Scene timing unmatched or skewed by more than 1 s"
+        ],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            6.897,
+            -0.081,
+            0.177,
+            -0.325,
+            0
+          ],
+          "medianAbsoluteDeltaPct": 0.177
+        }
+      },
+      "light": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.889,
+            "candidate": 59.89,
+            "slowerPairs": 2
+          },
+          "p95Ms": {
+            "baseline": 16.83,
+            "candidate": 16.888,
+            "slowerPairs": 4
+          },
+          "p99Ms": {
+            "baseline": 17.031,
+            "candidate": 17.148,
+            "slowerPairs": 3
+          },
+          "peakMs": {
+            "baseline": 17.486,
+            "candidate": 17.332,
+            "slowerPairs": 0
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 0
+          },
+          "inputP95Ms": {
+            "baseline": 32.86,
+            "candidate": 32.848,
+            "slowerPairs": 2
+          }
+        },
+        "review": [],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            0,
+            -0.081,
+            -0.089,
+            -0.163,
+            -0.324
+          ],
+          "medianAbsoluteDeltaPct": 0.089
+        }
+      }
+    },
+    "pairs": {
+      "dark": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225605835,
+            "cardCopies": 1160,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.508,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 17.046,
+            "p99Ms": 17.169,
+            "peakMs": 17.414,
+            "missedPct": 0,
+            "inputP95Ms": 32.967,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601358,
+            "cardCopies": 1240,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.573,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.815,
+            "p99Ms": 17.272,
+            "peakMs": 17.615,
+            "missedPct": 0,
+            "inputP95Ms": 32.854,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612650,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.969,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.768,
+            "p99Ms": 16.841,
+            "peakMs": 16.867,
+            "missedPct": 0,
+            "inputP95Ms": 32.876,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612650,
+            "cardCopies": 1226,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.154,
+            "distinctFrames": 240,
+            "fps": 59.892,
+            "p95Ms": 16.799,
+            "p99Ms": 16.936,
+            "peakMs": 17.618,
+            "missedPct": 0,
+            "inputP95Ms": 32.801,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225623934,
+            "cardCopies": 1128,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.953,
+            "distinctFrames": 240,
+            "fps": 59.885,
+            "p95Ms": 16.855,
+            "p99Ms": 17.079,
+            "peakMs": 17.463,
+            "missedPct": 0,
+            "inputP95Ms": 32.798,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624067,
+            "cardCopies": 1130,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.645,
+            "distinctFrames": 240,
+            "fps": 59.885,
+            "p95Ms": 16.925,
+            "p99Ms": 17.24,
+            "peakMs": 17.372,
+            "missedPct": 0,
+            "inputP95Ms": 32.871,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635238,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.936,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 17.046,
+            "p99Ms": 17.221,
+            "peakMs": 17.33,
+            "missedPct": 0,
+            "inputP95Ms": 32.932,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635334,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.924,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.977,
+            "p99Ms": 17.213,
+            "peakMs": 17.481,
+            "missedPct": 0,
+            "inputP95Ms": 32.897,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646534,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.985,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.848,
+            "p99Ms": 16.965,
+            "peakMs": 17.01,
+            "missedPct": 0,
+            "inputP95Ms": 32.872,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646539,
+            "cardCopies": 1227,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.667,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 17.122,
+            "p99Ms": 17.361,
+            "peakMs": 17.387,
+            "missedPct": 0,
+            "inputP95Ms": 32.904,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ],
+      "light": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601474,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4006.925,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.769,
+            "p99Ms": 17.112,
+            "peakMs": 17.456,
+            "missedPct": 0,
+            "inputP95Ms": 49.437,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 3,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601458,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.71,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.894,
+            "p99Ms": 17.111,
+            "peakMs": 17.314,
+            "missedPct": 0,
+            "inputP95Ms": 32.881,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612766,
+            "cardCopies": 1232,
+            "wallpaperUploads": 120,
+            "durationMs": 4008.282,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 16.808,
+            "p99Ms": 16.957,
+            "peakMs": 17.486,
+            "missedPct": 0,
+            "inputP95Ms": 32.86,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 3,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612748,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.594,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.872,
+            "p99Ms": 17.148,
+            "peakMs": 17.404,
+            "missedPct": 0,
+            "inputP95Ms": 32.811,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225623950,
+            "cardCopies": 1129,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.124,
+            "distinctFrames": 240,
+            "fps": 59.885,
+            "p95Ms": 16.845,
+            "p99Ms": 17.304,
+            "peakMs": 17.504,
+            "missedPct": 0,
+            "inputP95Ms": 32.835,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225623935,
+            "cardCopies": 1128,
+            "wallpaperUploads": 120,
+            "durationMs": 4009.07,
+            "distinctFrames": 240,
+            "fps": 59.883,
+            "p95Ms": 16.836,
+            "p99Ms": 17.174,
+            "peakMs": 17.358,
+            "missedPct": 0,
+            "inputP95Ms": 32.839,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635348,
+            "cardCopies": 1228,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.333,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.83,
+            "p99Ms": 16.962,
+            "peakMs": 17.6,
+            "missedPct": 0,
+            "inputP95Ms": 32.791,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 3,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635383,
+            "cardCopies": 1226,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.284,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.888,
+            "p99Ms": 17.054,
+            "peakMs": 17.332,
+            "missedPct": 0,
+            "inputP95Ms": 32.892,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646644,
+            "cardCopies": 1233,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.45,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.837,
+            "p99Ms": 17.031,
+            "peakMs": 17.465,
+            "missedPct": 0,
+            "inputP95Ms": 32.865,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646553,
+            "cardCopies": 1229,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.101,
+            "distinctFrames": 240,
+            "fps": 59.891,
+            "p95Ms": 16.901,
+            "p99Ms": 17.181,
+            "peakMs": 17.292,
+            "missedPct": 0,
+            "inputP95Ms": 32.848,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "glass-warm-aa": {
+    "config": {
+      "warmup": true,
+      "controlOnly": true,
+      "unified": true,
+      "themes": [
+        "dark"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "comparison": {
+      "dark": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.89,
+            "candidate": 59.887,
+            "slowerPairs": 3
+          },
+          "p95Ms": {
+            "baseline": 16.808,
+            "candidate": 16.822,
+            "slowerPairs": 4
+          },
+          "p99Ms": {
+            "baseline": 17.051,
+            "candidate": 17.013,
+            "slowerPairs": 1
+          },
+          "peakMs": {
+            "baseline": 17.431,
+            "candidate": 17.377,
+            "slowerPairs": 1
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 0
+          },
+          "inputP95Ms": {
+            "baseline": 32.809,
+            "candidate": 32.86,
+            "slowerPairs": 5
+          }
+        },
+        "review": [
+          "inputP95Ms regressed in every pair"
+        ],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            0,
+            0.163,
+            0.177,
+            0.081,
+            -0.404
+          ],
+          "medianAbsoluteDeltaPct": 0.163
+        }
+      }
+    },
+    "warmup": {
+      "adapter": {
+        "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "dpr": 1.25,
+        "width": 1002,
+        "height": 762
+      },
+      "sceneEpochMs": 1767225600000,
+      "sceneStartMs": 1767225605051,
+      "cardCopies": 1181,
+      "wallpaperUploads": 120,
+      "durationMs": 4007.811,
+      "distinctFrames": 240,
+      "fps": 59.889,
+      "p95Ms": 16.854,
+      "p99Ms": 16.947,
+      "peakMs": 17.03,
+      "missedPct": 0,
+      "inputP95Ms": 32.92,
+      "windowHidden": {
+        "hidden": true,
+        "scans": 2,
+        "draws": 0,
+        "uploads": 0
+      }
+    },
+    "pairs": {
+      "dark": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601456,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.664,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.782,
+            "p99Ms": 16.967,
+            "peakMs": 17.134,
+            "missedPct": 0,
+            "inputP95Ms": 32.842,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601337,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.725,
+            "distinctFrames": 240,
+            "fps": 59.881,
+            "p95Ms": 16.816,
+            "p99Ms": 17.178,
+            "peakMs": 17.512,
+            "missedPct": 0,
+            "inputP95Ms": 32.86,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612649,
+            "cardCopies": 1226,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.577,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.881,
+            "p99Ms": 17.296,
+            "peakMs": 17.431,
+            "missedPct": 0,
+            "inputP95Ms": 32.806,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612654,
+            "cardCopies": 1228,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.4,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.803,
+            "p99Ms": 17.035,
+            "peakMs": 17.377,
+            "missedPct": 0,
+            "inputP95Ms": 32.866,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225623951,
+            "cardCopies": 1128,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.427,
+            "distinctFrames": 240,
+            "fps": 59.893,
+            "p95Ms": 16.808,
+            "p99Ms": 16.953,
+            "peakMs": 17.653,
+            "missedPct": 0,
+            "inputP95Ms": 32.809,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624048,
+            "cardCopies": 1130,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.725,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.832,
+            "p99Ms": 16.953,
+            "peakMs": 16.999,
+            "missedPct": 0,
+            "inputP95Ms": 32.858,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635237,
+            "cardCopies": 1230,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.61,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.846,
+            "p99Ms": 17.272,
+            "peakMs": 17.514,
+            "missedPct": 0,
+            "inputP95Ms": 32.787,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635235,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.471,
+            "distinctFrames": 240,
+            "fps": 59.886,
+            "p95Ms": 16.87,
+            "p99Ms": 16.963,
+            "peakMs": 17.401,
+            "missedPct": 0,
+            "inputP95Ms": 32.83,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646747,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.658,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.807,
+            "p99Ms": 17.051,
+            "peakMs": 17.332,
+            "missedPct": 0,
+            "inputP95Ms": 32.817,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646665,
+            "cardCopies": 1234,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.555,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.822,
+            "p99Ms": 17.013,
+            "peakMs": 17.308,
+            "missedPct": 0,
+            "inputP95Ms": 32.868,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 3,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "glass-warm-ab": {
+    "config": {
+      "warmup": true,
+      "controlOnly": false,
+      "unified": true,
+      "themes": [
+        "dark"
+      ],
+      "pairs": 5,
+      "cycles": 0,
+      "durationMs": 4000
+    },
+    "hz": 60,
+    "electron": "43.8.10",
+    "onBattery": false,
+    "comparison": {
+      "dark": {
+        "pairs": 5,
+        "byMetric": {
+          "fps": {
+            "baseline": 59.888,
+            "candidate": 59.887,
+            "slowerPairs": 3
+          },
+          "p95Ms": {
+            "baseline": 16.821,
+            "candidate": 16.863,
+            "slowerPairs": 2
+          },
+          "p99Ms": {
+            "baseline": 17.146,
+            "candidate": 17.125,
+            "slowerPairs": 2
+          },
+          "peakMs": {
+            "baseline": 17.437,
+            "candidate": 17.525,
+            "slowerPairs": 2
+          },
+          "missedPct": {
+            "baseline": 0,
+            "candidate": 0,
+            "slowerPairs": 1
+          },
+          "inputP95Ms": {
+            "baseline": 32.858,
+            "candidate": 32.831,
+            "slowerPairs": 0
+          }
+        },
+        "review": [],
+        "sceneWork": {
+          "copiesPerUploadDeltaPct": [
+            0.081,
+            0.081,
+            0.089,
+            0.081,
+            -0.163
+          ],
+          "medianAbsoluteDeltaPct": 0.081
+        }
+      }
+    },
+    "warmup": {
+      "adapter": {
+        "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "dpr": 1.25,
+        "width": 1002,
+        "height": 762
+      },
+      "sceneEpochMs": 1767225600000,
+      "sceneStartMs": 1767225605467,
+      "cardCopies": 1175,
+      "wallpaperUploads": 120,
+      "durationMs": 4007.728,
+      "distinctFrames": 240,
+      "fps": 59.888,
+      "p95Ms": 16.812,
+      "p99Ms": 16.885,
+      "peakMs": 17.205,
+      "missedPct": 0,
+      "inputP95Ms": 32.902,
+      "windowHidden": {
+        "hidden": true,
+        "scans": 2,
+        "draws": 0,
+        "uploads": 0
+      }
+    },
+    "pairs": {
+      "dark": [
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601448,
+            "cardCopies": 1238,
+            "wallpaperUploads": 120,
+            "durationMs": 4008.159,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.785,
+            "p99Ms": 17.146,
+            "peakMs": 17.407,
+            "missedPct": 0,
+            "inputP95Ms": 32.864,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225600000,
+            "sceneStartMs": 1767225601365,
+            "cardCopies": 1239,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.764,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.883,
+            "p99Ms": 17.406,
+            "peakMs": 17.631,
+            "missedPct": 0,
+            "inputP95Ms": 32.817,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612748,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.445,
+            "distinctFrames": 240,
+            "fps": 59.89,
+            "p95Ms": 16.932,
+            "p99Ms": 17.236,
+            "peakMs": 17.694,
+            "missedPct": 0,
+            "inputP95Ms": 32.89,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225611300,
+            "sceneStartMs": 1767225612766,
+            "cardCopies": 1232,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.834,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 16.81,
+            "p99Ms": 16.917,
+            "peakMs": 17.025,
+            "missedPct": 0,
+            "inputP95Ms": 32.807,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225623959,
+            "cardCopies": 1129,
+            "wallpaperUploads": 120,
+            "durationMs": 4005.921,
+            "distinctFrames": 240,
+            "fps": 59.888,
+            "p95Ms": 16.891,
+            "p99Ms": 17.328,
+            "peakMs": 17.661,
+            "missedPct": 0,
+            "inputP95Ms": 32.856,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 1,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225622600,
+            "sceneStartMs": 1767225624061,
+            "cardCopies": 1130,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.655,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.863,
+            "p99Ms": 17.125,
+            "peakMs": 17.525,
+            "missedPct": 0,
+            "inputP95Ms": 32.836,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635234,
+            "cardCopies": 1231,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.979,
+            "distinctFrames": 240,
+            "fps": 59.889,
+            "p95Ms": 16.821,
+            "p99Ms": 17.105,
+            "peakMs": 17.437,
+            "missedPct": 0,
+            "inputP95Ms": 32.857,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225633900,
+            "sceneStartMs": 1767225635254,
+            "cardCopies": 1232,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.781,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.806,
+            "p99Ms": 16.987,
+            "peakMs": 17.382,
+            "missedPct": 0,
+            "inputP95Ms": 32.85,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        },
+        {
+          "baseline": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646550,
+            "cardCopies": 1230,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.7,
+            "distinctFrames": 240,
+            "fps": 59.887,
+            "p95Ms": 16.785,
+            "p99Ms": 16.921,
+            "peakMs": 17.303,
+            "missedPct": 0,
+            "inputP95Ms": 32.858,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 2,
+              "draws": 0,
+              "uploads": 0
+            }
+          },
+          "candidate": {
+            "adapter": {
+              "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              "dpr": 1.25,
+              "width": 1002,
+              "height": 762
+            },
+            "sceneEpochMs": 1767225645200,
+            "sceneStartMs": 1767225646542,
+            "cardCopies": 1228,
+            "wallpaperUploads": 120,
+            "durationMs": 4007.641,
+            "distinctFrames": 239,
+            "fps": 59.637,
+            "p95Ms": 16.864,
+            "p99Ms": 17.486,
+            "peakMs": 32.855,
+            "missedPct": 0.418,
+            "inputP95Ms": 32.831,
+            "windowHidden": {
+              "hidden": true,
+              "scans": 0,
+              "draws": 0,
+              "uploads": 0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

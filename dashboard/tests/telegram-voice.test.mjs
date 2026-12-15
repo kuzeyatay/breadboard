@@ -171,12 +171,12 @@ test("the reminder fallback is plain sentences with no labels or symbols", () =>
   const text = formatReminderSentences(lead, now);
   assert.equal(
     text,
-    "Dentist starts in 20 minutes at Main Street 4. Bring the insurance card",
+    "Your dentist appointment at Main Street 4 starts in 20 minutes. Bring the insurance card.",
   );
   assert.doesNotMatch(text, EMOJI);
   assert.equal(
     formatReminderSentences([{ kind: "start", occurrence: occurrence(), dueAt: now }], "2026-12-04T09:00"),
-    "Dentist starts now at Main Street 4.",
+    "Your dentist appointment starts now at Main Street 4.",
   );
   assert.equal(
     formatReminderSentences([{ kind: "start", occurrence: occurrence({ allDay: true, title: "Mum's birthday" }), dueAt: now }], now),
@@ -192,8 +192,20 @@ test("the reminder fallback is plain sentences with no labels or symbols", () =>
   }
   assert.deepEqual(facts.titles, ["Dentist"]);
   assert.equal(facts.events[0].location, "Main Street 4");
-  // WhatsApp keeps its existing format.
+  // The legacy formatter is still available for consumers without a writer.
   assert.match(formatReminderMessage(lead, now), EMOJI);
+});
+
+test("calendar reminders distinguish an errand from an appointment and keep late reminders honest", () => {
+  const describe = (title, now, location = null, kind = "start") =>
+    formatReminderSentences([{kind, occurrence: occurrence({title, location, description: null}), dueAt: now}], now);
+  assert.equal(describe("Call with Sam", "2026-12-04T09:00", "Zoom"), "Your call with Sam starts now on Zoom.");
+  assert.equal(describe("Review session", "2026-12-04T09:00", "Room 8"), "Your review session starts now in Room 8.");
+  assert.equal(describe("Book club", "2026-12-04T08:40", "Zoom", "lead"), "Your book club on Zoom starts in 20 minutes.");
+  assert.equal(describe("Call Sam", "2026-12-04T08:44", null, "lead"), "In 16 minutes, call Sam.");
+  assert.equal(describe("Call Sam", "2026-12-04T09:02"), "You planned to call Sam at 09:00.");
+  assert.equal(describe("Physics lab", "2026-12-04T09:03", "Room 8"), "Physics lab in Room 8 was scheduled for 09:00.");
+  assert.equal(describe("Bring my ID", "2026-12-04T09:00"), "Time to bring your ID.");
 });
 
 function reminderDeps(compose) {
@@ -230,13 +242,13 @@ test("a calendar reminder is always delivered, in the model's words when it has 
   const second = await runCalendarReminders({ now, deps: broken.deps });
   assert.equal(second.delivered, 1);
   assert.equal(second.failed, 0);
-  assert.match(broken.sent[0], /^Dentist starts in 20 minutes/);
+  assert.match(broken.sent[0], /^Your dentist appointment at Main Street 4 starts in 20 minutes/);
   assert.equal(broken.marked.length, 1);
 
   // An empty answer is not sent either.
   const empty = reminderDeps(async () => "   ");
   await runCalendarReminders({ now, deps: empty.deps });
-  assert.ok(empty.sent[0].includes("Dentist"));
+  assert.match(empty.sent[0], /dentist appointment/);
 
   const reminders = source("../src/lib/calendar/reminders.ts");
   assert.match(reminders, /fallback: formatReminderSentences\(reminders, now\)/);
@@ -244,9 +256,13 @@ test("a calendar reminder is always delivered, in the model's words when it has 
 });
 
 test("phone reminders use natural phrasing and Telegram review questions use a plain opening", () => {
-  assert.equal(scheduledReminderText("drink water"), "Reminder: Drink water.");
-  assert.equal(scheduledReminderSentence("drink water"), "You asked me to remind you: drink water.");
-  assert.equal(scheduledReminderSentence("call Sam?\nabout Friday"), "You asked me to remind you: call Sam?\nabout Friday");
+  assert.equal(scheduledReminderText("drink water"), "Time to drink water.");
+  assert.equal(scheduledReminderSentence("drink water"), "Time to drink water.");
+  assert.equal(scheduledReminderSentence("call Sam?\nabout Friday"), "Call Sam?\nabout Friday");
+  assert.equal(scheduledReminderSentence("remind me to charge my laptop"), "Time to charge your laptop.");
+  assert.equal(scheduledReminderSentence("Physics lecture starts at 10:00 at Room 2\nBring a calculator."),
+    "Physics lecture starts at 10:00 in Room 2.\nBring a calculator.");
+  assert.equal(scheduledReminderSentence("Bring “My First Atlas”"), "Time to bring “My First Atlas”.");
   const runner = source("../src/lib/schedules/runner.ts");
   assert.match(runner, /job\.delivery_channel === "telegram"/);
   assert.match(runner, /fallback: reminder,/);
@@ -269,19 +285,20 @@ const notice = (overrides = {}) => ({
   ...overrides,
 });
 
-test("finished work is a short account with an offer, not the raw answer under a title", () => {
+test("the result comes first and Bread only offers more when it left something out", () => {
   const done = noticeNote(notice());
-  assert.match(done.fallback, /^"Fix the CI build" is done\. The build passes now\./);
-  assert.match(done.fallback, /Say the word and I'll send you the whole thing\.$/);
-  assert.doesNotMatch(done.fallback, /Response ready/);
+  assert.match(done.fallback, /^The build passes now\./);
+  assert.match(done.fallback, /I left my reply in "Fix the CI build"\.$/);
+  assert.doesNotMatch(done.fallback, /Response ready|Say the word|Want the rest/);
   assert.match(done.event, /Do not paste the whole answer/);
 
   const long = noticeNote(notice({ response: `${"A sentence that goes on. ".repeat(40)}` }));
   assert.ok(long.fallback.length < 400);
+  assert.match(long.fallback, /Want the rest of my answer from "Fix the CI build" here\?$/);
   assert.ok(gist("x".repeat(600)).endsWith("…"));
 
   const failed = noticeNote(notice({ type: "error", title: "Response failed", response: "The model returned an error." }));
-  assert.match(failed.fallback, /^"Fix the CI build" didn't finish: The model returned an error\./);
+  assert.equal(failed.fallback, 'I couldn\'t finish the work in "Fix the CI build". The model returned an error.');
 
   const question = noticeNote(notice({
     kind: "chat_question",
@@ -289,7 +306,9 @@ test("finished work is a short account with an offer, not the raw answer under a
     clarification: { sessionId: 1, requestId: "r", question: "Deploy to staging or production?", choices: ["Staging", "Production"] },
   }));
   assert.deepEqual(question.mustInclude, ["Fix the CI build", "Deploy to staging or production?"]);
-  assert.match(question.fallback, /Deploy to staging or production\? \(Staging \/ Production\)$/);
+  assert.match(question.fallback, /Deploy to staging or production\?$/);
+  const approval = noticeNote(notice({kind: "chat_approval", approval: {description: "Publish the preview."}}));
+  assert.equal(approval.fallback, 'I need your approval before I continue in "Fix the CI build".\n\nPublish the preview.');
   const proof = noticeNote(notice({ kind: "chat_question", chatTitle: "New chat", taskPrompt: "Check the convergence proof",
     clarification: { question: "Where is the matrix R introduced?", choices: [] } }));
   assert.equal(checkOwnerMessage("Where is the matrix R introduced?", proof), "missing_fact");

@@ -135,6 +135,7 @@ export function intersectPdfRects(
 /** Capture only PDF pixels visible in the reader, including partial pages at any zoom. */
 export async function capturePdfViewport(
   container: HTMLElement,
+  currentPage?: number,
 ): Promise<PdfViewportSnapshot> {
   const bounds = container.getBoundingClientRect();
   const width = container.clientWidth;
@@ -180,6 +181,8 @@ export async function capturePdfViewport(
         !rendered.height ||
         page.dataset.loaded !== "true"
       ) {
+        // A sliver of an unpainted neighbor must not hide a ready current page.
+        if (currentPage && Number(page.dataset.pageNumber) !== currentPage) continue;
         throw new Error(
           "The visible PDF page is still rendering. Try your question again when it is ready.",
         );
@@ -363,13 +366,13 @@ export async function pdfDocumentExcerpt(
 
 export function pdfViewContext(input: {
   title: string;
-  pageCount: number;
+  pageCount?: number;
   pageNumber: number;
   pages: number[];
   capturedAt?: string;
   text: string;
   selection?: ChatTextSelectionReference;
-  documentAttached?: boolean;
+  documentAttached?: boolean | "page-only";
 }): Extract<ChatAttachment, { type: "text" }> {
   return {
     type: "text",
@@ -383,9 +386,11 @@ export function pdfViewContext(input: {
       input.capturedAt
         ? "Current PDF view shows the visible portions of the listed pages when the reader asked this question. Refer directly to the diagram, equation, table or passage on the page. Breadboard supplied this view automatically."
         : "The current view is unavailable for this turn. Ground the answer in the supplied document and text.",
-      input.documentAttached === false
-        ? "The full PDF exceeds the size limit. Use the current page text, selected excerpt, and any available page view or PDF text excerpt. The text excerpt marks any truncation or pages without embedded text. Explain any missing context needed to answer the question."
-        : "The full PDF is available from the reader. Its text preview can be truncated or empty for scanned pages. Consult the document when more context is needed.",
+      input.documentAttached === "page-only"
+        ? "Only the current page context is supplied from the PDF reader. If more is needed, consult the source in the Garden or explain what is missing."
+        : input.documentAttached === false
+          ? "The full PDF exceeds the size limit. Use the current page text, selected excerpt, and any available page view or PDF text excerpt. The text excerpt marks any truncation or pages without embedded text. Explain any missing context needed to answer the question."
+          : "The full PDF is available from the reader. Its text preview can be truncated or empty for scanned pages. Consult the document when more context is needed.",
       JSON.stringify({
         title: input.title,
         totalPages: input.pageCount,

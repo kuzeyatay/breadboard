@@ -30,11 +30,7 @@ import BreadboardVideoPlayer from "@/app/components/breadboard-video-player";
 import {
   ReclaimingAudio,
 } from "@/app/components/reclaiming-media";
-import { parseStoredDesign } from "@/lib/hardware/schemas.ts";
-import { parseStoredCadArtifact } from "@/lib/cad/schemas.ts";
-import { parseStoredProduction } from "@/lib/vimax/schemas.ts";
-import { parseStoredProduction as parseStoredVoxProduction } from "@/lib/vox-director/schemas.ts";
-import { parseStoredSocialsPost } from "@/lib/socials-manager/post-artifact.ts";
+import { readArtifactTextPreview, type ArtifactTextPreview } from "@/lib/hermes/artifact-text-preview";
 import type { HardwareDesign } from "@/lib/hardware/types";
 import type { ParametricCADArtifact } from "@/lib/cad/types";
 import type { VimaxProduction } from "@/lib/vimax/types";
@@ -786,9 +782,9 @@ export default function ArtifactViewer({
   onEditVideo,
   onUpdated,
 }: ArtifactViewerProps) {
-  // Keyed by preview URL so switching artifacts never flashes stale text and we
+  // Keyed by URL and renderer so switching artifacts never flashes stale text and we
   // avoid resetting state synchronously inside the effect (cascading renders).
-  const [preview, setPreview] = useState<{ url: string; text: string | null } | null>(null);
+  const [preview, setPreview] = useState<ArtifactTextPreview | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [gardenSave, setGardenSave] = useState<{
     artifactId: string;
@@ -908,31 +904,30 @@ export default function ArtifactViewer({
   }, [expanded, markdownEditorOpen]);
 
   const needsTextPreview = isTextual && Boolean(artifact?.previewAvailable);
+  const renderer = artifact?.renderer ?? "";
   useEffect(() => {
     if (!needsTextPreview) return;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => {
-      setPreview({ url: previewUrl, text: null });
+    const fail = () => {
+      if (controller.signal.aborted) return;
+      setPreview({ url: previewUrl, renderer, text: null, parser: null });
       controller.abort();
-    }, 20_000);
-    void fetch(previewUrl, { signal: controller.signal })
-      .then((response) =>
-        response.ok ? response.text() : Promise.reject(new Error("Preview unavailable")),
-      )
-      .then((body) => {
-        if (!controller.signal.aborted) setPreview({ url: previewUrl, text: body });
+    };
+    const timeout = window.setTimeout(fail, 20_000);
+    void readArtifactTextPreview(previewUrl, renderer, controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) setPreview(result);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setPreview({ url: previewUrl, text: null });
-      })
+      .catch(fail)
       .finally(() => window.clearTimeout(timeout));
     return () => {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [needsTextPreview, previewUrl, previewAttempt]);
+  }, [needsTextPreview, previewUrl, renderer, previewAttempt]);
 
-  const resolved = preview?.url === previewUrl ? preview : null;
+  const resolved = preview?.url === previewUrl && preview.renderer === renderer ? preview : null;
+  const parser = resolved?.parser;
   const text = resolved?.text ?? null;
   const loading = needsTextPreview && resolved === null;
   const generatingPreview = artifact && !artifact.previewAvailable && artifact.status !== "ready" && artifact.status !== "draft";
@@ -947,63 +942,68 @@ export default function ArtifactViewer({
   // A stored blueprint is validated before it renders: a design that no longer
   // matches its schema must say so rather than render half a circuit.
   const blueprint = useMemo((): { design: HardwareDesign } | { error: string } | null => {
-    if (!hardwareBlueprint || text === null) return null;
+    if (parser?.renderer !== "hardware-blueprint" || text === null) return null;
+    const parseStoredDesign = parser.parse;
     try {
       const parsed = parseStoredDesign(JSON.parse(text) as unknown);
       return parsed.ok ? { design: parsed.value } : { error: parsed.error };
     } catch {
       return { error: "This blueprint's stored data could not be read." };
     }
-  }, [hardwareBlueprint, text]);
+  }, [parser, text]);
 
   // Same contract for a CAD design: the stored manifest is validated before it
   // renders, so a design written by an older build says so rather than showing
   // an empty viewer that still looks authoritative.
   const cadDesign = useMemo((): { design: ParametricCADArtifact } | { error: string } | null => {
-    if (!parametricCad || text === null) return null;
+    if (parser?.renderer !== "parametric-cad" || text === null) return null;
+    const parseStoredCadArtifact = parser.parse;
     try {
       const parsed = parseStoredCadArtifact(JSON.parse(text) as unknown);
       return parsed.ok ? { design: parsed.value } : { error: parsed.error };
     } catch {
       return { error: "This CAD design's stored data could not be read." };
     }
-  }, [parametricCad, text]);
+  }, [parser, text]);
 
   // And for a film: a production written by an older build says so rather than
   // playing an empty animatic.
   const film = useMemo((): { production: VimaxProduction } | { error: string } | null => {
-    if (!vimaxFilm || text === null) return null;
+    if (parser?.renderer !== "vimax-production" || text === null) return null;
+    const parseStoredProduction = parser.parse;
     try {
       const parsed = parseStoredProduction(JSON.parse(text) as unknown);
       return parsed.ok ? { production: parsed.value } : { error: parsed.error };
     } catch {
       return { error: "This film's stored data could not be read." };
     }
-  }, [vimaxFilm, text]);
+  }, [parser, text]);
 
   // And for a Vox production, for the same reason: a document this viewer
   // cannot vouch for must not open as a film that looks finished.
   const voxFilm = useMemo((): { production: VoxProduction } | { error: string } | null => {
-    if (!voxProduction || text === null) return null;
+    if (parser?.renderer !== "vox-director-production" || text === null) return null;
+    const parseStoredVoxProduction = parser.parse;
     try {
       const parsed = parseStoredVoxProduction(JSON.parse(text) as unknown);
       return parsed.ok ? { production: parsed.value } : { error: parsed.error };
     } catch {
       return { error: "This production's stored data could not be read." };
     }
-  }, [voxProduction, text]);
+  }, [parser, text]);
 
   // And for a post: the studio is opened over what the artifact stored, so a
   // document it cannot vouch for must not become an editor.
   const post = useMemo((): { stored: SocialsPostDocument } | { error: string } | null => {
-    if (!socialsPost || text === null) return null;
+    if (parser?.renderer !== "socials-manager-post" || text === null) return null;
+    const parseStoredSocialsPost = parser.parse;
     try {
       const parsed = parseStoredSocialsPost(JSON.parse(text) as unknown);
       return parsed.ok ? { stored: parsed.value } : { error: parsed.error };
     } catch {
       return { error: "This post's stored data could not be read." };
     }
-  }, [socialsPost, text]);
+  }, [parser, text]);
 
   useEffect(() => {
     if (!artifact) return;

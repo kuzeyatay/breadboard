@@ -31,7 +31,16 @@ export function usefulWebSearch(card: Recommendation, sources: readonly Recommen
   // Both questions and keyword searches need a topic and a concrete detail
   // from the cited reading beyond what the tab already says.
   const titles = topics(sources.map(page => page.title).join(' '));
-  const reading = topics(sources.map(page => page.summary.replace(/^Recently viewed, not necessarily unfinished: /u, '')).join(' '));
+  const excerpts = sources.map(page => page.summary.replace(/^Recently viewed, not necessarily unfinished: /u, ''));
+  const reading = topics(excerpts.join(' '));
+  if (sources.length > 1) {
+    // A comparison should actually use both readings. Without this check,
+    // an unrelated extra citation can outrank the better single-page query.
+    const readings = sources.map((page,index) => topics(page.title + ' ' + excerpts[index]));
+    const shared = query.some(word => word.length >= 4 && readings.every(page => page.has(word)));
+    if (!shared || !readings.every(page => query.some(word => page.has(word) &&
+      readings.every(other => other === page || !other.has(word))))) return false;
+  }
   return query.filter(word => titles.has(word) || reading.has(word)).length >= 2 &&
     query.some(word => reading.has(word) && !titles.has(word));
 }

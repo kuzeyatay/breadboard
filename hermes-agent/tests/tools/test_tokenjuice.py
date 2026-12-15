@@ -365,6 +365,17 @@ class TestCache:
         monkeypatch.setattr(cache, "store", lambda *a, **k: False)
         result = compress(log_payload(), "terminal", budget=8_000)
         assert result is not None
+        assert not result.recoverable
+
+    def test_missing_source_is_recreated_on_repeated_output(self):
+        payload = log_payload()
+        first = compress(payload, "terminal", budget=8_000)
+        assert first is not None and first.recoverable
+        source, _ = cache._paths(first.handle)
+        source.unlink()
+        second = compress(payload, "terminal", budget=8_000)
+        assert second is not None and second.recoverable
+        assert payload.splitlines()[999] in expand(second.handle, offset=1000, limit=1)
 
 
 # ── savings ───────────────────────────────────────────────────────────
@@ -399,6 +410,19 @@ class TestSavings:
 
 
 class TestStorageIntegration:
+    def test_cache_write_failure_spills_without_offering_an_unusable_handle(self, monkeypatch):
+        from unittest.mock import Mock
+        from tools.tool_result_storage import PERSISTED_OUTPUT_TAG, maybe_persist_tool_result
+
+        monkeypatch.setattr(cache, "store", lambda *a, **k: False)
+        env = Mock()
+        env.get_temp_dir.return_value = "/tmp"
+        env.execute.return_value = {"returncode": 0}
+        payload = log_payload()
+        out = maybe_persist_tool_result(payload, "terminal", "call_1", env=env, threshold=8_000)
+        assert PERSISTED_OUTPUT_TAG in out and "<juiced " not in out
+        assert env.execute.call_args.kwargs["stdin_data"] == payload
+
     def test_oversized_results_are_compressed_instead_of_persisted(self):
         from tools.tool_result_storage import PERSISTED_OUTPUT_TAG, maybe_persist_tool_result
 

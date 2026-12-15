@@ -8,8 +8,8 @@ import { chromium, expect } from "@playwright/test";
 
 test("address typing and caret survive a brief toolbar blur", { timeout: 30_000 }, async (t) => {
   const root = path.resolve(import.meta.dirname, "..");
-  const source = ts.createSourceFile("browser-client.tsx", fs.readFileSync(
-    path.join(root, "src/app/browser/browser-client.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("browser-navigation.tsx", fs.readFileSync(
+    path.join(root, "src/app/browser/browser-navigation.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let addressInput;
   function visit(node) {
     if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "input" &&
@@ -29,6 +29,7 @@ test("address typing and caret survive a brief toolbar blur", { timeout: 30_000 
       window.commands = [];
       const sendDesktopTabsCommand = command => window.commands.push(command);
       const handleAddressKeys = () => {};
+      const pathInput = { error: null, reset() {} };
       function App() {
         const inputRef=useRef(null), addressBlurTimer=useRef(null);
         const [draftAddress,setDraftAddress]=useState(null);
@@ -75,8 +76,9 @@ test("address typing and caret survive a brief toolbar blur", { timeout: 30_000 
 
 test("browser snapshots do not steal address focus on the home page", { timeout: 30_000 }, async (t) => {
   const root = path.resolve(import.meta.dirname, "..");
-  const source = ts.createSourceFile("browser-client.tsx", fs.readFileSync(
-    path.join(root, "src/app/browser/browser-client.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("browser.tsx", ["browser-client.tsx", "browser-navigation.tsx"].map(
+    file => fs.readFileSync(path.join(root, "src/app/browser", file), "utf8")).join("\n"),
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const focusStatements = [];
   function visit(node) {
     if ((ts.isVariableStatement(node) || ts.isExpressionStatement(node)) &&
@@ -96,6 +98,7 @@ test("browser snapshots do not steal address focus on the home page", { timeout:
       import {createRoot} from 'react-dom/client';
       function App() {
         const inputRef=useRef(null), searchRef=useRef(null);
+        const submissionRef=useRef({active:true}), addressBlurTimer=useRef(null);
         const [revision,setRevision]=useState(0);
         const [isActive,setIsActive]=useState(true);
         const browser={address:''};

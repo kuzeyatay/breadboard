@@ -15,6 +15,15 @@ import { withCanonicalQuartzReader } from "../../quartz/quartz/components/script
 
 const root = path.resolve(import.meta.dirname, "..");
 
+// The folder reader forks from the dashboard, even when node --test was
+// launched at the repository root.
+const previousDashboard = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+test.before(() => { process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = root; });
+test.after(() => {
+  if (previousDashboard === undefined) delete process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+  else process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = previousDashboard;
+});
+
 async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "garden-folder-"));
   const content = path.join(dir, "content");
@@ -61,6 +70,10 @@ async function fixture() {
       state.leased=true;return {lock:{buildId:'fixture-exclusive'},release(){state.leased=false}};
     }`,
     "@/lib/garden-mutation-lease": "export const isGardenMutationBusyError=e=>e.code==='garden_busy';",
+    // Keep file operations inside the temporary Garden. Office publication
+    // and external file sync are separate background jobs.
+    "../office/quartz-mirror.ts": "export const scheduleOfficeMirrors=()=>{};",
+    "../spaces/local-file-links.ts": "export const mirrorSpacesFileToLocal=()=>{};",
   };
   const bundle = await build({
     stdin: { resolveDir: root, contents: "export * from './src/app/api/folders/route.ts'; export {moveGardenDocument,renameGardenFolder} from './src/lib/garden-filesystem.ts'; export {restoreFolderNotes,restoreMixedFolder,preserveFolderForTrash,changeMixedFolder,recoverMixedFolderOperations} from './src/lib/garden-files/mixed-folders.ts';" },

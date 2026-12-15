@@ -10,6 +10,7 @@ import type { Page } from "playwright";
 import { DiagnosticsCollector } from "./diagnostics";
 import {
   createQaEnvironment,
+  qaDashboardEnvironment,
   type QaRunEnvironment,
   type QaRunOutcome,
 } from "./environment";
@@ -84,6 +85,7 @@ export class ElectronQaHarness {
   constructor(
     run: QaRunEnvironment,
     launchOptions: ElectronQaHarnessLaunchOptions = { mode: "development" },
+    resultsRepository = run.paths.repoRoot,
   ) {
     this.launchOptions = resolveElectronQaHarnessLaunchOptions(launchOptions);
     this.run =
@@ -91,7 +93,7 @@ export class ElectronQaHarness {
         ? withPackagedChildEnvironment(run)
         : run;
     this.resultsDir = path.join(
-      run.paths.repoRoot,
+      resultsRepository,
       ".qa-results",
       "runs",
       run.runId,
@@ -139,6 +141,24 @@ export class ElectronQaHarness {
     if (this.currentPage && !this.currentPage.isClosed()) return this.currentPage;
     this.currentPage = await this.app.dismissWelcome();
     return this.currentPage;
+  }
+
+  /** After local registration Electron retires the sign-in view and loads
+   * the account's home in the base view. Do not select a voice or overlay
+   * window just because it happens to be the first HTTP target. */
+  async authenticatedHome(origin: string): Promise<Page> {
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      for (const page of this.app.application.windows()) {
+        if (page.isClosed() || !page.url().startsWith(origin + "/")) continue;
+        if (!["/dashboard", "/new-tab"].includes(new URL(page.url()).pathname)) continue;
+        if (!await page.evaluate(() => !document.hidden).catch(() => false)) continue;
+        this.currentPage = page;
+        return page;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error("No visible account home appeared after registration");
   }
 
   /** Close, prove release of QA-owned ports, then launch with the same data. */
@@ -244,7 +264,7 @@ export class ElectronQaHarness {
     if (page) {
       const screenshot = path.join(failureDir, `${slug}.png`);
       try {
-        await page.screenshot({ path: screenshot, fullPage: true });
+        await page.screenshot({ path: screenshot, fullPage: true, timeout: 10_000 });
         artifacts.push(screenshot);
         await testInfo.attach("electron-failure-screenshot", {
           path: screenshot,
@@ -318,7 +338,10 @@ export class ElectronQaHarness {
     const collector = this.currentDiagnostics ?? this.lastDiagnostics;
     if (collector) {
       try {
-        await collector.snapshotFailure(`${slug}.json`);
+        // A live hot dashboard can retain open responses. Save the evidence
+        // now and drain the outstanding requests after closing the test app.
+        await collector.snapshotServiceLogs();
+        collector.writeSnapshot(`${slug}.json`);
         const snapshot = path.join(collector.outputDir, `${slug}.json`);
         artifacts.push(snapshot);
         await testInfo.attach("electron-failure-diagnostics", {
@@ -397,8 +420,17 @@ export class ElectronQaHarness {
   ): Promise<QaShutdownReceipt> {
     const handle = this.app;
     const diagnostics = this.currentDiagnostics;
-    const endpoints = this.readEndpoints();
-    const releasedPorts = criticalOwnedPorts(endpoints);
+    // An early launch failure may predate endpoints.json. Preserve that
+    // failure, but always close the QA process before removing its profile.
+    let endpoints: QaRuntimeEndpoints | undefined;
+    let releasedPorts: number[] = [];
+    let lifecycleError: unknown;
+    try {
+      endpoints = this.readEndpoints();
+      releasedPorts = criticalOwnedPorts(endpoints);
+    } catch (error) {
+      lifecycleError = error;
+    }
     const child = handle.application.process();
     const mainPid = await this.mainProcessPid();
     // `BreadboardElectron.close()` has its own 90-second emergency bound. Keep
@@ -408,12 +440,10 @@ export class ElectronQaHarness {
       child,
       Math.max(options.timeoutMs ?? PORT_RELEASE_TIMEOUT_MS, 105_000),
     );
-    let lifecycleError: unknown;
-
     try {
       await this.stopContextTrace(true);
     } catch (error) {
-      lifecycleError = error;
+      lifecycleError ??= error;
     }
 
     try {
@@ -432,7 +462,7 @@ export class ElectronQaHarness {
       lifecycleError ??= error;
     }
 
-    if (options.assertPortsReleased) {
+    if (options.assertPortsReleased && releasedPorts.length) {
       try {
         await waitForPortsReleased(
           releasedPorts,
@@ -461,9 +491,9 @@ export class ElectronQaHarness {
     this.currentDiagnostics = null;
     this.traceStarted = false;
     this.traceChunkActive = false;
-    if (lifecycleError) {
+    if (lifecycleError || !endpoints) {
       this.failed = true;
-      throw lifecycleError;
+      throw lifecycleError ?? new Error("Missing QA runtime endpoints");
     }
     return {
       mainPid,
@@ -555,10 +585,12 @@ export class ElectronQaHarness {
   private failurePage(): Page | null {
     if (this.currentPage && !this.currentPage.isClosed()) return this.currentPage;
     if (!this.currentApp) return null;
+    if (!this.currentApp.startupPage.isClosed()) return this.currentApp.startupPage;
     return (
       this.currentApp.application
         .windows()
-        .find((page) => !page.isClosed() && page.url().startsWith("http")) ??
+        .find((page) => !page.isClosed() && page.url().startsWith("http") &&
+          !/^\/(?:voice|dictation)(?:\/|$)/.test(new URL(page.url()).pathname)) ??
       this.currentApp.application
         .windows()
         .find((page) => !page.isClosed()) ??
@@ -579,20 +611,6 @@ interface QaWorkerFixtures {
 export const test = playwrightTest.extend<QaTestFixtures, QaWorkerFixtures>({
   qa: [
     async ({}, use) => {
-      // Constrained developer workstations may need a smaller disposable hot
-      // dashboard than the machine-wide default. These three bounded numeric
-      // controls are safe to forward into the already-isolated QA process;
-      // credential-like environment remains filtered by createQaEnvironment.
-      const dashboardMemoryOverrides = Object.fromEntries(
-        [
-          "BREADBOARD_DASHBOARD_DEV_HEAP_MB",
-          "BREADBOARD_DASHBOARD_TREE_SOFT_LIMIT_MB",
-          "BREADBOARD_DASHBOARD_TREE_HARD_LIMIT_MB",
-        ].flatMap((key) => {
-          const value = process.env[key]?.trim();
-          return value ? [[key, value]] : [];
-        }),
-      );
       const runtimeV2BurnIn = process.env["BREADBOARD_RUNTIME_V2_BURN_IN"] === "1";
       const burnInOverrides = runtimeV2BurnIn
         ? {
@@ -626,12 +644,8 @@ export const test = playwrightTest.extend<QaTestFixtures, QaWorkerFixtures>({
           ? ["BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN"]
           : [],
         env: {
-          ...dashboardMemoryOverrides,
+          ...qaDashboardEnvironment(),
           ...burnInOverrides,
-          BREADBOARD_DESKTOP_DASHBOARD_MODE:
-            process.env["BREADBOARD_QA_DASHBOARD_MODE"] === "hot"
-              ? "hot"
-              : "standalone",
         },
       });
       const harness = new ElectronQaHarness(run);

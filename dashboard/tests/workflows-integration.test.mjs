@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { WORKFLOW_AUTHORING_TOOLS } from "../src/lib/hermes/tool-scopes.ts";
 
 const source = (relativePath) => fs.readFileSync(new URL(relativePath, import.meta.url), "utf8");
 const exists = (relativePath) => fs.existsSync(new URL(relativePath, import.meta.url));
@@ -131,7 +132,6 @@ test("the agent runs a workflow through the capability-gated tool with an audit 
 test("Hermes can explicitly author a workflow into the capability-page store", () => {
   const route = source("../src/app/api/hermes/tools/workflow/create/route.ts");
   const authoring = source("../src/lib/workflows/authoring.ts");
-  const scopes = source("../src/lib/hermes/tool-scopes.ts");
   const broker = source("../src/lib/hermes/capability-broker.ts");
   const plugin = source("../../hermes-agent/plugins/breadboard/__init__.py");
   const manifest = source("../../hermes-agent/plugins/breadboard/plugin.yaml");
@@ -147,7 +147,7 @@ test("Hermes can explicitly author a workflow into the capability-page store", (
   assert.match(authoring, /getAllBlocks/);
   assert.match(authoring, /unknown input/);
   assert.match(authoring, /must not contain a cycle/);
-  assert.match(scopes, /WORKFLOW_AUTHORING_TOOLS = \["workflow_create"\]/);
+  assert.deepEqual(WORKFLOW_AUTHORING_TOOLS, ["workflow_create", "workflow_update"]);
   assert.match(broker, /for \(const tool of WORKFLOW_AUTHORING_TOOLS\)/);
   assert.match(plugin, /"workflow_create"/);
   assert.match(plugin, /workflow_propose for that/);
@@ -189,7 +189,8 @@ test("leaving the workflows page cannot restore a click-blocking capability over
   assert.match(hub, /onNavigate=\{\(\) => onOpenChange\(false\)\}/);
   // Every workflow lives in Spaces; leaving one goes back there.
   assert.match(client, /const backToSpaces = useCallback\(\(\) => \{[\s\S]*startNavigationProgress\(\);[\s\S]*router\.push\("\/spaces"\)/);
-  assert.match(markdown, /target=\{isWorkflowLink \? undefined : '_blank'\}/);
+  assert.match(markdown, /const sameTab = isWorkflowLink \|\| href\.startsWith\('#'\)/);
+  assert.match(markdown, /target=\{sameTab \? undefined : '_blank'\}/);
   assert.match(markdown, /rememberWorkflowReturnPath\(\)/);
 });
 

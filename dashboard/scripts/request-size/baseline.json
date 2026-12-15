@@ -1,70 +1,72 @@
 {
+  "encoding": "o200k_base",
   "tools": {
-    "allCount": 165,
-    "allChars": 184574,
-    "visibleCount": 41,
-    "visibleChars": 57256,
-    "deferredCount": 127,
+    "visibleTokens": 8300,
+    "allCount": 171,
+    "allChars": 174871,
+    "visibleCount": 42,
+    "visibleChars": 38293,
+    "deferredCount": 132,
     "largestVisible": [
       {
         "name": "agent_launch",
-        "chars": 6155
-      },
-      {
-        "name": "delegate_task",
-        "chars": 5885
+        "chars": 3974
       },
       {
         "name": "terminal_execute_command",
-        "chars": 3604
+        "chars": 2350
       },
       {
-        "name": "breadboard_process_status",
-        "chars": 2477
-      },
-      {
-        "name": "bot_manage",
-        "chars": 2462
+        "name": "delegate_task",
+        "chars": 1827
       },
       {
         "name": "garden_get_source_figure",
-        "chars": 2356
+        "chars": 1732
+      },
+      {
+        "name": "bot_manage",
+        "chars": 1640
       },
       {
         "name": "calendar_create_event",
-        "chars": 2063
-      },
-      {
-        "name": "clarify",
-        "chars": 1913
+        "chars": 1556
       },
       {
         "name": "calendar_update_event",
-        "chars": 1645
+        "chars": 1489
+      },
+      {
+        "name": "breadboard_process_status",
+        "chars": 1248
+      },
+      {
+        "name": "web_extract",
+        "chars": 1085
       },
       {
         "name": "map_route",
-        "chars": 1598
+        "chars": 1076
       },
       {
-        "name": "chat_search",
-        "chars": 1598
+        "name": "memory_query",
+        "chars": 1057
       },
       {
-        "name": "product_search",
-        "chars": 1582
+        "name": "expand_output",
+        "chars": 1032
       },
       {
         "name": "artifact_import",
-        "chars": 1405
-      },
-      {
-        "name": "save_memory",
-        "chars": 1340
+        "chars": 1016
       },
       {
         "name": "map_nearby",
-        "chars": 1277
+        "chars": 927
+      },
+      {
+        "name": "chat_search",
+        "chars": 876
       }
     ]
   },
@@ -72,88 +74,139 @@
   "scenarios": [
     {
       "id": "plain-chat",
-      "allowedTools": 151,
+      "allowedTools": 159,
       "chars": {
-        "runtimeBase": 9733,
-        "dashboardStable": 41110,
-        "dashboardPerTurn": 1185,
-        "toolSchemas": 57256,
-        "unslop": 4020
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1520,
+        "toolSchemas": 38293,
+        "unslop": 2686
       },
-      "totalChars": 113304,
-      "totalTokens": 28326,
-      "claudeCodeSystemFileChars": 58178,
-      "claudeCodeJsonSchemaChars": 1117,
-      "unslopFullChars": 33197,
-      "unslopCompactChars": 4018
+      "totalChars": 67417,
+      "totalTokens": 14084,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
+    },
+    {
+      "id": "concept",
+      "allowedTools": 159,
+      "chars": {
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1583,
+        "toolSchemas": 38293,
+        "unslop": 2686
+      },
+      "totalChars": 67480,
+      "totalTokens": 14096,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
+    },
+    {
+      "id": "follow-up",
+      "allowedTools": 159,
+      "chars": {
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1545,
+        "toolSchemas": 38293,
+        "unslop": 2686
+      },
+      "totalChars": 67442,
+      "totalTokens": 14086,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
+    },
+    {
+      "id": "lesson",
+      "allowedTools": 159,
+      "chars": {
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1698,
+        "toolSchemas": 38293,
+        "unslop": 2686
+      },
+      "totalChars": 67595,
+      "totalTokens": 14117,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
     },
     {
       "id": "web-research",
-      "allowedTools": 151,
+      "allowedTools": 159,
       "chars": {
-        "runtimeBase": 9733,
-        "dashboardStable": 41110,
-        "dashboardPerTurn": 1799,
-        "toolSchemas": 57256,
-        "unslop": 4020
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1975,
+        "toolSchemas": 38293,
+        "unslop": 2686
       },
-      "totalChars": 113918,
-      "totalTokens": 28480,
-      "claudeCodeSystemFileChars": 58178,
-      "claudeCodeJsonSchemaChars": 1117,
-      "unslopFullChars": 33197,
-      "unslopCompactChars": 4018
+      "totalChars": 67872,
+      "totalTokens": 14176,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
     },
     {
       "id": "file-artifact",
-      "allowedTools": 151,
+      "allowedTools": 159,
       "chars": {
-        "runtimeBase": 9733,
-        "dashboardStable": 41110,
-        "dashboardPerTurn": 1185,
-        "toolSchemas": 57256,
-        "unslop": 4020
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1361,
+        "toolSchemas": 38293,
+        "unslop": 2686
       },
-      "totalChars": 113304,
-      "totalTokens": 28326,
-      "claudeCodeSystemFileChars": 58178,
-      "claudeCodeJsonSchemaChars": 1117,
-      "unslopFullChars": 33197,
-      "unslopCompactChars": 4018
+      "totalChars": 67258,
+      "totalTokens": 14054,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
     },
     {
       "id": "weather",
-      "allowedTools": 151,
+      "allowedTools": 159,
       "chars": {
-        "runtimeBase": 9733,
-        "dashboardStable": 41110,
-        "dashboardPerTurn": 1185,
-        "toolSchemas": 57256,
-        "unslop": 4020
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1361,
+        "toolSchemas": 38293,
+        "unslop": 2686
       },
-      "totalChars": 113304,
-      "totalTokens": 28326,
-      "claudeCodeSystemFileChars": 58178,
-      "claudeCodeJsonSchemaChars": 1117,
-      "unslopFullChars": 33197,
-      "unslopCompactChars": 4018
+      "totalChars": 67258,
+      "totalTokens": 14054,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
     },
     {
       "id": "chat-recall",
-      "allowedTools": 151,
+      "allowedTools": 159,
       "chars": {
-        "runtimeBase": 9733,
-        "dashboardStable": 41110,
-        "dashboardPerTurn": 1185,
-        "toolSchemas": 57256,
-        "unslop": 4020
+        "runtimeBase": 4599,
+        "dashboardStable": 20319,
+        "dashboardPerTurn": 1361,
+        "toolSchemas": 38293,
+        "unslop": 2686
       },
-      "totalChars": 113304,
-      "totalTokens": 28326,
-      "claudeCodeSystemFileChars": 58178,
-      "claudeCodeJsonSchemaChars": 1117,
-      "unslopFullChars": 33197,
-      "unslopCompactChars": 4018
+      "totalChars": 67258,
+      "totalTokens": 14054,
+      "claudeCodeSystemFileChars": 38975,
+      "claudeCodeJsonSchemaChars": 1134,
+      "unslopFullChars": 32058,
+      "unslopCompactChars": 2684
     }
   ]
 }

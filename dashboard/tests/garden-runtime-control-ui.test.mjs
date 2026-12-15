@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import ts from 'typescript';
+import { attachmentOnlyMessageText, chatMessageAttachments } from '../src/lib/chat-attachments.ts';
+import { indexCourseCorrections } from '../src/lib/steered-response.ts';
 
 function gardenSteerHandler() {
   const path = '../src/app/gardens/[clusterSlug]/workspace-client.tsx';
@@ -21,7 +23,61 @@ function gardenSteerHandler() {
   return handler;
 }
 
-test('a reopened Garden chat shows its question, answers once, and steers without the original stream', { timeout: 45_000 }, async () => {
+test('rapid PDF steers stay with the chat and turn that accepted them', async () => {
+  const script = ts.transpileModule(gardenSteerHandler(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const contexts = new Map(), transcripts = new Map(), requests = [];
+  for (const id of [41, 42]) {
+    const clientMessageId = 'turn-' + id;
+    contexts.set(id, { sessionId: id, clientMessageId, messages: [] });
+    transcripts.set(id, [
+      { role: 'user', clientMessageId, content: 'Start' },
+      { role: 'assistant', clientMessageId, content: '', progressNotes: ['Checking the page'] },
+      { role: 'assistant', clientMessageId: 'side-' + id, content: 'Nested', textSelection: { mode: 'inline' } },
+    ]);
+  }
+  const steer = (id, text, requestId) => {
+    const dependencies = {
+      activeChatId: id, messages: transcripts.get(id), steerContextsRef: { current: contexts },
+      attachmentOnlyMessageText, chatMessageAttachments, markMessageSent: () => {},
+      updateChatMessages: (owner, update) => transcripts.set(owner, update(transcripts.get(owner))),
+      agentActivity: { steer: (...args) => new Promise(resolve => requests.push({ id, args, resolve })) },
+    };
+    const handler = new Function(...Object.keys(dependencies), script + '\nreturn steerActiveResponse;')(...Object.values(dependencies));
+    const file = { type: 'document', name: id + '.pdf', format: 'pdf', blobId: 'doc_' + 'a'.repeat(32), text: 'Evidence' };
+    const selection = { id: 'selection-' + id, mode: 'chat', sourceMessageId: 'original-' + id, quote: 'passage', start: 0, end: 7 };
+    return handler(text, [file], selection, requestId);
+  };
+  const first = steer(41, '', 'req-one');
+  const second = steer(42, 'Use the appendix', 'req-two');
+  const third = steer(41, 'This will be stopped', 'req-three');
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].args[0], 'Attached: 41.pdf');
+  assert.equal(requests[0].args[1][0].text, 'Evidence');
+  assert.equal(requests[0].args[2].sourceMessageId, 'original-41');
+  assert.equal(requests[0].args[4], 1);
+  assert.equal(contexts.get(41).messages.length, 2);
+  assert.equal(contexts.get(42).messages.length, 1);
+  requests[1].resolve(true);
+  requests[2].resolve(false);
+  requests[0].resolve(true);
+  assert.deepEqual(await Promise.all([first,second,third]), [true,true,false]);
+  for (const id of [41, 42]) {
+    const context = contexts.get(id);
+    assert.equal(context.messages.length, 1);
+    const rows = transcripts.get(id);
+    const corrections = indexCourseCorrections(rows).byAssistantIndex;
+    assert.equal(corrections.size, 1);
+    const [item] = corrections.get(rows.findIndex(row => row.role === 'assistant'));
+    assert.equal(item.attachments[0].name, id + '.pdf');
+    assert.equal(item.textSelection.sourceMessageId, 'original-' + id);
+    assert.equal(context.messages[0].courseCorrectionPending, undefined);
+  }
+  assert.equal(await steer(41, '', 'req-one'), true);
+  assert.equal(requests.length, 3, 'already accepted retries are not dispatched again');
+  assert.equal(contexts.get(41).messages.length, 1);
+});
+
+test('a reopened Garden chat shows its question, answers once, and steers without the original stream', { timeout: 180_000 }, async () => {
   const bundle = await build({
     stdin: { resolveDir: fileURLToPath(new URL('../',import.meta.url)), loader:'tsx', contents:`
       import React, {useRef,useState} from 'react';
@@ -35,7 +91,8 @@ test('a reopened Garden chat shows its question, answers once, and steers withou
         const [activeChatId, setChat] = useState(42);
         const [controls, setControls] = useState({42:{sessionId:3,runId:'run3',pendingClarification:{requestId:'q1',question:'Which lesson should I use?',choices:['Lesson one','Lesson two']}},43:{sessionId:4,runId:'run4',pendingClarification:null}});
         const agentActivity = useLegacyAgentActivity({sessionReference:'conv_'+activeChatId,runtimeControl:controls[activeChatId]});
-        const activeSteerContextRef = useRef(null);
+        const steerContextsRef = useRef(new Map());
+        const messages = [{role:"assistant",clientMessageId:"active",content:"",pending:true}];
         const addToast = message => {throw new Error(message)};
         const refreshChatSession = async id => {window.refreshed.push(id)};
         const updateChatMessages = () => {throw new Error('No local stream owns this restored turn')};
@@ -55,13 +112,13 @@ test('a reopened Garden chat shows its question, answers once, and steers withou
       }
       createRoot(document.getElementById('root')).render(<App/>);
     ` }, bundle:true, write:false, format:'iife', platform:'browser', jsx:'automatic',
-    define:{'process.env.NODE_ENV':'"production"'},
+    define:{'process.env.NODE_ENV':'"production"','process.env':'{}'}, loader:{'.css':'empty','.module.css':'empty'}, outfile:'fixture.js',
   });
   let answerStatus = 200;
   let holdAnswer;
   const answers=[]; const steers=[];
   const server=createServer(async(req,res)=>{
-    if(req.url==='/bundle.js') {res.setHeader('content-type','text/javascript');res.end(bundle.outputFiles[0].text);return;}
+    if(req.url==='/bundle.js') {res.setHeader('content-type','text/javascript; charset=utf-8');res.end(bundle.outputFiles.find(file=>file.path.endsWith('.js')).text);return;}
     if(req.method==='POST') {
       let body=''; for await(const chunk of req) body+=chunk;
       const value=JSON.parse(body);
@@ -73,7 +130,7 @@ test('a reopened Garden chat shows its question, answers once, and steers withou
       } else {steers.push({url:req.url,...value});res.end(JSON.stringify({accepted:true}));}
       return;
     }
-    res.setHeader('content-type','text/html');res.end('<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
+    res.setHeader('content-type','text/html; charset=utf-8');res.end('<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   let browser;

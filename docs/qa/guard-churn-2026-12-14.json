@@ -1,0 +1,87 @@
+{
+  "executable": "4b48cc754f01c76e3ff0aebd789a892ed704add5b43538ecb3101257fdd8f491",
+  "cycles": 3,
+  "leafMiB": 24,
+  "results": [
+    {
+      "fast": false,
+      "polls": 206,
+      "full": 206,
+      "shortcut": 0,
+      "samples": 25,
+      "peakMiB": 174,
+      "risesMiB": [
+        152,
+        149,
+        149
+      ],
+      "restsMiB": [
+        21,
+        24,
+        24,
+        24
+      ],
+      "incomplete": 0
+    },
+    {
+      "fast": true,
+      "polls": 206,
+      "full": 40,
+      "shortcut": 166,
+      "samples": 25,
+      "peakMiB": 173,
+      "risesMiB": [
+        153,
+        149,
+        149
+      ],
+      "restsMiB": [
+        20,
+        24,
+        24,
+        24
+      ],
+      "incomplete": 0
+    },
+    {
+      "fast": true,
+      "polls": 206,
+      "full": 41,
+      "shortcut": 165,
+      "samples": 25,
+      "peakMiB": 173,
+      "risesMiB": [
+        151,
+        149,
+        149
+      ],
+      "restsMiB": [
+        22,
+        24,
+        24,
+        24
+      ],
+      "incomplete": 0
+    },
+    {
+      "fast": false,
+      "polls": 205,
+      "full": 205,
+      "shortcut": 0,
+      "samples": 25,
+      "peakMiB": 174,
+      "risesMiB": [
+        152,
+        149,
+        150
+      ],
+      "restsMiB": [
+        21,
+        24,
+        24,
+        24
+      ],
+      "incomplete": 0
+    }
+  ]
+}

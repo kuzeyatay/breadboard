@@ -51,18 +51,37 @@ export interface ReloadCoreStateExpectation {
   readonly timeoutMs?: number;
 }
 
-/**
- * Register a fresh user through the real account form, then sign in through
- * NextAuth's credentials form. The QA environment is expected to provide a
- * disposable invite and user values; this helper never reads secrets itself.
- */
+/** The current first-owner form signs in immediately. Older packaged builds
+ * still expose the separate invite registration and sign-in screens. */
 export async function registerAndSignIn(
   page: Page,
   credentials: QaUserCredentials,
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
+  authenticatedHome?: (origin: string) => Promise<Page>,
 ): Promise<void> {
+  const ownerName = page.getByLabel("Your name", { exact: true });
+  if (new URL(page.url()).pathname === "/auth/login") {
+    await ownerName.or(page.getByRole("button", { name: "Sign in", exact: true }))
+      .first().waitFor({ state: "visible", timeout: timeoutMs });
+    if (await ownerName.isVisible()) {
+      await waitForSubmitHandler(page, timeoutMs);
+      await ownerName.fill(credentials.username);
+      await page.getByLabel("Password or PIN", { exact: true }).fill(credentials.password);
+      await page.getByLabel("Confirm", { exact: true }).fill(credentials.password);
+      const origin = new URL(page.url()).origin;
+      const [registration] = await Promise.all([
+        page.waitForResponse(response => response.url() === origin + "/api/register" &&
+          response.request().method() === "POST", { timeout: timeoutMs }),
+        page.getByRole("button", { name: "Continue", exact: true }).click(),
+      ]);
+      expect(registration.status()).toBe(201);
+      if (authenticatedHome) page = await authenticatedHome(origin);
+      await assertAuthenticatedDashboard(page, undefined, timeoutMs);
+      return;
+    }
+  }
   await registerAccount(page, credentials, timeoutMs);
-  await signIn(page, credentials, timeoutMs);
+  await signIn(page, credentials, timeoutMs, authenticatedHome);
 }
 
 export async function registerAccount(
@@ -79,6 +98,11 @@ export async function registerAccount(
     page.getByRole("heading", { name: "Create account", exact: true }),
   ).toBeVisible({ timeout: timeoutMs });
 
+  await waitForSubmitHandler(page, timeoutMs);
+  await fillInviteForm(page, credentials, timeoutMs);
+}
+
+async function waitForSubmitHandler(page: Page, timeoutMs: number): Promise<void> {
   // A cold Next.js dev compile can paint the server-rendered form before its
   // submit handler is hydrated. Wait for React to attach the real onSubmit
   // callback; otherwise a native form submit performs a GET and leaks the
@@ -102,6 +126,9 @@ export async function registerAccount(
     { timeout: timeoutMs },
   );
 
+}
+
+async function fillInviteForm(page: Page, credentials: QaUserCredentials, timeoutMs: number) {
   const passwordToggle = page.getByRole("button", {
     name: "Show password",
     exact: true,
@@ -156,6 +183,7 @@ export async function signIn(
   page: Page,
   credentials: SignInCredentials,
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
+  authenticatedHome?: (origin: string) => Promise<Page>,
 ): Promise<void> {
   if (new URL(page.url()).pathname !== "/auth/login") {
     await page.goto(appUrl(page, "/auth/login"), {
@@ -164,19 +192,19 @@ export async function signIn(
     });
   }
 
-  await expect(
-    page.getByRole("heading", { name: "Sign in", exact: true }),
-  ).toBeVisible({ timeout: timeoutMs });
-  await page.getByLabel("Email", { exact: true }).fill(credentials.email);
-  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible({ timeout: timeoutMs });
+  await waitForSubmitHandler(page, timeoutMs);
+  const password = page.getByLabel("Password or PIN", { exact: true });
+  if (await password.isVisible()) {
+    await password.fill(credentials.password);
+  } else {
+    await page.getByLabel("Email", { exact: true }).fill(credentials.email);
+    await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  }
 
-  await Promise.all([
-    page.waitForURL((url) => url.pathname === "/dashboard", {
-      timeout: timeoutMs,
-    }),
-    page.getByRole("button", { name: "Sign in", exact: true }).click(),
-  ]);
-
+  const origin = new URL(page.url()).origin;
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  if (authenticatedHome) page = await authenticatedHome(origin);
   await assertAuthenticatedDashboard(page, undefined, timeoutMs);
 }
 
@@ -188,36 +216,41 @@ export async function ensureAuthenticatedDashboard(
   page: Page,
   credentials?: SignInCredentials,
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
+  authenticatedHome?: (origin: string) => Promise<Page>,
 ): Promise<void> {
-  await page.goto(appUrl(page, "/dashboard"), {
-    waitUntil: "domcontentloaded",
-    timeout: timeoutMs,
-  });
+  if (!authenticatedHome || !["/auth/login", "/new-tab", "/dashboard"].includes(new URL(page.url()).pathname)) {
+    await page.goto(appUrl(page, "/dashboard"), {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    });
+  }
 
-  const gardensHeading = page.getByRole("heading", {
-    name: "Gardens",
-    exact: true,
-  });
-  const signInHeading = page.getByRole("heading", {
+  const gardens = gardenSurface(page);
+  const signInButton = page.getByRole("button", {
     name: "Sign in",
     exact: true,
   });
-  await gardensHeading.or(signInHeading).first().waitFor({
+  await gardens.or(signInButton).first().waitFor({
     state: "visible",
     timeout: timeoutMs,
   });
 
-  if (await signInHeading.isVisible()) {
+  if (await signInButton.isVisible()) {
     if (!credentials) {
       throw new Error(
         "The dashboard requires authentication, but no sign-in credentials were provided",
       );
     }
-    await signIn(page, credentials, timeoutMs);
+    await signIn(page, credentials, timeoutMs, authenticatedHome);
     return;
   }
 
   await assertAuthenticatedDashboard(page, undefined, timeoutMs);
+}
+
+function gardenSurface(page: Page): Locator {
+  return page.getByRole("main", { name: "Gardens and folders", exact: true })
+    .or(page.getByRole("heading", { name: "Gardens", exact: true })).first();
 }
 
 export async function assertAuthenticatedDashboard(
@@ -225,16 +258,17 @@ export async function assertAuthenticatedDashboard(
   garden?: Pick<GardenInfo, "name">,
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
 ): Promise<void> {
-  await page.waitForURL((url) => url.pathname === "/dashboard", {
+  await page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname), {
+    waitUntil: "domcontentloaded",
     timeout: timeoutMs,
   });
-  await expect(
-    page.getByRole("heading", { name: "Gardens", exact: true }),
-  ).toBeVisible({ timeout: timeoutMs });
-  await expect(
-    page.getByRole("button", { name: "My gardens", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByPlaceholder("Search your gardens", { exact: true })).toBeVisible();
+  await expect(gardenSurface(page)).toBeVisible({ timeout: timeoutMs });
+  await expect(page.getByRole("button", { name: "My gardens", exact: true })
+    .or(page.getByRole("radio", { name: "My gardens", exact: true }))).toBeVisible();
+  // The combined Terminal home has an Explore All link here in place of
+  // the standalone library's search field.
+  await expect(page.getByPlaceholder("Search your gardens", { exact: true })
+    .or(page.getByRole("link", { name: "Explore All", exact: true })).first()).toBeVisible();
   await expect(
     page.getByRole("button", { name: "New garden", exact: true }),
   ).toBeVisible();
@@ -301,7 +335,7 @@ export async function openGardenWorkspace(
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
 ): Promise<void> {
   const targetPath = new URL(garden.workspaceHref, page.url()).pathname;
-  if (new URL(page.url()).pathname === "/dashboard") {
+  if (["/dashboard", "/new-tab"].includes(new URL(page.url()).pathname)) {
     const workspaceLink = gardenCard(page, garden.name).getByRole("link", {
       name: "Workspace",
       exact: true,
@@ -337,7 +371,8 @@ export async function uploadDocuments(
   });
 
   await page.getByRole("button", { name: "Add document", exact: true }).click();
-  const modal = modalWithHeading(page, "Add documents");
+  // The dialog stays mounted and changes heading when a task is assigned.
+  const modal = modalWithHeading(page, "Add documents").or(modalWithHeading(page, "Upload status"));
   await expect(modal).toBeVisible();
 
   // The picker is intentionally hidden behind the semantic Add document UI;
@@ -357,26 +392,18 @@ export async function uploadDocuments(
     name: /^Upload \d+ files?$/,
   });
   await expect(uploadButton).toBeEnabled();
-  const uploadTerminalState = Promise.race([
-    page.getByText("Upload complete", { exact: true }).waitFor({
-      state: "visible",
-      timeout: timeoutMs,
-    }).then(() => "complete" as const),
-    modal.getByText("Failed", { exact: true }).first().waitFor({
-      state: "visible",
-      timeout: timeoutMs,
-    }).then(() => "failed" as const),
-  ]);
   await uploadButton.click();
-  if ((await uploadTerminalState) === "failed") {
+  // The completion toast can disappear before an assertion. Wait for the
+  // persistent terminal state, then verify every file and its reader link.
+  const close = modal.getByRole("button", { name: "Close", exact: true });
+  const failed = modal.getByText("Failed", { exact: true });
+  await expect(close.or(failed).first()).toBeVisible({ timeout: timeoutMs });
+  if (await failed.count()) {
     const diagnostic = (await modal.innerText()).replace(/\s+/gu, " ").trim();
     throw new Error(`Document upload failed: ${diagnostic}`);
   }
 
-  await expect(modal.getByRole("button", { name: "Close", exact: true })).toBeVisible({
-    timeout: timeoutMs,
-  });
-  await expect(modal.getByText("Failed", { exact: true })).toHaveCount(0);
+  await expect(close).toBeVisible({ timeout: timeoutMs });
 
   const uploaded = filePaths.map((filePath) => {
     const fileName = path.basename(filePath);
@@ -390,7 +417,7 @@ export async function uploadDocuments(
     await expect(modal.getByText(document.fileName, { exact: true })).toBeVisible();
   }
 
-  await modal.getByRole("button", { name: "Close", exact: true }).click();
+  await close.click();
   await expect(modal).toBeHidden();
   await ensureDocumentsExpanded(page, timeoutMs);
 
@@ -491,6 +518,12 @@ export async function assertTerminalClosed(
   ).toBeHidden();
 }
 
+export function workspaceHomeLink(page: Page): Locator {
+  const banner = page.getByRole("banner");
+  return banner.getByRole("link", { name: "Terminal", exact: true })
+    .or(page.getByRole("link", { name: "Back to dashboard", exact: true })).first();
+}
+
 export async function assertGardenWorkspace(
   page: Page,
   garden: GardenInfo,
@@ -505,7 +538,7 @@ export async function assertGardenWorkspace(
       exact: true,
     }),
   ).toBeVisible({ timeout: timeoutMs });
-  await expect(page.getByRole("link", { name: "Back to dashboard", exact: true })).toBeVisible();
+  await expect(workspaceHomeLink(page)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "New chat", exact: true }).first(),
   ).toBeVisible();
