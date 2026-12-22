@@ -3682,7 +3682,12 @@ function checkResourcesRoot(resources, binRoot, label) {
     },
     {
       relative: ["lib", "openwork", "client.ts"],
-      sha256: "D1EE74F7147EB9F8C6B22C42B035F412DC43F7144B38DE16AB14364815F899BA",
+      sha256: "02A79205A982CA5E1CBEF495A297294B17278D2E3953361F19D46BB4B59AB3C6",
+    },
+    {
+      // client.ts bounds every OpenWork response through this reader.
+      relative: ["lib", "runtime-response-json.ts"],
+      sha256: "95BC670B1717F4E3D6E6B3326D712A680003E51F72DC204C78EB313E444B5BE0",
     },
     {
       relative: ["lib", "openwork", "prompt.ts"],
