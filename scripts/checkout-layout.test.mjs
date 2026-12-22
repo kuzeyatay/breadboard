@@ -37,8 +37,11 @@ test("app-services stays flat even with unrelated scripts and data directories",
 });
 
 test("Google Images validates the same receipt and dependency files in both layouts", t => {
+  // GitHub's Windows runners set TEMP to an 8.3 alias (C:\Users\RUNNER~1\...),
+  // which the redirect check rightly refuses. Probe from the resolved path.
+  const temp = fs.realpathSync.native(os.tmpdir());
   for (const grouped of [false, true]) {
-    const app = fs.mkdtempSync(path.join(os.tmpdir(), "image-probe-"));
+    const app = fs.mkdtempSync(path.join(temp, "image-probe-"));
     t.after(() => fs.rmSync(app, { recursive: true, force: true, maxRetries: 5 }));
     if (grouped) {
       fs.mkdirSync(path.join(app, "scripts"));
